@@ -2775,6 +2775,13 @@ class IndexBucket(IndexFolder):
             return True
         return None
 
+    def _void_proves(self, pending: bool = False) -> bool:
+        """`IndexFolder._void_proves`, in a bucket: a void receipt is the proof of a
+        cancellation where the store replaces an object only on a condition, which
+        is where a segment is written with a reservation (`_reserve_receipt`)."""
+        return pending or all(callable(getattr(self.bucket.store, method, None))
+                              for method in ("read_tagged", "put_if_match", "put_if_absent"))
+
     def _refuse(self, segment_id: str, size: int, uid: Optional[str]) -> None:
         """The upload of a segment of new events got no answer, and the bucket may
         yet store it. A void receipt is written for it, so that the segment, if it

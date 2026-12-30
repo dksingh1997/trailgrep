@@ -702,16 +702,36 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 Until 26 December 2026 the command did this without being told, and events that had
 been deleted could come back.
 
+Without the record, the segments of new events are taken by their receipts:
+
+- A segment whose receipt says that it is published is part of the index.
+- A segment whose receipt is a reservation, or the proof that its publication was
+  cancelled, is not, and stays as it is. The lost record cannot have named it. Its
+  writer was not told that the events are stored, and has sent them again or will.
+- A segment with no receipt at all is kept in the index, and the line under the
+  table counts it (`"assumed"` in the JSON form lists each one). The lost record
+  named the segments it had taken over, and their receipts were removed with that.
+  So such a segment is one of those, or one whose writer was stopped before its
+  receipt, and nothing that is stored says which. In a folder that is every
+  segment the record had named.
+
+Until 30 December 2026 the command took in the cancelled ones as well, so the
+events of a batch that was cancelled and sent again were there twice, and it listed
+nothing. In a bucket whose store cannot replace an object on a condition, a void
+receipt is no proof and its segment is kept in the index as before.
+
 > **Note** The messages and the tables come from a run on an index of 18 invented
 > events in three segments in a scratch folder, with one segment file and then the
 > commit record moved away by hand, and `TRAILGREP_CHUNK_SEAL_SECONDS=0`. The run
 > was made again on 26 December 2026 for the column `WITHOUT RECEIPT`; the id of the
-> segment is the one of the first run.
+> segment is the one of the first run. The line under the last table is from a run
+> made the same way on 30 December 2026.
 
 ### A segment without a receipt
 
@@ -1317,6 +1337,9 @@ Copy with the means that remove from the copy what the source removed (`rsync
 - **`trailgrep engine repair --without-record` guesses.** It takes every merged
   segment that is stored for one that is part of the index. Events that were deleted
   can come back, and the events of a merge that never completed can be there twice.
+  It keeps every segment of new events that has no receipt, and counts them: one
+  whose writer was stopped before its receipt cannot be told from one the lost
+  record named, and when its events were sent again they are there twice.
   Trailgrep keeps no copy of the commit record; a bucket with versioning does.
 - **A deletion that stopped is on record in the engine only.** Its task says
   `"state": "started"` in the settings of the index, which means that none or all of

@@ -137,7 +137,9 @@ def register(commands: Any, common: Any) -> None:
                         help="when the record of an index is gone or cannot be read, "
                              "write one from the segments that are stored. This can "
                              "bring back events that were deleted, and have events "
-                             "of an unfinished merge there twice")
+                             "of an unfinished merge there twice. A segment of new "
+                             "events that has no receipt is kept in the index and "
+                             "counted: the lost record may have named it")
     repair.add_argument("--unacknowledged", choices=("adopt", "drop"), default=None,
                         help="what to do with segments of new events that have no "
                              "receipt: adopt applies deletions and retention before "
@@ -528,6 +530,8 @@ def engine_repair(ctx: Context) -> int:
             row["unacknowledged_action"] = done.get("unacknowledged_action")
             if done.get("excluded_events"):
                 row["excluded_events"] = int(done["excluded_events"])
+            if done.get("assumed"):
+                row["assumed"] = list(done["assumed"])
         except package.EngineError as err:
             row["error"] = output.one_line(err)
     lines = [output.table(rows, REPAIR_COLUMNS)]
@@ -551,6 +555,14 @@ def engine_repair(ctx: Context) -> int:
                 lines.append("%s: %s stored without a receipt, and not part of the index. "
                              "Take them in with --unacknowledged adopt, or remove them "
                              "with --unacknowledged drop" % (row["index"], what))
+        taken = row.get("assumed") or []
+        if taken:
+            lines.append("%s: kept in the index %s segment%s of new events (%s events) "
+                         "that have no receipt. The lost record may have named them. If "
+                         "it did not, their writer was not told that they are stored, "
+                         "and events that were sent again are there twice"
+                         % (row["index"], _number(len(taken)), "" if len(taken) == 1 else "s",
+                            _number(sum(int(item.get("events") or 0) for item in taken))))
         if row.get("error"):
             # In full: the table cuts it short, and it says how to go on.
             lines.append("%s: %s" % (row["index"], row["error"]))

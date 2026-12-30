@@ -1069,8 +1069,11 @@ class ChunkEngine(object):
         "bytes"}`: they are not part of the index, and nothing says whether their
         writer was stopped before it was done or their receipt was lost. With
         `unacknowledged="adopt"` they are taken in, with `"drop"` removed
-        (`IndexFolder.repair`); `"unacknowledged_action"` says which was done. Not
-        part of the engine contract."""
+        (`IndexFolder.repair`); `"unacknowledged_action"` says which was done.
+        `"assumed"`, when there are any, lists in the same form the segments of new
+        events that `without_record` took in although no receipt stands for them: the
+        lost record may have named them, and nothing that is stored says. Not part of
+        the engine contract."""
         folder = self._folder(name)
         uid = folder.uid()
         excluded = 0
@@ -1082,8 +1085,8 @@ class ChunkEngine(object):
 
         with folder.locked():
             self._held(folder, name, uid)
-            lost, wrote, bare = folder.repair(without_record=without_record,
-                                              unacknowledged=unacknowledged, prepare=prepare)
+            lost, wrote, bare, assumed = folder.repair(
+                without_record=without_record, unacknowledged=unacknowledged, prepare=prepare)
             folder.write_footers(force=True)
         result = {"index": name, "lost_segments": lost, "record_rewritten": wrote,
                   "unacknowledged": [{"segment": segment.id, "events": segment.rows,
@@ -1091,6 +1094,9 @@ class ChunkEngine(object):
                   "unacknowledged_action": unacknowledged if bare else None}
         if excluded:
             result["excluded_events"] = excluded
+        if assumed:
+            result["assumed"] = [{"segment": segment.id, "events": segment.rows,
+                                  "bytes": segment.size} for segment in assumed]
         return result
 
     def _prepare_adoption(self, name: str, folder: IndexFolder,

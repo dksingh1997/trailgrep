@@ -819,10 +819,15 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice.
+that never completed in the index twice. A segment of new events whose receipt is a
+reservation or the proof of a cancellation is left out. One with no receipt at all
+is kept in the index, because the lost record may have named it: the line under the
+table counts those, and `"assumed"` in the JSON form lists each with its events and
+bytes.
 
 The column `WITHOUT RECEIPT` counts segments of new events that are stored without a
 receipt. They are not part of the index: their writer was stopped before it was
