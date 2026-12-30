@@ -625,7 +625,9 @@ code and its tests; the calls were not made for this page.
 - A case is all or nothing: one linked alert that the caller does not see in full hides
   the whole case.
 - For a caller with a limited scope, lists of alerts, cases and playbook runs are
-  filtered record by record. Trailgrep reads up to 5,000 cases or runs to fill a page.
+  filtered record by record. The alert list is read on until a page is full, and its
+  `total` counts every alert the caller may see. For cases and playbook runs
+  Trailgrep reads up to 5,000 of them to fill a page.
 - An alert made before Trailgrep recorded which index its events came from is hidden from
   every caller with a limited scope.
 - There is no explicit deny. To take access away, remove or replace the role that

@@ -91,6 +91,12 @@ audit log). Lists that page by a count, such as rules, can repeat or skip an ite
 records are added or removed during the pass. Rules change rarely; read that list
 again if exactness matters.
 
+Alerts page by a position with every filter and for every caller: with `tag` or
+`sla`, and when your role limits the data you may read. An alert that leaves the list
+while you read it (one you acknowledged in a list of open alerts) moves no other
+alert, so a pass that follows `next` to the end has seen every alert that stayed,
+once.
+
 ## Read a whole list
 
 ```python

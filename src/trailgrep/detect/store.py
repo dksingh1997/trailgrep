@@ -29,6 +29,11 @@ _COPIED = ("rule_id", "rule_name", "severity", "title", "group", "dedup_key", "c
            "fields", "samples", "window_start", "window_end", "mode", "runbook", "event_time",
            "provenance", "origin", "opened_at", "opened_by", "backtest_id")
 MAX_NOTE_CHARS = 10000
+#: `keep(alert)` of `list_alerts` and `count_alerts`: the alert as it is to be shown, or
+#: None to leave it out.
+Keep = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
+#: Alerts read at once while a page is filled alert by alert (`keep`).
+_KEEP_READ = 1000
 
 
 class AlertError(ValueError):
@@ -284,15 +289,51 @@ class DetectionStore(object):
     def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                     end: Optional[float] = None, limit: int = 50,
-                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-        """One page of alerts, newest first: `(items, next cursor or None)`."""
-        found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
-        return _offset_page(found, limit, cursor)
+                    cursor: Optional[str] = None, keep: Optional[Keep] = None
+                    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """One page of alerts, newest first: `(items, next cursor or None)`.
+
+        The cursor is a position in the order the alerts were opened in, not a count of
+        alerts to skip and not an alert that must still be in the list: an alert that
+        leaves the filter between two pages (acknowledged, while the list is of open
+        alerts) or one that arrives moves no other alert, so a pass that follows the
+        cursors sees every alert once. A cursor this list did not give out, or one of
+        another filter, is refused with `AlertError` (or the store's `ValidationError`).
+
+        keep: decides alert by alert after the filters, for what the store cannot test
+        (a caller's data scope, a response target): it returns the alert as it is to be
+        shown, or None to leave it out. The alerts are read on until the page is full.
+        The cursor is None exactly when nothing that passes is left.
+        """
+        with self._lock:
+            order = list(self._alerts.values())     # oldest first; none is ever removed
+        position = _position(cursor, len(order))
+        limit = max(1, int(limit))
+        found = []  # type: List[Dict[str, Any]]
+        while position > 0:
+            position -= 1
+            alert = order[position]
+            if not _matches(alert, status, severity, rule_id, assignee, tag, start, end):
+                continue
+            shown = copy.deepcopy(alert)  # type: Optional[Dict[str, Any]]
+            if keep is not None:
+                shown = keep(shown)
+                if shown is None:
+                    continue
+            if len(found) == limit:
+                return found, "p%d" % (position + 1)
+            found.append(shown)
+        return found, None
 
     def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                      assignee: Any = None, tag: Any = None, start: Optional[float] = None,
-                     end: Optional[float] = None) -> int:
-        return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
+                     end: Optional[float] = None, keep: Optional[Keep] = None) -> int:
+        """How many alerts match, over all of them. With `keep` (see `list_alerts`),
+        how many of those it passes: they are read one by one, to the last."""
+        found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
+        if keep is None:
+            return len(found)
+        return sum(1 for alert in found if keep(alert) is not None)
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -326,17 +367,16 @@ class DetectionStore(object):
         return out[-limit:] if limit else out
 
 
-def _offset_page(found: List[Dict[str, Any]], limit: int,
-                 cursor: Optional[str]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    offset = 0
-    if cursor:
-        if not cursor.startswith("o") or not cursor[1:].isdigit():
-            raise AlertError("The cursor is not valid; start again without it.", "cursor")
-        offset = int(cursor[1:])
-    limit = max(1, int(limit))
-    page = found[offset:offset + limit]
-    more = offset + limit < len(found)
-    return page, ("o%d" % (offset + limit) if more else None)
+def _position(cursor: Optional[str], size: int) -> int:
+    """Where a page of the store in memory starts: the number of alerts, in the order
+    they were opened in, that are still to be read. Without a cursor that is all of
+    them. An alert is never removed, so the number names the same place for good."""
+    if not cursor:
+        return size
+    if not isinstance(cursor, str) or not cursor.startswith("p") \
+            or not cursor[1:].isdigit() or not cursor.isascii() or int(cursor[1:]) > size:
+        raise AlertError("The cursor is not valid; start again without it.", "cursor")
+    return int(cursor[1:])
 
 
 class StoreDetectionStore(DetectionStore):
@@ -426,8 +466,13 @@ class StoreDetectionStore(DetectionStore):
 
     @staticmethod
     def _alert_filters(status: Any, severity: Any, rule_id: Any, assignee: Any,
-                       start: Optional[float], end: Optional[float]) -> Dict[str, Any]:
+                       start: Optional[float], end: Optional[float],
+                       tag: Any = None) -> Dict[str, Any]:
         filters: Dict[str, Any] = {}
+        if tag not in (None, ""):
+            # Tags are a list inside the body: the store looks for the tag in it, so a
+            # list or a count with a tag is paged and counted like any other.
+            filters["tags"] = {"contains": tag}
         for name, value in (("status", status), ("severity", severity), ("rule_id", rule_id)):
             if value not in (None, "", []):
                 filters[name] = list(value) if isinstance(value, (list, tuple, set)) else value
@@ -445,33 +490,62 @@ class StoreDetectionStore(DetectionStore):
     def all_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                    assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                    end: Optional[float] = None) -> List[Dict[str, Any]]:
-        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
         found = [self._alert(record) for record in self.store.list_all("alerts", filters)]
-        if tag not in (None, ""):
-            found = [alert for alert in found if tag in (alert.get("tags") or [])]
         found.reverse()
         return found
 
     def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                     end: Optional[float] = None, limit: int = 50,
-                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-        if tag not in (None, ""):
-            # Tags are a list inside the body; the store cannot filter on membership.
-            found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
-            return _offset_page(found, limit, cursor)
-        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
-        page = self.store.list("alerts", filters, limit=max(1, int(limit)), cursor=cursor,
-                               order="desc")
-        return [self._alert(record) for record in page.items], page.next_cursor
+                    cursor: Optional[str] = None, keep: Optional[Keep] = None
+                    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """See `DetectionStore.list_alerts`. The cursor is the metadata store's: the
+        sequence number of the last alert read, with the filters it belongs to."""
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
+        limit = max(1, int(limit))
+        if keep is None:
+            page = self.store.list("alerts", filters, limit=limit, cursor=cursor,
+                                   order="desc")
+            return [self._alert(record) for record in page.items], page.next_cursor
+        found = []  # type: List[Dict[str, Any]]
+        following = None  # type: Optional[str]    # just after the last alert of the page
+        while True:
+            page = self.store.list("alerts", filters, limit=_KEEP_READ, cursor=cursor,
+                                   order="desc")
+            for position, record in enumerate(page.items):
+                shown = keep(self._alert(record))
+                if shown is None:
+                    continue
+                if len(found) == limit:
+                    return found, following       # one more passes: there is a next page
+                found.append(shown)
+                if len(found) == limit:
+                    following = page.next_cursor if position == len(page.items) - 1 \
+                        else self.store.list("alerts", filters, limit=position + 1,
+                                             cursor=cursor, order="desc").next_cursor
+                    if following is None:
+                        return found, None
+            cursor = page.next_cursor
+            if cursor is None:
+                return found, None
 
     def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                      assignee: Any = None, tag: Any = None, start: Optional[float] = None,
-                     end: Optional[float] = None) -> int:
-        if tag not in (None, ""):
-            return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
-        return self.store.count("alerts", self._alert_filters(status, severity, rule_id,
-                                                              assignee, start, end))
+                     end: Optional[float] = None, keep: Optional[Keep] = None) -> int:
+        """Counted by the database over every matching alert. With `keep` the alerts
+        are read page by page, to the last, and the ones it passes are counted."""
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
+        if keep is None:
+            return self.store.count("alerts", filters)
+        count, cursor = 0, None
+        while True:
+            page = self.store.list("alerts", filters, limit=_KEEP_READ, cursor=cursor,
+                                   order="desc")
+            count += sum(1 for record in page.items if keep(self._alert(record)) is not None)
+            cursor = page.next_cursor
+            if cursor is None:
+                return count
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
