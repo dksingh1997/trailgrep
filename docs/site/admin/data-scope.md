@@ -332,7 +332,10 @@ Trailgrep shows such a value only when it can point at a sample the caller is al
 see that still carries it. This applies only to callers whose role masks something.
 
 A caller whose roles read every index with no filter and no masks sees alerts exactly
-as stored.
+as stored. Whether that is so is read from the roles themselves: one of them must hold
+the index pattern `*`. A narrower pattern, such as `v*` or `*-index`, reads a part of
+the indexes however many names it matches, and its holder is limited in every row of
+the table below.
 
 | Where | What a caller with a limited scope gets |
 |---|---|
@@ -377,6 +380,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | The filter cannot judge a sample event | The alert is not shown |
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
 | A caller whose scope cannot be read | Reads no index |
+| A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
 | A report run that does not say what scope it was made with | Readable only by callers who are not limited |
 | Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
