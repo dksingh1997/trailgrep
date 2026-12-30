@@ -105,9 +105,12 @@ class KafkaSource(object):
         partition of a topic not named here is read.
     start: `earliest` or `latest`; where to begin a topic that was never read by this
         consumer. `latest` holds for the partitions the topic has at that first read:
-        they are written down, and each begins at its end (which is saved at once, so
-        a restart does not move it). A partition that is added to the topic later is
-        read from its oldest record, so that nothing written to it is skipped.
+        they are written down with the time, and each begins at its end (which is
+        saved at once, so a restart does not move it). One of them that had no leader
+        then has no end to ask for: when it has a leader it begins at the first
+        record that was written from that time on, so what was written to it between
+        the first read and the day it could be read is not skipped. A partition that
+        is added to the topic later is read from its oldest record.
     metadata_seconds: how often the partitions of the topics are asked for again;
         `METADATA_SECONDS` when omitted.
     security: a `KafkaSecurity`; plaintext without authentication when omitted.
@@ -166,6 +169,8 @@ class KafkaSource(object):
         self._refreshed_at: Optional[float] = None
         self._round = 0
         self._deferred: Optional[Exception] = None
+        #: Topics this source began (`_there_from_the_start`), with the read that did.
+        self._begun_in: Dict[str, int] = {}
         #: Partitions of which a stretch is read a second time (`rewind`): the offset
         #: at which the stretch ends, and the one at which the partition goes on after
         #: it (None: where its saved offset says).
@@ -301,7 +306,9 @@ class KafkaSource(object):
     # -- offsets ---------------------------------------------------------------------
 
     def _list_offset(self, partition: Partition, timestamp: int) -> int:
-        """The earliest (-2) or latest (-1) offset of a partition, from its leader."""
+        """The earliest (-2) or latest (-1) offset of a partition, from its leader. With
+        a time in milliseconds: the offset of the first record written at or after it,
+        -1 when there is none."""
         body = Writer().int32(-1).array([partition], lambda w, p: w.string(p[0]).array(
             [p[1]], lambda w2, number: w2.int32(number).int64(timestamp))).build()
         address = self._brokers[self._leaders[partition]]
@@ -326,7 +333,7 @@ class KafkaSource(object):
         if saved is not None:
             offset = int(saved)
         elif self.start == "latest" and self._there_from_the_start(partition):
-            offset = self._list_offset(partition, LATEST)
+            offset = self._end_at_the_start(partition)
             # Pin it, so a restart before the first record does not skip records.
             self.state.put(self._key(partition), str(offset))
         else:
@@ -340,18 +347,37 @@ class KafkaSource(object):
         """Whether its topic had this partition when this consumer first read it.
 
         At that first read the partitions the topic has are written down, with or
-        without a leader. A partition that is not among them was added later. A topic
-        an earlier version began has saved offsets and no such note: a partition of it
-        without an offset counts as a later one, so nothing of it is skipped."""
+        without a leader, and the time (`0,1,2@<milliseconds>`). A partition that is
+        not among them was added later. A topic an earlier version began has saved
+        offsets and no such note: a partition of it without an offset counts as a
+        later one, so nothing of it is skipped."""
         topic = partition[0]
         begun = self.state.get(self._begun_key(topic))
         if begun is None:
             if next(iter(self.state.items("kafka/%s/%s/" % (self.name, topic))), None):
                 return False
-            begun = ",".join(str(number) for number in sorted(
-                self._numbers.get(topic) or [partition[1]]))
+            begun = "%s@%d" % (",".join(str(number) for number in sorted(
+                self._numbers.get(topic) or [partition[1]])), int(self._clock() * 1000))
             self.state.put(self._begun_key(topic), begun)
-        return str(partition[1]) in begun.split(",")
+            self._begun_in[topic] = self._round
+        return str(partition[1]) in begun.partition("@")[0].split(",")
+
+    def _end_at_the_start(self, partition: Partition) -> int:
+        """Where a partition begins that its topic had at the first read, under
+        `latest`: its end, as it was then.
+
+        In the read that begins the topic that is its end now. Later (a partition that
+        had no leader then, or whose end could not be asked for) it is the first
+        record written at or after the time of that first read, and the end as it is
+        now when there is no such record: nothing can be written to a partition
+        without a leader, so everything before that record was there at the first
+        read, and everything from it on came after."""
+        topic = partition[0]
+        _, _, since = (self.state.get(self._begun_key(topic)) or "").partition("@")
+        if self._begun_in.get(topic) == self._round or not since.isdigit():
+            return self._list_offset(partition, LATEST)
+        offset = self._list_offset(partition, int(since))
+        return offset if offset >= 0 else self._list_offset(partition, LATEST)
 
     # -- fetching --------------------------------------------------------------------
 
@@ -426,7 +452,7 @@ class KafkaSource(object):
             advances[partition] = earliest
             # The jump is saved like a batch that was read, so that a restart does not
             # find the same records missing a second time.
-            return StreamBatch([], {key: str(earliest)}, start={key: str(position)})
+            return StreamBatch([], {key: str(earliest)})
         if code in _STALE_METADATA:
             self._stale = True
             return None
@@ -447,6 +473,7 @@ class KafkaSource(object):
             return None
         position = self._offsets[partition]
         events: List[Dict[str, Any]] = []
+        marks: List[Tuple[int, int]] = []
         unread: List[int] = []
         why = ""
         for batch in decoded:
@@ -457,7 +484,9 @@ class KafkaSource(object):
                 if until is not None and record.offset >= until:
                     continue  # past the stretch that is read again: read after it
                 try:
-                    events.extend(self._decode(record.value))
+                    found = self._decode(record.value)
+                    events.extend(found)
+                    marks.extend((record.offset, index) for index in range(len(found)))
                 except DecodeError as err:
                     if until is None:  # counted and said when it was first read
                         self.undecodable += 1
@@ -479,10 +508,10 @@ class KafkaSource(object):
                 % (len(unread), "" if len(unread) == 1 else "s", where,
                    "was" if len(unread) == 1 else "were", _span(unread[0], unread[-1]),
                    why.rstrip("."), "It is" if len(unread) == 1 else "They are"),
-                records=len(unread), first=unread[0], last=unread[-1])
+                records=len(unread), first=unread[0], last=unread[-1], key=key)
         advances[partition] = following
         self._fetch_bytes.pop(partition, None)
-        return StreamBatch(events, {key: str(following)}, start={key: str(position)},
+        return StreamBatch(events, {key: str(following)}, key=key, marks=marks,
                            replay=until is not None)
 
     def _jumped(self, partition: Partition, position: int, earliest: int) -> Dict[str, Any]:
@@ -498,13 +527,13 @@ class KafkaSource(object):
                 % (count, "" if count == 1 else "s", where, _span(position, earliest - 1),
                    "was" if count == 1 else "were", "it" if count == 1 else "them",
                    "was" if count == 1 else "were", earliest),
-                records=count, first=position, last=earliest - 1)
+                records=count, first=position, last=earliest - 1, key=self._key(partition))
         return gap_note(
             "reset", where,
             "The saved offset %d of the partition %s is past the end of its log, as it is "
             "when a topic was deleted and made again. Reading started again at its oldest "
             "record, offset %d. What the topic held after the saved offset was never read."
-            % (position, where, earliest), first=position)
+            % (position, where, earliest), first=position, key=self._key(partition))
 
     def poll(self) -> List[StreamBatch]:
         """Fetch once from every broker that leads an assigned partition.
@@ -580,26 +609,32 @@ class KafkaSource(object):
         """True while a stretch asked for with `rewind` is not read to its end."""
         return bool(self._replay)
 
-    def rewind(self, positions: Dict[str, str], until: Dict[str, str]) -> bool:
-        """Read a stretch a second time: for each partition from `positions` (the
-        `start` of the first batch of the stretch) to `until` (the `positions` of its
-        last batch), and then go on where reading was. The batches of the stretch come
-        with `replay` set; nothing else is read from those partitions meanwhile, and
-        nothing of it moves a saved offset. False, with nothing changed, when a key is
-        not a partition this consumer reads, or the two do not name a stretch."""
+    @property
+    def failing(self) -> bool:
+        """True while the error of one partition waits to be raised by the next `poll`."""
+        return self._deferred is not None
+
+    def rewind(self, spans: Dict[str, Any]) -> bool:
+        """Read stretches a second time: for each partition (by its checkpoint key) the
+        records from the offset `first` to the offset `last`, both of them
+        (`spans[key] = (first, last)`, the positions of `StreamBatch.marks`), and then
+        go on where reading was. The batches of a stretch come with `replay` set;
+        nothing else is read from those partitions meanwhile, and nothing of it moves
+        a saved offset. False, with nothing changed, when a key is not a partition
+        this consumer reads, or the two do not name a stretch."""
         moves: Dict[Partition, Tuple[int, int]] = {}
-        for key, value in positions.items():
+        for key, span in spans.items():
             partition = self._partition(key)
-            end = until.get(key)
+            try:
+                first, last = int(span[0]), int(span[1])
+            except (TypeError, ValueError, IndexError):
+                return False
             if partition is None or partition[0] not in self.topics \
                     or partition[1] not in self.only.get(partition[0], (partition[1],)) \
-                    or not str(value).isdigit() or not str(end).isdigit() \
-                    or int(value) > int(end):
+                    or first < 0 or first > last:
                 return False
-            moves[partition] = (int(value), int(end))
+            moves[partition] = (first, last + 1)
         for partition, (back, end) in moves.items():
-            if back >= end:
-                continue
             reading = self._replay.get(partition)
             if reading is None:
                 self._replay[partition] = (end, self._offsets.get(partition))

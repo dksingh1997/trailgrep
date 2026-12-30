@@ -8,6 +8,9 @@ as expected", and neither its health nor the server's log said that records of t
 source never arrived. The same was true of a record that could not be decoded.
 """
 
+import gzip
+import json
+
 from fakes_kafka import FakeCluster
 from streams_flows import *  # noqa: F401,F403 - the fixtures and helpers of this folder
 from streams_flows import (BOOTSTRAP, TOPIC, connect, health_of, indexed, kafka, offset_of,
@@ -18,7 +21,8 @@ from trailgrep.objstore import LocalStore
 from trailgrep.streams import runner as reading
 from trailgrep.streams.kafka import KafkaSource
 from trailgrep.streams.runner import StreamRunner
-from trailgrep.streams.state import MemoryStreamState, SqliteStreamState
+from trailgrep.streams.state import (MemoryStreamState, SqliteStreamState, StreamBatch,
+                                     gap_note)
 
 KEY = "kafka/default/%s/0" % TOPIC
 
@@ -186,9 +190,10 @@ def test_a_source_says_once_what_it_jumped_over_and_hands_the_jump_on():
     # The jump comes as a read without events, so that whoever runs the source saves
     # it: a restart must not find the same records missing a second time.
     jump, = source.poll()
-    assert jump.events == [] and jump.positions == {KEY: "10"} and jump.start == {KEY: "5"}
+    assert jump.events == [] and jump.positions == {KEY: "10"} and jump.marks is None
     gap, = source.gaps
     assert gap["kind"] == "gap" and gap["records"] == 5 and gap["where"] == "%s/0" % TOPIC
+    assert gap["key"] == KEY, "the note names the offset that moves past its records"
     assert (gap["first"], gap["last"]) == (5, 9) and source.skipped_records == 5
     batch, = source.poll()
     assert [event["n"] for event in batch.events] == [10, 11]
@@ -251,4 +256,178 @@ def test_a_gap_that_could_not_be_saved_is_not_said_twice(tmp_path):
     again = reader(refuse=[])
     again.step()
     assert [note["records"] for note in again.gaps()] == [5] and state.get(KEY) == "10"
+    again.close()
+
+
+# -- a note is saved in the write that saves the position after its records ---------------
+
+class Scripted(object):
+    """A source that hands out what a test gives it: for each read its batches, and
+    the notes the source makes in that read."""
+
+    def __init__(self, state, reads):
+        self.state, self.reads, self.gaps = state, list(reads), []
+
+    def poll(self):
+        if not self.reads:
+            return []
+        batches, notes = self.reads.pop(0)
+        self.gaps.extend(notes)
+        return batches
+
+    def commit(self, positions):
+        self.state.put_many(positions)
+
+    def close(self):
+        pass
+
+
+class Taking(LocalStore):
+    """A store that takes so many objects and refuses every one after them."""
+
+    def __init__(self, root, takes):
+        LocalStore.__init__(self, root)
+        self.takes = takes
+
+    def put(self, key, data):
+        if self.takes <= 0:
+            raise OSError("503 Slow Down")
+        self.takes -= 1
+        return LocalStore.put(self, key, data)
+
+
+def one_read(first, key="p/1"):
+    """One read of two partitions: ten events of one of them, more than a buffer file
+    takes, and a jump over five records of the other one, with the note about them.
+    first: which of the two the read hands over first."""
+    events = StreamBatch([{"n": n, "pad": "x" * 100} for n in range(10)], {"p/0": "10"},
+                         key="p/0", marks=[(n, 0) for n in range(10)])
+    jump = StreamBatch([], {"p/1": "10"})
+    note = gap_note("gap", "p/1", "5 records were never read.", records=5, key=key)
+    return ([events, jump] if first == "events" else [jump, events]), [note]
+
+
+def small_files(state, store, reads):
+    return StreamRunner(Scripted(state, reads),
+                        PushBuffer(store, "buffer/", "custom:json", max_bytes=400, max_age=0.0),
+                        store=store)
+
+
+def numbers_in(store):
+    found = []
+    for info in store.list("buffer/"):
+        with store.open(info.key) as stream:
+            found.extend(json.loads(line)["n"]
+                         for line in gzip.decompress(stream.read()).decode().splitlines())
+    return sorted(found)
+
+
+def test_a_note_is_not_saved_before_the_position_after_its_records(tmp_path):
+    """The jump comes after a batch that takes more than one file. The first file is
+    written and what it holds is saved; the note was saved in that write too, while the
+    position after the gap was not. The store then refuses, the reader is stopped, and
+    the next one met the same gap again: said twice, five records counted as ten."""
+    state = MemoryStreamState()
+    store = Taking(str(tmp_path / "objects"), takes=1)
+    first = small_files(state, store, [one_read("events")])
+    first.step()
+    assert first.blocked and state.get(reading.AHEAD), "one file of the batch is written"
+    assert state.get("p/1") is None and not state.get(reading.GAPS)
+    assert first.gaps() == []
+    first.close()
+    store.takes = 100
+    again = small_files(state, store, [one_read("events")])
+    assert again.gaps() == [], "nothing is said before the gap is passed"
+    again.step()
+    assert state.get("p/1") == "10" and state.get("p/0") == "10"
+    assert [note["records"] for note in again.gaps()] == [5]
+    assert numbers_in(store) == list(range(10)), "and no event is in two files"
+    again.close()
+
+
+def test_a_note_is_not_saved_after_the_position_after_its_records(tmp_path):
+    """The other order: the jump comes first, and its position is saved before the
+    batch after it is stored. A note that waited for the whole read would be lost by a
+    stop now, with the gap passed for good and nobody told."""
+    state = MemoryStreamState()
+    store = Taking(str(tmp_path / "objects"), takes=1)
+    first = small_files(state, store, [one_read("jump")])
+    first.step()
+    assert first.blocked and state.get("p/1") == "10" and state.get("p/0") is None
+    assert [note["records"] for note in json.loads(state.get(reading.GAPS))] == [5]
+    first.close()
+    store.takes = 100
+    # The gap is passed: the next reader does not meet it, and still says it.
+    events, _ = one_read("events")
+    again = small_files(state, store, [([events[0]], [])])
+    assert [note["records"] for note in again.gaps()] == [5]
+    again.step()
+    assert [note["records"] for note in again.gaps()] == [5]
+    assert numbers_in(store) == list(range(10))
+    again.close()
+
+
+def test_a_note_that_names_no_position_is_saved_with_the_next_write(tmp_path):
+    """A source that does not say which position passes the records: the note is not
+    held back, so it cannot be lost."""
+    state = MemoryStreamState()
+    store = Taking(str(tmp_path / "objects"), takes=1)
+    first = small_files(state, store, [one_read("events", key=None)])
+    first.step()
+    assert first.blocked and [note["records"] for note in first.gaps()] == [5]
+    first.close()
+
+
+def test_a_reader_without_checkpoints_hands_a_note_out_with_its_batch(tmp_path):
+    store = Taking(str(tmp_path / "objects"), takes=1)
+    source = Scripted(None, [one_read("events")])
+    source.commit = lambda positions: None
+    runner = StreamRunner(source, PushBuffer(store, "buffer/", "custom:json", max_bytes=400,
+                                             max_age=0.0))
+    runner.step()
+    assert runner.blocked and runner.gaps() == []
+    store.takes = 100
+    runner.step()
+    assert [note["records"] for note in runner.gaps()] == [5]
+    runner.gaps_taken(1)
+    assert runner.gaps() == []
+    runner.close()
+
+
+def test_the_note_of_a_kafka_gap_waits_for_the_offset_of_its_own_partition(tmp_path):
+    """The same with the real reader: two partitions in one read, the events of one of
+    them first, more than a file takes, then the jump of the other one."""
+    def source(state):
+        cluster = FakeCluster()
+        cluster.create_topic(TOPIC, partitions=2, leaders={0: 1, 1: 1})
+        produce(cluster, range(12))
+        expire(cluster, 10)
+        log = cluster.topics[TOPIC][0]
+        log["log"], log["start"] = [], log["next"]      # nothing left of it but the gap
+        produce(cluster, range(100, 110), partition=1, pad="x" * 100)
+        if state.get(KEY) is None:
+            state.put(KEY, "5")
+        return KafkaSource(BOOTSTRAP, [TOPIC], state, max_wait_ms=0,
+                           socket_factory=cluster.socket_factory)
+
+    def reader(state, store):
+        return StreamRunner(source(state), PushBuffer(store, "buffer/", "custom:json",
+                                                      max_bytes=400, max_age=0.0), store=store)
+
+    state = MemoryStreamState()
+    store = Taking(str(tmp_path / "objects"), takes=1)
+    first = reader(state, store)
+    first.step()
+    other = "kafka/default/%s/1" % TOPIC
+    assert first.blocked and state.get(reading.AHEAD) and state.get(other) is None
+    assert state.get(KEY) == "5", "the jump waits behind the events of the other partition"
+    assert not state.get(reading.GAPS) and first.gaps() == []
+    first.close()
+    store.takes = 100
+    again = reader(state, store)
+    assert again.gaps() == []
+    again.step()
+    assert state.get(KEY) == "12" and state.get(other) == "10"
+    assert [note["records"] for note in again.gaps()] == [7]
+    assert numbers_in(store) == list(range(100, 110))
     again.close()
