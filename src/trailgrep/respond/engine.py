@@ -26,9 +26,21 @@ Rules the engine keeps:
   retries of one start and the repeat after a restart. An action whose request holds a
   time takes it from there, not from the clock.
 - A step is executed by whoever took it. The write that makes a step `running` gives
-  it to one caller; a second caller, in this process or in another one that shares the
-  data directory, starts neither that step nor the one after it. Only `recover` hands a
-  step on, and only one that nobody has touched for a while.
+  it to one caller, with a token of that hold (`holder` of the step); a second caller,
+  in this process or in another one that shares the data directory, starts neither
+  that step nor the one after it.
+- The holder of a step that is on its way says that it is alive: every
+  `HEARTBEAT_SECONDS` it writes `touched_at` of the run again (`Engine.beat`, from the
+  thread of a `Pulse`), for as long as the step takes.
+- Only `recover` hands a step on, and only when nobody has touched the run for
+  `STALE_SECONDS`. The timer asks that when it looks, and `recover` asks it again
+  inside the write that hands the step on: a holder that started the step, ended it or
+  said that it is alive in between keeps it.
+- The outcome of a step is written by its holder and by nobody else. A caller whose
+  step was handed on while it was away (a process that was held up for longer than
+  `STALE_SECONDS`) and that ends the step after all changes nothing in the run: the
+  record is the outcome of whoever holds the step now. The audit trail keeps what the
+  late attempt did.
 - Every change of state is written to the run record and to the audit trail.
 
 The run record never holds a secret: requests are stored as `Mask.request` shows them.
@@ -36,6 +48,8 @@ The run record never holds a secret: requests are stored as `Mask.request` shows
 
 import copy
 import hashlib
+import os
+import secrets as random_source
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -49,8 +63,9 @@ from .actions import (DEFAULT_TIMEOUT, ActionError, Env, ParamError, get_action,
                       promised)
 from .model import step_view
 
-__all__ = ["Engine", "OPEN_STATUSES", "FINAL_STATUSES", "step_key", "secrets_of",
-           "store_takes", "DEFAULT_EXPIRY_HOURS", "MIN_EXPIRY_HOURS", "MAX_EXPIRY_HOURS"]
+__all__ = ["Engine", "Pulse", "OPEN_STATUSES", "FINAL_STATUSES", "step_key", "secrets_of",
+           "store_takes", "DEFAULT_EXPIRY_HOURS", "MIN_EXPIRY_HOURS", "MAX_EXPIRY_HOURS",
+           "STALE_SECONDS", "HEARTBEAT_SECONDS"]
 
 OPEN_STATUSES = ("pending_approval", "approved", "running")
 #: `expired` is stored as such only when the store takes it; see `Engine.expire`.
@@ -64,9 +79,92 @@ INTERRUPTED = ("The server stopped while this step was running, so its outcome i
                "It is not repeated because the action is not idempotent. Check the target, "
                "then request a new run if it is still needed.")
 
+#: A run in progress that nobody has touched for this long was left behind by a server
+#: that stopped, and the timer hands it on (`Engine.recover`). `touched_at` of a run is
+#: written when a step starts and when it ends, and in between by the holder of the
+#: step, every `HEARTBEAT_SECONDS`.
+STALE_VARIABLE = "TRAILGREP_RESPOND_STALE_SECONDS"
+DEFAULT_STALE_SECONDS, MIN_STALE_SECONDS, MAX_STALE_SECONDS = 180.0, 30.0, 86400.0
+#: How often the holder of a step that is on its way says that it is alive.
+HEARTBEAT_VARIABLE = "TRAILGREP_RESPOND_HEARTBEAT_SECONDS"
+DEFAULT_HEARTBEAT_SECONDS, MIN_HEARTBEAT_SECONDS = 30.0, 1.0
+#: A holder is heard at least this many times before its step counts as left behind,
+#: so that one heartbeat that a busy store held up does not cost it the step.
+BEATS_IN_STALE = 3
+
+
+def _seconds(variable: str, default: float) -> float:
+    """The number in the environment variable `variable`; `default` when it is not set
+    or is no number."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = float(text) if text else default
+    except ValueError:
+        found = default
+    return default if found != found else found
+
+
+def _stale_seconds() -> float:
+    """`TRAILGREP_RESPOND_STALE_SECONDS`, read once when the program starts: from 30
+    seconds to a day; 180 when it is not set or is no number."""
+    found = _seconds(STALE_VARIABLE, DEFAULT_STALE_SECONDS)
+    return max(MIN_STALE_SECONDS, min(found, MAX_STALE_SECONDS))
+
+
+def _heartbeat_seconds(stale: float) -> float:
+    """`TRAILGREP_RESPOND_HEARTBEAT_SECONDS`, read once when the program starts: from 1
+    second to a third of the stale time; 30 when it is not set or is no number."""
+    found = _seconds(HEARTBEAT_VARIABLE, DEFAULT_HEARTBEAT_SECONDS)
+    return max(MIN_HEARTBEAT_SECONDS, min(found, stale / BEATS_IN_STALE))
+
+
+STALE_SECONDS: float = _stale_seconds()
+HEARTBEAT_SECONDS: float = _heartbeat_seconds(STALE_SECONDS)
+
 
 class _Stop(Exception):
     """The run is no longer in a state in which a step may start."""
+
+
+class Pulse(object):
+    """The heartbeat of the holder of a step: calls `beat()` every `period` seconds from
+    a thread of its own, from `__enter__` to `__exit__`.
+
+    It ends for good when `beat()` answers False: the step is no longer this holder's.
+    A beat that raises, as when the store is busy, is made up for by the next one a
+    period later; `log` is told the first time. The thread only waits and beats. The
+    step runs on the thread that entered, which never waits for this one."""
+
+    def __init__(self, beat: Callable[[], bool], period: float,
+                 log: Optional[Callable[[str], Any]] = None):
+        self._beat, self._period, self._log = beat, float(period), log
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="respond-heartbeat")
+        self._thread.daemon = True
+
+    def __enter__(self) -> "Pulse":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._over.set()
+
+    def join(self, timeout: Optional[float] = None) -> bool:
+        """Wait for the thread to end; True when it has."""
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+    def _run(self) -> None:
+        told = False
+        while not self._over.wait(self._period):
+            try:
+                if not self._beat():
+                    return
+            except Exception as err:  # noqa: BLE001 - the next beat makes up for this one
+                if not told and self._log is not None:
+                    told = True
+                    self._log("respond: a step could not say that it is still on its "
+                              "way: %s: %s" % (type(err).__name__, err))
 
 
 def _close(body: Dict[str, Any], status: str, error: Optional[str], moment: str) -> None:
@@ -149,6 +247,9 @@ class Engine(object):
         self.app = app
         self._transport = transport
         self.sleep = sleep or time.sleep
+        #: What keeps a step that is on its way alive: called with the beat, the
+        #: period and a log, and entered for as long as the step takes.
+        self.pulse = Pulse  # type: Callable[..., Any]
         self._lock = threading.Lock()
         self._active = set()  # type: set
 
@@ -405,6 +506,7 @@ class Engine(object):
         run in progress whose step has failed."""
         store = self.app.store
         moment = self.stamp()
+        token = random_source.token_hex(8)   # this hold of the step, and no other
 
         def start(body: Dict[str, Any]) -> None:
             if body.get("status") not in ("running", "approved"):
@@ -424,7 +526,7 @@ class Engine(object):
                 # interrupted has only `started_at`, the start of that attempt.
                 result["first_started_at"] = result.get("started_at") or moment
             result.update({"status": "running", "started_at": moment,
-                           "finished_at": None, "error": None})
+                           "finished_at": None, "error": None, "holder": token})
 
         run = store.mutate("playbook_runs", run_id, start, actor=principal).body
         planned = run["results"][index]
@@ -437,57 +539,114 @@ class Engine(object):
             "step_status": "running", "idempotency_key": planned.get("idempotency_key")})
         attempts, kept = 0, {}  # type: Tuple[int, Dict[str, Any]]
         error = None  # type: Optional[ActionError]
-        try:
-            playbook = store.reveal("playbooks", run["playbook_id"])
-            if playbook.version != run.get("playbook_version"):
-                raise ActionError("The playbook was changed while this run was in progress.")
-            step = playbook.body["steps"][index]
-            scope = {"alert": run.get("alert") or {}, "input": run.get("input") or {},
-                     "run": {"id": run_id, "requested_by": run.get("requested_by"),
-                             "requested_at": run.get("requested_at"),
-                             "trigger": run.get("trigger")},
-                     "playbook": {"id": playbook.id, "name": playbook.body.get("name")},
-                     # what the steps before this one gave back, as it is kept on the run
-                     "steps": {str(done.get("step")): given(done.get("detail"))
-                               for done in run["results"][:index]
-                               if done.get("status") == "succeeded"}}
-            idempotent = get_action(step["action"]).is_idempotent(step.get("params") or {})
-            actor = actor_of(run.get("requester"))
-            while True:
-                attempts += 1
-                kept, error = self.attempt(step, scope, planned["idempotency_key"], False,
-                                           actor, first)
-                if error is None or not (error.retryable and idempotent
-                                         and attempts < MAX_ATTEMPTS):
-                    break
-                self.sleep(BACKOFF_SECONDS[attempts - 1])
-            if error is not None and error.retryable and not idempotent:
-                kept["error"] = "%s It was not tried again because this action is not " \
-                                "idempotent; check the target before running it again." \
-                                % kept["error"]
-        except (StoreError, ActionError, ParamError, LookupError) as err:
-            error = err if isinstance(err, ActionError) else ActionError(
-                "The step could not be prepared: %s" % (getattr(err, "message", None) or err))
-            kept = {"error": error.message, "requests": []}
+        # From here to the end of the last attempt the step is on its way, and says so.
+        with self.pulse(lambda: self.beat(run_id, index, token, principal),
+                        HEARTBEAT_SECONDS, self.app.log):
+            try:
+                playbook = store.reveal("playbooks", run["playbook_id"])
+                if playbook.version != run.get("playbook_version"):
+                    raise ActionError("The playbook was changed while this run was in "
+                                      "progress.")
+                step = playbook.body["steps"][index]
+                scope = {"alert": run.get("alert") or {}, "input": run.get("input") or {},
+                         "run": {"id": run_id, "requested_by": run.get("requested_by"),
+                                 "requested_at": run.get("requested_at"),
+                                 "trigger": run.get("trigger")},
+                         "playbook": {"id": playbook.id, "name": playbook.body.get("name")},
+                         # what the steps before this one gave back, as kept on the run
+                         "steps": {str(done.get("step")): given(done.get("detail"))
+                                   for done in run["results"][:index]
+                                   if done.get("status") == "succeeded"}}
+                idempotent = get_action(step["action"]).is_idempotent(
+                    step.get("params") or {})
+                actor = actor_of(run.get("requester"))
+                while True:
+                    attempts += 1
+                    kept, error = self.attempt(step, scope, planned["idempotency_key"],
+                                               False, actor, first)
+                    if error is None or not (error.retryable and idempotent
+                                             and attempts < MAX_ATTEMPTS):
+                        break
+                    self.sleep(BACKOFF_SECONDS[attempts - 1])
+                if error is not None and error.retryable and not idempotent:
+                    kept["error"] = "%s It was not tried again because this action is not " \
+                                    "idempotent; check the target before running it again." \
+                                    % kept["error"]
+            except (StoreError, ActionError, ParamError, LookupError) as err:
+                error = err if isinstance(err, ActionError) else ActionError(
+                    "The step could not be prepared: %s"
+                    % (getattr(err, "message", None) or err))
+                kept = {"error": error.message, "requests": []}
         done = self.stamp()
 
         def finish(body: Dict[str, Any]) -> None:
-            body["touched_at"] = done
             result = body["results"][index]
+            if result.get("status") != "running" or result.get("holder") != token:
+                # Handed on while this caller was away, and perhaps done again or
+                # written off since. The record is the new holder's.
+                raise _Stop()
+            body["touched_at"] = done
             result.update({key: value for key, value in kept.items()
                            if key != "summary" or value})
             result.update({"status": "failed" if error is not None else "succeeded",
                            "attempts": attempts, "finished_at": done})
+            result.pop("holder", None)
             if error is not None and body.get("status") not in FINAL_STATUSES:
                 _close(body, "failed", _failed_at(result), done)
 
-        run = store.mutate("playbook_runs", run_id, finish, actor=principal).body
+        try:
+            run = store.mutate("playbook_runs", run_id, finish, actor=principal).body
+        except _Stop:
+            self._late(run_id, planned, attempts, kept, error, principal)
+            raise
         self.audit(principal, "playbook_run.step", run_id, run, {
             "step": planned.get("step"), "action": planned.get("action"),
             "step_status": run["results"][index]["status"], "attempts": attempts,
             "error": run["results"][index].get("error")},
             "failure" if error is not None else "success")
         return error is None
+
+    def _late(self, run_id: str, planned: Dict[str, Any], attempts: int,
+              kept: Dict[str, Any], error: Optional[ActionError], principal: Any) -> None:
+        """A step ended in this caller after it had been handed on. Nothing of the run is
+        changed. The audit trail keeps what this attempt did, which the run cannot say:
+        `step_status` is `late`, and `late_outcome` is how the attempt ended."""
+        record = self.app.store.find("playbook_runs", run_id)
+        if record is None:
+            return
+        self.audit(principal, "playbook_run.step", run_id, record.body, {
+            "step": planned.get("step"), "action": planned.get("action"),
+            "step_status": "late",
+            "late_outcome": "failed" if error is not None else "succeeded",
+            "attempts": attempts, "error": kept.get("error")},
+            "failure" if error is not None else "success")
+
+    def beat(self, run_id: str, index: int, token: str, principal: Any = None) -> bool:
+        """The holder of a step that is on its way says that it is alive: `touched_at` of
+        the run becomes now, so that the timer does not take the run for one that was
+        left behind. False, with nothing written, when the step is no longer this
+        holder's: it was handed on, or the run has ended or is gone."""
+        moment = self.stamp()
+
+        def change(body: Dict[str, Any]) -> None:
+            steps = body.get("results") or []
+            if body.get("status") != "running" or not index < len(steps) \
+                    or steps[index].get("status") != "running" \
+                    or steps[index].get("holder") != token:
+                raise _Stop()
+            body["touched_at"] = moment
+
+        try:
+            self.app.store.mutate("playbook_runs", run_id, change,
+                                  actor=Principal.system() if principal is None
+                                  else principal)
+        except _Stop:
+            return False
+        except StoreError as err:
+            if getattr(err, "status", None) == 404:
+                return False
+            raise
+        return True
 
     def advance(self, run_id: str, principal: Any) -> Any:
         """Run the steps of a run until it finishes, fails, or reaches a step that waits
@@ -537,14 +696,40 @@ class Engine(object):
             with self._lock:
                 self._active.discard(run_id)
 
-    def recover(self, run_id: str, principal: Any) -> Any:
-        """Pick up a run that was left in progress by a server that stopped."""
+    def untouched(self, run: Dict[str, Any], now: float) -> bool:
+        """True when nobody has touched `run` for `STALE_SECONDS` before `now`: no step
+        of it started or ended, and the holder of a step did not say that it is alive.
+        A run whose time cannot be read counts as untouched."""
+        try:
+            touched = parse_timestamp(str(run.get("touched_at") or run.get("requested_at")))
+        except (StoreError, ValueError, TypeError):
+            return True
+        return now - touched >= STALE_SECONDS
+
+    def recover(self, run_id: str, principal: Any, now: Optional[float] = None) -> Any:
+        """Pick up a run that was left in progress by a server that stopped. Returns the
+        run record, picked up or not. See `hand_on`."""
+        record = self.hand_on(run_id, principal, now)
+        return self.app.store.get("playbook_runs", run_id) if record is None else record
+
+    def hand_on(self, run_id: str, principal: Any, now: Optional[float] = None) -> Any:
+        """Take a run that is in progress over from whoever had it, and carry it on.
+        Returns the run record, or None when the run was not taken over.
+
+        A step found `running` loses its holder: it is started again when its action is
+        idempotent, and written off with the run otherwise. With `now`, as the timer
+        calls it, the run is taken over only if nobody touched it for `STALE_SECONDS`
+        before `now`, and that is asked inside this write, of the run as it is stored
+        at that moment. What the timer read a moment before does not count: a holder
+        that has started, ended or kept alive a step since keeps its step."""
         if self.is_active(run_id):
-            return self.app.store.get("playbook_runs", run_id)
+            return None
         interrupted = []  # type: List[int]
 
         def change(body: Dict[str, Any]) -> None:
             if body.get("status") not in ("running", "approved"):
+                raise _Stop()
+            if now is not None and not self.untouched(body, now):
                 raise _Stop()
             del interrupted[:]          # the store may call this more than once
             moment = self.stamp()
@@ -553,6 +738,7 @@ class Engine(object):
             for index, step in enumerate(steps):
                 if step.get("status") != "running":
                     continue
+                step.pop("holder", None)    # whoever had the step has lost it
                 if step.get("idempotent") is True:
                     step["status"] = "pending"
                 else:
@@ -566,7 +752,7 @@ class Engine(object):
         try:
             record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
         except _Stop:
-            return self.app.store.get("playbook_runs", run_id)
+            return None
         self.audit(principal, "playbook_run.recover", run_id, record.body,
                    {"interrupted_steps": len(interrupted)})
         if interrupted:

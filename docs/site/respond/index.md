@@ -350,6 +350,38 @@ identity provider returned during the run.
 | Idempotency key | Every step of every run has its own key, recorded on the run. `webhook` sends it as the `Idempotency-Key` header |
 | Address checks | Requests go to `https` addresses only, and never to private, loopback or link-local addresses, unless a `webhook` step says otherwise |
 | Interrupted steps | If the server stops while a step is running, the step is tried again only when the action is safe to repeat. Otherwise the run fails and says that the outcome is unknown |
+| One process per step | A step is carried out by the server process that started it, and that process alone records how it ended. See "A step that takes long, and a server that stops" below |
+
+### A step that takes long, and a server that stops
+
+A step can take minutes: three attempts of up to 60 seconds each, or one slow answer.
+While a step is on its way, the process that started it says so every 30 seconds. A run
+is taken for interrupted only when nothing has been heard of it for 180 seconds: no step
+started or ended, and no process said that it is still working on one. Then another
+server process, the one that runs the timer, takes the run over. It tries the step
+again when the action is safe to repeat. Otherwise it ends the run as failed and says
+that the outcome is unknown.
+
+So a step that is slow in a server that is alive is neither sent a second time nor
+written off. The timer also looks again at the moment it takes a run over: a run that
+was touched since the timer first read it is left alone.
+
+A process that was held up for longer than that (a machine that was suspended, a store
+that could not be written) can come back to a step that was taken over in the meantime.
+What it then finds out changes nothing in the run: the run shows what the process that
+took the step over recorded. The audit log keeps the late result as a
+`playbook_run.step` event with `step_status: late`, and `late_outcome` says whether
+that request `succeeded` or `failed`. Look for it when a run failed with "outcome
+unknown": it tells you what happened at the target after all.
+
+Two environment variables set the two times. They are read when the server starts.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRAILGREP_RESPOND_STALE_SECONDS` | `180` | How long a run in progress may go without a sign of life before it is taken over. From 30 to 86400 (a day) |
+| `TRAILGREP_RESPOND_HEARTBEAT_SECONDS` | `30` | How often the process that carries a step out says that it is alive. From 1 to a third of the stale time: a larger value is cut to that |
+
+Set them to the same values on every server process that shares the data directory.
 
 ## The audit trail
 
@@ -360,12 +392,12 @@ Every change of state writes an event to the [audit log](../system-indexes/audit
 | `playbook.create`, `playbook.update`, `playbook.delete` | A playbook is defined, changed or removed |
 | `playbook.dry_run` | Someone tries a playbook |
 | `playbook_run.request` | A run is asked for. Refused requests are recorded as `denied` with the reason |
-| `playbook_run.step` | A step starts, and again when it succeeds or fails |
+| `playbook_run.step` | A step starts, and again when it succeeds or fails. With `step_status: late`: a process ended a step that had been taken over from it, and the run was not changed |
 | `playbook_run.pending_approval` | A run starts waiting |
 | `playbook_run.approve`, `playbook_run.reject`, `playbook_run.cancel` | Someone decides. A refused approval, for example by the requester, is recorded as `denied` |
 | `playbook_run.expire` | A run waited for approval longer than the limit. The record holds the limit in hours |
 | `playbook_run.finish` | A run ends |
-| `playbook_run.recover` | A run interrupted by a restart is picked up |
+| `playbook_run.recover` | A run that nothing was heard of for 180 seconds is taken over |
 | `respond.switch` | The off switch is used, or the approval expiry is changed |
 
 ## Permissions

@@ -545,7 +545,10 @@ class RunsMixin(object):
     def run_view(self, record: Any) -> Dict[str, Any]:
         out = dict(record.body)
         out.pop("nonce", None)
-        out["steps"] = out.pop("results", [])
+        # Without `holder`: the token of who is carrying a step out is the engine's own.
+        out["steps"] = [{key: value for key, value in step.items() if key != "holder"}
+                        if isinstance(step, dict) else step
+                        for step in out.pop("results", None) or []]
         required = out.get("approvals_required") or 1
         if out.get("status") == "pending_approval":
             # What it will be held to; see `Engine.approvals_needed`.
