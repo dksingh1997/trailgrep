@@ -60,7 +60,10 @@ goes in the query text. Each tool states its default range in its description; f
 **Results are summaries.** `run_query` returns the row count, the columns, the most common
 values of each column and the first rows, with a `result_id`. `fetch_results` reads more
 rows by `result_id`, with `offset`, `limit`, a list of `fields` and a `filter_regex`. A
-result is kept for 30 minutes and can be read only by the key that ran the query.
+result is kept for 30 minutes and can be read only by the key that ran the query, and
+only while the [data scope](../admin/data-scope.md) of that key is the one the query ran
+under. After a change of the key's roles the result is gone, with the same error as for
+one that expired: run the query again.
 
 **Results have a byte limit.** A result is at most 16,000 bytes of JSON unless the tool
 sets its own limit (`get_context`: 24,000). No argument raises a result above 48,000

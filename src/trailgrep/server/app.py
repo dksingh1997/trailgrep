@@ -515,7 +515,7 @@ class App(object):
 
     def query(self, request: Any, text: str, start: Any = None, end: Any = None,
               limit: int = 100, max_scan: Optional[int] = None, source: str = "api", *,
-              record: bool = True, after: Any = None) -> Any:
+              record: bool = True, after: Any = None, access: Any = None) -> Any:
         """Run a query as the caller and return a `trailgrep.query.Result`.
 
         `request` is a `Request` or a `Principal`. The caller's allowed indexes,
@@ -538,14 +538,23 @@ class App(object):
         caller: the events that follow it are returned (`trailgrep.query.Result`). An
         export reads on with it when more events share one second than one query may
         return.
+
+        `access` is for a caller in this process that passes a `Principal` and has read
+        that principal's rights itself (`self.access.context(principal)`): the query runs
+        under exactly that `Access`, and none is read here. A query job passes it, so
+        that it knows which data scope the rows it keeps were read under. A `Request`
+        keeps the access it carries, and an `Access` that was read for another principal
+        is not used.
         """
         from trailgrep.query import parse
         is_request = isinstance(request, Request)
         principal = request.principal if is_request else request
         if not isinstance(principal, Principal):
             raise ApiError.unauthenticated()
-        access = request.access if is_request and request.access is not None \
-            else self.access.context(principal)
+        if is_request and request.access is not None:
+            access = request.access
+        elif access is None or getattr(access, "principal", None) is not principal:
+            access = self.access.context(principal)
         if not getattr(access, "live", True):
             raise ApiError.forbidden("This account is no longer active.")
         if is_request and source == "api":

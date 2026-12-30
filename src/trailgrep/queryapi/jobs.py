@@ -11,13 +11,46 @@ reported as `failed` with the code `job_lost`.
 Status: `queued` -> `running` -> `done`, `failed` or `cancelled`.
 
 Progress. A query that is only a filter is run over slices of its time range, newest
-first, so `progress` is the share of the range read so far, the rows found so far can be
-paged while it runs, and a cancel stops it at the next slice. Any other query (stages,
-`let`, subqueries) cannot be cut up: it is one call, `progress` goes from 0 to 1 when it
-returns, and a cancel discards its result when it does.
+first, so `progress` is the share of the range read so far and the rows found so far can
+be paged while it runs. Any other query (stages, `let`, subqueries) cannot be cut up: it
+is one call, and `progress` goes from 0 to 1 when it returns.
+
+Cancelling. Every query a worker runs is run inside a search budget
+(`trailgrep.searchguard`) that carries the job's cancel signal. A search asks that budget
+between the pieces of work it does, so the search of a job that was cancelled or removed,
+or whose server is stopping, ends at its next check: it does not read on to throw the
+result away. The job is then `cancelled`, not `failed`.
 
 Ownership. A job belongs to the principal that created it (the API key, or the user's
 sessions). Anyone else gets "no such job", whatever their role.
+
+Access. The rows of a job were read under the owner's data scope of that moment: the
+indexes their roles open, the filters on them and the fields that are hidden. For every
+query a worker makes it reads the owner's rights once, runs the query under exactly
+those (`held.current`, `app.query(..., access=...)`) and keeps the mark of that scope
+with the rows. The rows are shown only to a caller whose scope is that one now. When it
+is not (a role was changed, the account was disabled) the job ends as `failed` with the
+code `access_changed` and its rows are dropped; the query can be run again. This is
+checked when the job is read, when the jobs are listed and, for a job that runs, before
+and after each query it makes, so a job never holds rows of two scopes. A job that has
+read nothing yet is not ended: it runs under the scope of the moment it runs.
+
+Limits. One caller may have `query_jobs_max_per_owner` jobs queued or running (a server
+setting; ten when it is not set). The next one is refused with 429 `too_many_jobs`. The
+whole process takes `query_jobs_max_active` of them (a hundred); past that a new job of
+any caller is refused with 429 `job_queue_full`. The counts and the new job are one step
+under the manager's lock, so requests that arrive at the same moment cannot all be let
+in.
+
+Memory. The rows of all jobs together may take `query_jobs_max_result_bytes` of memory
+(a server setting; 512 MiB). What a row takes is estimated from its size as JSON text
+(`weigh`). When the rows a job has just read do not fit, results of jobs that are done
+are dropped until they do: first those of the caller that holds the most, and of that
+caller the one read longest ago. Such a job becomes `failed` with the code
+`result_dropped`; the query can be run again. Rows of a job that still runs are never
+dropped. A caller that holds less than the one whose job is reading is not pushed out:
+when the most is held by the reading job's own caller and it has no finished result
+left to give, that job keeps the rows that fit, and says so (`more` and a note).
 
 A job as the API shows it: `job_id`, `status`, `progress` (0 to 1), `query`, `start`,
 `end`, `max_rows` (the most rows it keeps), `total_rows` (rows it holds now), `more`,
@@ -34,21 +67,25 @@ start of its range, from one count of what is left; it is never a guess from row
 `more` is false while the job has not finished.
 """
 
+import inspect
+import json
 import math
 import queue
 import threading
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
+from .. import searchguard
 from ..engine import EngineError
 from ..query import QueryError
 from ..query.result import new_meta
 from . import settings
 from .errors import QueryApiError, bad_request, not_found
 from .export import can_slice
+from .held import current, scope_mark
 from .timerange import rfc3339
 
-__all__ = ["JobManager", "time_slices", "KIND", "ACTIVE", "DEFAULT_ROWS", "MAX_PAGE"]
+__all__ = ["JobManager", "time_slices", "weigh", "KIND", "ACTIVE", "DEFAULT_ROWS", "MAX_PAGE"]
 
 KIND = "query_jobs"
 ACTIVE = ("queued", "running")
@@ -57,12 +94,75 @@ DEFAULT_PAGE = 100
 MAX_PAGE = 10000
 MAX_SLICES = 16
 MIN_SLICE_SECONDS = 60
+#: The server settings `query_jobs_max_per_owner`, `query_jobs_max_active` and
+#: `query_jobs_max_result_bytes` when the app has none: the server's own defaults.
 MAX_ACTIVE_PER_OWNER = 10
+MAX_ACTIVE = 100
+MAX_RESULT_BYTES = 512 << 20
+#: Bytes of memory a row takes for each byte of its JSON text. Measured on CPython 3.9
+#: with events and with table rows read back from JSON: 5.9 and 6.0.
+MEMORY_PER_TEXT_BYTE = 6
 SWEEP_SECONDS = 60
+#: A job has no deadline of its own: the server gives each query a job runs the deadline
+#: every search has. The budget a worker opens only carries the job's cancel signal to
+#: the running search, and a budget needs a time: this one, which no search reaches.
+NO_DEADLINE = 366 * 86400.0
 FULL_NOTE = ("Only the first %d %s are kept; narrow the time range, add a filter or raise "
              "`limit`.")
 _GAP = "part of the time range matched more events than one query may return"
 GAP_NOTE = _GAP + " (%d), so its oldest events were left out; use a shorter time range"
+CROWDED_NOTE = ("The memory the server keeps for the rows of query jobs is full (the server "
+                "setting `query_jobs_max_result_bytes`), so only the first %d %s are kept; "
+                "remove jobs whose rows you have read, or narrow the query.")
+ACCESS_CHANGED = {
+    "code": "access_changed",
+    "message": "What you may read changed after this job read its rows: an index, a filter "
+               "or a hidden field of your roles. The rows were dropped. Run the query "
+               "again."}
+ACCESS_ENDED = {
+    "code": "access_changed",
+    "message": "The account, session or API key this job ran as is no longer active, so "
+               "its rows were dropped. Run the query again once you are signed in."}
+#: `_view` was not told the caller's data scope: it compares nothing and shows no rows.
+_UNASKED = object()
+RESULT_DROPPED = {
+    "code": "result_dropped",
+    "message": "The server needed the memory this job's rows took for newer results (the "
+               "server setting query_jobs_max_result_bytes), so the rows were dropped. Run "
+               "the query again."}
+
+
+def _setting(app: Any, name: str, default: int) -> int:
+    """A server setting that is a whole number above zero, or `default` when the app has
+    none. The server checks its settings when it starts; an app made by hand may hold
+    anything."""
+    try:
+        value = (getattr(app, "config", None) or {}).get(name)
+    except Exception:  # noqa: BLE001 - a stand-in app whose settings cannot be read
+        value = None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return default
+
+
+def _takes(function: Any, parameter: str) -> bool:
+    """True when `function` takes the keyword `parameter`."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+    return parameter in parameters or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values())
+
+
+def weigh(row: Any) -> int:
+    """About the bytes of memory one row takes: its length as JSON text, times what a
+    row in memory takes for each byte of that text."""
+    try:
+        text = json.dumps(row, default=str, separators=(",", ":"))
+    except (TypeError, ValueError):  # keys that are not text, a value that refers to itself
+        text = repr(row)
+    return MEMORY_PER_TEXT_BYTE * len(text)
 
 
 def time_slices(start: int, end: int) -> List[Tuple[int, int]]:
@@ -78,19 +178,37 @@ def time_slices(start: int, end: int) -> List[Tuple[int, int]]:
     return slices
 
 
+class _AccessChanged(Exception):
+    """The owner's data scope is not the one the job's rows were read under."""
+
+    def __init__(self, error: Dict[str, Any]):
+        Exception.__init__(self, error["message"])
+        self.error = error
+
+
 class _Run(object):
     """What a job holds in memory: who runs it, its rows and its signals."""
 
     def __init__(self, principal: Any):
         self.principal = principal
+        self.owner = principal.id
         self.cancel = threading.Event()
         self.finished = threading.Event()
         self.columns = None  # type: Optional[List[str]]
         self.rows = []  # type: List[Any]   table rows, or events when `columns` is None
         self.meta = new_meta()
-
-    def drop(self) -> None:
-        self.columns, self.rows = None, []
+        #: The mark of the data scope every query of the job ran under (`held`). None
+        #: until the first of them has returned: until then nothing is held.
+        self.scope = None  # type: Optional[str]
+        #: About the bytes of memory the rows take (`weigh`).
+        self.size = 0
+        #: The job is done and holds its result: one that may be dropped to make room.
+        self.done = False
+        #: When the rows were last added to or read. A count, not a time.
+        self.used = 0
+        #: Why the rows were taken from a job that held them: what its `error` then is.
+        #: The store's record follows; until it has, this is what the job is shown as.
+        self.gone = None  # type: Optional[Dict[str, Any]]
 
 
 class JobManager(object):
@@ -98,6 +216,12 @@ class JobManager(object):
         self.app = app
         self.workers = max(int(workers), 1)
         self._runs = {}  # type: Dict[str, _Run]
+        #: The jobs of this process that are queued or running, and whose each is.
+        self._active = {}  # type: Dict[str, str]
+        #: About the bytes of memory the rows of all jobs take, and the count behind
+        #: `_Run.used`.
+        self._held = 0
+        self._uses = 0
         self._lock = threading.Lock()
         self._queue = queue.Queue()  # type: queue.Queue
         self._threads = []  # type: List[threading.Thread]
@@ -121,13 +245,8 @@ class JobManager(object):
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise bad_request("`limit` must be a whole number from 1 to %d." % cap, "limit")
         owner = principal.id
-        active = [record for record in self.app.store.list_all(
-            KIND, {"record": "job", "owner": owner, "status": list(ACTIVE)})
-            if not self._lost(record)]
-        if len(active) >= MAX_ACTIVE_PER_OWNER:
-            raise QueryApiError(429, "too_many_jobs", "You already have %d query jobs queued or "
-                                "running. Wait for one to finish or cancel one."
-                                % MAX_ACTIVE_PER_OWNER)
+        most = _setting(self.app, "query_jobs_max_per_owner", MAX_ACTIVE_PER_OWNER)
+        most_of_all = _setting(self.app, "query_jobs_max_active", MAX_ACTIVE)
         now = self.app.now()
         body = {
             "record": "job", "owner": owner, "owner_name": getattr(principal, "username", None),
@@ -136,11 +255,26 @@ class JobManager(object):
             "rows": 0, "more": False, "error": None, "created_at": now, "started_at": None,
             "finished_at": None, "expires_at": None,
         }
-        # The record and its run appear together: `_lost` looks under the same lock, so it
+        # One step under the lock: the counts, the record and its run. Counted apart from
+        # the creating, requests that arrive together would each count before any had
+        # made its job, and all be let in. And `_lost` looks under the same lock, so it
         # never sees a new job as one whose rows are gone.
         with self._lock:
+            if self._stopped:
+                raise QueryApiError(503, "unavailable", "The server is shutting down.")
+            mine = sum(1 for holder in self._active.values() if holder == owner)
+            if mine >= most:
+                raise QueryApiError(429, "too_many_jobs", "You already have %d query jobs "
+                                    "queued or running. Wait for one to finish or cancel "
+                                    "one." % mine)
+            if len(self._active) >= most_of_all:
+                raise QueryApiError(429, "job_queue_full", "The server already has %d query "
+                                    "jobs queued or running, and takes no more until some "
+                                    "of them have finished. Try again later."
+                                    % len(self._active))
             record = self.app.store.create(KIND, body, actor=principal)
             self._runs[record.id] = _Run(principal)
+            self._active[record.id] = owner
             self._start_workers()
         self._queue.put(record.id)
         return self._view(record)
@@ -151,15 +285,18 @@ class JobManager(object):
         record = self._owned(principal, job_id)
         if offset < 0 or limit < 1:
             raise bad_request("`offset` must be 0 or more and `limit` at least 1.", "offset")
-        return self._view(record, offset, min(limit, MAX_PAGE))
+        return self._view(record, offset, min(limit, MAX_PAGE),
+                          self._scope_now(principal, [record]))
 
     def list(self, principal: Any, limit: int = 50, cursor: Optional[str] = None) -> Dict[str, Any]:
         """The caller's jobs, newest first, without rows."""
         page = self.app.store.list(KIND, {"record": "job", "owner": principal.id}, limit,
                                    cursor, order="desc")
         now = self.app.now()
-        items = [self._view(self._lost(record) or record) for record in page.items
+        shown = [self._lost(record) or record for record in page.items
                  if not self._expired(record, now)]
+        mark = self._scope_now(principal, shown)
+        items = [self._view(record, mark=mark) for record in shown]
         total = self.app.store.count(KIND, {"record": "job", "owner": principal.id})
         return {"items": items, "total": total, "next": page.next_cursor}
 
@@ -182,8 +319,10 @@ class JobManager(object):
             self._forget(job_id)  # it ended on its own a moment earlier
             return {"cancelled": False, "job_id": job_id, "removed": True,
                     "status": ended.body.get("status") if ended is not None else status}
-        if run is not None:
-            run.drop()
+        with self._lock:
+            self._active.pop(job_id, None)  # it no longer counts, whatever its worker does
+            if run is not None:
+                self._release(run)
         return {"cancelled": True, "job_id": job_id, "status": "cancelled", "removed": False}
 
     def wait(self, job_id: str, timeout: float = 10.0) -> bool:
@@ -191,6 +330,14 @@ class JobManager(object):
         with self._lock:
             run = self._runs.get(job_id)
         return run is None or run.finished.wait(timeout)
+
+    def stats(self) -> Dict[str, int]:
+        """What the limits count: the jobs queued or running, the jobs that hold rows and
+        about the bytes of memory those rows take."""
+        with self._lock:
+            return {"active": len(self._active),
+                    "holding": sum(1 for run in self._runs.values() if run.rows),
+                    "bytes": self._held}
 
     # -- service hooks -----------------------------------------------------------
 
@@ -252,21 +399,27 @@ class JobManager(object):
             return None
         return self._end(record.id, "failed", {
             "code": "job_lost", "message": "The server restarted before this job's result "
-                                           "was read. Start the query again."}, force=True)
+                                           "was read. Start the query again."},
+            over=ACTIVE + ("done",))
 
     def _end(self, job_id: str, status: str, error: Optional[Dict[str, Any]],
-             rows: Optional[int] = None, force: bool = False, more: bool = False) -> Optional[Any]:
-        """Write the final state. A job that is already cancelled stays cancelled."""
+             rows: Optional[int] = None, more: bool = False, over: Tuple[str, ...] = ACTIVE,
+             keep_times: bool = False) -> Optional[Any]:
+        """Write the final state of a job whose status is one of `over`; any other job
+        stays as it ended, so one that is cancelled stays cancelled. `keep_times`: a job
+        that had ended keeps the time it ended and the time it expires."""
         now = self.app.now()
         ttl = settings.load(self.app)["job_ttl_seconds"]
 
         def change(body: Dict[str, Any]) -> None:
-            if body.get("status") not in ACTIVE and not force:
+            if body.get("status") not in over:
                 return
             body["status"] = status
             body["error"] = error
-            body["finished_at"] = now
-            body["expires_at"] = now + ttl
+            if not keep_times or body.get("finished_at") is None:
+                body["finished_at"] = now
+            if not keep_times or body.get("expires_at") is None:
+                body["expires_at"] = now + ttl
             if status == "done":
                 body["progress"] = 1.0
             if rows is not None:
@@ -287,16 +440,133 @@ class JobManager(object):
         from ..store import NotFoundError
         with self._lock:
             run = self._runs.pop(job_id, None)
-        if run is not None:
-            run.cancel.set()
-            run.drop()
+            self._active.pop(job_id, None)
+            if run is not None:
+                run.cancel.set()
+                self._release(run)
         try:
             self.app.store.delete(KIND, job_id)
         except NotFoundError:
             pass
 
-    def _view(self, record: Any, offset: Optional[int] = None,
-              limit: Optional[int] = None) -> Dict[str, Any]:
+    # -- access ------------------------------------------------------------------
+
+    def _scope_now(self, principal: Any, records: List[Any]) -> Any:
+        """The mark of the caller's data scope as it is now, to compare with the scope
+        the rows of these jobs were read under (`_view`). `_UNASKED` when none of the
+        jobs can hold rows: then nobody's rights are read."""
+        if not any(record.body.get("status") in ACTIVE + ("done",) for record in records):
+            return _UNASKED
+        return scope_mark(self.app, principal)
+
+    # -- memory ------------------------------------------------------------------
+
+    def _release(self, run: _Run) -> None:
+        """Called with the lock held. The job's rows go, and their memory is free."""
+        self._held -= run.size
+        run.size = 0
+        run.done = False
+        run.columns, run.rows = None, []
+
+    def _touch(self, run: _Run) -> None:
+        """Called with the lock held. The rows were just added to or read."""
+        self._uses += 1
+        run.used = self._uses
+
+    def _keep(self, run: _Run, rows: List[Any], columns: Optional[List[str]] = None) -> int:
+        """Add rows to the ones the job holds, as far as the memory for results allows,
+        and return how many were added: fewer than given when room could not be made
+        for all. Results of finished jobs are dropped to make room (see the module's
+        notes for which); the jobs they belonged to are then written as failed."""
+        sizes = [weigh(row) for row in rows]
+        most = _setting(self.app, "query_jobs_max_result_bytes", MAX_RESULT_BYTES)
+        dropped = []  # type: List[str]
+        with self._lock:
+            if run.cancel.is_set() or run.gone is not None:
+                return len(rows)  # the job is ending: its rows are not wanted
+            wanted = sum(sizes)
+            while self._held + wanted > most:
+                victim = self._victim(run, wanted)
+                if victim is None:
+                    break
+                job_id, other = victim
+                other.gone = RESULT_DROPPED
+                self._release(other)
+                dropped.append(job_id)
+            room = most - self._held
+            count = taken = 0
+            for size in sizes:
+                if taken + size > room:
+                    break
+                taken += size
+                count += 1
+            if columns is not None:
+                run.columns = columns
+            run.rows.extend(rows[:count])
+            run.size += taken
+            self._held += taken
+            self._touch(run)
+        for job_id in dropped:
+            self._end(job_id, "failed", RESULT_DROPPED, over=("done",), keep_times=True)
+        return count
+
+    def _victim(self, run: _Run, wanted: int) -> Optional[Tuple[str, _Run]]:
+        """Called with the lock held. The finished result to drop so that `wanted` more
+        bytes fit for `run`, or None when `run` is the one that gives way.
+
+        The caller that holds the most gives way first, and the rows that are being
+        added count as held by the caller of `run`. Of that caller's finished results
+        the one read longest ago goes. When the most is held by the caller of `run` and
+        it has no finished result, nothing is dropped: a caller that holds less is not
+        pushed out by one that holds more."""
+        holds = {run.owner: wanted}  # type: Dict[str, int]
+        for other in self._runs.values():
+            holds[other.owner] = holds.get(other.owner, 0) + other.size
+        choice = None  # type: Optional[Tuple[Tuple[int, bool, int], str, _Run]]
+        for job_id, other in self._runs.items():
+            if other is run or not other.done or other.size <= 0:
+                continue
+            rank = (holds[other.owner], other.owner == run.owner, -other.used)
+            if choice is None or rank > choice[0]:
+                choice = (rank, job_id, other)
+        if choice is None or choice[0][0] < holds[run.owner]:
+            return None
+        return choice[1], choice[2]
+
+    def _view(self, record: Any, offset: Optional[int] = None, limit: Optional[int] = None,
+              mark: Any = _UNASKED) -> Dict[str, Any]:
+        """The job as the API shows it; with `offset`, also one page of its rows.
+
+        `mark` is the caller's data scope now (`_scope_now`). A job whose rows were read
+        under another scope is ended here, under the lock the rows are read under: its
+        rows are dropped, a search that still runs for it stops at its next check, and
+        it is shown as failed with `access_changed`. Rows are shown only when a mark
+        was given and is the one they were read under."""
+        size = limit or DEFAULT_PAGE
+        shown = None  # type: Optional[Tuple[Optional[List[str]], List[Any], int, Dict[str, Any]]]
+        ended = None  # type: Optional[Dict[str, Any]]
+        with self._lock:
+            run = self._runs.get(record.id)
+            if run is not None and mark is not _UNASKED and run.gone is None \
+                    and run.scope is not None and run.scope != mark \
+                    and record.body.get("status") in ACTIVE + ("done",):
+                # No mark (the account is not active) is equal to none.
+                ended = run.gone = ACCESS_ENDED if mark is None else ACCESS_CHANGED
+                run.cancel.set()
+                self._release(run)
+                self._active.pop(record.id, None)
+            gone = run.gone if run is not None else None
+            if offset is not None and run is not None and gone is None \
+                    and mark is not _UNASKED and record.body.get("status") in ("running", "done"):
+                meta = dict(run.meta)
+                for name in ("notes", "indexes"):
+                    if isinstance(meta.get(name), list):
+                        meta[name] = list(meta[name])  # the worker may still add to them
+                shown = (run.columns, run.rows[offset:offset + size], len(run.rows), meta)
+                self._touch(run)
+        if ended is not None:
+            record = self._end(record.id, "failed", ended, over=ACTIVE + ("done",),
+                               keep_times=True) or record
         body = record.body
         view = {"job_id": record.id, "status": body.get("status"),
                 "progress": body.get("progress"), "query": body.get("query"),
@@ -307,17 +577,19 @@ class JobManager(object):
                 "started_at": rfc3339(body.get("started_at")),
                 "finished_at": rfc3339(body.get("finished_at")),
                 "expires_at": rfc3339(body.get("expires_at"))}  # type: Dict[str, Any]
+        if gone is not None and body.get("status") in ACTIVE + ("done",):
+            # The rows were taken away and the store's record has not caught up. A job
+            # must never look done with no rows when it was done with rows.
+            view.update({"status": "failed", "error": gone, "total_rows": 0, "more": False})
         if offset is None:
             return view
-        with self._lock:
-            run = self._runs.get(record.id)
-        view.update({"offset": offset, "limit": limit or DEFAULT_PAGE, "result": None})
-        if run is not None and body.get("status") in ("running", "done"):
-            page = run.rows[offset:offset + (limit or DEFAULT_PAGE)]
-            table = run.columns is not None
-            view["total_rows"] = len(run.rows)
-            view["result"] = {"columns": run.columns, "rows": page if table else None,
-                              "events": None if table else page, "meta": run.meta}
+        view.update({"offset": offset, "limit": size, "result": None})
+        if shown is not None:
+            columns, page, total, meta = shown
+            table = columns is not None
+            view["total_rows"] = total
+            view["result"] = {"columns": columns, "rows": page if table else None,
+                              "events": None if table else page, "meta": meta}
         return view
 
     # -- workers -----------------------------------------------------------------
@@ -342,6 +614,8 @@ class JobManager(object):
             try:
                 self._execute(job_id, run)
             finally:
+                with self._lock:
+                    self._active.pop(job_id, None)
                 run.finished.set()
 
     def _execute(self, job_id: str, run: _Run) -> None:
@@ -357,6 +631,8 @@ class JobManager(object):
         error = None  # type: Optional[Dict[str, Any]]
         try:
             self._run_query(job_id, run, record.body)
+        except _AccessChanged as err:
+            error = err.error
         except QueryError as err:
             error = {"code": "invalid_query", "message": err.message, "position": err.position}
         except EngineError as err:
@@ -371,13 +647,58 @@ class JobManager(object):
                     job_id, type(err).__name__, err, traceback.format_exc()))
                 error = {"code": "internal_error",
                          "message": "Something went wrong on the server. The error was logged."}
-        if error is not None:
-            run.drop()
+        if run.cancel.is_set():
+            # Cancelled, removed, or the server is stopping. Whoever set the signal wrote
+            # the final state, or leaves the job to be found lost. The signal is what
+            # ended the search, with "cancelled": that is not a failure of the job.
+            self._drop(run)
+        elif error is not None:
+            self._drop(run)
             self._end(job_id, "failed", error)
-        elif run.cancel.is_set():
-            run.drop()  # `cancel` already wrote the final state
         else:
-            self._end(job_id, "done", None, rows=len(run.rows), more=bool(run.meta.get("more")))
+            ended = self._end(job_id, "done", None, rows=len(run.rows),
+                              more=bool(run.meta.get("more")))
+            with self._lock:
+                if ended is not None and ended.body.get("status") == "done" \
+                        and run.gone is None:
+                    run.done = True  # from here on its result may be dropped for room
+                    self._touch(run)
+                else:
+                    self._release(run)  # it was cancelled or removed a moment earlier
+
+    def _drop(self, run: _Run) -> None:
+        with self._lock:
+            self._release(run)
+
+    def _ask(self, run: _Run, text: str, start: Optional[int], end: Optional[int], limit: int,
+             options: Dict[str, Any]) -> Any:
+        """One query as the job's owner, which stops at its next check once the job's
+        cancel signal is set. A budget inside this one (the server opens one for every
+        query) keeps the signal and adds its own deadline.
+
+        The owner's rights are read once, here, and the query runs under exactly those,
+        so the job knows the data scope of what it is about to keep. That scope must be
+        the one every earlier query of the job ran under, and it must still be the
+        owner's scope when the query has returned; else `_AccessChanged` is raised and
+        the job keeps nothing. (An app whose `query` takes no `access` reads the rights
+        for itself; the two looks around the call then stand in for it.)"""
+        access, mark = current(self.app, run.principal)
+        if run.scope is not None and mark != run.scope:
+            # Something was read already, under another scope: read no further.
+            raise _AccessChanged(ACCESS_ENDED if mark is None else ACCESS_CHANGED)
+        if access is not None and _takes(self.app.query, "access"):
+            options = dict(options, access=access)
+        with searchguard.budget(NO_DEADLINE, run.cancel.is_set):
+            # An account that is not active reads nothing: the app refuses it.
+            result = self.app.query(run.principal, text, start, end, limit=limit, **options)
+        after = scope_mark(self.app, run.principal)
+        if after is None:
+            raise _AccessChanged(ACCESS_ENDED)
+        if after != mark:
+            raise _AccessChanged(ACCESS_CHANGED)
+        with self._lock:
+            run.scope = mark
+        return result
 
     def _run_query(self, job_id: str, run: _Run, job: Dict[str, Any]) -> None:
         from ..query import parse
@@ -386,24 +707,30 @@ class JobManager(object):
         if job.get("max_scan") is not None:
             options["max_scan"] = job["max_scan"]
         if not can_slice(parse(text), text) or start is None or end is None:
-            result = self.app.query(run.principal, text, start, end, limit=limit, **options)
+            result = self._ask(run, text, start, end, limit, options)
             meta = dict(new_meta(), **(result.meta or {}))
             meta["notes"] = list(meta.get("notes") or [])
             if result.columns is not None:
                 every = list(result.rows or [])
-                run.columns, run.rows = list(result.columns), every[:limit]
+                kept = self._keep(run, every[:limit], list(result.columns))
                 if len(every) > limit:
                     meta["more"] = True
                     meta["notes"].append(FULL_NOTE % (limit, "rows"))
+                if kept < min(len(every), limit):
+                    meta["more"] = True
+                    meta["notes"].append(CROWDED_NOTE % (kept, "rows"))
             else:
                 every = list(result.events or [])
-                run.rows = every[:limit]
-                if meta["more"] or len(every) > limit:
+                kept = self._keep(run, every[:limit])
+                if kept < min(len(every), limit):
+                    meta["more"] = True
+                    meta["notes"].append(CROWDED_NOTE % (kept, "events"))
+                elif meta["more"] or len(every) > limit:
                     meta["more"] = True
                     # A read the executor stopped early has its own note, which names the
                     # limit that stopped it.
-                    if run.rows and not meta.get("partial"):
-                        meta["notes"].append(FULL_NOTE % (len(run.rows), "events"))
+                    if kept and not meta.get("partial"):
+                        meta["notes"].append(FULL_NOTE % (kept, "events"))
             run.meta = meta
             return
         slices = time_slices(start, end)
@@ -412,9 +739,11 @@ class JobManager(object):
             if run.cancel.is_set():
                 return
             wanted = limit - len(run.rows)
-            result = self.app.query(run.principal, text, lower, upper, limit=wanted, **options)
+            result = self._ask(run, text, lower, upper, wanted, options)
             got = len(result.events or [])
-            run.rows.extend((result.events or [])[:wanted])
+            kept = self._keep(run, (result.events or [])[:wanted])
+            # No room in the memory for results: the job ends here with what it holds.
+            crowded = kept < min(got, wanted)
             found = result.meta or {}
             full = len(run.rows) >= limit
             # Does this part of the range hold events the job did not take?
@@ -428,10 +757,13 @@ class JobManager(object):
             if isinstance(found.get("indexes"), list):  # the indexes the executor read
                 seen = meta.setdefault("indexes", [])
                 seen.extend(name for name in found["indexes"] if name not in seen)
-            if full:
+            if crowded:
+                meta["more"] = True
+                meta["notes"].append(CROWDED_NOTE % (len(run.rows), "events"))
+            elif full:
                 if not beyond and lower > start:
                     # Full before the start of the range: is anything left? One count says.
-                    rest = self.app.query(run.principal, text, start, lower, limit=0, **options)
+                    rest = self._ask(run, text, start, lower, 0, options)
                     left = rest.meta or {}
                     beyond = bool(left.get("more"))
                     for name in ("engine_queries", "engine_ms", "total_ms"):
@@ -446,6 +778,7 @@ class JobManager(object):
                 if not found.get("partial") and not any(
                         note.startswith(_GAP) for note in meta["notes"]):
                     meta["notes"].append(GAP_NOTE % got)
+            full = full or crowded
             share = 1.0 if full else (number + 1) / float(len(slices))
             count = len(run.rows)
 
