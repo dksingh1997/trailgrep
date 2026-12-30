@@ -965,6 +965,13 @@ class App(object):
         if self.config["scheduler"]:
             self.scheduler.start()
 
+    def keep_background(self) -> None:
+        """Ask again for what `start_background` could not get: a scheduler whose
+        thread the system refused is started once it gives one. The coordinator calls
+        this at every renewal of the worker lease. Never raises."""
+        if self._background and self.config["scheduler"]:
+            self.scheduler.retry()
+
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.
         A service that only has `stop` closes what requests opened; it stays as it is
@@ -1003,6 +1010,11 @@ class App(object):
         self.stop_background()
         if not held:
             self.flush_local()
+            # This process has no later pass: what the engine did not take waits in
+            # the store for the process that holds the lease.
+            keep = getattr(self.services.get("sysindex"), "keep", None)
+            if callable(keep):
+                keep()
         for entry in reversed(self.service_entries):
             if not callable(getattr(entry.service, "start", None)):
                 self._call(entry, "stop")

@@ -1111,7 +1111,13 @@ def test_the_folder_of_an_index_and_its_settings(tmp_path):
         folder.live()
     assert caught.value.status == 404
     os.makedirs(folder.path)
-    assert not folder.exists() and folder.live() == []
+    assert not folder.exists()
+    # A folder without settings is no index either, and a look at it is not the look
+    # at an empty index: a commit or a deletion took that for an index with nothing
+    # in it (`test_engine_chunk_settings.py`).
+    with pytest.raises(EngineError) as caught:
+        folder.live()
+    assert caught.value.status == 404
     settings = {"v": 1, "profile": "lean", "retention_days": None, "delete_tasks": [
         {"opstamp": 3, "query": "note:\"caf\u00e9\""}], "opstamp": 3}
     folder.write_meta(settings)

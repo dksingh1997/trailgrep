@@ -8,7 +8,7 @@ One shape per chart type:
 | kind | data |
 |---|---|
 | `stat` | `value`, `label`, `unit`, `sparkline` (`[{"t", "v"}]` or None) |
-| `table` | `columns` (`[{"name", "type"}]`), `rows` |
+| `table` | `columns` (`[{"name", "type"}]`), `rows`, `total_rows`, `truncated` |
 | `bar` | `categories`, `series` (`[{"name", "values"}]`), `stacked`; over time: `x`, `time: true` |
 | `line`, `area` | `x` (bucket starts), `series`, `span_seconds`, `stacked` |
 | `pie` | `slices` (`[{"name", "value"}]`), `total` |
@@ -20,6 +20,20 @@ the range, with 0 for counts and sums and null for other aggregates where there 
 events. A result that does not fit the chart (no numeric column for a bar chart) comes
 back as a `table` with a `note` saying why. Country names are not included: the web app
 has them (`Intl.DisplayNames`); `code` is the ISO code the events carry.
+
+A shape never gives a part of the result as the whole of it. A number is made from
+every row the query returned, and a shape that leaves rows out says so:
+
+- `truncated`: rows, groups, columns or series of the result are not in the shape.
+- `total_rows` (a table): how many rows there are in all. For events that is the number
+  of matching events when the engine counted them; `at_least: true` says that it is a
+  lower bound, because more events match than were read and nothing counted them.
+- `at_least: true` on a `stat`: the number counts the events that were read, and more
+  match. The runner asks the query for its count then; see `events_counted`.
+- `sparkline_cut` on a `stat` (`{"kept", "of"}`): the trend line holds the last `kept`
+  of `of` points. The number is still made from all of them.
+- `total_rows` on a `stat`: the result has that many rows, more than one, and the
+  number is the first row's.
 """
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -29,7 +43,7 @@ from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.query import ast
 from trailgrep.store import timestamp
 
-__all__ = ["shape", "MAX_ROWS", "DEFAULT_TABLE_ROWS"]
+__all__ = ["shape", "events_counted", "MAX_ROWS", "DEFAULT_TABLE_ROWS"]
 
 MAX_ROWS = 5000
 DEFAULT_TABLE_ROWS = 100
@@ -82,14 +96,24 @@ class _Table(object):
     def __init__(self, result: Any, parsed: Optional[ast.Query], options: Mapping[str, Any]):
         self.options = options
         self.events = None  # type: Optional[List[Dict[str, Any]]]
+        #: Events only. `more`: matching events remain beyond the ones that were read.
+        #: `matched`: how many events the query returns in all, None when nothing says.
+        self.more = False
+        self.matched = None  # type: Optional[int]
         if getattr(result, "columns", None) is None:
             self.events = list(getattr(result, "events", None) or [])
             self.columns, self.rows = self._from_events(self.events, options)
+            self.more, self.matched = _event_count(result, parsed, len(self.events))
         else:
             self.columns = list(result.columns)
             self.rows = [list(row) for row in (result.rows or [])]
-        self.truncated = len(self.rows) > MAX_ROWS
-        del self.rows[MAX_ROWS:]
+        #: Every row of the result. A chart draws the first `MAX_ROWS` of them (`rows`);
+        #: a number or a total is made from all of them.
+        self.every = self.rows
+        self.total = len(self.every)
+        self.truncated = self.total > MAX_ROWS
+        if self.truncated:
+            self.rows = self.every[:MAX_ROWS]
         self.funcs = {}  # type: Dict[str, str]
         self.by = []  # type: List[str]
         self.span = None  # type: Optional[int]
@@ -186,6 +210,34 @@ class _Table(object):
         return self.funcs.get(name) in _ADDITIVE
 
 
+def _event_count(result: Any, parsed: Optional[ast.Query],
+                 read: int) -> Tuple[bool, Optional[int]]:
+    """(more events match than were read, how many events the query returns in all).
+
+    The count is known in two cases. The engine counted the matches of a filter on its
+    own: a query without stages, `exact` and not stopped early; then `meta.matched` is
+    that count. Or nothing was cut: every event the query returns is among the ones
+    read. In every other case it is None. `meta.matched` is not the count then: it is
+    the events read so far when the filter was checked row by row, and the events the
+    filter matched, before `where`, `dedup` or `head` took some away, when the query has
+    stages. Without the parsed query nobody can tell which, so it is not trusted."""
+    meta = getattr(result, "meta", None) or {}
+    stopped = bool(meta.get("partial")) or bool(meta.get("unacknowledged"))
+    more = stopped or bool(meta.get("more")) or bool(meta.get("truncated"))
+    matched = meta.get("matched")
+    plain = parsed is not None and not parsed.stages
+    if plain and meta.get("exact") is True and not stopped and _number(matched) \
+            and int(matched) >= read:
+        return more, int(matched)
+    return more, None if more else read
+
+
+def events_counted(data: Mapping[str, Any]) -> bool:
+    """False for a `stat` over events whose number is only the events that were read
+    (`at_least`): whoever holds the query can ask it for the count (`... | count`)."""
+    return not (data.get("kind") == "stat" and data.get("at_least") is True)
+
+
 def _limit(options: Mapping[str, Any], default: int, top: int = 200) -> int:
     value = options.get("limit")
     if _number(value) and int(value) >= 1:
@@ -200,23 +252,31 @@ def _as_table(table: _Table, note: Optional[str] = None) -> Dict[str, Any]:
     numeric = set(table.numeric())
     columns = [{"name": name, "type": "time" if name == "_time" else
                 "number" if name in numeric else "text"} for name in table.columns]
+    # How many rows there are, not how many of them a chart may draw.
     out = {"kind": "table", "columns": columns, "rows": table.rows[:limit],
-           "total_rows": len(table.rows),
-           "truncated": table.truncated or len(table.rows) > limit}  # type: Dict[str, Any]
+           "total_rows": table.total,
+           "truncated": table.truncated or table.total > limit}  # type: Dict[str, Any]
+    if table.events is not None and table.more:
+        # The query was cut before this table was: more events match than it read.
+        out["truncated"] = True
+        if table.matched is not None:
+            out["total_rows"] = max(table.total, table.matched)
+        else:
+            out["at_least"] = True
     if note:
         out["note"] = note
     return out
 
 
-def _stat(table: _Table, result: Any) -> Dict[str, Any]:
+def _stat(table: _Table) -> Dict[str, Any]:
     unit = table.options.get("unit") if isinstance(table.options.get("unit"), str) else None
     if table.events is not None:
-        meta = getattr(result, "meta", None) or {}
-        matched = meta.get("matched")
-        value = matched if _number(matched) and matched >= len(table.events) \
-            else len(table.events)
-        return {"kind": "stat", "value": value, "label": "events", "unit": unit,
-                "sparkline": None}
+        out = {"kind": "stat", "label": "events", "unit": unit, "sparkline": None,
+               "value": len(table.events) if table.matched is None
+               else table.matched}  # type: Dict[str, Any]
+        if table.matched is None:
+            out["at_least"] = True      # the events read; more match (`_event_count`)
+        return out
     wanted = table.options.get("value")
     names = table.values_columns()
     name = wanted if isinstance(wanted, str) and wanted in table.columns else \
@@ -224,19 +284,28 @@ def _stat(table: _Table, result: Any) -> Dict[str, Any]:
     if name is None:
         return _as_table(table, "This query's result has no number to show; it is shown "
                                 "as a table.")
-    values = table.column(name)
+    place = table.columns.index(name)
     if "_time" in table.columns:
-        times = table.column("_time")
-        points = [{"t": when, "v": value} for when, value in zip(times, values)]
-        known = [value for value in values if _number(value)]
+        # The number is made from every bucket the query returned, also from those the
+        # trend line has no room for: a sum of the first buckets is not the sum.
+        time_at = table.columns.index("_time")
+        known = [row[place] for row in table.every if _number(row[place])]
         if table.additive(name):
             value = sum(known) if known else 0
         else:
             value = known[-1] if known else None
-        return {"kind": "stat", "value": value, "label": name, "unit": unit,
-                "sparkline": points}
+        drawn = table.every[-MAX_ROWS:]     # the newest: the line ends where the range does
+        out = {"kind": "stat", "value": value, "label": name, "unit": unit,
+               "sparkline": [{"t": row[time_at], "v": row[place]} for row in drawn]}
+        if len(drawn) < table.total:
+            out["sparkline_cut"] = {"kept": len(drawn), "of": table.total}
+        return out
+    values = table.column(name)
     value = values[0] if values else table.fill(name)
-    return {"kind": "stat", "value": value, "label": name, "unit": unit, "sparkline": None}
+    out = {"kind": "stat", "value": value, "label": name, "unit": unit, "sparkline": None}
+    if table.total > 1:
+        out["total_rows"] = table.total     # the number is the first row's, of this many
+    return out
 
 
 def _axis(table: _Table, start: Optional[int],
@@ -418,6 +487,7 @@ def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[st
                                 "grouping column) and a number; this result is shown as "
                                 "a table.")
     value_at = table.columns.index(values[0])
+    x_cut = False    # columns beyond `limit` are left out of the grid
     if has_time:
         x_labels, x_places = _axis(table, start, end)
         time_at = table.columns.index("_time")
@@ -433,7 +503,9 @@ def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[st
             label = _label(row[x_at])
             if label not in x_labels:
                 x_labels.append(label)
-        x_labels = x_labels[:_limit(table.options, 50, 200)]
+        columns = _limit(table.options, 50, 200)
+        x_cut = len(x_labels) > columns
+        x_labels = x_labels[:columns]
         lookup = {label: number for number, label in enumerate(x_labels)}
 
         def x_of(row: List[Any]) -> Optional[int]:
@@ -458,7 +530,7 @@ def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[st
             "label": values[0], "min": min(numbers) if numbers else None,
             "max": max(numbers) if numbers else None, "time": has_time,
             "span_seconds": table.span if has_time else None,
-            "truncated": table.truncated or len(totals) > len(y_labels)}
+            "truncated": table.truncated or x_cut or len(totals) > len(y_labels)}
 
 
 def _map_table(table: _Table) -> Dict[str, Any]:
@@ -499,7 +571,7 @@ def shape(chart: str, result: Any, parsed: Optional[ast.Query] = None,
     epoch seconds."""
     table = _Table(result, parsed, options or {})
     if chart == "stat":
-        return _stat(table, result)
+        return _stat(table)
     if chart == "table" or table.events is not None:
         note = None if chart == "table" else \
             "This query returns events, not a table; add a stage such as `| stats " \
