@@ -425,6 +425,10 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   `not_replayed`, and they show no run until the live service evaluates them. Rules that
   fire when a source goes silent are not replayed either. First-seen rules are
   replayed.
+- The replay goes through the two weeks once. A rule of which one evaluation failed, or
+  one detection could not be stored, is listed in the summary under `rule_errors` with
+  how many of its evaluations failed, the windows and the error. What its other windows
+  raised is kept, and the rule shows no run until the live service evaluates it.
 - Two dashboard panels that need a country stay empty: "Where calls come from" on AWS
   activity and "Where flows come from" on Network flows. CloudTrail and flow records
   carry no country. Only GeoIP enrichment adds one, a fresh install has no GeoIP
