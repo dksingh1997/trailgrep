@@ -76,12 +76,24 @@ needs more evaluations than `max_evaluations`; then the newest are run. A screen
 backtest with many evaluations left does not look again at a group inside the dedup
 period of its alert: every alert is counted, `suppressed` is a lower bound, and
 `screen["suppressed_is_lower_bound"]` says so.
+
+A rule in **query** mode is evaluated as the live rule is: a window that holds more
+matching events than one read returns is read on to its end (`Evaluator._whole`) when
+`run` takes the place to read on from (`after`). When it does not, or a later read
+fails, is cut short or reaches the live rule's limit of events for one window, the
+evaluation is made on what was read and counted: the report is `partial` and a warning
+says how many evaluations could not read every matching event. It is no error of the
+backtest. A search that reports nothing about further events (no `meta["more"]`) and
+returns as many as `max_events` is asked once for one event more: that many is also
+what a range with exactly `max_events` matching events returns, and such a range is
+not partial.
 """
 
 from __future__ import annotations
 
 import bisect
 import dataclasses
+import inspect
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -90,7 +102,8 @@ from trailgrep.query.expr import compile_expr, truthy
 
 from . import newvalue, screen, screenplan
 from .alerting import dedup_key, epoch, group_key, iso, sample_order
-from .evaluator import SAMPLE_FETCH, Evaluator, Outcome, _leading_wheres, query_outcomes
+from .evaluator import (LOOK_AHEAD, SAMPLE_FETCH, Evaluator, Outcome, _leading_wheres,
+                        query_outcomes)
 from .packtables import waiting_for
 from .rules import Rule, format_span, parse_span
 from .store import DetectionStore
@@ -118,6 +131,18 @@ EXACT_EVALUATIONS = 60
 VALUES_ROWS = 1000
 
 
+def _takes_after(run: Callable[..., Any]) -> bool:
+    """Whether `run` can read on from the cursor of an earlier result: it takes `after`
+    (or any keyword). A `run` of the older shape, `run(query, start, end, limit)`, cannot,
+    and one whose signature cannot be read is taken not to."""
+    try:
+        parameters = inspect.signature(run).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(parameter.name == "after" or parameter.kind is parameter.VAR_KEYWORD
+               for parameter in parameters)
+
+
 class _Counted(object):
     """`run`, counting the searches and the requests they made to the engine."""
 
@@ -125,10 +150,14 @@ class _Counted(object):
         self._run = run
         self.calls = 0
         self.engine_queries = 0
+        #: Whether a window that holds more than one read returns can be read on.
+        self.reads_on = _takes_after(run)
 
-    def __call__(self, query: Any, low: float, high: float, limit: int) -> Any:
+    def __call__(self, query: Any, low: float, high: float, limit: int,
+                 after: Any = None) -> Any:
         self.calls += 1
-        result = self._run(query, low, high, limit)
+        result = self._run(query, low, high, limit) if after is None \
+            else self._run(query, low, high, limit, after=after)
         made = _meta(result).get("engine_queries")
         self.engine_queries += made if isinstance(made, int) and not isinstance(made, bool) \
             else 1
@@ -170,6 +199,7 @@ class _Replay(Evaluator):
         self._negated: List[float] = []
         self._tests: List[Any] = []
         self._asked = 0
+        self._reading_on = False     # inside `_whole`: the reads past the first one
         self.queries = 0
         self.incomplete = 0          # evaluations whose own query was cut short
         Evaluator.__init__(self, [rule], store, None, mode="scheduled", catch_up=0, **options)
@@ -181,18 +211,42 @@ class _Replay(Evaluator):
         self._negated = [-(epoch(event.get("_time")) or 0.0) for event in events]
         self._tests = [compile_expr(stage.expr) for stage in _leading_wheres(rule.parsed.stages)]
 
-    def _execute(self, query: Any, start: int, end: int, limit: int) -> Any:
+    def _execute(self, query: Any, start: int, end: int, limit: int,
+                 after: Any = None) -> Any:
         self.queries += 1
         self._asked += 1
-        result = self._run_query(query, start, end, limit)
+        result = self._run_query(query, start, end, limit) if after is None \
+            else self._run_query(query, start, end, limit, after=after)
         if self._asked == 1 and _cut_short(result):
             self.incomplete += 1     # the rule's query; the read of samples comes after
         return result
 
+    def _whole(self, rule: Rule, query: Any, start: int, slot: int,
+               result: Any) -> Optional[List[Outcome]]:
+        """A window that holds more matching events than one read returns is read on to
+        its end, as the live rule reads it (`Evaluator._whole`), when `run` can read on.
+        A backtest does not stop for a window it could not read to its end, and does
+        not run it again: the evaluation stays counted (`incomplete`, counted when its
+        first read came back) and the report says so. The live rule's error for such a
+        window is no failure of the backtest."""
+        if _meta(result).get("partial") or not getattr(self._run_query, "reads_on", False):
+            return None              # evaluated on what was read, and counted
+        self._reading_on = True
+        try:
+            outcomes = Evaluator._whole(self, rule, query, start, slot, result)
+        finally:
+            self._reading_on = False
+        if outcomes is not None and self._unread is None:
+            self.incomplete -= 1     # read to its end after all: it is whole
+        self._unread = None
+        return outcomes
+
     def _cut_short(self, rule: Rule, result: Any) -> Optional[str]:
         # A backtest counts the evaluations that were cut short (`incomplete`) and says
-        # so in its report; it does not stop for them or run them again.
-        return None
+        # so in its report; it does not stop for them or run them again. A read past
+        # the first one is judged as the live rule judges it: one that was cut short
+        # ends the reading on, and the evaluation stays counted.
+        return Evaluator._cut_short(self, rule, result) if self._reading_on else None
 
     def _window(self, start: float, end: float) -> List[Dict[str, Any]]:
         low = bisect.bisect_right(self._negated, -float(end))
@@ -502,6 +556,21 @@ def _peek(run: Callable[..., Any], rule: Rule, start: float, end: float, most: i
     return None, None
 
 
+def _more_than(run: Callable[..., Any], query: Any, start: float, end: float, read: int,
+               most: int) -> bool:
+    """For a `run` that does not say whether events remain: whether more than `most`
+    match, given that a read of `most` returned `read`. Fewer than were asked for is
+    all there is. As many as were asked for is no answer: that is what a range with
+    exactly `most` matching events returns too, and it was reported as partial, with a
+    lower bound for a count that was exact. So one more event is asked for."""
+    if read < most:
+        return False
+    try:
+        return len(run(query, int(start), int(end), int(most) + LOOK_AHEAD).records()) > most
+    except Exception:  # noqa: BLE001 - then it cannot be told: say the careful thing
+        return True
+
+
 def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = None,
              exceptions: Any = None, lookups: Any = None,
              run: Optional[Callable[..., Any]] = None, max_events: int = MAX_EVENTS,
@@ -515,6 +584,10 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
     engine: the search engine. Not needed when `run` is given or for a correlation rule.
     store: a `DetectionStore`, read only, for correlation rules.
     run: `run(query, start, end, limit) -> Result`, to search as a particular caller.
+        One that also takes `after=None`, the `cursor` of an earlier result of the
+        same search, lets a rule that is run through the engine read a window on
+        that holds more matching events than one read returns; without it such an
+        evaluation is counted in the report and not read on.
     step: evaluate this often instead of every `every` of the rule (seconds or a
         duration). None keeps the rule's own schedule.
     on_raised: called once with every detection the rule raised, suppressed ones too
@@ -533,12 +606,13 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
     if rule.status == "paused":
         rule = dataclasses.replace(rule, status="staging")
     if run is None:
-        def run(query: Any, low: float, high: float, limit: int) -> Any:
+        def run(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
             from trailgrep.query import execute
             if engine is None:
                 raise BacktestError("A backtest needs a search engine.")
+            on = {} if after is None else {"after": after}
             return execute(query, engine, low, high, limit=limit, max_scan=max_scan,
-                           lookups=lookups, now=high)
+                           lookups=lookups, now=high, **on)
 
     run = _Counted(run)
     warnings: List[str] = []
@@ -692,7 +766,7 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
             # and still have more (the server caps what one query returns), so the number
             # read says nothing; it is only the fallback for a `run` that does not say.
             partial = bool(meta["more"]) or bool(meta.get("partial")) if "more" in meta \
-                else events_read >= max_events
+                else _more_than(run, query, start - rule.window, end, events_read, max_events)
             if partial:
                 if meta.get("exact") and isinstance(meta.get("matched"), int) \
                         and not isinstance(meta.get("matched"), bool) \
