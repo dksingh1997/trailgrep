@@ -57,15 +57,23 @@ that holds it, as the user the server runs as. It refuses to work through
 - It finds every SQLite database in the data directory, in sub-folders too, by the
   first bytes of the file. A database a later version adds is therefore included
   without a change to the command.
+- It follows links. A database that was moved to another disk and linked back, and a
+  database in a folder that was, is in the backup under the name it has in the data
+  directory, as the server opens it. A restore writes it as a file of its own. A link
+  that leads back to a folder it is in is not walked again. A link that leads nowhere,
+  as when a disk is not mounted, stops the command: what it led to may have been a
+  database.
 - A file that has the name of a database has to be one. That is a file named
-  `trailgrep.db`, `detect.db`, `reports.db`, `connections.db` or `ingest.db` anywhere
-  in the data directory, and a file directly in it whose name ends in `.db`, `.sqlite`
-  or `.sqlite3`. When such a file does not start as a SQLite database does, is empty,
-  or is a link, the command stops, names it and writes nothing: it is a database that
-  is damaged, and a backup without it would still pass its check. The same holds for a
-  `-wal`, `-shm` or `-journal` file of such a name whose database is gone. Restore the
-  data directory from the last good backup, or move the file out of the data directory
-  when it is something else.
+  `trailgrep.db`, `detect.db`, `reports.db`, `connections.db` or `ingest.db`, and a
+  file whose name ends in `.db`, `.sqlite` or `.sqlite3`, anywhere in the data
+  directory. When such a file does not start as a SQLite database does, or is empty,
+  the command stops, names it and writes nothing: it is a database that is damaged,
+  and a backup without it would still pass its check. The same holds for a file of any
+  name whose first sixteen bytes were overwritten while the rest of a database's
+  header is still there, for a `-wal`, `-shm` or `-journal` file of such a name whose
+  database is gone, and for a folder or a pipe that has such a name. Restore the data
+  directory from the last good backup, or move the file out of the data directory when
+  it is something else.
 - It stops, names the file or the folder and writes nothing when it cannot read one in
   the data directory: such a file may be a database, and a backup without it would
   still pass its check. Make it readable to the user that runs the backup, or move it
@@ -451,13 +459,14 @@ page says about that case follows from how ingested files are recorded.
   scheduler, or with the systemd timer in `deploy/systemd`.
 - The backup holds the SQLite databases only. Lookup table files, collected objects and
   the index are not in it, and neither is the secret key.
-- Links are not followed. A database behind a linked folder is not in the backup and
-  the command cannot know of it. A link that has the name of a database stops the
-  command.
-- A damaged database is only recognised by its name where the names are Trailgrep's
-  own, or directly in the data directory. A database of another name in a sub-folder
-  whose first bytes are damaged is counted with the other files. A backup that would
-  replace one that holds it is still refused.
+- A database behind a link is copied through the link. What else is in a linked folder
+  is counted with the other files, and a linked folder that is very large is walked
+  in full.
+- A damaged database is known by its name, or by what is left of its header. A file
+  whose name does not end as a database file's does, and whose header is destroyed
+  beyond its first sixteen bytes, cannot be told from any other file: it is counted
+  with the other files the command says it did not take. A backup that would replace
+  one that holds it is still refused.
 - A backup that is killed part way leaves a hidden folder beside the backup file, with
   the copies it had made, readable by its owner only. The earlier backup is untouched.
   The next backup into that folder removes it once nothing was put into it for a day

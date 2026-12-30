@@ -46,6 +46,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import tarfile
 import tempfile
 import time
@@ -67,10 +68,9 @@ STORE_FILE = "trailgrep.db"
 #: and the state of `trailgrep collect`. A file with one of these names, wherever it is
 #: in the data directory, has to be a database the backup can copy.
 DATABASE_NAMES = (STORE_FILE, "detect.db", "reports.db", "connections.db", "ingest.db")
-#: What the name of a database file ends in. A file named so directly in the data
-#: directory, where a service keeps its file, has to be a database as well. Deeper down
-#: are files Trailgrep did not name (collected objects, lookup tables), and there a name
-#: says nothing.
+#: What the name of a database file ends in. A file named so, wherever it is in the
+#: data directory, has to be a database as well. Trailgrep itself gives no other file
+#: such a name.
 DATABASE_ENDINGS = (".db", ".sqlite", ".sqlite3")
 #: The manifest key that holds the databases the data directory held when the backup was
 #: made. Backups made before it was recorded do not have it.
@@ -80,6 +80,21 @@ FOUND_KEY = "databases_found"
 #: getting new ones.
 SETTLE_ROUNDS = 5
 _MAGIC = b"SQLite format 3\x00"
+#: How much of the start of a file says whether it is a SQLite database, or was one.
+_START_BYTES = 24
+#: What follows the first sixteen bytes in the header of every SQLite database: the size
+#: of a page in two bytes (a power of two, or 1 for 65536), the two format versions (1
+#: or 2 each), one byte of reserved space, and three payload fractions that are always
+#: 64, 32 and 32. A file that has these, and not the sixteen bytes before them, is a
+#: database whose start was overwritten.
+_PAGE_SIZE_AT = 16
+_PAGE_SIZE_LEAST = 512
+_PAGE_SIZE_MOST = 32768
+_PAGE_SIZE_OF_65536 = 1
+_VERSIONS_AT = 18
+_FORMAT_VERSIONS = (1, 2)
+_FRACTIONS_AT = 21
+_PAYLOAD_FRACTIONS = bytes((64, 32, 32))
 _SIDE_FILES = ("-wal", "-shm", "-journal")
 _WORK_PREFIX = ".trailgrep-backup-"
 _VERIFY_PREFIX = ".trailgrep-verify-"
@@ -155,11 +170,30 @@ def _stamp(now: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
 
 
+def _start_of(path: str) -> bytes:
+    """The first bytes of a file. An `OSError` when they cannot be read: then nobody can
+    say what the file is."""
+    with open(path, "rb") as handle:
+        return handle.read(_START_BYTES)
+
+
 def _is_sqlite(path: str) -> bool:
     """Whether the file starts as a SQLite database does. An `OSError` when its first
     bytes cannot be read: then nobody can say."""
-    with open(path, "rb") as handle:
-        return handle.read(len(_MAGIC)) == _MAGIC
+    return _start_of(path)[:len(_MAGIC)] == _MAGIC
+
+
+def _was_sqlite(start: bytes) -> bool:
+    """Whether these first bytes are what is left of the header of a SQLite database
+    whose first sixteen bytes were overwritten."""
+    if len(start) < _START_BYTES or start[:len(_MAGIC)] == _MAGIC:
+        return False
+    page = int.from_bytes(start[_PAGE_SIZE_AT:_VERSIONS_AT], "big")
+    sized = page == _PAGE_SIZE_OF_65536 or (
+        _PAGE_SIZE_LEAST <= page <= _PAGE_SIZE_MOST and page & (page - 1) == 0)
+    return sized and start[_VERSIONS_AT] in _FORMAT_VERSIONS \
+        and start[_VERSIONS_AT + 1] in _FORMAT_VERSIONS \
+        and start[_FRACTIONS_AT:_START_BYTES] == _PAYLOAD_FRACTIONS
 
 
 def _why(err: OSError) -> str:
@@ -167,23 +201,139 @@ def _why(err: OSError) -> str:
 
 
 def _named_like_a_database(relative: str) -> bool:
-    """Whether a file of the data directory has the name of a database: one of the
-    names Trailgrep gives its own, wherever the file is, or, directly in the data
-    directory, a name that ends as a database file's does."""
+    """Whether a file of the data directory has the name of a database, wherever it is:
+    one of the names Trailgrep gives its own, or a name that ends as a database file's
+    does."""
     name = relative.rsplit("/", 1)[-1]
-    if name in DATABASE_NAMES:
-        return True
-    return "/" not in relative and name.lower().endswith(DATABASE_ENDINGS)
+    return name in DATABASE_NAMES or name.lower().endswith(DATABASE_ENDINGS)
 
 
-def _not_a_database(path: str) -> str:
-    """Why a file that has the name of a database is not one, in a few words."""
+def _aim(path: str) -> str:
+    """Where a link points, as it is written in the link."""
     try:
-        if os.path.getsize(path) == 0:
-            return "it is empty"
+        return os.readlink(path)
     except OSError:
-        pass
-    return "it does not start as a SQLite database does"
+        return "a place that cannot be read"
+
+
+class _Listing(object):
+    """What `_look` found in a data directory. Paths are relative to it, with `/`.
+
+    databases:  the SQLite databases, in the order a backup takes them.
+    other:      `{"files": n, "bytes": n}`, the files that are no databases.
+    unreadable: `(path, reason)` of what could not be looked at; a folder has a `/`
+                after its path.
+    broken:     `(path, reason)` of what is a database by its name or by what is left of
+                its header, and cannot be copied as one.
+    by_header:  the paths in `broken` that are there for their header, not their name.
+    """
+
+    def __init__(self) -> None:
+        self.databases = []  # type: List[str]
+        self.other = {"files": 0, "bytes": 0}
+        self.unreadable = []  # type: List[Tuple[str, str]]
+        self.broken = []  # type: List[Tuple[str, str]]
+        self.by_header = []  # type: List[str]
+
+
+def _look(data_dir: str) -> _Listing:
+    """Walk a data directory and say what is in it (`_Listing`).
+
+    Links are followed: a database that was moved to another disk and linked back is
+    opened by the server through the link, so it is a database of the directory, under
+    the name the link has. A linked folder is walked like any other. Only a folder that
+    leads back to one this walk is inside of is not entered again: all it holds is taken
+    where it is. A link whose target is not there, or cannot be reached, is something
+    that could not be looked at.
+    """
+    out = _Listing()
+    try:
+        top = os.stat(data_dir)
+    except FileNotFoundError:
+        return out
+    except OSError as err:
+        out.unreadable.append(("./", _why(err)))
+        return out
+    #: (relative folder, the real folders from the data directory down to it)
+    pending = [("", ((top.st_dev, top.st_ino),))]  # type: List[Tuple[str, Tuple[Any, ...]]]
+    while pending:
+        inside, above = pending.pop()
+        folder = os.path.join(data_dir, *inside.split("/")) if inside else data_dir
+        try:
+            with os.scandir(folder) as listing:
+                names = sorted(entry.name for entry in listing)
+        except FileNotFoundError:
+            continue
+        except OSError as err:
+            out.unreadable.append(((inside or ".") + "/", _why(err)))
+            continue
+        deeper = []  # type: List[Tuple[str, Tuple[Any, ...]]]
+        for name in names:
+            path = os.path.join(folder, name)
+            relative = "%s/%s" % (inside, name) if inside else name
+            try:
+                info = os.lstat(path)
+                if stat.S_ISLNK(info.st_mode):
+                    info = os.stat(path)
+            except FileNotFoundError:
+                if os.path.islink(path):
+                    # A disk that is not mounted looks like this. What the link led to
+                    # may have been a database, or a folder with one.
+                    out.unreadable.append((relative, "a link to %s, which is not there"
+                                           % _aim(path)))
+                continue
+            except OSError as err:
+                out.unreadable.append((relative, _why(err)))
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                if name.startswith(_SKIP_FOLDERS) or name in _SYSTEM_FOLDERS:
+                    continue
+                identity = (info.st_dev, info.st_ino)
+                if info.st_ino and identity in above:
+                    continue
+                if name in DATABASE_NAMES:
+                    out.broken.append((relative, "it is a folder"))
+                    continue
+                deeper.append((relative, above + (identity,)))
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                # A socket, a pipe or a device: nothing a backup may open and wait for.
+                if _named_like_a_database(relative):
+                    out.broken.append((relative, "it is not a regular file"))
+                continue
+            side = [end for end in _SIDE_FILES if name.endswith(end)]
+            if side:
+                if os.path.isfile(path[:-len(side[0])]):
+                    continue
+                owner = relative[:-len(side[0])]
+                if _named_like_a_database(owner):
+                    out.broken.append((relative, "%s, the database it belongs to, is "
+                                                 "not there" % owner))
+                    continue
+            try:
+                start = _start_of(path)
+            except FileNotFoundError:
+                continue
+            except OSError as err:
+                out.unreadable.append((relative, _why(err)))
+                continue
+            if start[:len(_MAGIC)] == _MAGIC:
+                out.databases.append(relative)
+            elif not side and _named_like_a_database(relative):
+                out.broken.append((relative, "it is empty" if not start else
+                                   "it does not start as a SQLite database does"))
+            elif _was_sqlite(start):
+                out.broken.append((relative, "its first bytes were overwritten, and what "
+                                             "follows them is the header of a SQLite "
+                                             "database"))
+                out.by_header.append(relative)
+            else:
+                out.other["files"] += 1
+                out.other["bytes"] += info.st_size
+        pending.extend(reversed(deeper))
+    out.unreadable.sort()
+    out.broken.sort()
+    return out
 
 
 def find_databases(data_dir: str, unreadable: Optional[List[str]] = None,
@@ -191,82 +341,45 @@ def find_databases(data_dir: str, unreadable: Optional[List[str]] = None,
                    ) -> Tuple[List[str], Dict[str, int]]:
     """`(relative paths of the SQLite databases, what else is there)`.
 
-    A database is recognised by its first bytes. Links are not followed, and the `-wal`,
-    `-shm` and `-journal` files of a database belong to it and are neither databases nor
-    "something else". The second value counts the other files: `{"files": n, "bytes": n}`.
+    A database is recognised by its first bytes. Links are followed (`_look`), and the
+    `-wal`, `-shm` and `-journal` files of a database belong to it and are neither
+    databases nor "something else". The second value counts the other files:
+    `{"files": n, "bytes": n}`.
 
-    A file that has the name of a database (`DATABASE_NAMES`, `DATABASE_ENDINGS`) and
-    does not start as one is a database that is damaged, or was emptied, and not a file
-    to pass over. So is a `-wal`, `-shm` or `-journal` file whose database is not there:
-    it is what is left of one. And a link of that name is a database the server reads
-    and this function does not. Each is added to `broken` as `path (reason)` and is not
-    counted with the other files; `backup` gives the list and refuses to write a backup
-    that would leave one out. A caller that gives no list gets such a file counted with
-    the other files, and such a link passed over, as before.
+    A file that has the name of a database (`DATABASE_NAMES`, `DATABASE_ENDINGS`),
+    wherever it is, and does not start as one is a database that is damaged, or was
+    emptied, and not a file to pass over. So is a file of any name that has the rest of
+    a database's header after first bytes that were overwritten, a `-wal`, `-shm` or
+    `-journal` file whose database is not there, and a folder, a pipe or a socket that
+    has such a name. Each is added to `broken` as `path (reason)` and is not counted
+    with the other files; `backup` gives the list and refuses to write a backup that
+    would leave one out. A caller that gives no list gets such a file counted with the
+    other files, as before.
 
     A file whose first bytes cannot be read may be a database, and a folder that cannot
-    be listed may hold one. Each is added to `unreadable` as `path (reason)`, a folder
-    with a `/` after its path, and is not counted with the other files; `backup` gives
-    the list and refuses to write a backup that would leave one out. A caller that gives
-    no list gets such a file counted with the other files, as before. A file or a folder
-    that is gone since its folder was listed is nothing to back up and is passed over.
+    be listed may hold one. So may a link whose target is not there. Each is added to
+    `unreadable` as `path (reason)`, a folder with a `/` after its path, and is not
+    counted with the other files; `backup` gives the list and refuses to write a backup
+    that would leave one out. A caller that gives no list gets such a file counted with
+    the other files, as before. A file or a folder that is gone since its folder was
+    listed is nothing to back up and is passed over.
     """
-    found = []  # type: List[str]
-    other = {"files": 0, "bytes": 0}
-    refused = []  # type: List[OSError]
-    for folder, dirs, names in os.walk(data_dir, onerror=refused.append):
-        dirs[:] = sorted(name for name in dirs
-                         if not os.path.islink(os.path.join(folder, name))
-                         and not name.startswith(_SKIP_FOLDERS)
-                         and name not in _SYSTEM_FOLDERS)
-        for name in sorted(names):
-            path = os.path.join(folder, name)
-            relative = os.path.relpath(path, data_dir).replace(os.sep, "/")
-            if os.path.islink(path):
-                if broken is not None and _named_like_a_database(relative):
-                    broken.append("%s (it is a link, and a backup does not follow links)"
-                                  % relative)
+    seen = _look(data_dir)
+    other = dict(seen.other)
+    for given, entries in ((unreadable, seen.unreadable), (broken, seen.broken)):
+        if given is not None:
+            given.extend("%s (%s)" % entry for entry in entries)
+            given.sort()
+            continue
+        for relative, _ in entries:
+            if relative.endswith("/"):
                 continue
-            if not os.path.isfile(path):
-                continue
-            side = [end for end in _SIDE_FILES if name.endswith(end)]
-            if side:
-                if os.path.isfile(path[:-len(side[0])]):
-                    continue
-                owner = relative[:-len(side[0])]
-                if broken is not None and _named_like_a_database(owner):
-                    broken.append("%s (%s, the database it belongs to, is not there)"
-                                  % (relative, owner))
-                    continue
+            other["files"] += 1
             try:
-                database = _is_sqlite(path)
-            except FileNotFoundError:
-                continue
-            except OSError as err:
-                if unreadable is not None:
-                    unreadable.append("%s (%s)" % (relative, _why(err)))
-                    continue
-                database = False
-            if database:
-                found.append(relative)
-            elif broken is not None and not side and _named_like_a_database(relative):
-                broken.append("%s (%s)" % (relative, _not_a_database(path)))
-            else:
-                other["files"] += 1
-                try:
-                    other["bytes"] += os.path.getsize(path)
-                except OSError:
-                    pass
-    if unreadable is not None:
-        for err in refused:
-            if isinstance(err, FileNotFoundError) or not err.filename:
-                continue
-            relative = os.path.relpath(str(err.filename), data_dir).replace(os.sep, "/")
-            unreadable.append("%s/ (%s)" % (relative, _why(err)))
-        unreadable.sort()
-    if broken is not None:
-        broken.sort()
-    return found, other
+                other["bytes"] += os.path.getsize(os.path.join(data_dir, *relative.split("/")))
+            except OSError:
+                pass
+    return seen.databases, other
 
 
 def _sha256(path: str) -> str:
@@ -332,11 +445,11 @@ def _mode(target: str) -> str:
 
 def _survey(data_dir: str) -> Tuple[List[str], Dict[str, int]]:
     """`find_databases` for a backup: raises `BackupError` for whatever a backup would
-    leave out without a word, a file or folder that cannot be read and a file that has
-    the name of a database and is not one."""
-    blocked = []  # type: List[str]
-    broken = []  # type: List[str]
-    names, other = find_databases(data_dir, blocked, broken)
+    leave out without a word, a file or folder that cannot be looked at and a file that
+    is a database by its name or its header and cannot be copied as one."""
+    seen = _look(data_dir)
+    blocked = ["%s (%s)" % entry for entry in seen.unreadable]
+    broken = ["%s (%s)" % entry for entry in seen.broken]
     if blocked:
         # Left out, such a file would be missing from a backup that verifies.
         raise BackupError(
@@ -350,17 +463,26 @@ def _survey(data_dir: str) -> Tuple[List[str], Dict[str, int]]:
     if broken:
         # A damaged database is not "another file": left out, the backup would verify
         # without it and take the place of the last backup that has it.
+        one = len(broken) == 1
+        if seen.by_header:
+            told = ("is" if one else "are", "a database" if one else "databases",
+                    " by %s or by what is left of %s" % (
+                        ("its name", "its header") if one else ("their names",
+                                                                "their headers")))
+        else:
+            told = ("has" if one else "have", "the name of a database", "")
         raise BackupError(
-            "%s in %s %s the name of a database and cannot be copied as one: %s. A "
+            "%s in %s %s %s%s and cannot be copied as one: %s. A "
             "backup would leave %s out. Nothing was written. If %s, stop the server and "
             "restore the data directory from the last backup that passes `trailgrep "
             "restore --check`. If %s something else, move %s out of the data directory. "
             "Then run this again."
-            % (("This file", data_dir, "has", broken[0], "it", "it is a damaged database",
-                "it is", "it") if len(broken) == 1 else
-               ("These files", data_dir, "have", ", ".join(broken), "them",
-                "they are damaged databases", "they are", "them")))
-    return names, other
+            % (("This file", data_dir) + told + (broken[0], "it", "it is a damaged database",
+                                                 "it is", "it") if one else
+               ("These files", data_dir) + told + (", ".join(broken), "them",
+                                                   "they are damaged databases",
+                                                   "they are", "them")))
+    return seen.databases, dict(seen.other)
 
 
 def _earlier_databases(target: str) -> List[str]:
