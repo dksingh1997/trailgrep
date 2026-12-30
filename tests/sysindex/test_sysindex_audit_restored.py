@@ -159,15 +159,15 @@ def test_the_first_round_after_a_restore_settles_the_audit_part_of_its_note(tmp_
 
 
 def test_a_server_killed_in_its_first_round_after_a_restore_stores_nothing_twice(tmp_path):
-    """Killed between the engine's answer and the acknowledgement, with an event that
-    was recorded into the restored store before the first start: the note is still
-    open for the server that starts next, and that event is in `_audit` once."""
+    """Killed between the engine's answer and the acknowledgement, with the event the
+    restore itself recorded into the restored store before the first start
+    (`workspace.restored`): the note is still open for the server that starts next, and
+    that event is in `_audit` once."""
     clock = Clock()
     data = _backed_up_while_three_events_wait(tmp_path, clock)
     _restore(data, tmp_path / "night.tar.gz")
     app = _app(data, clock)
     clock.advance(1)
-    app.store.record_audit("usr_1", "workspace.restored", detail={"backup": "night.tar.gz"})
 
     def gone(ids):
         raise Killed()
