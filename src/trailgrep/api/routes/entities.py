@@ -26,7 +26,9 @@ true only when something was cut short, and `capped` lists what: `{"what", "kind
 the engine lists), `field` (a field could not be aggregated), `alerts_7d`, `risk`,
 `min_risk` or `events`. A field the caller's role masks is not read, and a kind whose fields are all
 masked is not listed. `queries` says how many queries the list ran and how many requests
-the engine got.
+the engine got. The watchlist says `partial`, `capped` (`alerts_7d`, `risk`) and `notes`
+in the same way when its alert figures were made from a part of the alerts; a watchlist
+that is whole carries none of the three.
 
 Every row of the list and of the watchlist, and the page, carry `risk`: `{"score":
 0-100, "level": "none|low|medium|high|critical", "reasons": [{"what", "points", "text",
@@ -200,7 +202,9 @@ def search_entities(app: Any, request: Any) -> Any:
     `sort` is `events`, `alerts` or `risk`, and `min_risk` (0 to 100) keeps the rows
     with at least that risk score; both risk options need `alerts:read`. The watchlist
     (`watched=true`) reads no event: its rows have `events` and `events_7d` null, no
-    sources and no first or last seen time, and the page of an entity gives them.
+    sources and no first or last seen time, and the page of an entity gives them. When
+    its alert figures were made from a part of the alerts it says `partial`, `capped`
+    and `notes` as the list does.
 
     One call leaves one `entity.list` audit event, whatever number of queries it ran.
     """
@@ -217,8 +221,7 @@ def search_entities(app: Any, request: Any) -> Any:
             raise ApiError.forbidden("The watchlist is kept with entity notes. Your role "
                                      "needs the permission cases:read to see it.",
                                      needs=["cases:read"])
-        items = service.watchlist(kind, with_alerts=may_read_alerts, view=_view(request))
-        return {"items": items, "total": len(items), "next": None}
+        return service.watchlist_page(kind, with_alerts=may_read_alerts, view=_view(request))
     min_risk = request.int_query("min_risk", 0, minimum=0, maximum=100)
     if not may_read_alerts and (min_risk or request.str_query("sort") == "risk"):
         raise ApiError.forbidden("The risk score is made of alerts. Your role needs the "
