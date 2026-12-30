@@ -418,8 +418,13 @@ def engine_verify(ctx: Context) -> int:
     if not callable(verify):
         raise UsageError("This engine does not provide segment verification.")
     rows = []
-    names = _names(ctx) or list(engine.list_indexes())
-    for name in names:
+    names = _names(ctx)
+    # With every index asked for: what is stored of an index that is not listed,
+    # because its settings are gone. It is looked for before the indexes are read
+    # and again after, so that an index that is being deleted meanwhile is not one.
+    unlisted = getattr(engine, "unlisted_indexes", None) if names is None else None
+    before = set(unlisted()) if callable(unlisted) else set()
+    for name in names if names is not None else list(engine.list_indexes()):
         try:
             result = verify(name, deep=ctx.args.deep)
             rows.append(dict(result, index=name, ok=not result["unresolved"]))
@@ -436,6 +441,11 @@ def engine_verify(ctx: Context) -> int:
                 reason = "Index verification failed. Check the snapshot before repair."
             rows.append({"index": name, "ok": False, "error": type(err).__name__,
                          "diagnostic": reason})
+    for name in sorted(before.intersection(unlisted())) if before else ():
+        # Short, as the other diagnostics are: the table cuts a long one.
+        rows.append({"index": name, "ok": False, "error": "SettingsMissing",
+                     "diagnostic": "Segments are stored without settings. Restore "
+                                   "index.json."})
     # A successful listing of an empty deployment is a valid empty inventory.
     ok = all(row["ok"] for row in rows)
     columns = [("index", "index"), ("events", "events"), ("segments", "segments"),

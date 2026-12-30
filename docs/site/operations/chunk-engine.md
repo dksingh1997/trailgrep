@@ -1259,6 +1259,12 @@ Two things such a copy can still bring back, because nothing in it tells:
 Copy with the means that remove from the copy what the source removed (`rsync
 --delete`, replication that carries deletions), or copy into an empty place.
 
+`trailgrep engine verify` without `--index` also names what is stored under the
+name of an index that has no settings: a copy that came without `index.json` holds
+segments that nothing reads, and no index is listed for them. The command reports
+it as an index that did not verify, with status 1. Until 30 December 2026 it
+printed `No indexes to verify.` for such a copy, with status 0.
+
 ## Related pages
 
 - [Search engines](search-engines.md)
@@ -1357,8 +1363,10 @@ Copy with the means that remove from the copy what the source removed (`rsync
   index and decode each live chunk, run `trailgrep engine verify --index main --deep`
   locally against the same engine URL. Omit `--index main` to inspect all listed
   indexes. This read-only check can generate considerable storage traffic.
-  A failed or empty verification exits with status 1. Preserve source objects,
-  receipts and checkpoints before deciding how to recover.
+  A failed verification exits with status 1, and so does one that finds segments
+  stored under the name of an index that has no settings. An engine that holds
+  nothing verifies with status 0 and says `No indexes to verify.` Preserve source
+  objects, receipts and checkpoints before deciding how to recover.
 - **Old duplicate chunk numbers can still affect paging.** New writes include the
   original segment ID in each chunk number, so two writers drawing the same number
   get different cursors. Existing cursors survive upgrades and compaction. If

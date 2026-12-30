@@ -630,11 +630,15 @@ index from the bucket. Run the deep check outside a timed benchmark.
 trailgrep engine verify --index main --deep --json
 ```
 
-The command returns status 1 if an index fails validation, any receipt is
-unresolved or there are no indexes to check. It reports segment bytes, which
-exclude obsolete objects, sidecars and checkpoints. The check does not alter
-the data. Compare against an independent source manifest to detect a missing
-source file that was never indexed.
+The command returns status 1 if an index fails validation or any receipt is
+unresolved. Without `--index` it also returns status 1 when segments are stored
+under the name of an index that has no settings (`index.json`): no index is listed
+for them and nothing reads them, which is what a copy that came without the
+settings looks like. The row of such an index says `SettingsMissing`. An engine
+that holds nothing verifies with status 0 and prints `No indexes to verify.` The
+command reports segment bytes, which exclude obsolete objects, sidecars and
+checkpoints. The check does not alter the data. Compare against an independent
+source manifest to detect a missing source file that was never indexed.
 
 ## trailgrep engine show
 

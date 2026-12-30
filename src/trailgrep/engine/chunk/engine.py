@@ -44,7 +44,7 @@ from ..fake import parse_query_text, plan_search
 from . import fanout, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
-from .segment import KIND_BITS, ChunkInfo, Segment
+from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
 from .store import COMMITS, Formats, IndexFolder, META_FILE, by_receipt, uid_of
 
 __all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS",
@@ -540,6 +540,52 @@ class ChunkEngine(object):
                     and os.path.isfile(os.path.join(self.root, entry, META_FILE)):
                 found.append(name)
         return sorted(found)
+
+    def unlisted_indexes(self) -> List[str]:
+        """The names under which segments are stored and no settings. `list_indexes`
+        names none of them, so nothing reads their events and nothing else says that
+        they are there: an index that lost its `index.json` (a copy that came without
+        it), or what the deletion of an index could not remove. In a bucket the mark
+        of a deleted index says which of the two it is, and what such an index left
+        is not named here. Not part of the engine contract."""
+        prefix = engine_index_id("a")[:-1]
+        holds: Dict[str, bool] = {}       # per name: whether settings are stored
+        if self.bucket is not None:
+            for info in self.bucket.list(prefix):
+                folder, _, rest = info.key.partition("/")
+                name = folder[len(prefix):]
+                if not INDEX_NAME.match(name) or "/" in rest:
+                    continue
+                if rest == META_FILE:
+                    holds[name] = True     # settings, or the mark of a deleted index
+                elif rest.endswith(SUFFIX):
+                    holds.setdefault(name, False)
+            return sorted(name for name, settings in holds.items() if not settings)
+        try:
+            entries = os.listdir(self.root)
+        except FileNotFoundError:
+            return []
+        except OSError as err:
+            raise EngineError("chunk engine: cannot list %s: %s" % (self.root, err))
+        for entry in entries:
+            name = entry[len(prefix):]
+            if not entry.startswith(prefix) or not INDEX_NAME.match(name):
+                continue
+            try:
+                stored = os.listdir(os.path.join(self.root, entry))
+            except NotADirectoryError:
+                continue
+            except FileNotFoundError:
+                continue                   # deleted since the folder was listed
+            except OSError as err:
+                raise EngineError("chunk engine: cannot list %s: %s"
+                                  % (os.path.join(self.root, entry), err))
+            # The settings are asked for by their name: a folder can list its files
+            # late, and an index that is whole must not be called one without them.
+            if META_FILE not in stored and any(item.endswith(SUFFIX) for item in stored) \
+                    and not os.path.isfile(os.path.join(self.root, entry, META_FILE)):
+                holds[name] = False
+        return sorted(holds)
 
     def health(self) -> bool:
         if self.bucket is not None and self.bucket.folder is None:
