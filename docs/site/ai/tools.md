@@ -100,16 +100,35 @@ An empty list with `partial` does not mean that nothing matches. `list_alerts` r
 call it again with `cursor` set to that value and the same status and severity, and it
 reads the alerts after those. The cursor carries the time range of its call, so `start`
 and `end` are not needed again, and a relative time that has moved on changes nothing.
-The store reads only the alerts of the range, so a narrower range is a shorter read.
+
+An alert stands in a time range at its `time`, the moment the detection service raised
+it, which is also its `created_at`. The store reads only the alerts of the range, so a
+narrower range is a shorter read. The store cannot do that for an alert that has no
+`time`, because something other than the detection service stored it. Where there is
+one, the tool reads the alerts newest first and checks each, at `created_at` for an
+alert without a `time`, so that none is left out; it then stops at the bound below and
+says `partial` when it did. A `time` that is a text and no time is in no range.
+
+`surrounding_events` and `first_last_seen` need the oldest events of a range, and the
+search engine hands events out newest first. When a range holds more events than one
+read may sort, the tool narrows it from its start: it counts ranges that grow by fours
+from one second until one holds the events it needs, then halves what lies between the
+last two, and reads the range it ends at. So the first events are found wherever they
+lie in the range, with 32 counts at most for a range of 30 days. What cannot be read
+even so is said, in `partial` or in `first_event_unknown`: one second holds more events
+than one read may sort, or the counts of one call ran out (the bound below). When
+`first_last_seen` says that `events` is a lower bound and shows `first_event` all the
+same, that event and `first_seen` are of the whole range.
 
 The bounds are settings of the server process, read from the environment when it starts:
 
 | Variable | Default | Range | What it bounds |
 |---|---|---|---|
-| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The alerts of its filters one call of `list_alerts` looks through. Only what a key's data scope hides is read without being listed. |
+| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The alerts of its filters one call of `list_alerts` looks through. An alert is read without being listed when a key's data scope hides it, or when it is outside the time range and the range is checked alert by alert. |
 | `TRAILGREP_MCP_CASE_SCAN` | 1,000 | 200 to 1,000,000 | The newest cases one call of `list_cases` looks through for a key whose data scope is limited. |
 | `TRAILGREP_MCP_RULE_SCAN` | 20,000 | 200 to 1,000,000 | The matching rules one call of `list_rules` counts. |
 | `TRAILGREP_MCP_FILTER_ROW_CHARS` | 1,000,000 | 1,000 to 100,000,000 | The characters of one row that `filter_regex` searches. |
+| `TRAILGREP_MCP_NARROW_QUERIES` | 64 | 0 to 500 | The counts of narrower ranges one call asks for to find the oldest events of a range that one read cannot sort. With 0 no range is narrowed. |
 
 A value outside the range is held to it, and one that is not a whole number gives the
 default.

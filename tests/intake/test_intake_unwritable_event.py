@@ -9,14 +9,21 @@ Such an event is left out, listed in the connection's rejected records and count
 the other events of the request are stored and the sender is told. It is never a
 reason to answer "send the request again", and it never stops a syslog listener: the
 lines of every other sender behind it are stored.
+
+Order. The other events are written to storage in the order they were handed over, and
+that is checked where it is kept: in the buffer object (`written`). It is not checked on
+what a search gives back. An event without a time of its own gets the time its buffer
+object was stored, which is the machine's clock and not the clock of a test, and events
+of the same millisecond have no defined order among themselves. So what reached the
+index is compared as a set (`numbers`).
 """
 
+import gzip
 import json
 
 import pytest
 
-from intake_testlib import bearer, indexed, make_push, no_threads
-from trailgrep.intake.service import IntakeService
+from intake_testlib import FakeSocket, bearer, indexed, make_push
 
 GOOD = "the rest of the text"
 CUT = "cut in the middle of an emoji \\ud83d"     # as the bytes of a JSON document
@@ -69,13 +76,33 @@ DOORS = [http_push, hec_event, hec_raw, elastic, otlp]
 NAMES = [door.__name__ for door in DOORS]
 
 
+def number_of(event):
+    number = event.get("n")
+    if number is None:
+        number = (event.get("attributes") or {}).get("n")
+    return int(number)
+
+
 def numbers(app, svc, clock, index):
+    """The numbers of the events that reached the index, the smallest first: which
+    events are there, and how often. Not the order of a search (see the module text)."""
+    return sorted(number_of(event) for event in indexed(app, svc, clock, index))
+
+
+def written(svc, receiver, seen=None):
+    """What was written to object storage for a receiver: for each buffer object, the
+    numbers of its lines in the order they are in the object. With `seen`, a set of
+    keys, only the objects that are not in it, and their keys are added to it."""
+    store = svc.clients.system_store()
     found = []
-    for event in indexed(app, svc, clock, index):
-        number = event.get("n")
-        if number is None:
-            number = (event.get("attributes") or {}).get("n")
-        found.append(int(number))
+    for info in store.list("collect/%s/" % (receiver,)):
+        if seen is not None:
+            if info.key in seen:
+                continue
+            seen.add(info.key)
+        with store.open(info.key) as stream:
+            text = gzip.decompress(stream.read()).decode("utf-8")
+        found.append([number_of(json.loads(item)) for item in text.splitlines()])
     return found
 
 
@@ -103,6 +130,8 @@ def test_one_event_that_cannot_be_written_is_rejected_and_the_others_are_stored(
     elif door is otlp:
         assert said["partialSuccess"]["rejectedLogRecords"] == "1"
         assert "cannot be written" in said["partialSuccess"]["errorMessage"]
+    (lines,) = written(svc, receiver)        # one buffer object, the others in their order
+    assert lines == [0, 2]
     assert numbers(app, svc, clock, connection["index"]) == [0, 2]
     kept = rejects(api, connection)
     assert kept["total"] == 1
@@ -147,8 +176,7 @@ def test_the_same_batches_without_that_event_are_stored(app, api, svc, push, clo
     for door in DOORS:
         url, body, headers = door(receiver, token, cut=False)
         assert api("POST", url, body=body, headers=headers).status == 200, door.__name__
-    assert sorted(numbers(app, svc, clock, connection["index"])) == sorted(
-        [0, 1, 2] * len(DOORS))
+    assert numbers(app, svc, clock, connection["index"]) == sorted([0, 1, 2] * len(DOORS))
     assert rejects(api, connection)["total"] == 0
 
 
@@ -181,6 +209,8 @@ def test_a_value_json_cannot_hold_is_left_out_by_the_step_every_door_ends_in(
     events = [{"n": 0}, {"n": 1, "tags": {"a", "b"}}, {"n": 2, "text": "\ud800"}, {"n": 3}]
     kept = svc.receivers.keep(record, collect, events, 64, "http", None, unwritable)
     assert (kept, unwritable) == (2, [1, 2])
+    (lines,) = written(svc, receiver)
+    assert lines == [0, 3]
     assert numbers(app, svc, clock, connection["index"]) == [0, 3]
     assert sorted(entry["record"] for entry in rejects(api, connection)["items"]) == [2, 3]
 
@@ -188,66 +218,89 @@ def test_a_value_json_cannot_hold_is_left_out_by_the_step_every_door_ends_in(
 # -- a syslog listener ---------------------------------------------------------------------
 
 BAD = b'{"user": "mallory", "note": "\\ud800"}'
+PORTS = {"udp": 5514, "tcp": 5514, "tls": 6514}
+PLACES = [0, 2, 3, None]
+PLACE_NAMES = ["first", "in the middle", "last", "control: good lines only"]
 
 
 def line(number):
     return ('{"user": "alice", "n": %d}' % (number,)).encode("ascii")
 
 
-@pytest.mark.parametrize("place", [0, 2, 3, None],
-                         ids=["first", "in the middle", "last", "control: good lines only"])
-def test_one_line_that_cannot_be_written_does_not_stop_a_listener(app, api, layer, clock,
-                                                                  svc, place):
-    """One datagram, from anybody who reaches the port. The three lines of another
-    sender are stored in their order, the one line is rejected and counted, and the
-    listener goes on storing what comes after."""
+def send(layer, live, protocol, data, peer):
+    """One line from one sender, the way the listener's protocol takes it: a datagram,
+    or a connection that sends the line and closes."""
+    if protocol == "udp":
+        live.datagram(data, peer)
+        return
+    conn = FakeSocket(data + b"\n", b"")
+    layer.bound[("tcp", PORTS[protocol])].incoming.append((conn, (peer, 50000)))
+    session = live.accept_step()
+    for _ in range(100):
+        if not session.step():
+            session.close()
+            return
+    raise AssertionError("the connection did not finish")
+
+
+@pytest.mark.parametrize("protocol", ["udp", "tcp", "tls"])
+@pytest.mark.parametrize("place", PLACES, ids=PLACE_NAMES)
+def test_one_line_that_cannot_be_written_does_not_stop_a_listener(
+        app, api, intake, layer, clock, svc, tmp_path, place, protocol):
+    """One line, from anybody who reaches the port. The three lines of another sender
+    are written to storage in the order they arrived, the one line is rejected and
+    counted, and the listener goes on storing what comes after."""
     connection, _, receiver = make_push(api)     # custom:json: a line that is JSON is opened
-    service = IntakeService(app, layer=layer, spawn=no_threads, flusher=False)
-    app.services["intake"] = service
-    service.start()
-    try:
-        created = api("POST", LISTENERS, {"name": "edge", "protocol": "udp", "port": 5514,
-                                          "receiver_id": receiver})
-        assert created.status == 201, created.json_body()
-        (live,) = service.listeners.running()
-        lines = [line(number) for number in (1, 2, 3)]
-        if place is not None:
-            lines.insert(place, BAD)
-        for sent in lines:
-            clock.advance(1)
-            live.datagram(sent, "203.0.113.66" if sent is BAD else "192.0.2.7")
-        service.tick(clock.advance(5))
+    intake.start()
+    body = {"name": "edge", "protocol": protocol, "port": PORTS[protocol],
+            "receiver_id": receiver}
+    if protocol == "tls":
+        cert, key = tmp_path / "server.crt", tmp_path / "server.keyfile"
+        cert.write_text("certificate")
+        key.write_text("private")
+        body["tls"] = {"cert": str(cert), "key": str(key)}
+    created = api("POST", LISTENERS, body)
+    assert created.status == 201, created.json_body()
+    (live,) = intake.listeners.running()
+    lines = [line(number) for number in (1, 2, 3)]
+    if place is not None:
+        lines.insert(place, BAD)
+    for sent in lines:
+        clock.advance(1)
+        send(layer, live, protocol, sent, "203.0.113.66" if sent is BAD else "192.0.2.7")
+    intake.tick(clock.advance(5))
 
-        url = "%s/%s" % (LISTENERS, created.json_body()["id"])
-        seen = api("GET", url).json_body()
-        counters = seen["counters"]
-        bad = 0 if place is None else 1
-        assert (counters["stored"], counters["buffered"]) == (3, 0), seen
-        assert counters["dropped"].get("not_writable", 0) == bad
-        assert counters["dropped_total"] == bad
-        assert seen["status"] == "listening" and not seen["last_error"]
-        stored = [event["n"] for event in indexed(app, svc, clock)
-                  if event.get("user") == "alice"]
-        assert stored == [1, 2, 3]
-        kept = rejects(api, connection)
-        assert kept["total"] == bad
-        if bad:
-            entry = kept["items"][0]
-            assert (entry["reason"], entry["receiver"]) == ("record_not_writable", "syslog")
-            assert "mallory" in entry["text"] and "\\ud800" in entry["text"]
+    url = "%s/%s" % (LISTENERS, created.json_body()["id"])
+    seen = api("GET", url).json_body()
+    counters = seen["counters"]
+    bad = 0 if place is None else 1
+    assert (counters["stored"], counters["buffered"]) == (3, 0), seen
+    assert counters["dropped"].get("not_writable", 0) == bad
+    assert counters["dropped_total"] == bad
+    assert seen["status"] == "listening" and not seen["last_error"]
+    objects = set()
+    (first,) = written(svc, receiver, objects)       # one flush, one buffer object
+    assert first == [1, 2, 3]
+    assert numbers(app, svc, clock, connection["index"]) == [1, 2, 3]
+    kept = rejects(api, connection)
+    assert kept["total"] == bad
+    if bad:
+        entry = kept["items"][0]
+        assert (entry["reason"], entry["receiver"]) == ("record_not_writable", "syslog")
+        assert "mallory" in entry["text"] and "\\ud800" in entry["text"]
 
-        # The listener keeps draining: what arrives afterwards is stored as well.
-        live.datagram(line(4), "192.0.2.7")
-        live.datagram(BAD, "203.0.113.66")
-        live.datagram(line(5), "192.0.2.7")
-        service.tick(clock.advance(5))
-        counters = api("GET", url).json_body()["counters"]
-        assert (counters["stored"], counters["buffered"]) == (5, 0)
-        assert counters["dropped"]["not_writable"] == bad + 1
-        assert [event["n"] for event in indexed(app, svc, clock)
-                if event.get("user") == "alice"] == [1, 2, 3, 4, 5]
-    finally:
-        service.stop()
+    # The listener keeps draining: what arrives afterwards is stored as well.
+    for sent in (line(4), BAD, line(5)):
+        clock.advance(1)
+        send(layer, live, protocol, sent, "203.0.113.66" if sent is BAD else "192.0.2.7")
+    intake.tick(clock.advance(5))
+    counters = api("GET", url).json_body()["counters"]
+    assert (counters["stored"], counters["buffered"]) == (5, 0)
+    assert counters["dropped"]["not_writable"] == bad + 1
+    (second,) = written(svc, receiver, objects)
+    assert second == [4, 5]
+    assert numbers(app, svc, clock, connection["index"]) == [1, 2, 3, 4, 5]
+    assert rejects(api, connection)["total"] == bad + 1
 
 
 def test_the_event_is_json_the_reader_takes_and_utf8_cannot_hold():

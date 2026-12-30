@@ -126,6 +126,44 @@ def test_a_backfill_reads_the_files_the_live_reader_could_not_read(
     assert ids(app, made["index"]) == wanted
 
 
+def backfilled(api, svc, clock, connection_id):
+    """A backfill of the connection, run to its end."""
+    started = api("POST", "/v1/backfills", {"connection_id": connection_id})
+    assert started.status in (200, 201, 202), started.json_body()
+    for _ in range(3):
+        svc.tick(clock.advance(1000))
+    return api("GET", "/v1/backfills/%s" % started.json_body()["id"]).json_body()
+
+
+def test_backfills_while_the_store_is_away_use_up_none_of_the_attempts(
+        app, api, svc, clock, bucket, trail_draft, away):
+    """An operator who sees the gap starts a backfill, and another, while the store
+    still hands nothing out. Each read the store failed was one of the three attempts
+    of the file: after three such backfills nothing read it any more."""
+    made = connection(api, svc, clock, trail_draft)
+    records = trail_records(3, start_minute=5)
+    wanted = sorted(record["eventID"] for record in records)
+    write_trail(bucket, "20261220T1105Z_one", records)
+    away.away = True
+    for _ in range(4):
+        done = backfilled(api, svc, clock, made["id"])
+        assert done["status"] == "done", done
+        assert done["progress"]["objects_failed"] == 1    # said, every time
+    assert ids(app, made["index"]) == []
+    info, = [info for info in LocalStore(str(bucket)).list("")
+             if "20261220T1105Z_one" in info.key]
+    row = svc.file_state.get(made["index_rule_id"], info.key, info.etag)
+    assert (row.status, row.attempts) == ("failed", 0)
+    away.away = False
+    done = backfilled(api, svc, clock, made["id"])
+    assert ids(app, made["index"]) == wanted, (
+        "backfill %s read %r; %d of %d events are indexed"
+        % (done.get("status"), done.get("progress"), len(ids(app, made["index"])),
+           len(wanted)))
+    health = health_of(api, made["id"])
+    assert health["status"] == "healthy" and health["quality"]["failed_objects_24h"] == 0
+
+
 def test_the_connection_says_which_file_the_store_did_not_hand_out_and_waits_longer(
         app, api, svc, clock, bucket, trail_draft, away):
     made = connection(api, svc, clock, trail_draft)
