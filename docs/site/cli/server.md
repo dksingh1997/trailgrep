@@ -647,11 +647,15 @@ index from the bucket. Run the deep check outside a timed benchmark.
 trailgrep engine verify --index main --deep --json
 ```
 
-The command returns status 1 if an index fails validation, any receipt is
-unresolved or there are no indexes to check. It reports segment bytes, which
-exclude obsolete objects, sidecars and checkpoints. The check does not alter
-the data. Compare against an independent source manifest to detect a missing
-source file that was never indexed.
+The command returns status 1 if an index fails validation or any receipt is
+unresolved. Without `--index` it also returns status 1 when segments are stored
+under the name of an index that has no settings (`index.json`): no index is listed
+for them and nothing reads them, which is what a copy that came without the
+settings looks like. The row of such an index says `SettingsMissing`. An engine
+that holds nothing verifies with status 0 and prints `No indexes to verify.` The
+command reports segment bytes, which exclude obsolete objects, sidecars and
+checkpoints. The check does not alter the data. Compare against an independent
+source manifest to detect a missing source file that was never indexed.
 
 ## trailgrep engine show
 
@@ -836,10 +840,15 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice.
+that never completed in the index twice. A segment of new events whose receipt is a
+reservation or the proof of a cancellation is left out. One with no receipt at all
+is kept in the index, because the lost record may have named it: the line under the
+table counts those, and `"assumed"` in the JSON form lists each with its events and
+bytes.
 
 The column `WITHOUT RECEIPT` counts segments of new events that are stored without a
 receipt. They are not part of the index: their writer was stopped before it was
