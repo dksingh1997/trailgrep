@@ -9,16 +9,20 @@ accepted. Send the request again." The sender did, the whole request was stored 
 and the next run indexed the first file of the refused request as well: nine of ten
 events were in the index twice.
 
-Now the files of one request are put on the list together or not at all.
+Now the files of one request are put on the list together or not at all, and the files
+that were written for a request that is refused are taken out of the store again.
 """
 
+import errno
 import json
+import os
 import sqlite3
 import threading
 
 import pytest
 
 from trailgrep.connections.state import RuntimeState
+from trailgrep.objstore import LocalStore
 from trailgrep.ingest.push import MAX_BYTES
 
 PUSH = {"source_type": "custom:json", "method": "push", "name": "App logs"}
@@ -64,6 +68,44 @@ def small_files(monkeypatch):
     monkeypatch.setattr(pushing, "MAX_BYTES", 2000)
 
 
+class Refusing(LocalStore):
+    """Trailgrep's own store on a disk that refuses a write (`fail_put`: the how
+    manieth from now on) or every delete."""
+
+    def __init__(self, root):
+        LocalStore.__init__(self, root)
+        self.puts = 0
+        self.fail_put = None
+        self.fail_delete = False
+
+    def put(self, key, data):
+        self.puts += 1
+        if self.fail_put is not None and self.puts >= self.fail_put:
+            raise OSError(errno.ENOSPC, "No space left on device", key)
+        return LocalStore.put(self, key, data)
+
+    def delete(self, key):
+        if self.fail_delete:
+            raise OSError(errno.EIO, "Input/output error", key)
+        return LocalStore.delete(self, key)
+
+
+@pytest.fixture
+def store(app, svc):
+    made = Refusing(os.path.join(app.config["data_dir"], "objects"))
+    svc.clients._system_store = made
+    return made
+
+
+def objects(svc):
+    """The buffer files that are in Trailgrep's store."""
+    return sorted(info.key for info in svc.clients.system_store().list("collect/"))
+
+
+def health_of(api, connection_id):
+    return api("GET", "/v1/connections/%s/health" % connection_id).json_body()
+
+
 def numbers(app, svc, clock):
     for _ in range(2):
         svc.tick(clock.advance(1000))
@@ -83,7 +125,12 @@ def test_a_request_refused_with_none_were_accepted_is_indexed_once_after_its_ret
     room_again(svc.state)
     assert refused.status == 503, refused.json_body()
     assert "none were accepted" in refused.json_body()["error"]["message"]
-    left = svc.state.pending(made["id"], 1000)
+    # What is to be seen of the refused request, before the sender tries again.
+    left, orphans = svc.state.pending(made["id"], 1000), objects(svc)
+    counted = svc.state.get(made["id"]).get("received_total")
+    svc.tick(clock.advance(1000))
+    indexed = len(app.engine.events(INDEX))
+    waiting = health_of(api, made["id"])["pending_objects"]
 
     again = api("POST", path, body=body, headers=headers)
     assert again.status == 200 and again.json_body()["accepted"] == EVENTS
@@ -94,7 +141,8 @@ def test_a_request_refused_with_none_were_accepted_is_indexed_once_after_its_ret
         "After the 503 the connection had %d buffer file(s) on its list."
         % (EVENTS, EVENTS, len(stored),
            sorted(set(n for n in stored if stored.count(n) > 1)), len(left)))
-    assert left == []
+    # Nothing: no file on the list, none in the store, no event counted or indexed.
+    assert left == [] and orphans == [] and not counted and indexed == 0 and waiting == 0
 
 
 def test_the_same_request_without_the_fault_is_indexed_once(app, api, svc, clock, push):
@@ -114,7 +162,7 @@ def test_whichever_file_of_a_request_cannot_be_listed_none_of_them_is(
     refused = api("POST", path, body=body, headers=headers)
     room_again(svc.state)
     assert refused.status == 503, refused.json_body()
-    assert svc.state.pending(made["id"], 1000) == []
+    assert svc.state.pending(made["id"], 1000) == [] and objects(svc) == []
     assert numbers(app, svc, clock) == []            # nothing of it is indexed
     again = api("POST", path, body=body, headers=headers)
     assert again.status == 200 and again.json_body()["accepted"] == 24
@@ -134,7 +182,7 @@ def test_a_refused_request_leaves_the_files_of_the_one_before_it_on_the_list(
     refused = api("POST", path, body=second, headers=headers)
     room_again(svc.state)
     assert refused.status == 503
-    assert svc.state.pending(made["id"], 1000) == before
+    assert svc.state.pending(made["id"], 1000) == before and objects(svc) == sorted(before)
     assert numbers(app, svc, clock) == list(range(6))
     assert api("POST", path, body=second, headers=headers).status == 200
     assert numbers(app, svc, clock) == list(range(12))
@@ -174,6 +222,38 @@ def test_two_requests_at_once_one_refused_and_one_stored(
     kept = [name for name, answer in answers.items() if answer.status == 200][0]
     wanted = list(range(6)) if kept == "one" else list(range(6, 12))
     assert numbers(app, svc, clock) == wanted
+
+
+def test_a_request_whose_later_file_the_store_refuses_leaves_no_file_behind(
+        app, api, svc, clock, push, small_files, store):
+    """The request is several buffer files and the disk is full at the second: the
+    first is written, and the request is refused."""
+    made, path, headers = push
+    body = batch(events=12, pad=500)
+    store.puts, store.fail_put = 0, 2
+    refused = api("POST", path, body=body, headers=headers)
+    store.fail_put = None
+    assert refused.status == 503, refused.json_body()
+    assert store.puts == 2 and objects(svc) == []    # the first file was taken away
+    assert svc.state.pending(made["id"], 1000) == []
+    assert api("POST", path, body=body, headers=headers).status == 200
+    assert numbers(app, svc, clock) == list(range(12))
+
+
+def test_a_file_of_a_refused_request_that_cannot_be_removed_is_not_indexed(
+        app, api, svc, clock, push, small_files, store):
+    made, path, headers = push
+    body = batch(events=12, pad=500)
+    disk_full(svc.state)
+    store.fail_delete = True
+    refused = api("POST", path, body=body, headers=headers)
+    room_again(svc.state)
+    store.fail_delete = False
+    assert refused.status == 503, refused.json_body()
+    assert len(objects(svc)) == 3 and svc.state.pending(made["id"], 1000) == []
+    assert numbers(app, svc, clock) == []
+    assert api("POST", path, body=body, headers=headers).status == 200
+    assert numbers(app, svc, clock) == list(range(12))
 
 
 # -- the list itself -----------------------------------------------------------------------

@@ -271,7 +271,8 @@ The buffer objects of one pushed request are put on the list together or not at 
 A request that is answered 503 because the list could not be written to leaves none of
 its objects on the list: nothing of it is indexed, and the events are stored once when
 the sender sends the request again. The objects that were already written for the
-refused request stay in the store; the connection does not read them.
+refused request are taken out of the store again. One that cannot be removed just then
+stays there, is named in the log, and is not read by the connection.
 
 ## A file that is there and cannot be read for a while
 

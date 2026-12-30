@@ -95,6 +95,35 @@ class ClaimedState(object):
         self.claims.release_all(self.owner)
 
 
+class Written(object):
+    """A store that remembers the objects that were written through it, so that those
+    of a request that is refused in the end can be taken away again (`remove`): what
+    is refused must leave nothing behind that a later reader could take for events
+    that were accepted."""
+
+    def __init__(self, inner: Any):
+        self.inner = inner
+        self.keys: List[str] = []
+
+    def put(self, key: str, data: Any) -> None:
+        self.inner.put(key, data)
+        self.keys.append(key)
+
+    def remove(self) -> List[str]:
+        """Delete what was written. Returns the keys that could not be deleted."""
+        left: List[str] = []
+        for key in self.keys:
+            try:
+                self.inner.delete(key)
+            except Exception:  # noqa: BLE001 - the caller says which are left
+                left.append(key)
+        self.keys = left
+        return left
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
 class RecordingBuffer(object):
     """A `PushBuffer` that tells `on_key` about every object it writes.
 
@@ -414,7 +443,8 @@ def explain(err: BaseException, method: str, source_type: str,
 
 
 __all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES", "Kept",
-           "PrefixedStreamState", "RecordingBuffer", "StoreAway", "buffer_ids", "buffer_payload",
+           "PrefixedStreamState", "RecordingBuffer",
+           "StoreAway", "Written", "buffer_ids", "buffer_payload",
            "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids"]
 
 
