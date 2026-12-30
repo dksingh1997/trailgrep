@@ -41,7 +41,7 @@ from .predicate import (
 )
 from .result import Result
 
-__all__ = ["run_stages"]
+__all__ = ["run_stages", "newest_first_key"]
 
 Record = Dict[str, Any]
 MAX_VALUES = 100  # values(f) keeps this many distinct values
@@ -63,6 +63,25 @@ def _runs(records: List[Record]) -> Iterable[List[Record]]:
         yield records[start:start + LOOK_EVERY]
 
 # --------------------------------------------------------------------------- ordering
+
+
+def newest_first_key(event: Any) -> Tuple[int, str]:
+    """Where an event belongs when the events of several reads are put together newest
+    first (`events.sort(key=newest_first_key, reverse=True)`): by the millisecond it
+    happened at, which is what an engine orders its own hits by. The sort is stable, so
+    the events of one millisecond stay in the order their read gave them, and the events
+    of a single read are left exactly as the engine ordered them.
+
+    The text of `_time` does not say when an event happened: `...:05Z` is the oldest
+    instant of its second and reads later than `...:05.9Z`, and a time written with an
+    offset is not one written with `Z`. An event whose `_time` is missing or is not a
+    timestamp comes after every event that has one."""
+    moment = instant_key(event.get("_time")) if event.__class__ is dict else None
+    if moment is None:
+        return (0, "")
+    # `instant_key`: nineteen characters to the second, then "." and the fraction
+    # without its trailing zeros. Three digits of it, filled up, are the millisecond.
+    return (1, moment[:19] + (moment[20:23] + "000")[:3])
 
 
 def sort_key(value: Any) -> Optional[Tuple[int, Any]]:
