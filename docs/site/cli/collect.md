@@ -126,6 +126,17 @@ What it remembers is kept for each index apart. A folder that is ingested into t
 search engines in turn, with `--engine-url`, is read once for each of them, and a run
 that goes back to an engine reads only the files that are new to that one.
 
+An index that `trailgrep engine move` copied to another engine is not a new index to
+the command. The move tells the copy which index it is a copy of once it has compared
+the two, and the command gives the copy what it remembered for that index at the
+moment the move started. So the first run for the new engine reads only the files
+that the engine in use got after that, and the copy holds no event twice. From then
+on each of the two indexes has its own list: a file that is ingested into one of them
+is still read for the other when you go back. An engine that has no place to keep
+what the move tells it (Quickwit has none) has it kept in the data directory the move
+ran with; run the move with the data directory that `trailgrep ingest` uses. See
+[Move to another search engine](../operations/move-engines.md).
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |

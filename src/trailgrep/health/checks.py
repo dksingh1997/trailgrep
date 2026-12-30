@@ -46,7 +46,28 @@ _RANK = {"fail": 3, "warn": 2, "ok": 1, "unknown": 0}
 DAY = 86400
 #: Engine index names that hold the product's own records, not customer events.
 SYSTEM_ENGINE_INDEXES = ("audit", "usage", "detections")
-MAX_INDEXES_DESCRIBED = 200
+#: The most indexes the engine check describes one by one: the first so many by name
+#: get a row in `per_index`, and they are the ones an engine that describes one index a
+#: call is asked about. Every index is counted in `indexes` whatever this is; the answer
+#: says how many have a row (`indexes_listed`) and how many the sums cover
+#: (`indexes_counted`). `TRAILGREP_HEALTH_INDEXES_DESCRIBED`, from 1 to 10,000.
+INDEXES_DESCRIBED_VARIABLE = "TRAILGREP_HEALTH_INDEXES_DESCRIBED"
+DEFAULT_INDEXES_DESCRIBED = 200
+INDEXES_DESCRIBED_LEAST, INDEXES_DESCRIBED_MOST = 1, 10000
+
+
+def _indexes_described() -> int:
+    """`TRAILGREP_HEALTH_INDEXES_DESCRIBED`, read once when the program starts: the
+    default when it is not set or is no whole number, and never outside its range."""
+    text = os.environ.get(INDEXES_DESCRIBED_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_INDEXES_DESCRIBED
+    except ValueError:
+        found = DEFAULT_INDEXES_DESCRIBED
+    return max(INDEXES_DESCRIBED_LEAST, min(found, INDEXES_DESCRIBED_MOST))
+
+
+MAX_INDEXES_DESCRIBED = _indexes_described()  # type: int
 DELIVERY_SCAN = 5000
 SINK_WARN_RATE = 0.05
 SINK_FAIL_RATE = 0.5
@@ -687,13 +708,14 @@ def _deliveries(app: Any, now: float) -> Dict[str, Any]:
 def _describe(engine: Any, names: Sequence[str]
               ) -> Tuple[Optional[int], Optional[int], List[Dict[str, Any]], int]:
     """(events, bytes, per index, indexes counted) when the engine can describe its
-    indexes. At most `MAX_INDEXES_DESCRIBED` are asked about, one call each; the last
-    figure says how many of `names` the two sums cover, so that sums over a part are
-    never shown as the engine's."""
+    indexes. At most `MAX_INDEXES_DESCRIBED` are asked about, one call each, and no
+    more are listed, whether the engine describes them or not; the last figure says
+    how many of `names` the two sums cover, so that sums over a part are never shown
+    as the engine's."""
     describe = getattr(engine, "describe", None)
     if not callable(describe):
         return None, None, [{"name": name, "events": None, "size_bytes": None}
-                            for name in names], 0
+                            for name in list(names)[:MAX_INDEXES_DESCRIBED]], 0
     events = size = counted = 0
     rows = []
     for name in list(names)[:MAX_INDEXES_DESCRIBED]:
@@ -807,7 +829,7 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
                         "an index could not be verified", path, reachable=True,
                         provider=provider, indexes=len(ordinary), integrity=totals,
                         system_indexes=len(names) - len(ordinary), events=events,
-                        size_bytes=size, per_index=rows)
+                        size_bytes=size, per_index=rows, indexes_listed=len(rows))
         counted = len(ordinary)
     else:
         events, size, rows, counted = _describe(engine, ordinary)
@@ -820,10 +842,12 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
                                           "{:,}".format(events), human_bytes(size))
     if partial:
         summary += " (counted in %d of them)" % counted
+    # `per_index` has a row for the first indexes only: how many is said beside it, so
+    # that a reader of the rows does not take them for every index.
     return make("engine", name, "ok", summary, None, None, path, reachable=True, url=url,
                 provider=provider, indexes=len(ordinary),
                 system_indexes=len(names) - len(ordinary), events=events, size_bytes=size,
-                per_index=rows, partial=partial,
+                per_index=rows, indexes_listed=len(rows), partial=partial,
                 indexes_counted=counted if events is not None else None)
 
 

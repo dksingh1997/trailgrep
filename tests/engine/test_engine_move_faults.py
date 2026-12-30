@@ -18,7 +18,8 @@ from trailgrep.engine.move import (_identity, _tally, move_all, move_index, plan
                                    target_document)
 
 READS = ("search", "list_indexes", "health", "index_exists", "index_caps", "field_types",
-         "retention", "commit_timeout", "describe", "calls")
+         "retention", "commit_timeout", "describe", "calls", "index_uid", "index_origins",
+         "commits_immediately")
 DAYS = ("2026-12-20", "2026-12-21", "2026-12-22")
 
 
@@ -289,15 +290,17 @@ def test_the_events_are_read_only_when_the_counts_agree():
     assert page_reads(target, asked) == [] and page_reads(source) == []
 
 
-def test_a_move_reads_the_source_once_and_the_target_once():
-    """The price of comparing the events: one read of the target after the copy. The
-    source is not read a second time. A second run reads both sides once."""
+def test_a_move_reads_the_source_twice_and_the_target_once():
+    """The price of comparing the events: one read of the target after the copy, and
+    a second read of the source, which may have changed while it was copied (what the
+    copy is compared with is the source as it is at the end). A second run copies
+    nothing and reads both sides once."""
     source, target = engine_with(events(90)), FakeEngine()
     source.calls[:] = []
     report = move_index(ReadOnly(source), target, "main", page=20)
     assert report["ok"] is True and report["events_compared"] == 90
     # Thirty events a day in pages of twenty: two reads for each of three days.
-    assert len(page_reads(source)) == 6 and len(page_reads(target)) == 6
+    assert len(page_reads(source)) == 12 and len(page_reads(target)) == 6
 
     source.calls[:] = []
     target.calls[:] = []

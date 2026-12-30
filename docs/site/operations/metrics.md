@@ -486,7 +486,8 @@ HTTPS address is one reader. A planner without search nodes reports none of thes
 
 To check the readers now, run `trailgrep engine show` with the planner's
 environment. It asks every named address and prints one line for each reader:
-its worker count, `at capacity` or `does not answer`.
+its worker count, `at capacity` or `does not answer`. The readers have 4.5 seconds
+together; one that has not answered by then is listed as `does not answer`.
 
 ### Planner connections to readers
 
