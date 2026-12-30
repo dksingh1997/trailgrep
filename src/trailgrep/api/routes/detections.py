@@ -929,17 +929,22 @@ def alert_metrics(app: Any, request: Any) -> Any:
 
 
 def get_alert_sla(app: Any, request: Any) -> Any:
-    """The response targets in force, per severity, and the defaults."""
+    """The response targets in force, per severity, and the defaults. `version` is the
+    version of the stored setting (0: nothing is stored), for the `PUT` that follows."""
     from trailgrep.detect import sla
+    version = app.store.setting_version(sla.SETTING)        # before the value is read
     found, problems = sla.targets_of(app)
     return {"targets": sla.targets_view(found), "defaults": sla.targets_view(sla.validate(None)),
-            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems}
+            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems, "version": version}
 
 
 def put_alert_sla(app: Any, request: Any) -> Any:
     """Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`.
     What is not named keeps its default; `null` for a severity or a target means none.
-    The value is checked before it is stored (the setting `alert_sla`)."""
+    The value is checked before it is stored (the setting `alert_sla`). With `version`
+    (the one `GET` gave) the targets are stored only while the setting is still at
+    that version; otherwise the answer is 409 `version_conflict` and nothing is
+    stored. Without `version` they replace whatever is there."""
     from trailgrep.detect import sla
     body = request.json_object()
     if "value" not in body:
@@ -948,7 +953,8 @@ def put_alert_sla(app: Any, request: Any) -> Any:
         sla.validate(body["value"])
     except sla.SlaError as err:
         raise ApiError.bad_request(err.message, "invalid_alert_sla", field=err.field)
-    app.store.set_setting(sla.SETTING, body["value"], request.principal)
+    app.store.set_setting(sla.SETTING, body["value"], request.principal,
+                          version=body.get("version"))
     return get_alert_sla(app, request)
 
 
