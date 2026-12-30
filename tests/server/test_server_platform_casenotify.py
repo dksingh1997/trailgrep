@@ -1,7 +1,7 @@
 """Case changes reach the destinations without the cases code calling anyone: the
-store's change hook writes an outbox row inside the change, the scheduler hands it to
-the delivery queue, and the sinks send it. The real `cases` and `detect` services run
-in the app; the transport is a recorder and nothing touches the network."""
+store's change hook writes an outbox row inside the change, and the scheduler's job
+sends it from there to the sinks. The real `cases` and `detect` services run in the
+app; the transport is a recorder and nothing touches the network."""
 
 import pytest
 from server_testlib import Clock, make_app
@@ -214,16 +214,13 @@ def test_events_wait_while_no_delivery_queue_exists(tmp_path):
         app.close()
 
 
-def test_a_full_queue_leaves_the_event_for_the_next_round(running):
+def test_a_delivery_queue_that_takes_nothing_does_not_hold_the_event_back(running):
     app, sent = running
     app.services["cases"].create({"title": "Held"}, actor="root@example.com")
     deliverer = app.services["detect"].deliverer
-    real = deliverer.submit
-    deliverer.submit = lambda *args: False
-    assert casenotify.drain(app) == 0
-    assert casenotify.outbox(app).backlog("case_event") == 1
-    deliverer.submit = real
+    deliverer.submit = lambda *args: False                    # the queue of alerts is full
     assert flush(app) == 1 and events(sent) == ["case.created"]
+    assert casenotify.outbox(app).backlog("case_event") == 0
 
 
 def test_a_listener_that_breaks_never_fails_the_change(tmp_path):
