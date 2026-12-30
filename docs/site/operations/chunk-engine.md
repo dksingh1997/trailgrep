@@ -195,10 +195,29 @@ What the engine does about it:
   A temporary file that cannot be removed afterwards is left for the next sweep, and
   a link that is said to have found its name taken is looked at: when the name
   holds the file that was linked, the link took it.
+- **"No such file" for the settings of an index is asked again before it is
+  believed.** The file `index.json` is what makes a folder an index. When the
+  engine is told that it is not there, or that the folder of the index or the
+  folder that holds all indexes is not there, it asks again, three times in all,
+  and each time it lists the folder that would hold what it asked for. It takes
+  "there is no such index" only from three such answers in a row and no listing
+  that shows the file. An error on one of these looks is asked again in the same
+  way. When three looks have not settled it, the call fails and says so, and
+  nothing is concluded: a search does not answer, nothing is merged, created or
+  deleted, and an ingest that asks what became of a batch is told that it cannot be
+  told yet, so the batch is not sent again. With the index in a bucket the settings
+  object is read in the same way, with a listing of its key as the second opinion.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, from 0 to
 60 seconds. With `0` a writer looks once and a look at the index is taken twice,
 which is what they did before.
+
+`TRAILGREP_CHUNK_SETTINGS_LOOKS` sets how many times the settings are asked for,
+from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PAUSE`
+sets how long the engine waits before it asks again after an answer that settled
+nothing, from 0 to 5 seconds; it is 0.05 seconds when the variable is not set.
+Answers that agree follow each other at once, so asking for an index that is not
+there costs a few calls and no wait. Both are read when a process starts.
 
 Until 30 December 2026 the writer looked once. It took the answer to mean that its
 publication had been cancelled, asked the engine what had become of it, and that
@@ -215,6 +234,21 @@ the segment and left the receipt: from then on every search of the index ended w
 stored in the merged segment. A merge whose commit record was in place, and whose
 temporary file could not be removed, would have ended the same way: that was found
 by reading and is closed, and was not seen to happen.
+
+Until 30 December 2026 one "no such file" for `index.json` was also taken as it
+came, as "there is no such index" or as "the index is empty". A search of an index
+with stored events answered that it holds none and called the count exact. An
+ingest that asked what had become of a batch was told that the batch is not stored,
+and stored it a second time. A merge, and a deletion, wrote a commit record for no
+index and removed the segments: every later search ended with `the index ... is
+damaged`, after the ingest call that set the merge off had answered. A deletion
+answered that it was done with the events still there. One I/O error on a look at
+`index.json` left the index out of a search over a pattern such as `_index=a*`,
+which called its count exact, and made `delete_index` answer without deleting
+anything; two in a row made `create_index` create the index again over itself,
+empty. In a bucket one "not there" for the settings object did the same to the
+question about a batch and to `delete_index`. All of this was found by tests that
+give one wrong answer at each look in turn. It was not seen on a real disk.
 
 Measured on 30 December 2026 on one laptop with Docker Desktop on macOS, with
 writers and readers that call one index without a pause. Before the changes, with
