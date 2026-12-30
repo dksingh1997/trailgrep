@@ -100,7 +100,11 @@ def test_the_only_person_who_can_sign_in_is_not_deleted_or_disabled(app, admin):
     assert code(ops.patch("/v1/users/%s" % admin.user_id,
                           {"active": False})) == (409, "last_admin")
     assert app.auth.setup_required() is False and admin.get("/v1/me").status == 200
-    # With a second person, the first one can go.
+    # A second person who is no administrator does not let the first one go: a person
+    # stays who can sign in and administer.
     flow.new_user(admin, "bea@example.com", "analyst")
+    assert code(ops.delete("/v1/users/%s" % admin.user_id)) == (409, "last_admin")
+    # With a second person who is an administrator, the first one can go.
+    flow.new_user(admin, "cora@example.com", "admin")
     assert ops.delete("/v1/users/%s" % admin.user_id).status == 200
     assert app.auth.setup_required() is False

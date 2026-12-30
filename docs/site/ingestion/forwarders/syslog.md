@@ -191,6 +191,12 @@ another one within five seconds and says so in `last_error`. The environment var
 `TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS` (30, from 1 to 3600) changes how long a failed
 listener waits before it is tried again.
 
+A listener that is `failed` is not only in this answer. The sources check of the
+[health answer](../../operations/health.md) is `degraded` for as long as one is, names
+it and repeats its `status_reason`, and the [metrics page](../../operations/metrics.md)
+has `trailgrep_intake_listener_listening` at 0 for it, with how often a try to start
+it failed and how often its thread was started again.
+
 ## Framing
 
 Over UDP one datagram is one message.
@@ -247,6 +253,7 @@ dropped.
 | `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
 | `dropped.no_receiver` | Lines for a connection that was deleted |
 | `dropped.not_stored` | Lines that storage refused until the listener was stopped |
+| `dropped.not_writable` | Lines that can never be written to storage: a line that is a JSON object with half of a surrogate pair in it (`"\ud800"`), for a connection whose source type reads JSON. The line is left out and kept in the connection's [rejected records](../rejected-records.md); the lines before and after it are stored. The counter is listed once this has happened |
 | `last_message_at` | When the last message arrived |
 | `connections` | Open TCP or TLS connections |
 | `buffered` | Lines waiting to be stored |
@@ -258,7 +265,9 @@ about once a second, by one thread for all listeners. When the server cannot sta
 that thread, or the thread has ended, the lines are written every five seconds instead
 and the server asks for the thread again: at once for one that ended, and every
 `TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS` (5, from 0.1 to 3600) for one it could not
-start. The server's log says when that happens. A line is written to storage once,
+start. The server's log says when that happens, the sources check of the health
+answer is `degraded` until the thread is there, and `trailgrep_intake_flusher_running`
+on the metrics page is 0. A line is written to storage once,
 also when storing it is asked for from two sides at the same moment. When storage is
 slow, or the connection is paused, the buffer fills and then:
 

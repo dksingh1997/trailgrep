@@ -63,7 +63,7 @@ from ... import measurements
 from .. import EngineError, engine_index_id
 from . import reference
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID
+from .receipt import PENDING, VOID, voided_among, voided_in, voided_lines, voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import (SUFFIX, ChunkInfo, Segment, Vanished, original_segment_id, sync_folder,
@@ -78,7 +78,7 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "VOID_VARIABLE", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
+           "UNACKED_SECONDS", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
            "ADOPT", "DROP", "LISTING_TRIES", "LOOKS", "RECEIPT_WAIT_VARIABLE",
            "DEFAULT_RECEIPT_WAIT_SECONDS", "RECEIPT_WAIT_MOST", "RECEIPT_WAIT_SECONDS",
            "RECEIPT_FIRST_PAUSE", "RECEIPT_LONGEST_PAUSE",
@@ -184,7 +184,7 @@ RECEIPTS: bool = _receipts()
 #: lost: so it is kept much longer than other leftovers, for `repair` to look at.
 UNACKED_VARIABLE = "TRAILGREP_CHUNK_UNACKED_SECONDS"
 DEFAULT_UNACKED_SECONDS = 7 * 86400.0
-#: The longest a segment without a receipt, or a void receipt, is kept: ten years.
+#: The longest a segment without a receipt is kept: ten years.
 KEPT_MOST = 3650 * 86400.0
 #: A segment without a receipt that is younger than this is being written: its receipt
 #: is on its way, and `repair` leaves it alone.
@@ -207,31 +207,15 @@ def _unacked_seconds() -> float:
 
 
 UNACKED_SECONDS: float = _unacked_seconds()
-#: A void receipt is the proof that a publication was cancelled (`receipt.py`). It is
-#: kept this long after it was written, so that the writer of the publication, or
-#: whoever took its work, can still be told what became of it: by default as long as
-#: a segment without a receipt is kept, and never shorter than that. Once it is gone,
-#: nothing that is stored tells a cancelled publication from one that was published,
-#: merged and merged again, so whoever asks then is told that it cannot be told
-#: (`IndexFolder.acknowledged`), and an operator settles it.
-VOID_VARIABLE = "TRAILGREP_CHUNK_VOID_SECONDS"
-
-
-def _void_seconds() -> float:
-    """`TRAILGREP_CHUNK_VOID_SECONDS`, read once when the program starts: from
-    `UNACKED_SECONDS` to ten years; `UNACKED_SECONDS` when it is not set or is no
-    number."""
-    text = os.environ.get(VOID_VARIABLE, "").strip()
-    try:
-        found = float(text) if text else UNACKED_SECONDS
-    except ValueError:
-        found = UNACKED_SECONDS
-    if found != found:
-        found = UNACKED_SECONDS
-    return max(UNACKED_SECONDS, min(found, KEPT_MOST))
-
-
-VOID_SECONDS: float = _void_seconds()
+#: A void receipt is the proof that a publication was cancelled (`receipt.py`), and
+#: the proof is never dropped: the writer of the publication, or whoever took its
+#: work, is told what became of it however late it asks. A void receipt that is this
+#: old, and whose segment is gone, is put away: its name goes into the one record of
+#: the cancelled publications of the index, and the receipt is removed
+#: (`IndexFolder._put_away`). The age changes where the proof is kept and nothing
+#: that anyone is told, so it has no setting of its own: it is the time a segment
+#: without a receipt is kept.
+VOID_SECONDS: float = UNACKED_SECONDS
 #: How long a writer goes on looking for the reservation of a receipt it has just
 #: made, when the folder says the file is not there (`IndexFolder._publish_receipt`).
 #: A shared or a network folder can say so for a moment of a file this process linked
@@ -892,23 +876,40 @@ class IndexFolder(object):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
-        """Write the settings, with the lock held. `new`: they are the first of an
-        index that is being created. In a folder the lock is all it takes: a file is
-        replaced when the call says so and not later. In a bucket a request can arrive
-        late, and the write is one that is done only on the settings that were read
-        (`IndexBucket.write_meta`)."""
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
+        """Write the settings, with the lock held. In a folder the lock is all it
+        takes to change them: a file is replaced when the call says so and not later.
+        In a bucket a request can arrive late, and the write is one that is done only
+        on the settings that were read (`IndexBucket.write_meta`).
+
+        `new`: they are the first of an index that is being created. Those are linked
+        into place, which a folder does only when no file has the name. False when
+        one has: another creator wrote its settings first, they stay as they are, and
+        nothing was written. The lock keeps two creators apart only where both see
+        it, and the look that found no settings can have been answered wrongly
+        (`asked`); the first settings once replaced whatever was there, and with them
+        the identity of an index that held events."""
         temporary = "%s.%d.%s.tmp" % (self.meta_path, os.getpid(), os.urandom(4).hex())
         try:
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump(meta, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, self.meta_path)
+            if new:
+                try:
+                    os.link(temporary, self.meta_path)     # fails when there are settings
+                except FileExistsError:
+                    if not _linked(temporary, self.meta_path):
+                        return False
+                finally:
+                    _drop(temporary)
+            else:
+                os.replace(temporary, self.meta_path)
             sync_folder(self.path)
         except OSError as err:
             raise EngineError("chunk engine: cannot write the settings of the index %s: %s"
                               % (self.name, err))
+        return True
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:
@@ -966,7 +967,14 @@ class IndexFolder(object):
             try:
                 handle = open(path, "a+")
             except FileNotFoundError:
-                # No folder: the index was deleted, perhaps while this waited.
+                # No folder: the index was deleted, perhaps while this waited. That
+                # is taken from the settings and from nothing else: when they are
+                # there, it was the folder that was answered "not there".
+                if self.exists():
+                    raise EngineError("chunk engine: cannot lock the index %s: its folder "
+                                      "was said not to be there, and its settings are. "
+                                      "Nothing was changed. Run the call again."
+                                      % (self.name,), status=503)
                 raise EngineError("index %r not found" % (self.name,), status=404)
             except OSError as err:
                 raise EngineError("chunk engine: cannot lock the index %s: %s"
@@ -1003,14 +1011,7 @@ class IndexFolder(object):
         partial. So the folder is listed again, `LISTING_TRIES` times at most; after
         that the receipt is left out, as one that was never written."""
         for left in range(LISTING_TRIES - 1, -1, -1):
-            try:
-                names = asked(self.path, os.listdir, "cannot list the index %s" % (self.name,))
-            except FileNotFoundError:
-                raise EngineError("index %r not found" % (engine_index_id(self.name),),
-                                  status=404)
-            except OSError as err:
-                raise EngineError("chunk engine: cannot list the index %s: %s"
-                                  % (self.name, err))
+            names = self._names()
             records: List[Tuple[int, str]] = []
             receipts: Dict[str, Tuple[str, int, str, int]] = {}
             stale = False
@@ -1039,6 +1040,54 @@ class IndexFolder(object):
         # read) is one file: a segment read twice had its events in an answer twice.
         return (sorted(name for name in shown if name.endswith(SUFFIX)), sorted(set(records)),
                 receipts)
+
+    def _names(self) -> List[str]:
+        """The names in the folder of the index.
+
+        A folder that is not there means that there is no such index, and "no such
+        file" is the answer of one moment (`asked`): the folder is asked
+        `SETTINGS_LOOKS` times, and is there when the folder of the engine lists it.
+
+        A shared folder can also say so of a folder that was removed and made again
+        under its name: the shared folders of Docker Desktop did, for an index that
+        had been deleted and created again, while the settings inside it could be
+        read by their name. A search of the new index failed with "not found". The
+        settings cannot be there without the folder. So when the folder is said not
+        to be there, and its settings answer or a listing shows it, the folder is
+        listed again, after the pauses of `_receipt_looks` and for as long. After
+        that the call fails, and does not say "not found". An index that is not
+        there has no settings either, and is told so without a pause. Another error
+        of the listing is not waited for longer than `asked` does."""
+        said: List[OSError] = []
+
+        def listed(path: str) -> List[str]:
+            try:
+                return os.listdir(path)
+            except OSError as err:
+                said[:] = [err]
+                raise
+
+        looks: Optional[Iterator[bool]] = None
+        while True:
+            failed: Optional[EngineError] = None
+            try:
+                return asked(self.path, listed, "cannot list the index %s" % (self.name,))
+            except FileNotFoundError:
+                # Said every time, and the folder of the engine does not list it.
+                if not self.exists():
+                    raise EngineError("index %r not found" % (engine_index_id(self.name),),
+                                      status=404)
+            except EngineError as err:
+                # Not settled: an error, or "no such file" for a folder that is listed.
+                if not said or not isinstance(said[0], FileNotFoundError):
+                    raise
+                failed = err
+            if looks is None:
+                looks = self._receipt_looks()
+            if not next(looks, False):
+                raise failed or EngineError(
+                    "chunk engine: cannot list the index %s: its folder is said not to be "
+                    "there, and its settings are in it" % (self.name,))
 
     def _receipt_length(self, name: str, stored: bool = True) -> int:
         """How long the receipt of this name is, which is what says its state
@@ -1900,11 +1949,23 @@ class IndexFolder(object):
         A void receipt that stands is the proof of a cancellation by itself: only one
         of "publish" and "cancel" can replace a reservation, under the lock on its
         inode. So the answer is no whether the segment is still stored or a sweep has
-        removed it (`sweep` keeps the void receipt for `VOID_SECONDS`). A writer that
-        asked after the segment was removed was otherwise told "it cannot be told"
-        for ever. Without that lock a void receipt may have been made beside a receipt
-        that a commit record has since retired, so the segment must be seen to be
-        part of nothing as well."""
+        removed it. A writer that asked after the segment was removed was otherwise
+        told "it cannot be told" for ever. Without that lock a void receipt may have
+        been made beside a receipt that a commit record has since retired, so the
+        segment must be seen to be part of nothing as well.
+
+        The proof has no age at which it ends. A sweep puts an old void receipt away
+        into the record of the cancelled publications of the index and removes it
+        after that (`_put_away`); so the receipt is asked for first and the record
+        second, and the answer is no from either. Before, the receipt was removed
+        after seven days and nothing was kept in its place: a job that was started
+        again later than that was told "it cannot be told", because a cancelled
+        publication then looked like one that was published, merged twice and
+        emptied. That one is still told so: no record holds its name, and nothing
+        that is stored says what became of it.
+
+        The receipt is asked for by its name as well as in the look: the listing of
+        a shared folder can leave a file out that is there (`survey`)."""
         try:
             name = receipt_name(segment_id, size, uid)
             if fcntl is not None:
@@ -1920,12 +1981,88 @@ class IndexFolder(object):
             return False
         if found.confirms([segment_id]):
             return True
-        if name in found.voids and (
-                fcntl is not None
-                or any(segment.id == segment_id and segment.size == size
-                       for segment in found.loose)):
-            return False
+        if fcntl is None:
+            return False if name in found.voids and any(
+                segment.id == segment_id and segment.size == size
+                for segment in found.loose) else None
+        try:
+            if name in found.voids or self._void(name) or self._voided(name, uid):
+                return False
+        except OSError:
+            pass
         return None
+
+    def _void(self, name: str) -> bool:
+        """Whether the receipt under this name is a void one, asked of the file."""
+        try:
+            with open(os.path.join(self.path, name), "rb") as handle:
+                return handle.read(len(VOID) + 1) == VOID
+        except FileNotFoundError:
+            return False
+
+    def _voided(self, name: str, uid: Optional[str]) -> bool:
+        """Whether the void receipt under this name was put away: whether the record
+        of the cancelled publications of the index with this identity holds the name
+        (`_put_away`). The record is read a block at a time and is not kept."""
+        try:
+            with open(os.path.join(self.path, voided_name(uid)), "rb") as handle:
+                return voided_in(handle.read, name)
+        except FileNotFoundError:
+            return False
+
+    def _put_away(self, looked: Survey, now: float) -> None:
+        """Put the old void receipts of the index away, with the lock held.
+
+        A void receipt is the proof that a publication was cancelled, and whoever
+        asks about that publication must get that answer however late it asks. As a
+        file of its own it is a name in every listing of the index, for good. So a
+        void receipt that is older than `_void_age`, and whose segment is not stored
+        any more, is put away: its name is added to one record, a file of names
+        that is only ever added to (`receipt.voided_name`), the record is made to
+        last, and only then is the receipt removed. The proof is in one of the two
+        places at every moment, and `acknowledged` asks them in that order.
+
+        A receipt whose segment is still stored stays: without it the segment would
+        look like one that lost its receipt (`Survey.unacked`). So does every one
+        when the record cannot be written; the next sweep tries again. A name that
+        is in the record already, because its receipt could not be removed the time
+        before, is not added twice: the record is gone through once for that.
+
+        Where a reservation cannot be replaced under a lock on its inode a void
+        receipt proves nothing without its segment (`acknowledged`), and nothing
+        would read the record: there an old void receipt is removed, as before."""
+        old = []
+        for name in looked.voids:
+            parts = receipt_parts(name)
+            try:
+                written = os.stat(os.path.join(self.path, name)).st_mtime
+            except OSError:
+                continue
+            if parts is not None and now - written > self._void_age() \
+                    and not os.path.lexists(os.path.join(self.path, parts[0] + SUFFIX)):
+                old.append(name)
+        if not old:
+            return
+        if fcntl is not None:
+            try:
+                with open(os.path.join(self.path, voided_name(looked.uid)), "ab+") as record:
+                    record.seek(0)
+                    new = set(old) - voided_among(record, old)
+                    if new:
+                        size = record.seek(0, os.SEEK_END)
+                        if size:
+                            record.seek(size - 1)
+                        record.write(voided_lines(new, record.read(1)))
+                        record.flush()
+                    os.fsync(record.fileno())
+                sync_folder(self.path)
+            except OSError:
+                return
+        for name in old:
+            try:
+                os.unlink(os.path.join(self.path, name))
+            except OSError:
+                pass
 
     def _wrote(self, segment_id: str, replaces: Sequence[str]) -> None:
         """A segment was written. One that replaces others is part of the index for
@@ -2150,10 +2287,17 @@ class IndexFolder(object):
         if mine and own is not None and self._base == own[0] and looked.record is not None \
                 and looked.record.index == own[1] and looked.record.number < own[0]:
             lacks.append("the commit record %d it has read or written" % (own[0],))
-        before = set(name for segment in looked.found if segment.id not in pending
-                     for name in segment.replaces)
+        # Out of the index by something other than what this holder wrote and has not
+        # committed: the record says so, or a segment that is not one of those took it
+        # in or replaces it. `looked.removed` does not say that: in an index without a
+        # record it holds what the holder's own new segment replaces (`_merged`), and
+        # a rewrite that is correct read exactly those.
+        settled = [segment for segment in looked.found if segment.id not in pending]
+        said = looked.record.removed if looked.record is not None else frozenset()
+        gone = said | self._merged(settled, looked.record, said)
+        before = set(name for segment in settled for name in segment.replaces)
         out = sorted(segment.id for segment in removing
-                     if segment.id in looked.removed or segment.id in before)
+                     if segment.id in gone or segment.id in before)
         if out and pending and not lacks:
             return out, True
         lacks += ["the segment %s it read" % (segment.id,) for segment in removing
@@ -2201,17 +2345,30 @@ class IndexFolder(object):
             raise EngineError("chunk engine: cannot remove the receipt %s of the index "
                               "%s: %s" % (name, self.name, err))
 
-    def start(self, uid: Optional[str]) -> None:
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
         """With the lock held, before the settings of a new index are written: write
         its first commit record, which names no segment. From its first moment the
         index has a record, so that one found without a record is known to have lost
-        it. What an index of the name that is gone left of records is removed."""
+        it. Returns the name of that record, and the names of the records that were
+        stored before it, for `started`.
+
+        Those are what an index of the name that is gone left, or the records of
+        another creator that is at work at the same moment: which, the first settings
+        decide (`write_meta`). They were once removed here, and a creator that then
+        found the settings of the other one in place had taken its record away."""
         records = self._records()
         record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
-        self._drop_records([name for _, name in records])
+        return name_of(record.number, record.index), [name for _, name in records]
+
+    def started(self, record: str, older: Sequence[str], made: bool) -> None:
+        """After `start` and the write of the first settings. `made`: this call wrote
+        them, so the records that were there before it are of nothing and go. Not
+        `made`: another creator's settings are there and its index is the index; the
+        record of this call goes, by its name, and nothing else."""
+        self._drop_records(older if made else [record])
 
     def _records(self) -> List[Tuple[int, str]]:
         """The commit records that are stored now, as `(number, name)`, in order."""
@@ -2457,7 +2614,7 @@ class IndexFolder(object):
         return old
 
     def _void_age(self) -> float:
-        """How long a void receipt is kept after it was written (`VOID_SECONDS`)."""
+        """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
         return VOID_SECONDS
 
     def _older(self, segments: Sequence[Segment], seconds: float) -> List[Segment]:
@@ -2517,15 +2674,16 @@ class IndexFolder(object):
                     self._finish_receipt(name, VOID)
             except OSError:
                 pass
+        # A void receipt outlives the segment it kept out: it is what tells the
+        # writer of a cancelled publication to send its events again. An old one is
+        # put away, and its name is kept for as long as the index is.
+        self._put_away(looked, now)
         for name in names:
-            void = name in looked.voids
-            if not void and not name.endswith(".tmp"):
+            if not name.endswith(".tmp"):
                 continue
             path = os.path.join(self.path, name)
             try:
-                # A void receipt outlives the segment it kept out: it is what tells
-                # the writer of a cancelled publication to send its events again.
-                if now - os.stat(path).st_mtime > (self._void_age() if void else STALE_SECONDS):
+                if now - os.stat(path).st_mtime > STALE_SECONDS:
                     os.unlink(path)
             except OSError:
                 pass

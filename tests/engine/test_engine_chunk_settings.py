@@ -597,3 +597,41 @@ def test_in_a_bucket_delete_index_does_not_answer_ok_with_the_index_there(
         assert not there and times == 1
     else:
         assert said.status != 404 and there and ids(lake.open()) == ["1"]
+
+
+# ------------------------------------------------------------------ the lock
+
+
+@pytest.mark.parametrize("act", [
+    lambda engine: engine.compact("t"),
+    lambda engine: engine.repair("t"),
+    lambda engine: engine.set_retention("t", 30),
+    lambda engine: engine.apply_retention("t"),
+    lambda engine: engine.delete_matching("t", '_id:"1"'),
+], ids=["compact", "repair", "set_retention", "apply_retention", "delete_matching"])
+def test_a_lock_that_is_answered_not_there_is_no_missing_index(folder, monkeypatch, act):
+    """The lock of a folder is a file in it. "No such file" for it means that the
+    folder is gone, which was told as "no such index" by every operation but
+    `delete_index`: a caller that takes a 404 for a refusal gave the request up."""
+    writer, _ = filled(folder)
+    assert writer.set_retention("t", 3650) == 3650
+    lock = str(folder.root / "chunks" / "trailgrep-t" / "lock")
+    with monkeypatch.context() as patch:
+        fault = Odd(patch, "open", lambda path: path == lock, no_such_file, times=99,
+                    modes=("a+",))
+        with pytest.raises(EngineError) as caught:
+            act(writer)
+    assert fault.fired and caught.value.status != 404, \
+        "an index that is there was called missing: %s" % (caught.value,)
+    reader = folder.open()
+    assert ids(reader) == EVERY and reader.retention("t") == 3650
+
+
+def test_a_lock_that_is_not_there_because_the_index_is_gone_is_still_a_404(folder):
+    writer, _ = filled(folder)
+    held = writer._folder("t")
+    folder.open().delete_index("t")
+    with pytest.raises(EngineError) as caught:
+        with held.locked():
+            pass
+    assert caught.value.status == 404

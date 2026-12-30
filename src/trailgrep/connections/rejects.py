@@ -11,7 +11,9 @@ such records of each connection, in the table `connection_rejects` of `state.py`
               events the search engine refused, as one entry per minute and index with
               a count, because the engine says how many and not which;
               an item a push receiver refused, with the start of its text, and a push
-              request that was refused as a whole after its token was accepted
+              request that was refused as a whole after its token was accepted;
+              a pushed event or a listener's line that can never be written to storage
+              (text UTF-8 cannot hold), which is left out while the others are stored
     not       an event that got a fallback time; a record a transform step raised on
               (the step is skipped and the event is indexed); a record that `filter`,
               `drop`, `sample` or `dedupe` removed on purpose; a push request with a
@@ -60,6 +62,7 @@ DETAIL_CHARS = 300
 # Reason codes besides the ones the format readers give (`trailgrep.ingest.formats`).
 EMPTY_OBJECT = "empty_object"
 RECORD_TOO_LARGE = "record_too_large"
+RECORD_NOT_WRITABLE = "record_not_writable"
 OBJECT_UNREADABLE = "object_unreadable"
 ENGINE_REJECTED = "engine_rejected"
 REQUEST_REFUSED = "request_refused"
@@ -72,6 +75,9 @@ REASONS: Dict[str, str] = {
     LINE_NOT_PARSED: "The line parser of the source type could not read the line.",
     EMPTY_OBJECT: "The record is an empty JSON object.",
     RECORD_TOO_LARGE: "The record is larger than one pushed event may be.",
+    RECORD_NOT_WRITABLE: "The record holds text that cannot be written as UTF-8 (half of "
+                         "a surrogate pair, such as a cut emoji) or a value that cannot "
+                         "be written as JSON.",
     OBJECT_UNREADABLE: "The object could not be read to its end.",
     ENGINE_REJECTED: "The search engine refused events.",
     REQUEST_REFUSED: "A push request was refused as a whole.",
@@ -535,6 +541,6 @@ def settle(svc: Any, record: Any) -> int:
 
 __all__ = ["DAY", "EMPTY_OBJECT", "ENGINE_REJECTED", "HIDDEN", "KEEP_SECONDS", "Keeper",
            "MAX_ENTRIES", "OBJECT_UNREADABLE", "OFF", "PER_OBJECT", "REASONS",
-           "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear", "empty_summary",
+           "RECORD_NOT_WRITABLE", "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear", "empty_summary",
            "engine_refused", "entry", "keeps_text", "mask_of", "page", "push_refused",
            "read_option", "refused_of", "request_refused", "settle", "summaries", "summary"]

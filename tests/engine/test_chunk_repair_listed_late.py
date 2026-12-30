@@ -368,12 +368,23 @@ def test_a_record_that_is_gone_is_still_said_to_be_gone(tmp_path, monkeypatch, w
 # --------------------------------------------------------------------------------- verify
 
 
+def unasked(monkeypatch):
+    """Take away the question a look asks by itself. A look asks for the receipt of a
+    segment by its name when the folder lists none, and counts the segment
+    (`IndexFolder._asked`), so a listing that leaves a receipt out no longer gives a
+    look without a published segment. `verify` still looks for one, for the receipt
+    that is published between that question and its own; here the look it must not
+    pass is made by leaving the first question out."""
+    monkeypatch.setattr(store.IndexFolder, "_asked", lambda self, found, receipts: None)
+
+
 def test_verify_waits_for_a_receipt_the_folder_lists_late(tmp_path, monkeypatch, writer):
     monkeypatch.setattr(store, "SEAL_SECONDS", 60)
     monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT)
     writer.ingest("t", [event(1)])
     writer.ingest("t", [event(2)])
     checker = opened(tmp_path)
+    unasked(monkeypatch)
     asked = late(monkeypatch, checker, 3, named(writer, "receipts")[:1])
     started = time.monotonic()
     verified = checker.verify_index("t", deep=True)
@@ -388,6 +399,7 @@ def test_verify_does_not_pass_an_index_it_counted_without_a_published_segment(
     writer.ingest("t", [event(1)])
     writer.ingest("t", [event(2)])
     checker = opened(tmp_path)
+    unasked(monkeypatch)
     late(monkeypatch, checker, None, named(writer, "receipts")[:1])
     verified = checker.verify_index("t")
     assert verified["events"] == 1, "the look is without the segment"

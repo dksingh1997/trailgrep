@@ -140,7 +140,8 @@ Each run of a pull connection does this:
 1. The collector asks the vendor for events since the saved position, one page at a
    time, at most 20 pages in one run. What is left waits for the next run.
 2. The events and the new position are saved together in Trailgrep's own storage as a
-   gzip file of JSON lines under `collect/<collect rule id>/`.
+   gzip file of JSON lines under `collect/<collect rule id>/`. The poll is written
+   down first, with the name the file will have, and the file is written after that.
 3. The file is indexed through the connection's [index rule](index-rules.md), like a
    file from a bucket. Transform steps and [timestamps](timestamps.md) work the same way.
 4. The vendor is not asked again until the saved events are indexed.
@@ -150,6 +151,13 @@ instead of losing events. When a saved file is lost before it is indexed, the ve
 asked again from the position before that poll, and the events of that poll that are
 already indexed are left out of its answer; see "A landed object that is lost before
 it is indexed" in [Landed objects](landed-objects.md).
+
+A run that stops while it writes the files of a poll (the server is killed, the store
+refuses a write) leaves no file behind that Trailgrep does not know of. The poll names
+its files before they are written, so the next run finds a poll of which files are
+missing. It indexes the files that are there, says that the poll was interrupted, and
+asks the vendor again for the rest. A [backfill](backfill.md) of the connection that
+runs later finds no file of that poll to read a second time.
 
 The saved files hold the vendor's records unchanged. For that reason a bucket
 connection of the same source type reads files of those records that someone else
@@ -164,6 +172,22 @@ seconds for most collectors, before the newest event it has seen. The events alr
 delivered from that window are remembered in the saved position and dropped, so the
 overlap does not show up as duplicates. Delivery from the vendor is at-least-once: after
 a crash at the wrong moment, a page can be indexed twice.
+
+### One id, one event
+
+Within one connection the id that the vendor gives an event names it, where the vendor
+gives one: `uuid` for Okta, `_document_id` for GitHub. An event that comes again under
+an id that was already delivered is the same event, and the copy that was stored first
+stays. That is how the overlap above is dropped: by the id, whatever the event holds
+the second time.
+
+One case does not follow this rule. When a saved file was lost and the vendor is asked
+again for its poll, Trailgrep tells the events of the answer apart by all of their
+content, not by the vendor's id; see [Landed objects](landed-objects.md). An event that
+the vendor sends again under the same id with other content, such as a field it filled
+in later, is then not recognised as the one that is already indexed. It is stored a
+second time, and both copies stay searchable. The run does not count such events. To
+find them, search the index for ids that occur twice.
 
 ### The first poll
 
@@ -209,3 +233,5 @@ one read call before it replaces the old one; a failing test changes nothing.
   connection, so the server cannot pin the address it checked. It still checks the name
   as written and what the name resolves to on the server.
 - There is no backfill for pull connections beyond the first poll's lookback.
+- After a saved file was lost, an event that the vendor sends again under the same id
+  with other content is stored a second time; see "One id, one event".

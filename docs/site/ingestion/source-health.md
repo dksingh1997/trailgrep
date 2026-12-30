@@ -84,6 +84,17 @@ A problem with the data that does not decide the status is still listed in `warn
 and in `quality.problems`. A connection that is `quiet` and also gave up on a file says
 both.
 
+A push connection whose first events are stored and not indexed yet says "The first
+events were received and are being indexed." In the rare case that the server stored
+the events and could not write down that it received them, the connection goes on
+saying that it waits for the first event until they are indexed; see "Errors of the
+native endpoint" in [HTTP push](http-push.md). The events are stored all the same.
+
+A file that the store did not hand out (an I/O error of the disk, a 503 of the bucket)
+is not given up and is not counted in `failed_objects`. The run fails with an error
+that names the file, and the connection reads the file again on its next runs; see
+[Landed objects](landed-objects.md).
+
 ## What is measured
 
 | Field | Meaning |

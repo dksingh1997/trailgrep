@@ -416,7 +416,10 @@ class IndexManager(object):
         The new period is saved and pushed to the engine; the answer carries `applied`
         (the engine was read back and agrees) and `notes` when it is not. A shorter
         period removes events, so it needs `confirm` with the name of the index. Under a
-        legal hold the period is saved and not applied."""
+        legal hold the period is saved and not applied.
+
+        The retention of a built-in index cannot be changed here (409 `builtin_index`),
+        as the index cannot be deleted: a period removes its events too."""
         from ..lifecycle import retention
         unknown = sorted(set(body) - set(_PATCHABLE))
         if unknown:
@@ -427,6 +430,15 @@ class IndexManager(object):
             raise bad_request("Send `retention_days` or `description`.")
         engine_name = self._require(request, name, write=True)
         public = public_name(engine_name)
+        if "retention_days" in body and public in BUILTIN:
+            # The built-in indexes are the record of what happened here. A period for
+            # one of them removes that record as surely as a deletion, a little later,
+            # and this request needs no more than the right to change settings.
+            raise conflict(
+                "%s is a built-in index, and its retention cannot be changed through the "
+                "API: a shorter period would remove the record it keeps. How long the "
+                "built-in indexes keep events is the `sysindex` setting, which applies "
+                "when an index is created." % public, "builtin_index")
         if "description" in body and body["description"] is not None \
                 and not isinstance(body["description"], str):
             raise bad_request("`description` must be text.", "description")

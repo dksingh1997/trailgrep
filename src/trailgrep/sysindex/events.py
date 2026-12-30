@@ -68,7 +68,9 @@ _USAGE_KEYS = ("metric", "amount", "index", "source_type", "connection_id", "con
 
 def stable_id(kind: str, key: str) -> str:
     """16 hex characters that are the same every time for the same kind and key."""
-    return hashlib.sha1(("%s#%s" % (kind, key)).encode("utf-8")).hexdigest()[:16]
+    # surrogatepass: a key that holds half of a surrogate pair still gets its id.
+    return hashlib.sha1(("%s#%s" % (kind, key)).encode("utf-8", "surrogatepass")
+                        ).hexdigest()[:16]
 
 
 def event_time(value: Any, now: float) -> str:
@@ -364,10 +366,32 @@ def fit(event: Dict[str, Any], max_bytes: int = MAX_EVENT_BYTES) -> Dict[str, An
     return event
 
 
+def encodable(value: Any) -> Any:
+    """`value` with every text of it in a form that can be encoded as UTF-8. A JSON
+    string may carry half of a surrogate pair (`"\\ud83d"`: a text cut in the middle
+    of an emoji); no index can take it. Such a half becomes U+FFFD, and two halves
+    that belong together become their character. Names of fields are treated alike."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:
+            return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, Mapping):
+        return {encodable(key): encodable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [encodable(item) for item in value]
+    return value
+
+
 def finish(event: Dict[str, Any], now: float) -> Dict[str, Any]:
     """Add `_ingest_time` and the `_all` search field. Call once, when the event is
-    accepted; the result is what every retry sends."""
-    event = fit(event)
+    accepted; the result is what every retry sends. A text that cannot be encoded is
+    made encodable (`encodable`), so that the event is written and not refused."""
+    try:
+        event = fit(event)
+    except UnicodeEncodeError:
+        event = fit(encodable(event))
     event["_ingest_time"] = to_rfc3339(datetime.fromtimestamp(now, UTC))
     event.pop("_all", None)
     event["_all"] = all_values(event)

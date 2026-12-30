@@ -50,7 +50,11 @@ ALLOWED: Dict[str, Set[str]] = {
     "enrich": {"collect", "core"},
     # Decode, parse, normalise, enrich. It is handed an engine; it does not import one.
     "ingest": {"core", "enrich", "objstore", "sources"},
-    "rulepacks": {"core", "query"},
+    # A pack is installed through a rule book that is handed in. When a rule was changed
+    # or removed while the pack was being installed, the book raises the store's errors
+    # (`store.errors`), and the installer has to tell them apart to report the rule as
+    # kept and not as failed. It takes the error classes and nothing else.
+    "rulepacks": {"core", "query", "store"},
     "translate": {"core", "query"},
     "health": {"core", "store"},
 }
@@ -61,7 +65,10 @@ ALLOWED_LAZY: Dict[str, Set[str]] = {
     "store": {"auth", "sinks"},
     "sources": {"core", "query"},
     "sinks": {"objstore", "query"},
-    "streams": {"aws"},
+    # `streams.connection` is the run of a connection that reads a stream. The
+    # connections worker calls it, and it takes the worker's buffer and the ids of the
+    # events already in files from there, at the moment of the run.
+    "streams": {"aws", "connections"},
     "sdk": {"api", "auth"},
     "enrich": {"query"},
     "translate": {"detect", "sources"},
