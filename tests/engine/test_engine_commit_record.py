@@ -389,3 +389,105 @@ def test_a_segment_a_record_names_is_not_discarded_in_a_bucket(tmp_path):
     (live,) = folder.live()
     assert folder.discard([live.id]) == [live.id]
     assert ids(in_bucket(tmp_path)) == [1, 2]
+
+
+# ------------------------------------------------- in a store without conditions
+
+
+def without_conditions(tmp_path):
+    """A store of a plugin, which cannot write only when nothing is there: the store
+    and an engine on it. The record is written there with a plain request."""
+    from trailgrep.objstore import LocalStore
+
+    class Plain(object):
+        def __init__(self, root):
+            self._store = LocalStore(root)
+
+        def __getattr__(self, name):
+            if name in ("put_if_match", "put_if_absent", "read_tagged"):
+                raise AttributeError(name)
+            return getattr(self._store, name)
+
+    plain = Plain(str(tmp_path / "data"))
+    return plain, ChunkEngine("store://plain", store=plain, scan_workers=0, lease_settle=0,
+                              cache_dir=str(tmp_path / "cache"))
+
+
+def record_times_out(plain, monkeypatch, carried_out):
+    """The first write of a commit record does not answer. Returns the list the
+    request is put into, as `(key, data)`."""
+    real, sent = plain._store.put, []
+
+    def put(key, data):
+        if commit.PREFIX in key and not sent:
+            sent.append((key, data))
+            if carried_out:
+                real(key, data)
+            raise OSError("the request timed out")
+        return real(key, data)
+
+    monkeypatch.setattr(plain._store, "put", put)
+    return sent
+
+
+def stored_there(tmp_path):
+    """What another process finds in that store: the events and how many segments."""
+    reader = without_conditions(tmp_path)[1]
+    return ids(reader), len(reader._folder("t").live())
+
+
+def test_a_record_that_was_stored_without_an_answer_is_a_merge_that_was_done(
+        tmp_path, monkeypatch):
+    plain, engine = without_conditions(tmp_path)
+    engine.create_index("t")
+    for number in (1, 2):
+        engine.ingest("t", [event(number)])
+    sent = record_times_out(plain, monkeypatch, carried_out=True)
+    engine.compact("t")
+    monkeypatch.undo()
+    assert len(sent) == 1 and stored_there(tmp_path) == ([1, 2], 1)
+    engine.ingest("t", [event(3)])
+    without_conditions(tmp_path)[1].compact("t")
+    assert stored_there(tmp_path) == ([1, 2, 3], 1)
+
+
+def test_a_record_that_arrives_after_its_call_finds_the_segment_it_names(
+        tmp_path, monkeypatch):
+    """The request is not carried out while the call waits, and the store carries it
+    out later. A writer that removed its merge because the call had failed left a
+    record that names a segment nobody has."""
+    plain, engine = without_conditions(tmp_path)
+    engine.create_index("t")
+    for number in (1, 2):
+        engine.ingest("t", [event(number)])
+    sent = record_times_out(plain, monkeypatch, carried_out=False)
+    with pytest.raises(EngineError, match="cannot be told"):
+        engine.compact("t")
+    monkeypatch.undo()
+    assert stored_there(tmp_path) == ([1, 2], 2), "not merged, and whole"
+    plain._store.put(*sent[0])
+    assert stored_there(tmp_path) == ([1, 2], 1), "merged, and whole"
+
+
+def test_a_record_that_never_arrives_is_a_merge_that_is_made_again(tmp_path, monkeypatch):
+    plain, engine = without_conditions(tmp_path)
+    engine.create_index("t")
+    for number in (1, 2):
+        engine.ingest("t", [event(number)])
+    record_times_out(plain, monkeypatch, carried_out=False)
+    with pytest.raises(EngineError, match="cannot be told"):
+        engine.compact("t")
+    monkeypatch.undo()
+    engine.compact("t")
+    assert stored_there(tmp_path) == ([1, 2], 1)
+
+
+def test_the_first_record_that_was_stored_without_an_answer_is_an_index(
+        tmp_path, monkeypatch):
+    plain, engine = without_conditions(tmp_path)
+    sent = record_times_out(plain, monkeypatch, carried_out=True)
+    engine.create_index("t")
+    monkeypatch.undo()
+    assert len(sent) == 1
+    engine.ingest("t", [event(1)])
+    assert stored_there(tmp_path) == ([1], 1)

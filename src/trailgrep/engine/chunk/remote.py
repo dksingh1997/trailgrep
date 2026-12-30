@@ -2521,7 +2521,17 @@ class IndexBucket(IndexFolder):
             commits = self._listing()[4]
             if commits and commits[-1][0] >= record.number:
                 return False
-            self.bucket.put(key, data)
+            try:
+                self.bucket.put(key, data)
+            except EngineError as err:
+                # As above. This write replaces what is there, so another record
+                # under the name does not say that this one will not arrive.
+                if not self._stored_as(key, data):
+                    self._pending = set()
+                    self._forget()
+                    raise EngineError("chunk engine: it cannot be told whether the commit "
+                                      "record %s of the index %s was stored (%s). Run the "
+                                      "operation again." % (name, self.name, err))
             done = True
         elif not done:
             # Refused: the name is taken, by another writer's record or by this one,

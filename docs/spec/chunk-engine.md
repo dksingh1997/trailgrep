@@ -758,7 +758,9 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   operation is done. When nothing is there, the operation fails with "it cannot be
   told whether the commit record NAME of the index NAME was stored (...). Run the
   operation again." What the writer wrote stays, because the record may still arrive
-  and name it.
+  and name it. A store that cannot make the conditional write is treated the same
+  way: its plain write of the record used to fail the operation without that look,
+  and the writer then removed a merge whose record was stored or arrived later.
 - **Segments of new events.** The next record names them: at the next merge, deletion
   or retention run, at `ChunkEngine.compact`, or when an `ingest` call finds the lock
   free and the oldest such segment is old enough (`IndexFolder.seal`). How old is
