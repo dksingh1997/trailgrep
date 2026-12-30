@@ -37,12 +37,15 @@ _KEEP_READ = 1000
 
 
 class AlertError(ValueError):
-    """A change to an alert that cannot be made. `field` names what was wrong."""
+    """A change to an alert that cannot be made. `field` names what was wrong. `status`
+    is 400, or 409 when the change contradicts what is stored (the alert is in another
+    case)."""
 
-    def __init__(self, message: str, field: Optional[str] = None):
+    def __init__(self, message: str, field: Optional[str] = None, status: int = 400):
         ValueError.__init__(self, message)
         self.message = message
         self.field = field
+        self.status = status
 
 
 def _actor_name(actor: Any) -> str:
