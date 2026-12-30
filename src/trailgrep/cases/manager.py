@@ -807,7 +807,10 @@ class CaseManager(object):
         """(filters the store applies, a test for what it cannot filter or None)."""
         filters = {}  # type: Dict[str, Any]
         if status:
-            filters["status"] = [_choice(item, "status", CASE_STATUSES) for item in status]
+            wanted = [_choice(item, "status", CASE_STATUSES) for item in status]
+            # A case that was stored without a status is shown as an open one (`brief`,
+            # the figures), so the open cases hold it: None asks the store for those.
+            filters["status"] = wanted + [None] if "open" in wanted else wanted
         if severity:
             filters["severity"] = [_choice(item, "severity", SEVERITIES) for item in severity]
         if owner:

@@ -399,7 +399,9 @@ the target; the target lists it in `merged_from`.
 
 `GET /v1/cases` lists cases, newest first. Filters: `status`, `severity`, `owner` (or
 `assignee`), `tag`, `q` for text in the title or the description, and `alert_id` to find
-the case of an alert.
+the case of an alert. A case that was stored without a status (one written into the
+database by another program) is shown as `open` everywhere, and `status=open` lists and
+counts it.
 
 ## Case figures
 

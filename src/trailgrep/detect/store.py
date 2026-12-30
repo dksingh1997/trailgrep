@@ -34,6 +34,9 @@ MAX_NOTE_CHARS = 10000
 Keep = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
 #: Alerts read at once while a page is filled alert by alert (`keep`).
 _KEEP_READ = 1000
+#: What the metadata store is asked for the detections that are not suppressed: a
+#: detection that does not say is not (`Detection.suppressed`), and None stands for those.
+_NOT_SUPPRESSED = (False, None)
 
 
 class AlertError(ValueError):
@@ -493,7 +496,7 @@ class StoreDetectionStore(DetectionStore):
         elif rule_ids is not None:
             filters["rule_id"] = list(rule_ids)
         if suppressed is not None:
-            filters["suppressed"] = bool(suppressed)
+            filters["suppressed"] = True if suppressed else list(_NOT_SUPPRESSED)
         if start is not None or end is not None:
             span: Dict[str, Any] = {}
             if start is not None:
@@ -510,7 +513,7 @@ class StoreDetectionStore(DetectionStore):
     def fired_times(self, rule_id: str, dedup_key: str,
                     status: Optional[str] = None) -> List[float]:
         filters: Dict[str, Any] = {"rule_id": rule_id, "dedup_key": dedup_key,
-                                   "suppressed": False}
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if status is not None:
             filters["status"] = status
         page = self.store.list("detections", filters, limit=200, order="desc")
@@ -647,7 +650,8 @@ class StoreDetectionStore(DetectionStore):
     def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
                          status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         """See `DetectionStore.detection_counts`: one grouped count in the database."""
-        filters: Dict[str, Any] = {"rule_id": list(rule_ids), "suppressed": False}
+        filters: Dict[str, Any] = {"rule_id": list(rule_ids),
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if start is not None:
             filters["_time"] = {"gte": iso(start)}
         if status is not None:
