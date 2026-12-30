@@ -2696,6 +2696,11 @@ class IndexBucket(IndexFolder):
             commits = self._listing()[4]
             if commits and commits[-1][0] >= record.number:
                 return False
+            # And the name is asked for by itself: a listing can show a record late,
+            # and the record of another writer was then written over. What it named
+            # was part of nothing from there on.
+            if self.bucket.exists(key):
+                return False
             try:
                 self.bucket.put(key, data)
             except EngineError as err:

@@ -438,6 +438,36 @@ def test_a_repair_by_a_listing_that_stays_behind_a_commit_changes_nothing(
     whole(search(open_at(tmp_path, kind, "after")))
 
 
+def test_a_record_written_by_a_listing_that_is_behind_does_not_replace_the_newest(
+        tmp_path, monkeypatch):
+    """A store that cannot write an object only when none is there: the writer of a
+    commit record looks whether a record has its number, then writes. Its listing
+    does not show the record another machine wrote under that number: the record was
+    written over, and the segment only that record named was part of nothing."""
+    writer, receipt = published_by_receipt(tmp_path, monkeypatch, "bucket")
+    reader = open_at(tmp_path, "bucket", "reader")
+    before = records_of(writer)
+    sealed_by(open_at(tmp_path, "bucket", "other"), stopped=True)
+    newest, = [name for name in records_of(writer) if name not in before]
+    with open(os.path.join(files_of(writer), newest), "rb") as handle:
+        written = handle.read()
+    lists(monkeypatch, reader, behind(receipt, before))
+    real = reader.bucket.put_if_absent
+    monkeypatch.setattr(reader.bucket, "put_if_absent",
+                        lambda key, data: None if key.endswith(newest) else real(key, data))
+    assert reader.ingest("t", [event(3)]) == {"ingested": 1, "rejected": 0}
+    folder = reader._folder("t")
+    with pytest.raises(EngineError, match="rewritten by another writer"):
+        with folder.locked():
+            folder.seal(force=True)
+    monkeypatch.undo()
+    with open(os.path.join(files_of(writer), newest), "rb") as handle:
+        assert handle.read() == written
+    found = search(open_at(tmp_path, "bucket", "after"))
+    assert numbers(found) == [1, 2, 3] and not found.get("partial")
+    assert found["hits"]["total"] == {"value": 3, "relation": "eq"}
+
+
 # -- what is not asked -------------------------------------------------------------------
 
 
