@@ -87,7 +87,9 @@ class _Bounded(object):
     """One check, made on a thread of its own and waited for no longer than `seconds`.
 
     While a call has not come back no second one is started: every caller waits for the
-    one that runs. A hung engine therefore holds one thread, however often it is asked."""
+    one that runs. A hung engine therefore holds one thread, however often it is asked.
+    `ok` is None when the thread of the check could not be started (the process is out
+    of threads): nothing was asked, and the next call tries again."""
 
     def __init__(self, seconds: float):
         self.seconds = seconds
@@ -95,13 +97,18 @@ class _Bounded(object):
         self._thread: Optional[threading.Thread] = None
         self._answer: List[bool] = []
 
-    def ok(self, check: Callable[[], bool]) -> bool:
+    def ok(self, check: Callable[[], bool]) -> Optional[bool]:
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
-                self._answer = []
-                self._thread = threading.Thread(target=self._run, args=(check, self._answer),
-                                                name="trailgrep-readyz", daemon=True)
-                self._thread.start()
+                answer: List[bool] = []
+                thread = threading.Thread(target=self._run, args=(check, answer),
+                                          name="trailgrep-readyz", daemon=True)
+                try:
+                    thread.start()
+                except Exception:  # noqa: BLE001 - "can't start new thread"
+                    self._thread = None
+                    return None
+                self._thread, self._answer = thread, answer
             thread, answer = self._thread, self._answer
         thread.join(self.seconds)
         return answer == [True]
@@ -142,13 +149,16 @@ def readyz(app: Any, request: Request) -> Any:
     """Readiness for load balancers and container probes. Ready when the database opens
     and the search engine answers its health call, each within its bound: two seconds,
     or what `TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`
-    say. Otherwise the answer is 503 with one word, `database` or `engine`. It needs
+    say. Otherwise the answer is 503 with one word: `database`, `engine`, or `threads`
+    when the process could not start the thread of a check. It needs
     no sign-in and says nothing else, a hung engine holds it no longer than the bound,
     and a process of every role answers it, a worker too."""
     checks = _ready_checks(app)
     for part, check in (("database", _database_answers), ("engine", _engine_answers)):
-        if not checks[part].ok(lambda check=check: check(app)):
-            body = {"status": "not ready", "reason": part}
+        found = checks[part].ok(lambda check=check: check(app))
+        if found is not True:
+            # None: the check was not made at all. The probe still gets its answer.
+            body = {"status": "not ready", "reason": "threads" if found is None else part}
             return Response(503, json.dumps(body).encode("utf-8"))
     return {"status": "ready"}
 

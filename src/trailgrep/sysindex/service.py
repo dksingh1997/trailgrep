@@ -13,7 +13,8 @@ creation of an index are waited for `REQUEST_SECONDS` at most (`trailgrep.sysind
 the flush and the drain of the outbox of one round `FLUSH_SECONDS` each in all, and
 `stop` gives its last round `STOP_SECONDS`.
 What a server has buffered when it stops while the engine is away is not lost with it:
-`keep` writes it to the store, and the tick of the server that runs next takes it back.
+`keep` writes it to the store, and the tick of the server that runs next writes it to
+its index from there (`drain_kept`). It leaves the store when the engine has it.
 The event shapes are in `trailgrep.sysindex.events`; buffering and retry in
 `trailgrep.sysindex.writer`; roll-ups and the cost estimate in `trailgrep.sysindex.usage`.
 """
@@ -50,11 +51,12 @@ CONFIG_KEY = "sysindex_retention_days"     # app config: {"audit": 400}
 OUTBOX_BATCH = 500
 OUTBOX_ROUNDS = 20                         # at most 10,000 outbox events per tick
 #: Where a server that stops leaves the events it could not write: one topic of the
-#: store's outbox per index. A message holds events of about `KEPT_BYTES` together.
+#: store's outbox per index. A message holds events of about `KEPT_BYTES` together,
+#: `KEPT_EVENTS` at most, so that it is one request to the engine.
 KEPT_TOPIC = "sysindex.kept."
 KEPT_BYTES = MAX_BODY_BYTES // 2
-KEPT_MESSAGES = 50                         # taken back in one transaction
-KEPT_ROUNDS = 40                           # per index and tick
+KEPT_EVENTS = 400
+KEPT_MESSAGES = 50                         # written in one tick, per index
 NO_PRICE_TABLE = ("Amounts are turned off in the `pricing` setting, so the lines carry GB "
                   "only. Save a price table there, or remove the setting to see the list "
                   "price of the hosted service.")
@@ -65,6 +67,57 @@ def _count(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return max(0, value)
+
+
+def _scope(index: str, seq: int) -> str:
+    """The name under which the requests for one kept message are written down."""
+    return "%s.kept.%d" % (index, seq)
+
+
+def _parts(events: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """Events in runs of about `KEPT_BYTES` and `KEPT_EVENTS` at most, in order: one
+    run is one message."""
+    parts, part, size = [], [], 0   # type: ignore[var-annotated]
+    for event in events:
+        weight = shapes.encoded_size(event)
+        if part and (size + weight > KEPT_BYTES or len(part) >= KEPT_EVENTS):
+            parts.append(part)
+            part, size = [], 0
+        part.append(event)
+        size += weight
+    if part:
+        parts.append(part)
+    return parts
+
+
+def keep_usage(store: Any, events: List[Mapping], now: float) -> int:
+    """Write usage events that no `sysindex` service took to the store, the way a
+    server that stops leaves its own: the service of the server that runs next writes
+    them to `_usage` (`drain_kept`). For the server app, whose `record_usage` keeps the
+    events in memory while it has no such service. Returns how many were kept: an
+    event that has no place in the index (no metric, an amount that is no number) or
+    is too large to keep is not. All that can be kept or nothing: what the store
+    raises is raised, and then nothing was written."""
+    nonce, docs = os.urandom(6).hex(), []
+    for number, event in enumerate(events):
+        try:
+            docs.append(shapes.finish(
+                shapes.usage_event(event, now, "%s#%d" % (nonce, number)), now))
+        except Exception:  # noqa: BLE001 - not an event of the index
+            continue
+    kept, done, work = Outbox(store), 0, deque(_parts(docs))
+    with store.transaction():
+        while work:
+            part = work.popleft()
+            try:
+                kept.add(KEPT_TOPIC + USAGE, {"events": part})
+                done += len(part)
+            except ValueError:
+                if len(part) > 1:
+                    half = len(part) // 2
+                    work.appendleft(part[half:])
+                    work.appendleft(part[:half])
+    return done
 
 
 class _Place(object):
@@ -226,24 +279,9 @@ class SysIndexService(object):
                                                              self.writer.buffered()))
         self.keep()
 
-    @staticmethod
-    def _parts(events: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
-        """Events in runs of about `KEPT_BYTES`, in order: one run is one message."""
-        parts, part, size = [], [], 0   # type: ignore[var-annotated]
-        for event in events:
-            weight = shapes.encoded_size(event)
-            if part and size + weight > KEPT_BYTES:
-                parts.append(part)
-                part, size = [], 0
-            part.append(event)
-            size += weight
-        if part:
-            parts.append(part)
-        return parts
-
     def keep(self) -> int:
         """Write what is buffered and not written to the store, for the server that
-        runs next: `take_back` in its tick puts it into its buffers. Called when this
+        runs next: `drain_kept` in its tick writes it to its index. Called when this
         server stops, after the last round. Returns how many events were kept.
 
         A request the engine could not tell of is kept with what `resolve` takes, so
@@ -268,37 +306,39 @@ class SysIndexService(object):
         except Exception:  # noqa: BLE001
             pass
 
-    @staticmethod
-    def _message(part: List[Dict[str, Any]], request: Optional[Dict[str, Any]],
-                 before: int) -> Dict[str, Any]:
-        """What is written to the store for a run of events: the events, and for a run
-        of a request the engine could not tell of what `resolve` takes and where the
-        run starts in the request."""
-        body = {"events": part}  # type: Dict[str, Any]
-        if request is not None:
+    def _put(self, index: str, part: List[Dict[str, Any]],
+             request: Optional[Dict[str, Any]], before: int) -> None:
+        """Write one run of events to the store as a message. A run of a request the
+        engine could not tell of gets the record of that request beside it, in the
+        same transaction (`trailgrep.sysindex.journal`, in the scope of the message):
+        whoever writes the message asks the engine about it first."""
+        with self.store.transaction():
+            seq = self.kept.add(KEPT_TOPIC + index, {"events": part})
+            if request is None:
+                return
             pending = request["pending"]
             # The counts of `pending` start at the first event of the request; what
             # the engine refused of it is counted with the first run only.
             refused = request["refused"] if not before else max(
                 request["refused"], _count(pending.get("rejected")))
-            body.update(pending=pending, known=request["known"] + before, refused=refused)
-        return body
+            self.journal.claim(_scope(index, seq), [event.get("_id") for event in part],
+                               pending, (), None, request["known"] + before, refused)
 
     def _keep(self) -> int:
         total = 0
         for index, handed in sorted(self.writer.hand_over().items()):
             # (events, the request they are of or None, how many events before them)
-            work = deque((part, None, 0) for part in self._parts(handed["events"]))
+            work = deque((part, None, 0) for part in _parts(handed["events"]))
             for request in handed["held"]:
                 before = 0
-                for part in self._parts(request["events"]):
+                for part in _parts(request["events"]):
                     work.append((part, request, before))
                     before += len(part)
             kept = 0
             while work:
                 part, request, before = work.popleft()
                 try:
-                    self.kept.add(KEPT_TOPIC + index, self._message(part, request, before))
+                    self._put(index, part, request, before)
                     kept += len(part)
                 except ValueError:
                     if len(part) > 1:
@@ -357,30 +397,50 @@ class SysIndexService(object):
             self._reporting.pop(index, None)
             self.writer.mark_reported(index, counts)
 
-    def take_back(self) -> int:
-        """Take what a server that stopped left in the store into the buffers of this
-        one. Returns how many events. A message is taken by one server only: it leaves
-        the store in the transaction that reads it, and its events are buffered events
-        of this server from then on."""
-        taken = 0
+    def drain_kept(self) -> int:
+        """Write what a server that stopped left in the store to its index. Returns
+        how many events were written and taken out of the store.
+
+        A message stays in the store until the engine has its events. It is sent as
+        the audit outbox is: the request is written down before the engine publishes
+        it (`trailgrep.sysindex.journal`, in a scope of the message, which says that
+        this request is being made and what the engine takes to say what became of
+        it), and the message goes in the transaction that removes that record. So a
+        stop or a kill at any moment loses nothing of it: the server that runs next
+        finds the message, asks the engine about the request that is written down, and
+        sends what is not stored. Two servers that find the same message publish it
+        once. With an engine that cannot name a request before it stores it, a kill
+        between its answer and the removal sends the message again.
+
+        One call waits for the engine no longer than the writer's `flush_seconds` in
+        all, and writes `KEPT_MESSAGES` of an index at most; the rest is the next
+        tick's."""
+        until = time.monotonic() + self.writer.flush_seconds
+        written = 0
         for entry in SYSTEM_INDEXES:
-            topic = KEPT_TOPIC + entry.index
-            for _ in range(KEPT_ROUNDS):
+            index = entry.index
+            for row in self.kept.take(KEPT_TOPIC + index, KEPT_MESSAGES):
+                left = until - time.monotonic()
+                if left <= 0:
+                    return written
+                seq = row["seq"]
+                found = row["body"].get("events")
+                events = [event for event in found if isinstance(event, dict)] \
+                    if isinstance(found, list) else []
+                if not events:
+                    self._problem("a message of the %s index that a stopped server left "
+                                  "holds no events and was removed" % index)
+                elif not self.writer.send(index, events, within=left,
+                                          waiting=lambda seq=seq: self.kept.begin(seq),
+                                          scope=_scope(index, seq)):
+                    if self.writer.unsure(index, events):
+                        continue        # the engine cannot tell of it: the next may go
+                    break               # the engine fails: the next tick tries again
                 with self.store.transaction():
-                    rows = self.kept.take(topic, KEPT_MESSAGES)
-                    self.kept.ack([row["seq"] for row in rows])
-                for row in rows:
-                    body = row["body"]
-                    events = [event for event in body.get("events") or []
-                              if isinstance(event, dict)]
-                    pending = body.get("pending") if isinstance(body.get("pending"), dict) \
-                        else None
-                    taken += self.writer.take_back(
-                        entry.index, events, pending, _count(body.get("known")),
-                        _count(body.get("refused")), front=False)
-                if len(rows) < KEPT_MESSAGES:
-                    break
-        return taken
+                    self.kept.ack([seq])
+                    self.writer.settled(index, events)
+                written += len(events)
+        return written
 
     def _problem(self, message: str) -> None:
         if message != self._last_error:
@@ -447,7 +507,9 @@ class SysIndexService(object):
     def drain_outbox(self, now: Optional[float] = None) -> int:
         """Move the store's audit outbox into the `_audit` index. Returns how many events
         were acknowledged. An event leaves the outbox only after the engine accepted it,
-        so an engine failure loses nothing; the next tick tries again.
+        so an engine failure loses nothing; the next tick tries again. An event that
+        cannot be put into the shape of the index was not sent and stays in the outbox
+        too: the log says so at every pass, and the events behind it are written.
 
         An event is stored once, also when the process stops or is killed between the
         engine's answer and the acknowledgement, and when a second process holds the
@@ -466,14 +528,16 @@ class SysIndexService(object):
             waiting = self.store.drain_audit(OUTBOX_BATCH)
             if not waiting:
                 break
-            docs = []
+            docs, ids = [], []
             for event in waiting:
                 try:
                     docs.append(shapes.finish(shapes.audit_event(event, moment), moment))
+                    ids.append(event["id"])
                 except ValueError as err:
-                    self._problem("an audit outbox event could not be indexed and was "
-                                  "skipped: %s" % (err,))
-            ids = [event["id"] for event in waiting]
+                    self._problem("an audit outbox event could not be indexed and stays "
+                                  "in the outbox: %s" % (err,))
+            if not ids:
+                break                   # nothing of what was read can be sent
             if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
                                     within=until - time.monotonic()):
                 break
@@ -535,7 +599,7 @@ class SysIndexService(object):
         return written
 
     def tick(self, now: Optional[float] = None) -> Dict[str, Any]:
-        """One round: create missing indexes, take back what a stopped server left,
+        """One round: create missing indexes, write what a stopped server left,
         drain the audit outbox, flush the buffers, report losses. Never raises;
         problems are logged and show in `stats()`."""
         moment = self.now() if now is None else float(now)
@@ -543,7 +607,7 @@ class SysIndexService(object):
                 "loss_reports": 0}  # type: Dict[str, Any]
         steps = (
             ("indexes_ready", self.ensure_indexes),
-            ("restored", self.take_back),
+            ("restored", self.drain_kept),
             ("drained", lambda: self.drain_outbox(moment)),
             ("flushed", self.flush),
             ("loss_reports", lambda: self._report_losses(moment)),

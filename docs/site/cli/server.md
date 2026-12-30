@@ -86,6 +86,12 @@ FAIL  engine            /dev/null/chunks cannot be read and written  Fix: Check 
 `doctor` makes nothing: a folder it had to make to find out whether it can be written
 is taken away again.
 
+`doctor` waits for the engine no longer than the health checks do, 5 seconds unless
+the engine bound of [Health](../operations/health.md) is set. An engine that takes the
+connection and never answers fails the `engine` line with `no answer from` its address
+and `its health check has not answered for 5 seconds`. `engine show` and `engine move`
+wait no longer either, and say that the engine does not answer.
+
 When the settings are not usable, the checks that depend on them are skipped, so fix the
 `settings` line first. `--json` prints `{"ok": ..., "checks": [...]}` where each check has
 `name`, `ok`, `detail` and `fix`.
@@ -255,12 +261,26 @@ rules       0 active, 0 staging, 0 paused, 0 with errors
 sinks       0 in all, 0 failing
 secret key  set
 scheduler   not running
+watchdog    not meant to run in this process
 process     this command, which is not a server and runs no background work. No process holds the worker lease: nothing collects data or runs detections until a server starts.
 ```
 
 `scheduler` says `not running` when the command reads a data directory, because the
 scheduler lives in the server process. Ask the server itself with `--api-url` to see
 whether its scheduler runs. `--json` prints the full status object of `GET /v1/status`.
+
+`watchdog` is the platform watchdog of the health service. It is `running`, or `not
+running; the server keeps trying to start it` with the number of starts the system
+refused, or `not meant to run in this process` for this command and for a standby.
+Each service that did not start, and each that runs without something it needs, has a
+`service` row with the reason:
+
+```text
+service     connections did not start: DatabaseError: file is not a database
+service     detect impaired: its state file detect.db could not be opened
+```
+
+A server that does not report these prints neither row.
 
 The first row is `ok` only when nothing is known to be wrong. It is `down` when the
 engine does not answer, and `degraded` when a service did not start or runs without
@@ -647,11 +667,15 @@ index from the bucket. Run the deep check outside a timed benchmark.
 trailgrep engine verify --index main --deep --json
 ```
 
-The command returns status 1 if an index fails validation, any receipt is
-unresolved or there are no indexes to check. It reports segment bytes, which
-exclude obsolete objects, sidecars and checkpoints. The check does not alter
-the data. Compare against an independent source manifest to detect a missing
-source file that was never indexed.
+The command returns status 1 if an index fails validation or any receipt is
+unresolved. Without `--index` it also returns status 1 when segments are stored
+under the name of an index that has no settings (`index.json`): no index is listed
+for them and nothing reads them, which is what a copy that came without the
+settings looks like. The row of such an index says `SettingsMissing`. An engine
+that holds nothing verifies with status 0 and prints `No indexes to verify.` The
+command reports segment bytes, which exclude obsolete objects, sidecars and
+checkpoints. The check does not alter the data. Compare against an independent
+source manifest to detect a missing source file that was never indexed.
 
 ## trailgrep engine show
 
@@ -836,10 +860,15 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice.
+that never completed in the index twice. A segment of new events whose receipt is a
+reservation or the proof of a cancellation is left out. One with no receipt at all
+is kept in the index, because the lost record may have named it: the line under the
+table counts those, and `"assumed"` in the JSON form lists each with its events and
+bytes.
 
 The column `WITHOUT RECEIPT` counts segments of new events that are stored without a
 receipt. They are not part of the index: their writer was stopped before it was

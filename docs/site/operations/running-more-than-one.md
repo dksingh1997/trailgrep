@@ -231,13 +231,14 @@ empty and stay there. Whatever writes a table's files, a threat feed too, also h
 `lookups/.lock` for the moment it switches the table
 (see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
 
-One kind of work is not taken up by the holder at once: alert deliveries that a request
-asks for, which today means the alerts opened from a backtest with `notify`. They are
-written to the store and wait in the process that answered. They are sent once that
-process holds the lease. If it stops or is killed first they are not lost: the process
-that next takes the lease, or the holder the next time it starts, sends them. To have
-them sent without that wait, send such a request to the process that holds the lease;
-`process.lease.holder` in the status names it.
+Alert deliveries that a request asks for are sent by the holder as well. Today that
+means the alerts opened from a backtest with `notify`. The process that answered writes
+them to the store, and the holder looks there for alerts that no process is sending,
+every 2 seconds (`TRAILGREP_DETECT_DELIVERY_LOOK_SECONDS`). No process has to be
+restarted, and it does not matter whether the process that answered still runs. At a
+hand-over of the lease two processes can send for a short time; each alert is held by
+one of them, so none is sent by both. The section "With more than one process" of
+[Sinks](../detections/sinks.md) has the details and the settings.
 
 ## A job runs once for each interval
 
