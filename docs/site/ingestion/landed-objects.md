@@ -267,6 +267,12 @@ each object when it first looks at it, and its record of what was read says by t
 name that the object is done. Such an object is taken off the list, and no run fails
 because of it.
 
+The buffer objects of one pushed request are put on the list together or not at all.
+A request that is answered 503 because the list could not be written to leaves none of
+its objects on the list: nothing of it is indexed, and the events are stored once when
+the sender sends the request again. The objects that were already written for the
+refused request stay in the store; the connection does not read them.
+
 ## A file that is there and cannot be read for a while
 
 A store can list a file and fail to hand it out: the disk answers an I/O error, the

@@ -300,11 +300,26 @@ class RuntimeState(object):
     # -- collect buffers waiting to be indexed -----------------------------------------
 
     def add_pending(self, connection_id: str, keys: Any) -> None:
-        """Remember buffer objects that were written and still have to be indexed."""
+        """Remember buffer objects that were written and still have to be indexed: all
+        of them or, when one cannot be written down, none.
+
+        The objects of one pushed request are remembered with one call. A request that
+        is refused because of what this raises must leave nothing on its way to the
+        index: its sender sends it again, and what stayed here would be indexed twice."""
+        rows = [(connection_id, str(key)) for key in keys if key]
+        if not rows:
+            return
         with self._lock:
-            self._db.executemany(
-                "INSERT OR IGNORE INTO pending_objects (id, key) VALUES (?, ?)",
-                [(connection_id, str(key)) for key in keys if key])
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO pending_objects (id, key) VALUES (?, ?)", rows)
+                self._db.execute("COMMIT")
+            except BaseException:
+                # SQLite has already ended the transaction after some failures.
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
 
     def pending(self, connection_id: str, limit: int = 500) -> List[str]:
         """The oldest buffer objects still to index, in the order they were written."""
