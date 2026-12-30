@@ -81,8 +81,12 @@ These hold whoever makes the change: the web app, the API or a sync.
 | Delete a rule that is active or paused | Refused with 403 | Allowed |
 
 "What a rule detects or where it alerts" means these fields: `query`, `window`, `every`,
-`dedup`, `group_by`, `severity`, `sinks`, `alert`, and for a correlation rule `type`,
-`entity`, `within`, `sequence`, `all_of` and `any_of`.
+`dedup`, `group_by`, `severity`, `sinks`, `alert`, for a correlation rule `type`,
+`entity`, `within`, `sequence`, `all_of` and `any_of`, and for a first-seen rule
+`fields`, `scope`, `baseline` and `learning`. It is every field of a rule except the
+ones that only describe it: `name`, `description`, `tags`, `references`, `author`,
+`license`, `tests`, `origin`, `false_positives`, `data_sources`, `investigation`,
+`response`, `pack` and `version`.
 
 ### A change sends an active rule back
 

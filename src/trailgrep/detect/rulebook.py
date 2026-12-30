@@ -38,17 +38,26 @@ from .alerting import iso
 from .exceptions import compile_exception
 from .history import RuleHistory, changed_keys, document_of
 from .plan import plan_rule
-from .rules import (Rule, RuleError, _plain, format_span, rule_problems, storage_doc,
-                    validate_rule)
+from .rules import (KNOWN_KEYS, Rule, RuleError, _plain, format_span, rule_problems,
+                    storage_doc, validate_rule)
 from .store import _actor_name
 from .testing import run_rule_tests
 from .views import is_test_summary, strip_view_keys
 
-__all__ = ["RuleBook", "LOGIC_KEYS", "rule_error", "rule_changed"]
+__all__ = ["RuleBook", "LOGIC_KEYS", "PRESENTATION_KEYS", "rule_error", "rule_changed"]
 
-#: Changing one of these changes what a rule raises or who hears about it.
-LOGIC_KEYS = ("query", "window", "every", "dedup", "group_by", "severity", "sinks", "alert",
-              "type", "entity", "within", "sequence", "all_of", "any_of")
+#: Rule keys that say nothing about which events raise an alert, how they are grouped,
+#: or where and how the alert is sent: what the rule is called, how it is described and
+#: tested, where it came from. `status` has rules of its own, and `id` never changes.
+PRESENTATION_KEYS = frozenset((
+    "id", "name", "description", "status", "tags", "references", "author", "license",
+    "tests", "origin", "false_positives", "data_sources", "pack", "version",
+    "investigation", "response",
+))
+#: Changing one of these changes what a rule raises or who hears about it. It is every
+#: key a rule of any kind can have (`rules.KNOWN_KEYS`) that is not named above, so a key
+#: that is added to the rule language counts as logic until someone lists it there.
+LOGIC_KEYS = tuple(sorted(KNOWN_KEYS - PRESENTATION_KEYS))
 _KEPT_SERVER_KEYS = ("managed_by", "sync_path", "promoted_at", "promoted_by", "pack_id")
 STAGING_NOTE = "Saved in staging. Making a rule active needs the permission rules:promote."
 DEMOTED_NOTE = ("The rule was active and what it detects changed, so it went back to staging. "
