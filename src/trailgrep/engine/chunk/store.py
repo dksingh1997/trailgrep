@@ -850,14 +850,7 @@ class IndexFolder(object):
         partial. So the folder is listed again, `LISTING_TRIES` times at most; after
         that the receipt is left out, as one that was never written."""
         for left in range(LISTING_TRIES - 1, -1, -1):
-            try:
-                names = os.listdir(self.path)
-            except FileNotFoundError:
-                raise EngineError("index %r not found" % (engine_index_id(self.name),),
-                                  status=404)
-            except OSError as err:
-                raise EngineError("chunk engine: cannot list the index %s: %s"
-                                  % (self.name, err))
+            names = self._names()
             records: List[Tuple[int, str]] = []
             receipts: Dict[str, Tuple[str, int, str, int]] = {}
             stale = False
@@ -883,6 +876,35 @@ class IndexFolder(object):
                 break
         return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
                 receipts)
+
+    def _names(self) -> List[str]:
+        """The names in the folder of the index.
+
+        A folder that is not there means that there is no such index. A shared
+        folder can say so for a moment of a folder that was removed and made again
+        under its name: the shared folders of Docker Desktop did, for an index that
+        had been deleted and created again, while the settings inside it could be
+        read by their name. A search of the new index failed with "not found". The
+        settings cannot be there without the folder, so when they answer, the folder
+        is listed again, after the pauses of `_receipt_looks` and for as long. An
+        index that is not there has no settings either, and is told so at once."""
+        looks: Optional[Iterator[bool]] = None
+        while True:
+            try:
+                return os.listdir(self.path)
+            except FileNotFoundError:
+                if not os.path.isfile(self.meta_path):
+                    raise EngineError("index %r not found" % (engine_index_id(self.name),),
+                                      status=404)
+                if looks is None:
+                    looks = self._receipt_looks()
+                if not next(looks, False):
+                    raise EngineError("chunk engine: cannot list the index %s: its folder "
+                                      "is said not to be there, and its settings are in it"
+                                      % (self.name,))
+            except OSError as err:
+                raise EngineError("chunk engine: cannot list the index %s: %s"
+                                  % (self.name, err))
 
     def _listed(self) -> List[str]:
         return self._entries()[0]
