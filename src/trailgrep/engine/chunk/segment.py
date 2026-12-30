@@ -270,7 +270,8 @@ def write_segment(folder: str, segment_id: str, chunks: Sequence[Tuple[ChunkInfo
                                     "written (%s, then %s)" % (path, err, left))
                 if stands:
                     error.unknown = True
-                    error.pending = {"kind": "index", "segments": [segment_id]}
+                    error.pending = {"kind": "index", "segments": [segment_id],
+                                     "unseen": True}
                 raise error
         raise EngineError("chunk engine: cannot write %s: %s" % (path, err))
     return path

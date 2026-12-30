@@ -2114,12 +2114,14 @@ class IndexFolder(object):
         speaks for is or was part of an index (`_spoken_for`): then the caller was
         wrong, and nothing is removed. Nothing is removed either when what is stored
         cannot be looked at. Returns the ids this call did not remove, none when it
-        removed every one: those that are left stored, and those that were not there,
-        which somebody else took away (a merge that took them in, or whoever deleted
-        the index). A caller that tells someone to send events again asks."""
+        removed every one: those that are left stored, and those that were not there
+        in a folder that holds a commit record, which a merge may have taken in. An
+        index that was rewritten always has a record, so where there is none nothing
+        took the segment in: whoever deleted the index took it away, or it was never
+        written. A caller that tells someone to send events again asks."""
         wanted = set(segment_ids)
         try:
-            receipts = self._entries()[2]
+            records, receipts = self._entries()[1:]
             if self._spoken_for(wanted):
                 return sorted(wanted)
         except EngineError as err:
@@ -2139,18 +2141,23 @@ class IndexFolder(object):
                 continue
             try:
                 os.unlink(os.path.join(self.path, segment_id + SUFFIX))
+            except FileNotFoundError:
+                if records:
+                    kept.add(segment_id)    # not there counts: this did not remove it
             except OSError:
-                kept.add(segment_id)        # not there counts: this did not remove it
+                kept.add(segment_id)
         return sorted(kept)
 
-    def take_back(self, segment_ids: Sequence[str]) -> List[str]:
+    def take_back(self, segment_ids: Sequence[str], uid: Any = None) -> List[str]:
         """`discard` for a writer that holds no lock: one of new events, which found
         its index gone after it had written. The commit records are read and the
         segments removed with the lock of the index held. Without it another writer
         named a segment in a commit record between the two, and the record then
         named a segment that was gone. The lock is not waited for: when somebody has
         it, nothing is removed. Returns what `discard` returns; every id when the
-        lock was not had, and none when there is no folder to lock."""
+        lock was not had, and none when there is no folder to lock. `uid`: the
+        identity of the index they were written for, which a bucket goes by
+        (`IndexBucket.take_back`); in a folder the lock is all it takes."""
         try:
             with self.locked(wait=False) as held:
                 if held:
@@ -2188,6 +2195,74 @@ class IndexFolder(object):
         none, ValueError when what is there is no record."""
         with open(os.path.join(self.path, name), "rb") as handle:
             return Commit.read(handle.read())
+
+    def committed(self, uid: Optional[str]) -> Optional[int]:
+        """The number of the newest commit record of the index `uid` that this object
+        has read or written; None when it has none. A writer of new events takes it
+        before it writes, to be able to say later that nothing was committed since
+        (`unwritten`)."""
+        known = [self._record_read, self._own]
+        kept = self._record_kept
+        if kept is not None:
+            known.append((kept[1].number, kept[1].index))
+        numbers = [found[0] for found in known if found is not None and found[1] == uid]
+        return max(numbers) if numbers else None
+
+    def unwritten(self, segment_ids: Sequence[str], found: Survey, since: Any = None) -> bool:
+        """Whether it is proved that none of these segments of new events was ever
+        stored and that none can still come to be: for `ChunkEngine.resolve`, asked
+        about a write that could not see what became of its rename
+        (`segment.write_segment`). `found` is a look at the index; `since` the number
+        of the newest commit record the writer knew before it wrote (`committed`).
+
+        That a segment is not there proves nothing. It may have been stored, merged
+        into another and emptied since by retention or a deletion, and then nothing
+        that is stored speaks for it (`acknowledged`): told "not stored", its writer
+        would send events again that were deleted. Two things do prove it.
+
+        The temporary file of the write is still there. A segment is written under a
+        temporary name and renamed, and a rename that was carried out leaves none.
+        It is removed here: without it nothing can be renamed any more.
+
+        Or no commit was made since the writer began: the record it knew is the one
+        the look went by, and is still the newest (`_newest_still`). A segment that
+        was stored leaves an index only by a merge, a deletion or retention, and each
+        writes a record. So one that is not there, asked for before the records are,
+        never was.
+
+        "Not there" is believed only when it is said each time and the folder does
+        not list the segment (`asked`). False when one of them is there, when neither
+        proof holds, and when the folder does not answer."""
+        try:
+            names = self._names()
+            for segment_id in segment_ids:
+                final = segment_id + SUFFIX
+                left = False
+                for name in names:
+                    if name.startswith(final + ".") and name.endswith(".tmp"):
+                        try:
+                            os.unlink(os.path.join(self.path, name))
+                            left = True
+                        except FileNotFoundError:
+                            pass             # renamed by now, or removed: no proof
+                try:
+                    asked(os.path.join(self.path, final), os.stat,
+                          "the segment %s cannot be looked at" % (final,))
+                    return False
+                except FileNotFoundError:
+                    pass
+                if not left and not self._newest_still(found, since):
+                    return False
+        except (OSError, EngineError):
+            return False
+        return bool(segment_ids)
+
+    def _newest_still(self, found: Survey, since: Any) -> bool:
+        """For `unwritten`: whether the commit record with the number `since` is the
+        one a look went by, and no commit was made after it (`_crossed`)."""
+        record = found.record
+        return type(since) is int and record is not None and record.index == found.uid \
+            and record.number == since and not self._crossed(found)
 
     def retire(self, segments: Sequence[Segment]) -> None:
         """Take away segments that a merge has just replaced. A search that still has

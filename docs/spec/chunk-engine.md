@@ -385,7 +385,17 @@ events as before.
   no segment that a stored commit record names or says is removed
   (`IndexFolder.discard`). When it could not take back what it wrote, it fails with
   status 503 and says that it does not know (`EngineError.unknown`), and `resolve`
-  is asked before the events are sent again. A deletion of
+  is asked before the events are sent again. In a folder the records are read and
+  the segments removed with the lock held (`IndexFolder.take_back`), and a segment
+  that is not there counts as taken back only when the folder holds no commit
+  record. In a bucket a request can be carried out after its sender gave up, so
+  nothing is deleted while the index may be there (`IndexBucket.take_back`): that
+  it is gone is taken from the mark of a deleted index under the name of the
+  settings, or from the settings of another index. When nothing has that name, the
+  mark is written under the lease with `put_if_absent`: done, the index is gone;
+  refused, it is there and the call does not know. A store without conditional
+  writes leaves no mark: there the lease, the commit records and a look at the
+  segment are all there is. A deletion of
   events and a change of the retention period check the identity with the lock
   held: one that waited while the index was deleted and created again fails with
   status 409 and changes nothing in the new index. A deletion of the index that
@@ -802,7 +812,15 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   failed. `ChunkEngine.resolve(name, pending)` finds out later: True, the events
   are part of the index; False, they are not and will not be; None, it still cannot
   be told. For `index` it checks the generation and requires publication evidence
-  for every segment. A different generation or a missing index means False.
+  for every segment. A different generation means False. A missing index means
+  False once what the call wrote is taken back (`take_back`), and None while any of
+  it is left. A segment whose write could not see what became of it (`unseen` in
+  `pending`: a rename or a request that failed in an index without receipts, and
+  no look after it) means False only on a proof that it never was stored
+  (`IndexFolder.unwritten`): its temporary file is still in the folder, or the
+  commit record its writer knew before it wrote (`record` in `pending`) is still
+  the newest, which is asked by name (`_crossed`). That it is not there is no
+  proof: a segment that was merged and emptied since is not there either.
   For `receipt` it tries to cancel a pending reservation and reads the record
   (`IndexBucket.acknowledged`). A live committed replacement can prove publication
   even after several merges have removed the original segment and its direct
@@ -1364,7 +1382,13 @@ Most of what is left of an ingest is `rows.prepare`, which is Python.
   written (60 when the variable is not set) when an `ingest` call then finds the
   lock free. A segment that is lost before that is missing from searches without an
   error. In such an index an upload of new events that arrives after its call
-  failed is read as well, so events that were sent again are there twice. An index
+  failed is read as well, so events that were sent again are there twice. A write
+  that could not see what became of its segment is answered "not stored" by
+  `resolve` only on one of two proofs (section 4.8): the temporary file, which a
+  sweep removes after an hour and a bucket does not have, or a commit record that
+  is still the newest, which the first call of a process does not know and which
+  lasts until the next seal, merge or deletion. Without one the answer stays None
+  for as long as the index exists, and the caller's file stays pending. An index
   keeps what it was created with; nothing switches an existing one to receipts.
 - **`ingest` can fail without knowing whether its events are stored.** That is the
   error with `unknown` set (section 4.8): the store answered neither the receipt nor

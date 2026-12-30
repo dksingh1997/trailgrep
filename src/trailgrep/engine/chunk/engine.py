@@ -106,13 +106,17 @@ def _settled(err: BaseException, accepted: int, rejected: int) -> None:
 
 
 def _pending(err: BaseException, name: str, uid: Optional[str], accepted: int,
-             rejected: int) -> None:
+             rejected: int, record: Optional[int] = None) -> None:
     """On the error of an `ingest` that does not know what became of some events
     (`EngineError.unknown`): what `resolve` needs to find out later, and how many
-    events of the call are settled when it finds that they are stored."""
+    events of the call are settled when it finds that they are stored. `record`: the
+    number of the newest commit record the call knew before it wrote, for a write
+    that could not be looked at (`IndexFolder.unwritten`)."""
     pending = getattr(err, "pending", None)
     if getattr(err, "unknown", False) and isinstance(pending, dict):
         pending.update(index=name, uid=uid, accepted=accepted, rejected=rejected)
+        if record is not None and pending.get("unseen") is True:
+            pending["record"] = record
 
 
 def _said(err: BaseException) -> str:
@@ -878,6 +882,7 @@ class ChunkEngine(object):
             raise EngineError("commit must be auto, wait_for or force")
         folder = self._folder(name)
         uid, receipts = folder.identity()
+        known = folder.committed(uid)    # before anything is written (`resolve`)
         writer = maintain.SegmentWriter(folder, chunk_rows=self.chunk_rows,
                                         chunk_bytes=self.chunk_bytes,
                                         places=self._places.setdefault(name, {}),
@@ -921,7 +926,7 @@ class ChunkEngine(object):
             # A segment whose receipt got no answer holds every event taken since the
             # last segment, the one that was being taken included.
             _pending(err, name, uid, totals["ingested"] + totals["rejected"] + taking,
-                     totals["rejected"])
+                     totals["rejected"], known)
             raise
         if writer.written:
             try:
@@ -1008,7 +1013,14 @@ class ChunkEngine(object):
         were written (`_same_index`): they are part of it when it is still the index
         they were written for, and that is asked again. Or the receipt of a segment
         got no answer (`IndexBucket._acknowledge`): the void receipt is written again,
-        which settles it one way or the other (`IndexBucket.acknowledged`)."""
+        which settles it one way or the other (`IndexBucket.acknowledged`).
+
+        Of an index that is not there, False is said once what the call wrote was
+        taken back (`IndexFolder.take_back`), and not before. Of a segment whose
+        write could not be looked at (`unseen` in what the error carried), False is
+        said when it is proved that the segment never was stored
+        (`IndexFolder.unwritten`), and not because it is not there: a segment that
+        was merged and emptied since is not there either."""
         if not isinstance(pending, dict) or pending.get("index") != name \
                 or pending.get("kind") not in ("index", "receipt"):
             raise EngineError("chunk engine: this is not what an error of ingest into the "
@@ -1020,7 +1032,8 @@ class ChunkEngine(object):
                 # Deleted and created again: what was written names an index that is
                 # gone, and nothing reads it.
                 if pending["kind"] == "index":
-                    folder.take_back([str(item) for item in pending.get("segments") or []])
+                    folder.take_back([str(item) for item in pending.get("segments") or []],
+                                     uid)
                 return False
             if pending["kind"] == "index":
                 # A generation match is necessary but cannot prove that this
@@ -1029,13 +1042,36 @@ class ChunkEngine(object):
                 found = folder.read_view()
                 if found.uid != uid:
                     return False
-                return True if found.confirms(pending.get("segments") or []) else None
+                if found.confirms(pending.get("segments") or []):
+                    return True
+                # The write itself could not be looked at (`unseen`). "Not stored"
+                # is said of it when that is proved, and of nothing else.
+                if pending.get("unseen") is True and folder.unwritten(
+                        [str(item) for item in pending.get("segments") or []], found,
+                        pending.get("record")):
+                    return False
+                return None
             return folder.acknowledged(str(pending.get("segment")), int(pending.get("size")),
                                        uid, float(pending.get("written") or 0.0))
         except EngineError as err:
-            return False if err.status == 404 else None
+            if err.status != 404:
+                return None
+            if pending["kind"] != "index":
+                return False
         except Exception:  # noqa: BLE001 - whatever kept the store from answering
             return None
+        # No such index, as far as it can be asked. What the call wrote is taken back
+        # before "they are not stored" is said. A segment that stays, because a commit
+        # record names it or because nothing says that the index is gone, may be part
+        # of an index whose settings the store did not show (`_same_index`).
+        try:
+            left = self._folder(name, must_exist=False).take_back(
+                [str(item) for item in pending.get("segments") or []], uid)
+        except Exception:  # noqa: BLE001 - whatever kept the store from answering
+            return None
+        finally:
+            self._folders.pop(name, None)
+        return None if left else False
 
     def _same_index(self, folder: IndexFolder, name: str, uid: Optional[str],
                     written: List[str]) -> None:
@@ -1083,18 +1119,20 @@ class ChunkEngine(object):
             raise error
         if not gone:
             return
-        left = folder.take_back(written)
+        left = folder.take_back(written, uid)
         self._folders.pop(name, None)
         if left and what == "deleted":
             # No settings, and this call did not take back what it wrote: a commit
             # record names it, somebody else took it away (a merge takes segments
-            # in), or the store did not answer. The index took the events, or may
-            # have. That is no "send them again". An index that was created again is
-            # another index, whatever is left of this one.
+            # in), the store did not answer, or it is a bucket that does not say that
+            # the index was deleted (`IndexBucket.take_back`). The index took the
+            # events, or may have. That is no "send them again". An index that was
+            # created again is another index, whatever is left of this one.
             error = EngineError(
                 "chunk engine: the index %r looked %s after events were written to it, "
                 "and what this call wrote was not taken back: a commit record names it, "
-                "it is no longer where it was written, or the store did not answer. "
+                "it is no longer where it was written, the store did not answer, or the "
+                "bucket does not say that the index was deleted. "
                 "Whether the events are stored cannot be told now. Sending them again "
                 "stores them a second time if they are." % (name, what), status=503)
             error.unknown = True
