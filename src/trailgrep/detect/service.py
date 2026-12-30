@@ -915,6 +915,13 @@ class DetectService(object):
             pass
         return job
 
+    def _alerting(self, rule_id: str) -> bool:
+        """Whether the stored rule is active at this moment. A check of past data runs
+        for a long time on the rules it loaded when it began; one of them may have been
+        paused, sent back to staging or deleted since."""
+        found = self.store.find("rules", rule_id)
+        return found is not None and (found.body.get("status") or "active") == "active"
+
     def open_backtest_alerts(self, rule: Rule, found: Dict[str, Any], notify: bool = False,
                              actor: Any = None, backtest_id: Optional[str] = None,
                              budget: Optional[int] = None) -> Dict[str, int]:
@@ -929,10 +936,15 @@ class DetectService(object):
         `existing`. A match from inside a maintenance window of the rule or its pack is
         recorded as `muted`, as it would have been then. `budget` caps how many are
         opened; the rest are `not_opened`.
+
+        `rule` is the copy the backtest ran on. Whether the rule is active is asked of
+        the store again here, and once more in the transaction that opens each alert:
+        a rule that was paused or deleted while the backtest ran opens nothing, and
+        what is left when it is paused halfway is `not_opened`.
         Returns `{"opened", "existing", "muted", "not_opened"}`."""
         from .store import _actor_name
         counts = {"opened": 0, "existing": 0, "muted": 0, "not_opened": 0}
-        if rule.status != "active":
+        if rule.status != "active" or not self._alerting(rule.id):
             return counts               # only an active rule raises alerts
         now = self.now()
         with self._lock:
@@ -968,8 +980,14 @@ class DetectService(object):
                     else:
                         counts["muted" if muted is not None else "existing"] += 1
                     continue
-                # The detection and its alert together, so that neither is left alone.
-                alert = self.detections.add_alerted(record)
+                # The detection and its alert together, so that neither is left alone,
+                # and the rule read with them: a pause that was answered is seen here.
+                with self.store.transaction():
+                    live = self._alerting(rule.id)
+                    alert = self.detections.add_alerted(record) if live else None
+                if not live:
+                    counts["not_opened"] += 1
+                    continue
                 if alert is None:
                     counts["existing"] += 1
                     continue
