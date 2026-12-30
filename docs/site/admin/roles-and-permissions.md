@@ -485,7 +485,9 @@ The only administrator cannot be deleted, turned off or stripped of the `admin` 
 through `/v1/service-accounts/{id}` either: an install whose owner has only the admin
 API key has a service account as its only administrator, and these requests answer
 409 `last_admin` as they do under `/v1/users/{id}`. The last person who can sign in
-cannot be deleted or disabled, whatever their role: first-run setup would open again.
+cannot be deleted or disabled, whatever their role: first-run setup would open again
+for whoever reaches the server. Where `TRAILGREP_ADMIN_API_KEY` is set, setup asks for
+that key, so the change is allowed there.
 
 `PATCH /v1/users/{id}` takes the `version` that `GET /v1/users/{id}` gave. A change
 that carries an older version answers 409 `version_conflict` and changes nothing, so a

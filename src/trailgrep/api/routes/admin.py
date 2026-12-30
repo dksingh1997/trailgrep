@@ -130,8 +130,10 @@ def _same_version(record: Any, version: Any, what: str) -> None:
 def _keep_setup_closed(app: Any, was_open: bool, record: Any, what: str) -> None:
     """Refuse, with the change made and not yet committed, a change after which
     nobody could sign in: first-run setup would open again on a workspace that is in
-    use, for whoever reaches the server first."""
-    if not was_open and app.auth.setup_required():
+    use, for whoever reaches the server first. Where the admin API key is configured
+    setup asks for that key, so it opens for its holder only; that way back in stays."""
+    if not was_open and app.auth.setup_required() \
+            and not app.auth.firstrun.needs_bootstrap_key():
         raise ApiError.conflict(
             "%s is the only person who can sign in, so you cannot %s: first-run setup "
             "would open again. Give another person an account first."

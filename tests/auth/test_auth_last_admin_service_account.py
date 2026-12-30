@@ -85,18 +85,22 @@ def test_the_service_account_route_does_not_remove_the_last_administrator(key_on
         % (change.__name__, code(answer), left, owner.get("/v1/users").status, regrant))
 
 
-def test_the_only_person_who_can_sign_in_is_not_deleted_or_disabled(key_only):
+def test_the_only_person_who_can_sign_in_is_not_deleted_or_disabled(app, admin):
     """After that nobody could sign in, and first-run setup would open again for
-    whoever reaches the server, on a workspace that is in use."""
-    app, owner, mona, account = key_only
+    whoever reaches the server, on a workspace that is in use. The other administrator
+    here is a service account, so the check for an administrator lets the change by."""
+    account = admin.post("/v1/service-accounts", {"name": "ops", "roles": ["admin"]})
+    assert account.status == 201, account.data()
+    issued = admin.post("/v1/service-accounts/%s/keys" % account.json_body()["id"],
+                        {"name": "ops"})
+    assert issued.status == 201, issued.data()
+    ops = Client(app, key=issued.json_body()["key"])
     assert app.auth.setup_required() is False
-    assert code(owner.delete("/v1/users/%s" % mona.user_id)) == (409, "last_admin")
-    assert code(owner.patch("/v1/users/%s" % mona.user_id,
-                            {"active": False})) == (409, "last_admin")
-    assert app.auth.setup_required() is False and mona.get("/v1/me").status == 200
+    assert code(ops.delete("/v1/users/%s" % admin.user_id)) == (409, "last_admin")
+    assert code(ops.patch("/v1/users/%s" % admin.user_id,
+                          {"active": False})) == (409, "last_admin")
+    assert app.auth.setup_required() is False and admin.get("/v1/me").status == 200
     # With a second person, the first one can go.
-    made = owner.post("/v1/users", {"username": "bea@example.com", "password": PASSWORD,
-                                    "roles": ["analyst"]})
-    assert made.status == 201, made.data()
-    assert owner.delete("/v1/users/%s" % mona.user_id).status == 200
+    flow.new_user(admin, "bea@example.com", "analyst")
+    assert ops.delete("/v1/users/%s" % admin.user_id).status == 200
     assert app.auth.setup_required() is False
