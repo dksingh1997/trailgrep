@@ -274,13 +274,15 @@ python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
 python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
   --out "$run/short-disk" --tag "$id-short-disk" \
   --only fill_disk,store_full,kill,pause,disconnect \
-  --writer-tmp-size 1g --reader-cache-size 1g
+  --writer-tmp-size 1g --reader-cache-size 1g \
+  --set TRAILGREP_CHUNK_CACHE_BYTES=256MiB
 # everything
 python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
   --out "$run/short-all" --tag "$id-short-all" \
-  --writer-memory 2g --reader-memory 3g \
+  --writer-memory 3g --reader-memory 3g \
   --store-mb-per-second 8 --store-latency-ms 40 \
-  --writer-tmp-size 512m --reader-cache-size 512m
+  --writer-tmp-size 768m --reader-cache-size 512m \
+  --set TRAILGREP_CHUNK_CACHE_BYTES=192MiB
 ```
 
 Keep these constraints in mind when choosing values:
@@ -293,7 +295,14 @@ Keep these constraints in mind when choosing values:
   `TRAILGREP_BUCKET_REQUEST_SECONDS` (60 by default), which needs about
   4 MB/s for a 170 MiB merged segment.
 - A writer stops taking work while `/tmp` has less than 128 MiB plus one
-  batch per worker free, so a writer disk below about 512 MiB stalls it.
+  batch per worker free (192 MiB, or 256 MiB with two workers), so a writer
+  disk below about 512 MiB stalls it.
+- A writer caches parts of the segments it wrote under `/tmp`, up to
+  `TRAILGREP_CHUNK_CACHE_BYTES` (8 GiB by default). Free disk space does not
+  shrink that cache. Without a budget that fits the disk the cache grows
+  until the writer stops taking work, and the round fails on writer
+  readiness. Each worker process counts only its own writes, so with two
+  workers allow for twice the budget.
 - The reader cache budget stays 2 GiB. On a smaller disk the cache is full
   once warm and later parts are fetched from the store each time.
 - Only the links to the store are shaped. The image has no `tc`.
