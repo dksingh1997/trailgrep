@@ -183,12 +183,15 @@ def both(calls):
 
 
 class Answer(object):
-    """What a request sent from another process was answered."""
+    """What a request sent from another process was answered. `cookies` are the ones
+    its caller holds afterwards, `location` where a redirect points."""
 
-    def __init__(self, status, code, body):
+    def __init__(self, status, code, body, location=None, cookies=None):
         self.status = status
         self.code = code
         self.body = body
+        self.location = location
+        self.cookies = cookies or {}
 
     def __repr__(self):
         return "Answer(%r, %r, %r)" % (self.status, self.code, self.body)
@@ -225,18 +228,22 @@ class Process(object):
         lines = [line for line in told.splitlines() if line.strip()]
         assert self.started.returncode == 0 and lines, (told, errors[-2000:])
         found = json.loads(lines[-1])
-        return Answer(found["status"], found["code"], found["body"])
+        return Answer(found["status"], found["code"], found["body"], found["location"],
+                      found["cookies"])
 
 
 def in_a_process(app, tmp_path, client, method, url, body=None, handler=None,
-                 headers=None):
+                 headers=None, idp=None):
     """Start a real second server process on the data directory of `app` and let it
     send one request as `client` (the same session or key). The process holds the
     request at the door of the first waiting store transaction below a function named
-    `handler`. Returns a `Process`: `at_the_door()`, `go()`, `answer()`."""
+    `handler`. Returns a `Process`: `at_the_door()`, `go()`, `answer()`.
+
+    `idp`: what the identity provider holds for a sign-in that was begun here
+    (`auth_flowlib.Directory.begin`), when the request is its callback."""
     names = (handler,) if isinstance(handler, str) else tuple(handler or ())
     spec = {"tmp": str(tmp_path), "now": app.store.clock(), "env": dict(app.store.env),
-            "handler": names,
+            "handler": names, "idp": idp,
             "request": {"method": method, "url": url, "body": body,
                         "headers": headers or {}, "key": client.key, "ip": client.ip,
                         "cookies": dict(client.cookies), "csrf": client.csrf}}
@@ -271,14 +278,28 @@ def process_main():
         return real(wait)
 
     app.store.transaction = transaction
+    if spec["idp"]:
+        from auth_testlib import FakeIdp
+        idp = FakeIdp(app.store.clock)
+        idp.expected_code, idp.claims = spec["idp"]["code"], spec["idp"]["claims"]
+        idp.nonce, idp.challenge = spec["idp"]["nonce"], spec["idp"]["challenge"]
+        app.sso_transport = idp
     sent = spec["request"]
     client = flow.Client(app, key=sent["key"], ip=sent["ip"])
     client.cookies = dict(sent["cookies"])
     client.csrf = sent["csrf"]
     answer = client.send(sent["method"], sent["url"], sent["body"],
                          headers=sent["headers"])
-    sys.stdout.write(json.dumps({"status": answer.status, "body": answer.json_body(),
-                                 "code": flow.error_code(answer)}) + "\n")
+    try:
+        body = answer.json_body()
+    except ValueError:                       # a redirect, an empty answer
+        body = None
+    told = {"status": answer.status, "body": body,
+            "code": ((body or {}).get("error") or {}).get("code")
+            if isinstance(body, dict) and isinstance(body.get("error"), dict) else None,
+            "location": flow.header(answer, "location"),
+            "cookies": client.cookies}
+    sys.stdout.write(json.dumps(told) + "\n")
     sys.stdout.flush()
     app.close()
 
@@ -292,10 +313,50 @@ def both_processes(first, second):
     return first.answer(), second.answer()
 
 
+def code(answer):
+    """(status, error code) of an answer, from this process or from another."""
+    if isinstance(answer, Answer):
+        return (answer.status, answer.code)
+    return (answer.status, flow.error_code(answer))
+
+
+def outcome(answers):
+    """The answers of two requests as sorted (status, error code) pairs."""
+    return sorted(code(answer) for answer in answers.values())
+
+
+def at_once(app, monkeypatch, routes, first, second):
+    """Send two requests, each `(client, (method, path, body))`, on two threads that
+    meet at the door of the store transaction opened below a function named in
+    `routes`. Returns the answers as {"first": ..., "second": ...}."""
+    met = together(monkeypatch, app.store, routes)
+    answers = both({"first": lambda: first[0].send(*first[1]),
+                    "second": lambda: second[0].send(*second[1])})
+    assert sorted(met) == ["first", "second"]
+    return answers
+
+
+def in_two_processes(app, tmp_path, routes, first, second):
+    """The same through two real server processes on the data directory of `app`.
+    A request may carry a third item: what the identity provider holds for the
+    sign-in it finishes (`in_a_process(idp=...)`)."""
+    started = [in_a_process(app, tmp_path, sent[0], *sent[1], handler=routes,
+                            idp=sent[2] if len(sent) > 2 else None)
+               for sent in (first, second)]
+    answers = both_processes(*started)
+    return {"first": answers[0], "second": answers[1]}
+
+
 def administrators(app):
     return sorted(record.body["username"] for record in app.store.list_all("users")
                   if record.body.get("active") is not False
                   and "admin" in app.access.user_role_names(record.body, record.id))
+
+
+def usable(app):
+    """Who administers the workspace by the product's own rule: the accounts with the
+    `admin` role that somebody can act as."""
+    return sorted(record.body["username"] for record in app.auth.firstrun.administrators())
 
 
 def permissions(client):

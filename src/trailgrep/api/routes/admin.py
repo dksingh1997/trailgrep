@@ -39,6 +39,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from trailgrep.api import ApiError, Request, Response
+from trailgrep.auth.firstrun import ADMINISTRATOR, PERSON, SETUP
 from trailgrep.auth.permissions import BUILTIN_ROLES
 from trailgrep.auth.roleuse import RoleUse
 from trailgrep.auth.roleuse import describe as describe_role_use
@@ -236,40 +237,39 @@ def _names(app: Any) -> Dict[str, str]:
 # --------------------------------------------------------------------------- users
 
 
-def _is_admin(app: Any, record: Any) -> bool:
-    """True when the account holds the `admin` role and somebody can act as it. Who
-    counts is one rule, `FirstRun.can_act_as`, which first-run setup asks too: a
-    disabled account, a service account without a key that works and a person with no
-    password and no single sign-on link are administrators for nobody."""
-    return app.auth.firstrun.is_administrator(record.id)
+def _without_admin(body: Dict[str, Any]) -> None:
+    """A user's stored body once `admin` is out of the roles they were given directly."""
+    body["roles"] = [name for name in body.get("roles") or [] if name != "admin"]
 
 
 def _keep_an_admin(app: Any, record: Any, what: str, leaves: bool = True) -> None:
     """The one check for a change that takes an account away (deleted, disabled:
-    `leaves`) or takes the `admin` role from it (`leaves=False`). Call it inside the
-    transaction of the change, before the change. It refuses a change that would leave:
+    `leaves`) or takes the `admin` role out of the roles it was given directly
+    (`leaves=False`). Call it inside the transaction of the change, before the change.
+    It refuses a change that would leave:
 
     - no administrator, or no administrator who is a person: a service account with
       the role does not stand in for the last person who holds it;
     - nobody who can sign in, so that first-run setup would open again on a workspace
       that is in use, for whoever reaches the server first.
 
-    Who counts is one rule for both, `FirstRun.can_act_as`. The one exception to the
-    person and to the setup rule is a server that runs with `TRAILGREP_ADMIN_API_KEY`:
-    setup then asks for that key, so it opens for its holder only, and that way back
-    in stays."""
-    first = app.auth.firstrun
-    guarded = first.needs_bootstrap_key()
-    if _is_admin(app, record):
-        left = first.administrators(without=record.id)
-        person = record.body.get("type") != "service"
-        if not left or (person and not guarded
-                        and all(user.body.get("type") == "service" for user in left)):
-            raise ApiError.conflict(
-                "%s is the only administrator, so you cannot %s. Give another user the "
-                "admin role first." % (record.body.get("username"), what), "last_admin")
-    if leaves and not guarded and not first.required() \
-            and first.required(without=record.id):
+    What must stay is said in one place, `FirstRun.loss`, which SCIM and single
+    sign-on ask too. Who counts as an administrator is one rule as well,
+    `FirstRun.can_act_as`, which first-run setup asks: a disabled account, a service
+    account without a key that works and a person with no password and no single
+    sign-on link are administrators for nobody.
+
+    An account that keeps the `admin` role another way (a role mapped by single
+    sign-on or SCIM, or the role of a group) loses nothing when its direct roles
+    change, and is not refused. The one exception to the person and to the setup rule
+    is a server that runs with `TRAILGREP_ADMIN_API_KEY`: setup then asks for that
+    key, so it opens for its holder only, and that way back in stays."""
+    lost = app.auth.firstrun.loss(record.id, None if leaves else _without_admin)
+    if lost in (ADMINISTRATOR, PERSON):
+        raise ApiError.conflict(
+            "%s is the only administrator, so you cannot %s. Give another user the "
+            "admin role first." % (record.body.get("username"), what), "last_admin")
+    if lost == SETUP:
         raise ApiError.conflict(
             "%s is the only person who can sign in, so you cannot %s: first-run setup "
             "would open again. Give another person an account first."

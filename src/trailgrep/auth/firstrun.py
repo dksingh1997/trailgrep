@@ -16,9 +16,25 @@ setup stays closed, and the holder of that key creates the people.
 One rule says who counts, `FirstRun.can_act_as`: an account counts when somebody can act
 as it. A disabled account does not; a service account without a key that works does not;
 a person with no password and no single sign-on link does not. The setup check here and
-the check that keeps a last administrator (`FirstRun.administrators`, used by the API)
-both ask this rule, so an account that keeps the `admin` role and that nobody can use
-(the account of a bootstrap key that was revoked) is "another administrator" for neither.
+the check that keeps a last administrator both ask this rule, so an account that keeps
+the `admin` role and that nobody can use (the account of a bootstrap key that was
+revoked) is "another administrator" for neither.
+
+What a change must leave is said in one place too, for every way an administrator can
+go: the API, SCIM, a sign-in through single sign-on, a role mapping, a connection.
+
+    first.loss(user_id)            # before a change to one account: what would be lost
+    with first.keeping([user_id]):     # around a change: undone when something is lost
+        ...
+
+- an administrator: an account with the `admin` role that somebody can act as;
+- a person among the administrators, where there is one: a service account with the
+  role does not stand in for the last person who holds it;
+- somebody who can sign in, so that first-run setup does not open again on a
+  workspace that is in use.
+
+The last two do not apply on a server that runs with `TRAILGREP_ADMIN_API_KEY`: setup
+then asks for that key, so it opens for its holder only, and that way back in stays.
 
 Who may run setup, and so become the first administrator:
 
@@ -35,21 +51,50 @@ told to trust it (`trust_proxy`). Put an install behind a proxy only with
 `TRAILGREP_ADMIN_API_KEY` set.
 """
 
+import copy
 import hmac
 import ipaddress
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 
 from trailgrep.store.records import parse_timestamp
 
 from .apikeys import is_key_shaped, key_hash
-from .errors import Forbidden
+from .errors import Forbidden, LastAdministrator
 
 __all__ = ["FirstRun", "SetupRefused", "ADMIN_KEY_ENV", "ANYWHERE_ENV", "is_loopback",
-           "listens_on_loopback", "bearer_key"]
+           "listens_on_loopback", "bearer_key", "ADMINISTRATOR", "PERSON", "SETUP"]
 
 ADMIN_KEY_ENV = "TRAILGREP_ADMIN_API_KEY"
 ANYWHERE_ENV = "TRAILGREP_SETUP_FROM_ANYWHERE"
 _TRUE = ("1", "true", "yes", "on")
+
+#: What a change may not take away (`FirstRun.loss`, `LastAdministrator.lost`).
+ADMINISTRATOR, PERSON, SETUP = "administrator", "person", "setup"
+_REFUSED = {
+    ADMINISTRATOR: "This change would leave the workspace without an administrator: "
+                   "nobody else holds the admin role and can act. Give another user "
+                   "the admin role first.",
+    PERSON: "This change would leave the workspace without a person who is an "
+            "administrator: only service accounts would hold the admin role. Give "
+            "another person the admin role first.",
+    SETUP: "This change would leave nobody who can sign in, so first-run setup would "
+           "open again. Give another person an account first."}
+
+
+class _Account(object):
+    """An account as it would be after a change: the id it has, the body it would
+    have. Enough of a record for `FirstRun.can_act_as` and the role lookup."""
+
+    __slots__ = ("id", "body")
+
+    def __init__(self, ident: str, body: Dict[str, Any]):
+        self.id = ident
+        self.body = body
+
+
+def _is_person(record: Any) -> bool:
+    return record.body.get("type") != "service"
 
 
 class SetupRefused(Forbidden):
@@ -231,6 +276,104 @@ class FirstRun(object):
         # administrator (a service account with a key that works) is not a new install:
         # the first caller on the machine must not become its administrator.
         return self.needs_bootstrap_key() or not self.administrators(without=without)
+
+    # -- what a change must leave ------------------------------------------------------
+
+    def _without(self, people_went: bool, left: Sequence[Any]) -> Optional[str]:
+        """What is missing when `left` are the administrators after a change that took
+        at least one away (`people_went`: a person was among those who went)."""
+        if not left:
+            return ADMINISTRATOR
+        if people_went and not self.needs_bootstrap_key() \
+                and not any(_is_person(record) for record in left):
+            return PERSON
+        return None
+
+    def loss(self, user_id: Any,
+             change: Optional[Callable[[Dict[str, Any]], None]] = None) -> Optional[str]:
+        """What the workspace would be left without by a change to one account:
+        `administrator`, `person`, `setup` (see the top of this module), or None. Ask
+        inside the transaction of the change, before the change is made.
+
+        Without `change` the account goes: it is deleted or disabled. With it, `change`
+        edits a copy of the stored account into what it is about to become, and the
+        answer is about the roles only: an account that holds the `admin` role some
+        other way afterwards (a role from single sign-on, from SCIM or from a group,
+        when the role is taken out of the ones it was given directly) loses nothing.
+        """
+        record = self.store.find("users", user_id, private=True) \
+            if isinstance(user_id, str) and user_id else None
+        if record is None:
+            return None
+        connections = self._connections()
+        after = None
+        if change is not None:
+            body = copy.deepcopy(record.body)
+            change(body)
+            after = _Account(record.id, body)
+        if self._administers(record, connections, None) and not (
+                after is not None and self._administers(after, connections, None)):
+            lost = self._without(_is_person(record), self.administrators(without=record.id))
+            if lost is not None:
+                return lost
+        if change is None and not self.needs_bootstrap_key() and not self.required() \
+                and self.required(without=record.id):
+            return SETUP
+        return None
+
+    @contextmanager
+    def keeping(self, user_ids: Optional[Sequence[str]] = None) -> Iterator[None]:
+        """Run a change and undo it when it leaves the workspace without what it must
+        keep (see `loss`): the block is one store transaction, the look after the
+        change is its last statement, and `LastAdministrator` undoes all of it.
+
+        For a change whose effect is only known once it is made: a write through SCIM
+        (`user_ids`: the accounts it can take something from), or one that can reach
+        any account, a role mapping or a connection (`user_ids` left out). With the
+        accounts named, the others are read only when one of the named ones was an
+        administrator before the change and is none after it."""
+        with self.store.transaction():
+            if user_ids is None:
+                before = self.administrators()
+                closed = not self.required()
+                yield
+                lost = None
+                if before:
+                    left = self.administrators()
+                    lost = self._without(any(_is_person(record) for record in before)
+                                         and not any(_is_person(record) for record in left),
+                                         left)
+                if lost is None and closed and not self.needs_bootstrap_key() \
+                        and self.required():
+                    lost = SETUP
+            else:
+                connections = self._connections()
+                admins = {}  # type: Dict[str, bool]
+                signers = []  # type: List[str]
+                for ident in dict.fromkeys(user_ids):
+                    record = self.store.find("users", ident, private=True)
+                    if record is None:
+                        continue
+                    if self._administers(record, connections, None):
+                        admins[ident] = _is_person(record)
+                    if _is_person(record) and self.can_act_as(record, connections):
+                        signers.append(ident)   # so setup was closed before the change
+                yield
+                lost = None
+                went = [ident for ident in admins if not self.is_administrator(ident)]
+                if went:
+                    lost = self._without(any(admins[ident] for ident in went),
+                                         self.administrators())
+                if lost is None and not self.needs_bootstrap_key() \
+                        and any(not self._signs_in(ident) for ident in signers) \
+                        and self.required():
+                    lost = SETUP
+            if lost is not None:
+                raise LastAdministrator(_REFUSED[lost], lost)
+
+    def _signs_in(self, user_id: str) -> bool:
+        record = self.store.find("users", user_id, private=True)
+        return record is not None and _is_person(record) and self.can_act_as(record)
 
     # -- who may run it ----------------------------------------------------------------
 

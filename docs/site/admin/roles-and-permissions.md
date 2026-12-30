@@ -420,6 +420,11 @@ not stand in for the last person. The one exception is a server that is started 
 `TRAILGREP_ADMIN_API_KEY`: the holder of that key may remove the last person, and the
 setup page, which then asks for the key, creates the next one.
 
+The rule does not depend on how the change arrives. An identity provider that
+deactivates or deletes the last administrator through [SCIM](scim.md#the-last-administrator),
+or takes away the SCIM role value or the group membership that makes them one, is
+answered 409 as well, and nothing changes.
+
 An account counts as an administrator while it holds the `admin` role and somebody can
 act as it:
 
@@ -440,6 +445,7 @@ had a person (its owner has only an API key), the administrator is a service acc
 use its key to create a user with a password (`POST /v1/users`); the setup page does
 not open for the first caller on the machine. A server that is started with
 `TRAILGREP_ADMIN_API_KEY` asks for that key on the setup page, as before.
+
 ## Deleting a role
 
 `DELETE /v1/roles/{id}` deletes a custom role that nothing gives any more. While
