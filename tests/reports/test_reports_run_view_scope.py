@@ -29,7 +29,7 @@ TOLD = {"id", "run_id", "report_id", "report_name", "trigger", "scheduled_for",
         "started_at", "finished_at", "status", "ran_as", "format", "period", "range",
         "readable", "download", "not_readable_reason", "withheld"}
 WITHHELD = ["bytes", "complete", "cut", "delivery", "error", "errors", "files",
-            "incomplete", "skipped"]
+            "incomplete", "next_try", "skipped"]
 
 
 @pytest.fixture
@@ -223,3 +223,84 @@ def test_the_report_list_gives_only_when_the_last_run_was_and_how_it_ended(site)
     assert (listed["last_run_id"], listed["last_status"]) == (run["id"], "succeeded")
     assert not [key for key in listed if key.startswith("last_")
                 and key not in ("last_run_id", "last_status", "last_run_at")]
+
+
+LAST_RUN_HOLDS = ("last_complete", "last_cut", "last_incomplete", "last_skipped")
+
+
+def test_one_report_gives_a_narrower_reader_no_more_than_the_list_does(site):
+    """`GET /v1/reports/{id}` is the same report as its row of the list. Before a report
+    has run there is nothing to withhold, and the four fields are null for everyone."""
+    app, service, router, people = site
+    record = service.create(_report([{"title": "Team b", "query": "team=b", "limit": 2}]),
+                            actor=people["olga"])
+    path = "/v1/reports/%s" % record.id
+    before = call(app, router, "GET", path, principal=people["ann"]).json_body()
+    assert before["last_status"] is None
+    assert [before[key] for key in LAST_RUN_HOLDS] == [None] * 4
+    run = service.run_now(_as(app, people["olga"]), record.id, send=False)
+    one = call(app, router, "GET", path, principal=people["ann"])
+    assert one.status == 200
+    one = one.json_body()
+    assert (one["last_run_id"], one["last_status"]) == (run["id"], "succeeded")
+    assert not [key for key in one if key.startswith("last_")
+                and key not in ("last_run_id", "last_status", "last_run_at")]
+
+
+def test_who_may_read_the_last_run_is_told_what_it_does_not_hold(site):
+    """Olga made the run and Pat reads the same data. For them the report says that its
+    last run kept fewer rows than its query returned: the status alone would give a run
+    that was cut as a plain success."""
+    app, service, router, people = site
+    record = service.create(_report([{"title": "Team b", "query": "team=b", "limit": 2}]),
+                            actor=people["olga"])
+    run = service.run_now(_as(app, people["olga"]), record.id, send=False)
+    assert run["status"] == "succeeded" and run["complete"] is False
+    for name in ("olga", "pat"):
+        (listed,) = call(app, router, "GET", "/v1/reports",
+                         principal=people[name]).json_body()["items"]
+        one = call(app, router, "GET", "/v1/reports/%s" % record.id,
+                   principal=people[name]).json_body()
+        for seen in (listed, one):
+            assert (seen["last_status"], seen["last_complete"]) == ("succeeded", False)
+            assert [seen[key] for key in LAST_RUN_HOLDS[1:]] == [1, 0, 0]
+
+
+def test_the_last_run_of_a_private_dashboard_is_not_summed_up_for_others(site):
+    """Pat reads the same data as Olga and may not see her dashboard: how many of its
+    panels were cut is made from that dashboard."""
+    app, service, router, people = site
+    board = app.services["dashboards"].create(
+        {"name": "Layoff plan", "visibility": "private", "panels": [
+            {"title": "People on the layoff list", "query": "team=b | fields user.name",
+             "chart": "table", "options": {"rows": 3}}]}, actor=people["olga"])
+    record = service.create(_report([{"dashboard_id": board.id}]), actor=people["olga"])
+    run = service.run_now(_as(app, people["olga"]), record.id, send=False)
+    assert run["complete"] is False and len(run["cut"]) == 1
+    (hers,) = call(app, router, "GET", "/v1/reports",
+                   principal=people["olga"]).json_body()["items"]
+    assert (hers["last_complete"], hers["last_cut"]) == (False, 1)
+    (his,) = call(app, router, "GET", "/v1/reports",
+                  principal=people["pat"]).json_body()["items"]
+    assert (his["last_run_id"], his["last_status"]) == (run["id"], "succeeded")
+    assert not [key for key in LAST_RUN_HOLDS if key in his]
+
+
+def test_when_a_failed_run_is_made_again_is_told_to_who_may_read_the_run(site):
+    """A scheduled run that failed names the next due time (`next_try`). It is a field
+    of the record like the reason of the failure, and goes where that goes."""
+    app, service, router, people = site
+    record = service.create(_report([
+        {"title": "Team b broken", "query": "team=b | stats count() by nothing | "
+                                            "lookup no_such_table user.name"}]),
+        actor=people["olga"])
+    (run,) = service.tick(NOW + 2 * DAY)        # Wednesday 12:00: the 08:00 run is due
+    assert (run["trigger"], run["status"]) == ("schedule", "failed")
+    assert run["next_try"] == "2026-12-24T08:00:00Z"
+    for name in ("olga", "pat"):
+        seen = _both(app, router, record, run, people[name])
+        assert seen["readable"] is True and seen["next_try"] == run["next_try"]
+    seen = _both(app, router, record, run, people["ann"])
+    assert seen["readable"] is False and set(seen) == TOLD
+    assert "next_try" in seen["withheld"] and seen["withheld"] == WITHHELD
+    assert "2026-12-24" not in str(seen)

@@ -246,6 +246,18 @@ check looks at a deletion again when its own turn comes, and sends only for one 
 is still pending. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
 wait) where the deletion of a very large index takes longer than that.
 
+The check can also be first. A deletion is stored, and its events are hidden, before
+its request takes its turn, and the once-a-minute check may send the delete request
+while the request is still waiting. That deletion is not listed as `failed`, whatever
+stops its request afterwards: the turn of the request does not come in time, a hold is
+placed, or the search engine refuses the delete request the request sends itself. In
+the first two cases the request answers 201 with the deletion as it stands, which is
+`pending`, and the `events.delete` it writes has `sent_by_check: true`. In the third
+it answers 502 `deletion_unconfirmed`, as for any delete request that the search
+engine did not confirm: the events stay hidden and the check goes on with the
+deletion. A deletion that the check ended in the meantime, because the index is gone
+or nothing is left to remove, stays `applied`.
+
 409 `index_changed` means that the record of the index was changed by something that
 does not take turns, for example a server of an older version during an upgrade, while
 this request was deciding. Nothing was written. Read the index and repeat the request.
@@ -607,7 +619,7 @@ as the caller, `size_bytes` is null and `pending_deletion_events` is 0.
 | `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days` |
 | `index.hold_release` | Hold released | `reason`, `held_since`, `held_by`, `hold_reason`, `reference` |
 | `events.delete_preview` | Preview | `query`, `start`, `end`, `count` |
-| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies`; `recovered` and `asked_at` when it was written late |
+| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies`; `recovered` and `asked_at` when it was written late; `sent_by_check` when the once-a-minute check sent the delete request while the request was waiting for its turn |
 | `events.delete_applied` | The engine has removed the events | `deletion_id`, `query`, `count`, `rounds` |
 | `budget.update` | Budget changed | `from`, `to` |
 | `budget.threshold` | A threshold was crossed | `threshold`, `month`, `month_to_date_gb`, `monthly_gb`, `projected_gb` |
@@ -627,6 +639,18 @@ minute then writes the event:
 - its detail has `recovered: true` and `asked_at`, the time the deletion was asked for;
 - its actor is the one who asked, without the address and the session of the request;
 - it is written once, whichever server process writes it.
+
+The check does not write it at once. It cannot see whether the request is still at
+work, in its own process or in another one on the same data directory, so it leaves
+the event to the request for 3 minutes from the moment the deletion was asked for. A
+deletion that the engine has finished in that time is `applied` before its
+`events.delete` is written: `events.delete_applied` then comes first in the audit log,
+and `asked_at` says when the deletion was asked for. Set
+`TRAILGREP_DELETION_AUDIT_WAIT_SECONDS` (0 to 86400; with 0 the next check writes the
+event) to change the 3 minutes. They are the longest a request takes with the other
+settings as they come, and a minute, so raise them together with
+`TRAILGREP_INDEX_GATE_WAIT_SECONDS`. A request that takes longer than the wait still
+leaves one event: it finds the event of the check and writes none.
 
 A request that made the deletion and could not write its audit event is answered 201,
 not 500: the events are hidden and the engine has the request. `events.delete_applied`

@@ -347,8 +347,9 @@ change. See [Running more than one process](running-more-than-one.md).
 
 `GET /v1/health` lists under `lifecycle.items` what is not a fault of a part and
 still wants a person: the monthly ingest budget is close or used up, a connection
-reached its daily cap, or a deletion of events does not finish. With a budget of 1 GB
-and 1.5 GB ingested, the answer held:
+reached its daily cap, a deletion of events does not finish, or the data directory
+was restored from a backup and a part of the server has not settled since. With a
+budget of 1 GB and 1.5 GB ingested, the answer held:
 
 ```json
 {
@@ -375,6 +376,7 @@ and 1.5 GB ingested, the answer held:
 | `budget_exceeded` | The monthly budget is used up. `detail` says how many connections were paused | `usage:read` |
 | `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
 | `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
+| `restore_unsettled` | The data directory was restored from a backup, and a part of the server has not yet compared the restored state with what happened since. `detail` names the backup and the open parts, `count` is how many are open. See "The note a restore leaves" in [Backup and restore](backup-and-restore.md) | nobody |
 
 The same items are on Home under "needs attention". They do not change the status of
 the health answer: with the budget used up and everything else in order, the status

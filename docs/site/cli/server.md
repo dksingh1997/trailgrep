@@ -784,9 +784,13 @@ first table: it is not copied again, and its events are read on both engines and
 compared before it is called verified. An index
 that is on the new engine with other contents is left alone and reported, until
 `--force` deletes it there and copies it whole. That includes an index with the same
-number of events on every day and other events. The exit status is 1 when an index did
-not verify. [Move to another search engine](../operations/move-engines.md) has the
-whole procedure, what is checked and how to go back.
+number of events on every day and other events. An index of an engine in use that
+changed while it was copied (something still wrote to it, or deleted from it) is not
+verified either: the command names the days and how many events each held then and
+holds now. The exit status is 1 when an index did not verify.
+[Move to another search engine](../operations/move-engines.md) has the whole
+procedure, what is checked, what to do when the engine in use changed, and how to go
+back.
 
 > **Note** This output is from a run on one laptop, from the built-in engine in a
 > folder to a stand-in that answered for Quickwit at `http://search.example.com:7280`.

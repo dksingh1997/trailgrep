@@ -189,7 +189,9 @@ trailgrep index list --json
 
 The command line follows the pages of a list before it prints, so you get one object
 and no cursor. Some lists have a cap: `--limit` for alerts and cases (default 100), 500
-backfills, and 1,000 connections, sinks and lookup tables. The example above is
+backfills, and 1,000 connections, sinks and lookup tables. A list that stops at its cap
+with more to list says so: a note on standard error, and `"more": true` beside `items`
+in the object of `--json`. A list that is whole has neither. The example above is
 shortened to one item.
 
 `trailgrep query` also takes `--format csv`, and `trailgrep export` writes CSV or JSON lines to

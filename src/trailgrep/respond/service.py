@@ -17,7 +17,9 @@ is cancelled before its next step. Dry runs still work.
 On every tick the service:
 
 1. expires runs that have waited for approval longer than the approval expiry,
-2. picks up runs that a stopped server left in progress (see `Engine.recover`), and
+2. picks up runs that a stopped server left in progress: runs that nobody has touched
+   for `STALE_SECONDS` (see `Engine.hand_on`; a step that is on its way keeps its run
+   touched), and
 3. starts each enabled playbook with `trigger: alert` once for every open alert that
    matches it, was raised after the playbook was last saved, and is at most an hour
    old. Such a run is requested by the system, so its high-risk steps wait for a person.
@@ -39,13 +41,12 @@ from . import model
 from . import templates as shipped
 from .actions import list_actions
 from .engine import (DEFAULT_EXPIRY_HOURS, MAX_EXPIRY_HOURS, MIN_EXPIRY_HOURS, OPEN_STATUSES,
-                     SWITCH, Engine)
+                     STALE_SECONDS, SWITCH, Engine)
 from .runs import RunsMixin, principal_of, who
 
 NAME = "respond"
 TICK_SECONDS = 30
 LOOKBACK_SECONDS = 3600
-STALE_SECONDS = 180
 RUNS_WINDOW_DAYS = 30
 
 
@@ -261,16 +262,13 @@ class RespondService(RunsMixin):
                 self.app.log("respond: run %s could not be expired: %s: %s"
                              % (record.id, type(err).__name__, err))
         for record in store.list_all("playbook_runs", {"status": ["running", "approved"]}):
-            try:
-                idle = now - parse_timestamp(str(record.body.get("touched_at")
-                                                 or record.body.get("requested_at")))
-            except (ValueError, TypeError):
-                idle = STALE_SECONDS
-            if idle < STALE_SECONDS or self.engine.is_active(record.id):
+            if not self.engine.untouched(record.body, now) \
+                    or self.engine.is_active(record.id):
                 continue
             try:
-                self.engine.recover(record.id, system)
-                out["recovered"] += 1
+                # Asked again inside the write: what was read above may be old by now.
+                if self.engine.hand_on(record.id, system, now) is not None:
+                    out["recovered"] += 1
             except Exception as err:  # noqa: BLE001 - one bad run must not stop the timer
                 self.app.log("respond: run %s could not be picked up: %s: %s"
                              % (record.id, type(err).__name__, err))
