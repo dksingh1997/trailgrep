@@ -283,6 +283,11 @@ of the event.
   same two-line body twice in the harness gave four events. If your sender retries after
   a timeout, give each event an id of your own and remove repeats at query time with
   `dedup`.
+- A server process that is killed in the moment after it stored a request and before
+  it sent the 200 has stored the events, and the sender does not know. Its retry stores
+  them a second time. Nothing else of a request that was not answered 200 is ever
+  indexed, also not after a restore of an older backup: see "A request that was not
+  accepted" in [Landed objects](landed-objects.md).
 - There is no per-token rate limit. Protect the endpoint with your load balancer if
   senders are not under your control.
 - A raw HEC line of plain text carries no time for a source type that reads JSON. It
