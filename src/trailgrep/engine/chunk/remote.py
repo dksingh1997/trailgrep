@@ -100,6 +100,7 @@ import errno
 import hashlib
 import io
 import json
+import logging
 import mmap
 import os
 import shutil
@@ -113,6 +114,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequ
 from urllib.parse import quote
 
 from ... import measurements
+from ...core.scrub import scrub
 from .. import EngineError, engine_index_id
 from .commit import PREFIX as COMMIT_PREFIX
 from .commit import Commit, name_of, number_of, parts_of, tag_of
@@ -140,6 +142,8 @@ __all__ = ["Bucket", "Cache", "IndexBucket", "RemoteSource", "Vanished", "bucket
            "DEFAULT_RUN_BYTES", "DEFAULT_FETCH_THREADS", "DEFAULT_REQUEST_BYTES",
            "DEFAULT_FOOTERS_SECONDS", "DEFAULT_FOOTERS_SEGMENTS", "SETTINGS", "GONE",
            "GONE_SIZE", "gone_mark", "is_gone"]
+
+log = logging.getLogger(__name__)
 
 #: The folder the cache is kept in (a folder per bucket is made inside it).
 CACHE_DIR_VARIABLE = "TRAILGREP_CHUNK_CACHE_DIR"
@@ -456,6 +460,41 @@ class Cache(object):
         #: The most free bytes that removing parts could make when it was last tried in
         #: vain, and until when, on the clock that never goes back, more is not tried.
         self._refused: Tuple[int, float] = (0, 0.0)
+        #: The kind of the failure that `failed` said last, None after `worked`.
+        self._failing: Optional[Tuple[Any, ...]] = None
+
+    def check(self) -> None:
+        """Refuse a folder that is not this user's own, as `write` does, while nothing
+        depends on the answer yet: an `EngineError` that names the setting. A writer
+        asks before it puts a segment into the bucket. Refused after that, the call
+        that stored the events would fail, and its caller would send them again.
+
+        A cache that is off is not asked. A folder that cannot be made is no error
+        here either: nothing is kept, and the parts are read from the bucket."""
+        if self.limit > 0:
+            self._prepare()
+
+    def failed(self, err: BaseException) -> None:
+        """Say that the parts of a segment this process wrote could not be kept, once
+        for each kind of failure: one that stays would otherwise write a line for
+        every segment. `worked` says when it is over."""
+        kind = (type(err).__name__, getattr(err, "errno", None))
+        if self._failing == kind:
+            return
+        self._failing = kind
+        try:
+            text = scrub("%s: %s" % (type(err).__name__, err))
+        except Exception:  # noqa: BLE001 - what cannot be said is named by its kind
+            text = type(err).__name__
+        log.warning("The cache folder %s could not keep the parts of a new segment (%s). "
+                    "The segment is stored and published; its parts are read from the "
+                    "bucket when they are wanted.", self.directory, text)
+
+    def worked(self) -> None:
+        if self._failing is not None:
+            self._failing = None
+            log.warning("The cache folder %s keeps the parts of new segments again.",
+                        self.directory)
 
     def _prepare(self) -> bool:
         """Make the folder, for this user only. False when that cannot be done."""
@@ -2799,7 +2838,12 @@ class IndexBucket(IndexFolder):
               before_receipt: Optional[Callable[[str, int], None]] = None) -> str:
         """Write a new segment as one object, and keep its parts in the cache: the
         machine that wrote a segment reads it without asking the bucket. `index_uid`
-        and `receipt` as in `IndexFolder.write`."""
+        and `receipt` as in `IndexFolder.write`.
+
+        A cache folder that is refused is refused before anything is stored
+        (`Cache.check`). Once the segment is in the bucket and published, nothing the
+        cache does fails the call (`_keep`)."""
+        self.bucket.cache.check()
         uid, acked = self._writing(index_uid, receipt, replaces)
         parts = pack_segment(segment_id, chunks, token_index, kinds, replaces, opstamp,
                              created, self.formats.index_end(token_index), uid)
@@ -2825,14 +2869,31 @@ class IndexBucket(IndexFolder):
                     self._refuse(segment_id, len(data), uid)
                     raise
             self._acknowledge(segment_id, len(data), uid, reservation)
-        cache = self.bucket.cache
-        cache.write(self.group, segment_id, "footer", parts[-1])
-        if token_index:
-            cache.write(self.group, segment_id, "tix", token_index, sealed=False)
-        for ordinal, (_, blob) in enumerate(chunks):
-            if blob:
-                cache.write(self.group, segment_id, "c%d" % ordinal, blob)
+        self._keep(segment_id, parts[-1], token_index, chunks)
         return self.bucket.address(key)
+
+    def _keep(self, segment_id: str, footer: bytes, token_index: bytes,
+              chunks: Sequence[Tuple[ChunkInfo, bytes]]) -> None:
+        """Keep the parts of a segment this process has just written in its cache.
+
+        The segment is in the bucket by now, and published. Whatever the cache fails
+        with ends here. An error out of `write` would tell the caller that its events
+        are not stored: `ChunkEngine.ingest` would count none of them as settled, the
+        caller would send them again, and they would be stored twice. A part that is
+        not kept is read from the bucket when it is wanted, and the failure is said
+        (`Cache.failed`)."""
+        cache = self.bucket.cache
+        try:
+            cache.write(self.group, segment_id, "footer", footer)
+            if token_index:
+                cache.write(self.group, segment_id, "tix", token_index, sealed=False)
+            for ordinal, (_, blob) in enumerate(chunks):
+                if blob:
+                    cache.write(self.group, segment_id, "c%d" % ordinal, blob)
+        except Exception as err:  # noqa: BLE001 - the segment is stored whatever it is
+            cache.failed(err)
+        else:
+            cache.worked()
 
     def remove(self, segments: Sequence[Segment]) -> None:
         self.commit(segments)
