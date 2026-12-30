@@ -18,6 +18,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from trailgrep.core import jsondepth
 from trailgrep.enrich.tables import LookupTableError, read_csv, read_jsonl
 
 from .errors import LookupsError
@@ -149,7 +150,7 @@ def check_csv(data: bytes) -> List[str]:
 def array_to_lines(data: bytes) -> bytes:
     """Turn a JSON array of objects into JSON lines."""
     try:
-        value = json.loads(data.decode("utf-8-sig"))
+        value = jsondepth.loads(data.decode("utf-8-sig"))
     except ValueError as err:
         raise LookupsError.invalid("The JSON does not parse: %s." % (err,), field="body")
     except RecursionError:      # not a ValueError; without this it is a 500 and a trace

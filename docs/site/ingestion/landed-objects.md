@@ -249,18 +249,57 @@ not sent the lost events by then, the run says how many events are not indexed. 
 partly indexed file could not be put together again, the run says how many events may
 be stored twice. In every other case each event of the poll is stored once.
 
-**A push or a stream connection** cannot ask again. Trailgrep looks for the object on 3
-runs in a row, because a disk that is not mounted lists as empty and comes back. After
-that the object is given up, counted as a failed file in
-[Source health](source-health.md), and its events have to be sent again. The
+**A stream connection that reads Kafka** reads the events again from the topic. With
+each file Trailgrep writes down which events went into it and which offsets of which
+partitions they came from. When the file is lost, the reader reads those offsets a
+second time, takes exactly the events the file held, and writes the file again under
+the same key. The saved offsets do not move, and nothing else of those offsets is
+stored a second time. The run that finds the file missing fails and says that the
+events are read again. The next run writes the file and indexes it, and the connection
+is `healthy` again.
+
+| The file | What Trailgrep does |
+|---|---|
+| Was indexed to its end, and then lost | Nothing. It is not missed |
+| Is lost, and nothing of it was indexed | Writes it again from the topic and indexes it |
+| Is lost, and a part of it was indexed | Writes it again from the topic and goes on after the events the engine already has |
+| Is cut short, is empty or holds something else than was written | The same as a file that is lost |
+| Is in the store again when the topic was read | Indexes the file that is there, and does not write over it |
+
+The topic may not hold the events any more, because its retention removed them. Then
+they cannot be read again, and Trailgrep says so:
+
+- A file of which no event comes again is given up and counted as a failed file.
+- A file of which a part comes again is written with that part and indexed. If a part
+  of the lost file was indexed before, the run says how many events may be stored
+  twice.
+- In both cases the run fails with the number of events that are not indexed, the
+  server's log has the same sentence, and the connection is `warning` for 24 hours with
+  the problem `stream_gap`; see [Source health](source-health.md#data-that-is-wrong).
+
+The events of a lost file are held in memory until the file is written again, so at
+most 4 lost files of one connection are read again at a time. The others wait for the
+next runs. The environment variable `TRAILGREP_STREAM_REREAD_FILES` sets that number.
+It is a whole number from 1 to 64, read when the server starts; the default is 4.
+
+**A push connection, and a stream connection that reads Kinesis,** cannot ask again.
+Trailgrep looks for the object on 3 runs in a row, because a disk that is not mounted
+lists as empty and comes back. After that the object is given up, counted as a failed
+file in [Source health](source-health.md), and its events have to be sent again. The
 environment variable `TRAILGREP_CONNECTIONS_GONE_ATTEMPTS` sets the number of runs. It
 is a whole number from 1 to 1000, read when the server starts; the default is 3.
 
 ## Limits
 
-- An object of a push or a stream connection that was indexed and then lost before
-  Trailgrep took it off its list is also counted as a failed file, although its events
-  are indexed.
+- An object of a push connection, or of a stream connection that reads Kinesis, that
+  was indexed and then lost before Trailgrep took it off its list is also counted as a
+  failed file, although its events are indexed.
+- Reading a lost file again is built for Kafka. A Kinesis stream could be read again
+  from a sequence number; that is not built.
+- A file that a Kafka stream connection wrote with an earlier version has no record of
+  its events and offsets. When it is lost it is looked for on 3 runs and given up.
+- What is written down for a file of a stream is 16 characters for each event, kept
+  with the reader's positions until the file is indexed.
 - Trailgrep tells the events of a poll apart by their content. An event that the vendor
   sends with other content when it is asked again is stored a second time.
 - What is written down for a poll is 16 characters for each event, kept with the

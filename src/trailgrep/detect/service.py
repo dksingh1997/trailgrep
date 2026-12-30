@@ -54,7 +54,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
 from .backtesting import backtest
-from .delivery import Deliverer
+from .delivery import Deliverer, raise_alert
 from .evaluator import DEFAULT_CATCH_UP_WINDOWS, STREAM_NOTE, Evaluator
 from .exceptions import ExceptionSet
 from .hunt import DEFAULT_WORKERS, MAX_WORKERS, HuntJobs
@@ -310,17 +310,29 @@ class DetectService(object):
         with self._lock:
             self.evaluator.restore_stream(self.now())
             self._say_restore()
-        self.deliverer.start()
+        try:
+            self.deliverer.start()
+        except Exception:  # noqa: BLE001 - "can't start new thread": the deliverer said so
+            pass                        # `keep_running` and the next alert ask again
+
+    def keep_running(self) -> None:
+        """Ask again for what `start` could not get: a delivery worker whose thread the
+        system refused is started once it gives one. The server calls this at every
+        renewal of its worker lease. Never raises."""
+        self.deliverer.retry()
 
     def stop(self) -> None:
         """Stop delivering, and write the buckets of the stream rules once more, so that
         a stop loses none of the matches counted since the last tick. What is counted
         after this (the server stops its collectors after this service) is written a
-        moment later (`_write_late`)."""
-        self.deliverer.stop()
-        with self._lock:
-            self.evaluator.release_stream(self.now())
-        self._stopped = True
+        moment later (`_write_late`). The buckets are written whatever the stop of the
+        deliverer does."""
+        try:
+            self.deliverer.stop()
+        finally:
+            with self._lock:
+                self.evaluator.release_stream(self.now())
+            self._stopped = True
 
     def _take_up(self) -> None:
         """Read the stored stream buckets back before the first event is counted, when
@@ -796,7 +808,10 @@ class DetectService(object):
             "matcher_errors": matcher["errors"],
             "delivery": {"pending": self.deliverer.pending, "sent": self.deliverer.sent,
                          "dropped": self.deliverer.dropped,
-                         "worker": self.deliverer.running},
+                         "worker": self.deliverer.running,
+                         # Meant to run and not running: its thread was refused.
+                         "worker_expected": self.deliverer.expected,
+                         "worker_start_failures": self.deliverer.start_failures},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
@@ -1038,19 +1053,19 @@ class DetectService(object):
                     continue
                 # The detection and its alert together, so that neither is left alone,
                 # and the rule read with them: a pause that was answered is seen here.
-                with self.store.transaction():
-                    live = self._alerting(rule.id)
-                    alert = self.detections.add_alerted(record) if live else None
-                if not live:
-                    counts["not_opened"] += 1
+                # With `notify` the delivery is written in that transaction too.
+                live = [True]
+
+                def open_alert(one: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        return self.detections.add_alerted(one) if live[0] else None
+
+                if raise_alert(self.deliverer if notify else None, open_alert, record,
+                               rule.to_dict) is None:
+                    counts["existing" if live[0] else "not_opened"] += 1
                     continue
-                if alert is None:
-                    counts["existing"] += 1
-                    continue
-                record["alert_id"] = alert.get("id")
                 counts["opened"] += 1
-                if notify:
-                    self.deliverer.submit(record, rule.to_dict(), alert.get("id"))
                 try:
                     self._index(record)
                 except Exception:  # noqa: BLE001 - the alert is open; the index is extra
@@ -1134,11 +1149,9 @@ class DetectService(object):
         found.setdefault("suppressed", False)
         found.setdefault("dedup_key", dedup_key(
             str(found["rule_id"]), [str(group[name]) for name in sorted(group)]))
-        alert = self.detections.add_alerted(found)      # both, or neither and it raises
-        if alert is None:
+        # The alert and its delivery: both, or neither and it raises.
+        if raise_alert(self.deliverer, self.detections.add_alerted, found) is None:
             return None
-        found["alert_id"] = alert.get("id")
-        self.deliverer.submit(found, None, alert.get("id"))
         try:
             self._index(found)
         except Exception as err:  # noqa: BLE001 - recorded and alerted; the index is extra
