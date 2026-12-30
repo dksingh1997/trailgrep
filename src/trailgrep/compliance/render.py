@@ -13,7 +13,7 @@ clean result and a table made from part of the events is never mistaken for a wh
 """
 
 import json
-from typing import Any, List, Mapping, Tuple
+from typing import Any, List, Mapping, Optional, Tuple
 
 from trailgrep.reports.render import PRINT_HELP, STYLE, esc, page_style, table
 
@@ -24,6 +24,21 @@ STATE_WORDS = {"collected": "Collected", "empty": "No rows", "partial": "Partial
 #: The states printed as a warning: the item does not hold what it asks for.
 _BAD = ("partial", "not_collected", "error")
 _ROWS = 200
+#: What a table says of an item made from part of the events: the words a report uses
+#: for a part of its own (`trailgrep.reports.runner`).
+_PARTIAL, _UNVERIFIED = "partial_result", "unverified_publication"
+
+
+def _left_out(item: Mapping[str, Any]) -> Optional[Tuple[int, int, bool]]:
+    """`(rows kept, rows there were, the second is a lower bound)` for an item whose
+    limit left rows out, or None. The second number is a lower bound when the item was
+    made from part of the events, or does not say how many rows it had."""
+    if item.get("truncated") is not True:
+        return None
+    rows = len(item.get("rows") or [])
+    total = item.get("total_rows")
+    known = isinstance(total, int) and not isinstance(total, bool) and total > rows
+    return rows, total if known else rows + 1, not known or item.get("status") == "partial"
 
 
 def _state(status: Any) -> str:
@@ -50,7 +65,11 @@ def _item(item: Mapping[str, Any]) -> str:
         # and no rows does not mean that nothing matches.
         out.append('<p class="error">%s</p>' % esc(item.get("note") or STATE_WORDS["partial"]))
     if item.get("rows"):
-        out.append(table(item.get("columns") or [], item["rows"], _ROWS))
+        # The page prints `_ROWS` rows at most. Under them it says how many rows there
+        # were and how many the other formats hold, which is the item's limit at most.
+        cut = _left_out(item)
+        out.append(table(item.get("columns") or [], item["rows"], _ROWS,
+                         cut[1] if cut else None, len(item["rows"]), bool(cut and cut[2])))
     if item.get("note") and not partial:
         out.append('<p class="note">%s</p>' % esc(item["note"]))
     return "".join(out)
@@ -123,7 +142,14 @@ def to_json(evidence: Mapping[str, Any]) -> bytes:
 
 def tables(evidence: Mapping[str, Any]) -> List[Tuple[str, List[Any], List[List[Any]]]]:
     """An index table (one row per evidence item, with its state and note) followed by
-    one table per item that has rows."""
+    one table per item that has rows.
+
+    A table of rows is read on its own, so two kinds of item get one more table, named
+    after the item. An item whose limit left rows out is followed by `... rows left
+    out`: how many rows it keeps and how many there were (`rows_returned`, or
+    `rows_returned_at_least` where that number is a lower bound). An item made from
+    part of the events is followed by `... incomplete`, with the reason, whether it has
+    rows or not: no table of rows is then not "nothing found"."""
     pack = evidence.get("pack") or {}
     index = []  # type: List[List[Any]]
     found = []  # type: List[Tuple[str, List[Any], List[List[Any]]]]
@@ -134,10 +160,21 @@ def tables(evidence: Mapping[str, Any]) -> List[Tuple[str, List[Any], List[List[
                           STATE_WORDS.get(item.get("status"), item.get("status")),
                           len(item.get("rows") or []), item.get("coverage") or "",
                           item.get("note") or ""])
+            name = "%s %s %s" % (pack.get("id"), control.get("id"), item.get("id"))
             if item.get("rows"):
-                found.append(("%s %s %s" % (pack.get("id"), control.get("id"), item.get("id")),
-                              list(item.get("columns") or []),
+                found.append((name, list(item.get("columns") or []),
                               [list(row) for row in item["rows"]]))
+            cut = _left_out(item)
+            if cut is not None:
+                found.append(("%s rows left out" % name,
+                              ["rows_kept", "rows_returned_at_least", "rows_left_out_at_least"]
+                              if cut[2] else ["rows_kept", "rows_returned", "rows_left_out"],
+                              [[cut[0], cut[1], cut[1] - cut[0]]]))
+            if item.get("status") == "partial":
+                meta = item.get("meta") if isinstance(item.get("meta"), Mapping) else {}
+                found.append(("%s incomplete" % name, ["incomplete", "reason"],
+                              [[_UNVERIFIED if meta.get("unacknowledged") else _PARTIAL,
+                                item.get("note") or STATE_WORDS["partial"]]]))
     first = ("%s evidence index" % (pack.get("id") or "pack"),
              ["control", "control_title", "evidence", "evidence_title", "type", "state",
               "rows", "sources", "note"], index)

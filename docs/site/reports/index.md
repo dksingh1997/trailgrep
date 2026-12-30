@@ -343,7 +343,7 @@ There is one line per section, with the number a reader looks for first:
 | A single number | The number: `Events: 30` |
 | A table or a chart | How many rows it has: `By action: 2 rows`, or `Root use: no rows` |
 | A dashboard | `AWS overview: 2 panels, 3 rows` |
-| A compliance pack | `SOC 2: 9 evidence items, 5 with evidence, 3 with no data, 1 not collected` |
+| A compliance pack | `SOC 2: 9 evidence items, 5 with evidence, 3 with no data, 1 not collected`, and `2 with rows left out` at the end when two items are over their limit |
 | A failed section | `failed` and the reason |
 
 The message links to the download when the server knows its own address, the
@@ -469,10 +469,18 @@ The same holds for a panel of a dashboard in a report and for an item of a compl
 pack, each of which counts as a part. It holds for a scheduled run, for "Run now" and
 for a preview, which answers with `incomplete`, `cut` and `complete` too.
 
+An item of a pack is a part under each control that prints it, named after the
+section, the control and the item (`SOC 2 evidence, CC6.1, Admin console sign-ins`).
+Its state decides what it means for the run: `partial` is an incomplete part, `error`
+is a part that failed, an item over its limit is a part that was cut, and an item
+that was not collected is a part that was left out and is listed under `skipped`. See
+"Install a pack as a scheduled report" in
+[Compliance evidence](../compliance/index.md).
+
 `complete` on a run is `true` only when no part failed, none is incomplete, none kept
-fewer rows than its query returned, and no section was left out. A run that is
-`succeeded` or `delivered` with `complete: false` holds less than the report asks for,
-and `cut` or `skipped` says what.
+fewer rows than its query returned, and none was left out. A run that is `succeeded`
+or `delivered` with `complete: false` holds less than the report asks for, and `cut`
+or `skipped` says what.
 
 To get a complete run, narrow the period or the filter of the query, or count in the
 query (`| count`, `| stats count() by ...`) where you listed events.

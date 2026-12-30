@@ -88,6 +88,13 @@ def headline(section: Mapping[str, Any]) -> str:
         parts = [_plural(int(counts.get("items") or 0), "evidence item")]
         parts += ["%s %s" % (format(int(counts.get(key) or 0), ","), words)
                   for key, words in _STATES if counts.get(key)]
+        # An item over its limit holds the first of its rows: the pack counts it as
+        # collected, and a message that left it at that would give it as whole.
+        over = sum(1 for control in evidence.get("controls") or []
+                   if isinstance(control, Mapping) for item in control.get("items") or []
+                   if isinstance(item, Mapping) and item.get("truncated") is True)
+        if over:
+            parts.append("%s with rows left out" % format(over, ","))
         return "%s: %s" % (title, ", ".join(parts))
     blocks = [block for block in section.get("blocks") or [] if isinstance(block, Mapping)]
     failed = sum(1 for block in blocks if block.get("status") != "ok")

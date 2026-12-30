@@ -161,7 +161,7 @@ time range or the filter.
 |---|---|
 | The JSON answer | `status` is `partial`. `meta` holds what the query said: `partial`, `exact`, `more`, `matched`, `scanned`, `notes`. `summary.partial` counts these items, for the pack and for each control |
 | The HTML page | The state `Partial` beside the title, the note above the rows in the color of a failure, a `partial` column in the table of controls, and the count in the line under the statement |
-| The CSV index | `Partial` in the `state` column, with the note |
+| The CSV files of a report | `Partial` in the `state` column of the index, with the note, and a file named `...-incomplete.csv` after the item, with the columns `incomplete` and `reason`. The file is there when the item has no rows too |
 | A scheduled report | The run is `failed` and is not delivered. See "Install a pack as a scheduled report" below |
 
 To get the whole item, build the evidence for a shorter period, or one control at a
@@ -267,10 +267,29 @@ All keys are optional: `name`, `description`, `schedule`, `timezone`, `range`, `
 `delivery` and `enabled`. Because report output is deterministic and each run records the
 SHA-256 of its files, an archived run can later be shown to be unchanged.
 
-An item of the pack counts as a part of the report. A run with a `partial` item is
-`failed` and is not delivered: `incomplete` on the run lists each such item with its
-note, and the output is kept, with the item marked, so you can read what was collected.
-See "Results that are not complete" in [Scheduled reports](../reports/index.md).
+An item of the pack counts as a part of the report, under each control that prints
+it, and the run answers for its state:
+
+| The item | The run |
+|---|---|
+| `partial` | `failed`, and not delivered. `incomplete` on the run lists the item with its note |
+| `error` | `failed`, and not delivered. `error` on the run names the first such item and gives its note |
+| Over its limit (`truncated`) | Delivered. `cut` on the run lists the item with how many rows it keeps and how many there were, the email says the same, and `complete` is `false` |
+| `not_collected` | Delivered. `skipped` on the run lists the item with its note, and `complete` is `false` |
+| `collected` or `empty`, within its limit | Nothing to say. A run with only such items is `complete` |
+
+The part is named after the section, the control and the item, for example `SOC 2
+evidence, CC6.1, Admin console sign-ins`, with the id `sec_01.CC6.1.admin-console-signins`.
+The output of a failed run is kept, with the item marked, so you can read what was
+collected. See "Results that are not complete" in
+[Scheduled reports](../reports/index.md).
+
+In the CSV files of a report, an item over its limit is followed by a file named
+`...-rows-left-out.csv` with the columns `rows_kept`, `rows_returned` and
+`rows_left_out`, so that its rows are not read as all of them. Where the item was also
+made from part of the events, the last two are `rows_returned_at_least` and
+`rows_left_out_at_least`. The HTML page prints 200 rows of an item at most, and says
+under them how many rows there were and how many the other formats hold.
 
 ## Limits
 

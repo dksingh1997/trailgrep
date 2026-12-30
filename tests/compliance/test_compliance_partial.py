@@ -300,9 +300,24 @@ def test_the_tables_for_csv_say_partial_in_the_index(server):
     assert "does not mean that nothing matches" in by_item["logging-off"][8]
     assert by_item["signins"][5] == "Partial" and by_item["signins"][6] == 2
     assert by_item["nothing"][5] == "No rows" and by_item["counted"][5] == "Collected"
+    # Each table of rows that is not the whole answer is followed by one that says so,
+    # and a partial item without rows has that one alone.
     assert [name for name, _, _ in tables[1:]] == [
-        "demo 1.1 signins", "demo 1.1 counted", "demo 1.1 first-two", "demo 1.1 first-one",
-        "demo 1.1 access"]
+        "demo 1.1 logging-off incomplete",
+        "demo 1.1 signins", "demo 1.1 signins incomplete",
+        "demo 1.1 counted",
+        "demo 1.1 first-two", "demo 1.1 first-two rows left out",
+        "demo 1.1 first-one", "demo 1.1 first-one rows left out",
+        "demo 1.1 first-one incomplete",
+        "demo 1.1 access", "demo 1.1 access incomplete"]
+    said = {name: (columns, rows) for name, columns, rows in tables[1:]}
+    assert said["demo 1.1 first-two rows left out"] == (
+        ["rows_kept", "rows_returned", "rows_left_out"], [[2, 3, 1]])
+    assert said["demo 1.1 first-one rows left out"] == (
+        ["rows_kept", "rows_returned_at_least", "rows_left_out_at_least"], [[1, 2, 1]])
+    columns, ((code, reason),) = said["demo 1.1 logging-off incomplete"]
+    assert columns == ["incomplete", "reason"] and code == "partial_result"
+    assert "does not mean that nothing matches" in reason and SCAN_NOTE in reason
 
 
 def test_the_service_export_and_the_evidence_route_answer_carry_it(server, tmp_path):
@@ -356,12 +371,17 @@ def test_a_scheduled_report_of_the_pack_fails_and_its_kept_output_says_partial(
     try:
         assert run["trigger"] == "schedule" and run["status"] == "failed"
         assert wire.requests == [] and run["delivery"] is None
-        assert run["error"].startswith("Demo, Logging switched off: Partial: ")
+        assert run["error"].startswith("Demo, 1.1, Logging switched off: Partial: ")
         assert "does not mean that nothing matches" in run["error"] and SCAN_NOTE in run["error"]
         assert run["error"].endswith("(and 3 more)") and run["errors"] == 4
         assert [part["id"] for part in run["incomplete"]] == [
-            "sec_01.logging-off", "sec_01.signins", "sec_01.first-one", "sec_01.access"]
+            "sec_01.1.1.logging-off", "sec_01.1.1.signins", "sec_01.1.1.first-one",
+            "sec_01.1.1.access"]
         assert all(part["code"] == "partial_result" for part in run["incomplete"])
+        # The items over their limit are said as well, the partial one as a lower bound.
+        assert [(part["id"], part["kept"], part["of"], part["at_least"])
+                for part in run["cut"]] == [("sec_01.1.1.first-two", 2, 3, False),
+                                            ("sec_01.1.1.first-one", 1, 2, True)]
         if fmt == "html":
             (page,) = files.values()
             assert '<h4>Logging switched off<span class="state bad">Partial</span></h4>' in page
