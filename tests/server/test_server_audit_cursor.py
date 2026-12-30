@@ -154,25 +154,67 @@ def test_a_look_that_stops_inside_a_millisecond_goes_on_inside_it(log, monkeypat
     assert len(answers) <= 1200 // 100 + 3
 
 
-def test_a_millisecond_with_more_events_than_one_search_returns_does_not_end_in_silence(tmp_path):
-    # A search returns 50 events at most here, and 120 of the index share a millisecond.
+#: The most events one search returns in the two cases below.
+SEARCH = 50
+
+
+def shelved(tmp_path, count):
+    """A server whose searches return `SEARCH` events at most, with three events in its
+    index, `count` older ones that share a millisecond and one still older that waits:
+    `(app, admin, the id of the oldest)`."""
     clock = Clock()
-    app = make_app(tmp_path, clock=clock, config={"query_max_limit": 50})
+    app = make_app(tmp_path, clock=clock, config={"query_max_limit": SEARCH})
+    admin = Client(app)
+    assert admin.setup().status == 201
+    index(app, [indexed("aud_new_%02d" % number, moment(100 + number)) for number in range(3)]
+          + at_one_millisecond(count))
+    return app, admin, wait(app, clock, 1, start=START - 100)[0]
+
+
+def test_a_millisecond_with_more_events_than_one_search_returns_is_read_by_further_searches(
+        tmp_path):
+    # 120 events of the index share a millisecond: more than a search returns, and less
+    # than the searches of one read return together.
+    app, admin, oldest = shelved(tmp_path, 120)
     try:
-        admin = Client(app)
-        assert admin.setup().status == 201
-        index(app, [indexed("aud_new_%02d" % number, moment(100 + number)) for number in range(3)]
-              + at_one_millisecond(120))
-        older = wait(app, clock, 1, start=START - 100)
+        for limit in (20, 1, 500):
+            shown, answers = pages(admin, limit)
+            small(answers, limit)
+            assert shown == (["aud_new_02", "aud_new_01", "aud_new_00"]
+                             + ["aud_shelf_%05d" % number for number in reversed(range(120))]
+                             + [oldest])
+            assert all(answer["truncated"] and answer["note"] is None for answer in answers[:-1])
+            assert (answers[-1]["truncated"], answers[-1]["note"]) == (False, None)
+    finally:
+        app.close()
+
+
+def test_a_millisecond_with_more_events_than_one_read_searches_does_not_end_in_silence(tmp_path):
+    # One read makes a search and goes on with it `SEARCH_READS` times: that many times
+    # 50 events here, and the millisecond holds more.
+    count = SEARCH * (auditlog.SEARCH_READS + 1) + 1
+    app, admin, oldest = shelved(tmp_path, count)
+    try:
         shown, answers = pages(admin, 20)
         assert shown == ["aud_new_02", "aud_new_01", "aud_new_00"]
         last = answers[-1]
         assert last["items"] == [] and last["truncated"] is True and last["next"] is None
         assert "none to continue from" in last["note"]
-        assert older[0] not in shown and all(answer["truncated"] for answer in answers)
+        assert oldest not in shown and all(answer["truncated"] for answer in answers)
         # With the range narrowed to what a search can return the rest is read.
         rest = read(admin, "action=probe.*&limit=500&end=%s" % moment(40))
-        assert [item["id"] for item in rest["items"]] == older and rest["truncated"] is False
+        assert [item["id"] for item in rest["items"]] == [oldest] and rest["truncated"] is False
+    finally:
+        app.close()
+
+
+def test_a_millisecond_that_the_searches_of_one_read_just_return_is_read(tmp_path):
+    count = SEARCH * (auditlog.SEARCH_READS + 1) - 1
+    app, admin, oldest = shelved(tmp_path, count)
+    try:
+        shown, answers = pages(admin, 200)
+        assert len(shown) == 3 + count + 1 == len(set(shown)) and shown[-1] == oldest
+        assert answers[-1]["truncated"] is False
     finally:
         app.close()
 

@@ -252,9 +252,16 @@ first page whether or not it is indexed yet.
   match few of the waiting events. The note counts the waiting events up to five times
   that number and says "more than" from there on.
 - The index returns the events of one millisecond in no fixed order, so a read takes a
-  millisecond from it whole. One millisecond that holds more indexed events than a
-  search returns (`query_max_limit`, 10,000 unless set) cannot be read past: the answer
-  then has `truncated` true, `next` null and a `note` that says so. Narrow the filters.
+  millisecond from it whole. Where one search does not return all of it
+  (`query_max_limit`, 10,000 events unless set), the read goes on with the same search
+  from its last event, up to eight times. One millisecond that holds more indexed
+  events than those searches return together (90,000 with that setting) cannot be read
+  past: the answer then has `truncated` true, `next` null and a `note` that says so.
+  Narrow the filters.
+- An event that is in the index more than once is shown once. The index can hold a
+  copy after a server was killed between storing a batch and removing it from the
+  outbox; [System indexes](../system-indexes/index.md) says when. Each copy counts as
+  an event of its millisecond for the limit above.
 - A query of `_index=_audit` reads the index only. It shows an event once the background
   task has moved it.
 
