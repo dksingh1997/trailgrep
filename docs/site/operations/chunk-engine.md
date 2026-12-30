@@ -307,6 +307,20 @@ What the engine does about it:
   that reads as a reservation beside its segment is read itself: a shared folder
   can give the size a file had before its last write, and a reservation and a
   receipt differ by their size alone.
+- **One "no such file" for a receipt settles nothing.** A shared folder can answer
+  "no such file" for a file that is there. A look asks for the receipt of a segment
+  twice: once to read it, and once more before it takes the segment to have none.
+  When the listing left the receipt out, the first question was answered "no such
+  file" and the second found it, the segment was taken for one that was being
+  written while the folder was listed, and left out without a word. Until
+  31 December 2026 a search then answered without its events and called the answer
+  exact, and a sweep removed the segment, once it was an hour old, together with
+  its receipt: the events were gone for good. Now such a look is taken again, and
+  the next one reads the receipt. When the two questions go on disagreeing, the
+  look says that it is not sure: a search by it answers with `"partial": true`,
+  and a sweep removes no segment as abandoned. And before a sweep removes a
+  segment of new events as abandoned it asks for the receipt once more, by its
+  name: a segment whose receipt is published or reserved stays.
 - **A sweep removes nothing as abandoned while a newer commit record is stored.**
   A segment that was written in the place of others and that no commit record names
   is removed once it is an hour old. A sweep whose listing left out the newest

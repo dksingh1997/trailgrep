@@ -568,8 +568,11 @@ def test_a_segment_without_a_receipt_is_asked_of_the_files(tmp_path, monkeypatch
     following = os.path.join(folder.path, name_of(found.record.number + 1, found.uid))
     assert folder._gaps(found) == [segment] and not found.doubted
 
-    back(receipt)                                # it has a receipt after all: no gap
-    assert folder._gaps(found) == []
+    # It has a receipt after all, which neither the listing nor the first question
+    # found: the look is taken again, and the next one reads the receipt. It was once
+    # taken for a segment that was being written, and left out without a word.
+    back(receipt)
+    assert folder._gaps(found) is None
     away(receipt)
     with open(following, "wb"):                  # a commit wrote the next record
         pass

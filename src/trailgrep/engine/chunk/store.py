@@ -1308,8 +1308,15 @@ class IndexFolder(object):
         leaves its events out, and nothing that is stored afterwards tells the two
         apart.
 
-        So the files are asked. A segment that has a receipt now was being written
-        while the folder was listed: it is not part of this look, and no gap. For the
+        So the files are asked. A segment that has a receipt now, which neither the
+        listing nor the first question for it by its name (`_asked`) found, makes the
+        look be taken again: the next one reads the receipt and goes by what it
+        says. Such a segment was once taken for one that was being written while
+        the folder was listed, and left out of the look without a word. A receipt
+        is reserved before its segment is in place, so that is not what it was: a
+        shared folder had answered "no such file" for a receipt that was there, a
+        search answered without events it had acknowledged and called that exact,
+        and a sweep removed the segment and its receipt for good. For the
         others: the record after the one the look went by is not stored, and that one
         still is, so it is the newest, because the records that are stored have no
         gap (`_drop_records`). Then no record spoke for these segments up to that
@@ -1334,9 +1341,7 @@ class IndexFolder(object):
                 gaps.append(segment)
             else:
                 late = True
-        if not gaps and not late:
-            return gaps
-        if self._crossed(found):
+        if late or self._crossed(found):
             return None
         return [segment for segment in gaps if self._there(segment)]
 
@@ -2680,7 +2685,23 @@ class IndexFolder(object):
         # look removes none. The records are asked for by their names (`_crossed`).
         if old and (looked.doubted or self._crossed(looked)):
             return []
-        return old
+        # And none goes whose receipt is there when it is asked for by its name now,
+        # published or reserved: the look that called the segment abandoned was told
+        # otherwise, by a listing and by one question, and what is removed here is
+        # removed with its receipt, for good.
+        return [segment for segment in old if not self._receipted(segment)]
+
+    def _receipted(self, segment: Segment) -> bool:
+        """Whether a segment of new events has a receipt that is no cancellation,
+        asked for by its name."""
+        if segment.replaces:
+            return False
+        try:
+            length = self._receipt_at(receipt_name(segment.id, segment.size,
+                                                   segment.index_uid))
+        except ValueError:
+            return False              # an id no receipt can be named for
+        return length is not None and length != len(VOID)
 
     def _void_age(self) -> float:
         """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
