@@ -16,7 +16,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .metrics import Sample
 
-__all__ = ["register_collectors", "scheduler_lag", "CACHE_SECONDS", "DELIVERY_STATES"]
+__all__ = ["register_collectors", "scheduler_lag", "sysindex_samples", "CACHE_SECONDS",
+           "DELIVERY_STATES"]
 
 CACHE_SECONDS = 15.0
 DELIVERY_STATES = ("delivered", "failed", "retrying", "skipped")
@@ -69,6 +70,40 @@ def _engine_up(app: Any) -> Optional[int]:
         return 1
     except Exception:  # noqa: BLE001 - not answering is the reading
         return 0
+
+
+def sysindex_samples(app: Any) -> List[Sample]:
+    """What the writer of the built-in indexes holds and waits for, by index: the
+    readings of `trailgrep.sysindex.writer.Writer.stats`. Nothing when the service is
+    not loaded. It reads counters in memory and asks the engine nothing."""
+    service = getattr(app, "services", {}).get("sysindex")
+    stats = getattr(service, "stats", None)
+    if not callable(stats):
+        return []
+    indexes = sorted((stats().get("indexes") or {}).items())
+    if not indexes:
+        return []
+
+    def per_index(key: str) -> List[Tuple[Dict[str, str], Any]]:
+        return [({"index": name}, entry.get(key) or 0) for name, entry in indexes]
+
+    return [
+        Sample("trailgrep_sysindex_buffered_events", "gauge",
+               "Events of a built-in index that are not written yet: buffered, with "
+               "the engine, or held.", per_index("buffered")),
+        Sample("trailgrep_sysindex_held_events", "gauge",
+               "Events of requests the engine cannot say the outcome of; they are held "
+               "and not sent again.", per_index("held")),
+        Sample("trailgrep_sysindex_request_seconds", "gauge",
+               "Seconds the engine request of a built-in index that is out now has been "
+               "out; 0 when none is.", per_index("waiting_seconds")),
+        Sample("trailgrep_sysindex_stalls_total", "counter",
+               "Times the writer stopped waiting for a request the engine did not "
+               "answer in time.", per_index("stalls")),
+        Sample("trailgrep_sysindex_dropped_events_total", "counter",
+               "Events dropped because the buffer of a built-in index was full.",
+               per_index("dropped")),
+    ]
 
 
 def register_collectors(app: Any) -> None:
@@ -244,3 +279,4 @@ def register_collectors(app: Any) -> None:
 
     for collect in (build, scheduler, engine, store, process, disk, integrity, readers):
         metrics.add_collector(collect, collect.__name__)
+    metrics.add_collector(lambda: sysindex_samples(app), "sysindex")

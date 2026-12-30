@@ -13,16 +13,31 @@ Rules the writer keeps:
   fixed `_id`; the writer remembers the ids it wrote lately and skips a repeat.
 - A batch the engine could not tell of (`EngineError.unknown`) is never sent again on a
   guess. The writer asks what became of it (`resolve`) and, while the engine still cannot
-  say, holds the batch aside and sends nothing more to that index: sent again, a batch
-  that was stored after all would be in the index twice. It asks again before every
-  later request. Stored: its events count as written. Not stored: they go back to the
-  front of the buffer.
+  say, holds the batch aside: sent again, a batch that was stored after all would be in
+  the index twice. It asks again at the start of every later sending. Stored: its events
+  count as written. Not stored: they go back to the front of the buffer.
+- While a batch is held, nothing else is sent to its index either, for `UNSURE_SECONDS`.
+  After that the batch stays held and is still asked about, and newer events are written
+  again: one request the engine can never tell of does not stop an index for good. At
+  most `HELD_REQUESTS` requests of an index are held; with as many, nothing more is sent
+  to it until the engine can tell of one.
+- No caller waits for the engine without a limit. The requests of an index are made on a
+  thread of their own, one sending at a time. `flush` and `send` wait for one request
+  `REQUEST_SECONDS` at most, and `add`, which runs on a thread that serves a request,
+  `INLINE_SECONDS` at most. A request the engine has not answered by then goes on. Its
+  events are neither lost nor sent a second time: they are out of the buffer, or with
+  the caller of `send`, until it ends. Nothing else is sent to that index and no second
+  request is started meanwhile, and a later caller does not wait for it again.
 - The buffer is bounded by a number of events and a number of bytes. When it is full the
   oldest events are dropped and counted. `take_unreported()` hands those counts to the
   service, which writes them to the `_audit` index, so a loss is never silent.
+
+`stats()` and the log say when a request is not answered and when a batch is held.
 """
 
+import os
 import threading
+import time
 from collections import OrderedDict, deque
 from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -35,8 +50,88 @@ BATCH_BYTES = 4 * 1024 * 1024    # below the engine client's 8 MB payload limit
 MAX_BUFFER_EVENTS = 50000        # per index; beyond this the oldest events are dropped
 MAX_BUFFER_BYTES = 64 * 1024 * 1024
 RECENT_IDS = 20000               # how many written ids are remembered, per index
+#: How many requests the engine cannot tell of are held for one index at most. Each
+#: holds one batch, so this bounds the memory they take.
+HELD_REQUESTS = 8
+#: How often a caller that waits for a sending looks at how long its request is out.
+LOOK_SECONDS = 0.02
+
+#: Seconds `flush` and `send` wait for one engine request at most. A request that is
+#: not answered by then goes on by itself, and nothing else is sent to its index.
+REQUEST_VARIABLE = "TRAILGREP_SYSINDEX_REQUEST_SECONDS"
+DEFAULT_REQUEST_SECONDS = 30.0
+REQUEST_SECONDS_LEAST, REQUEST_SECONDS_MOST = 1.0, 3600.0
+#: Seconds `add` waits at most when the event it took made the buffer large enough to
+#: send. The thread that adds is one that serves a request, so this is short. 0: `add`
+#: never waits, and a large buffer is sent behind its back.
+INLINE_VARIABLE = "TRAILGREP_SYSINDEX_INLINE_SECONDS"
+DEFAULT_INLINE_SECONDS = 2.0
+#: Seconds nothing else is sent to an index while the engine cannot say what became of
+#: one of its requests. After that the request stays held and newer events are written
+#: again. 0: newer events never wait.
+UNSURE_VARIABLE = "TRAILGREP_SYSINDEX_UNSURE_SECONDS"
+DEFAULT_UNSURE_SECONDS = 60.0
+UNSURE_SECONDS_MOST = 30 * 86400.0
+
+
+def seconds_setting(variable: str, default: float, least: float, most: float) -> float:
+    """A number of seconds from the environment, read once when the program starts:
+    from `least` to `most`; the default when the variable is not set or is no number."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = float(text) if text else default
+    except ValueError:
+        found = default
+    if found != found:
+        found = default
+    return max(least, min(found, most))
+
+
+REQUEST_SECONDS: float = seconds_setting(REQUEST_VARIABLE, DEFAULT_REQUEST_SECONDS,
+                                         REQUEST_SECONDS_LEAST, REQUEST_SECONDS_MOST)
+INLINE_SECONDS: float = seconds_setting(INLINE_VARIABLE, DEFAULT_INLINE_SECONDS,
+                                        0.0, REQUEST_SECONDS_MOST)
+UNSURE_SECONDS: float = seconds_setting(UNSURE_VARIABLE, DEFAULT_UNSURE_SECONDS,
+                                        0.0, UNSURE_SECONDS_MOST)
 
 Item = Tuple[Dict[str, Any], int]
+
+
+class _Held(object):
+    """A request the engine could not tell of and still cannot: what `resolve` takes,
+    the events as they were sent, their buffer items when they came out of the buffer
+    (None for `send`, whose caller keeps them), when the engine first could not say,
+    and whether newer events have stopped waiting for it (`UNSURE_SECONDS`)."""
+
+    __slots__ = ("pending", "events", "items", "since", "passed")
+
+    def __init__(self, pending: Dict[str, Any], events: List[Dict[str, Any]],
+                 items: Optional[List[Item]], since: float) -> None:
+        self.pending = pending
+        self.events = events
+        self.items = items
+        self.since = since
+        self.passed = False
+
+
+class _Sending(object):
+    """One sending of an index: the engine requests of one `flush`, one `send` or one
+    large `add`, made on a thread of their own.
+
+    asked: when the engine request that is out now began (`time.monotonic`), None
+    between two requests. given_up: a caller stopped waiting for it. events: what a
+    `send` handed over, None for the buffer."""
+
+    __slots__ = ("done", "result", "ended", "asked", "given_up", "events", "thread")
+
+    def __init__(self, events: Optional[List[Dict[str, Any]]] = None) -> None:
+        self.done = threading.Event()
+        self.result = False
+        self.ended = False
+        self.asked = None  # type: Optional[float]
+        self.given_up = False
+        self.events = events
+        self.thread = None  # type: Optional[threading.Thread]
 
 
 class _Buffer(object):
@@ -48,14 +143,21 @@ class _Buffer(object):
         self.bytes = 0
         self.pending_ids = set()  # type: set
         self.recent = OrderedDict()  # type: OrderedDict
-        # A batch the engine could not tell of and still cannot: what `resolve` takes,
-        # the events as they were sent, and their buffer items when they came out of
-        # the buffer (None for `send`, whose caller keeps them).
-        self.unsure = None  # type: Optional[tuple]
-        self.sending = threading.Lock()
+        # Ids a `send` wrote without its caller being told (it had stopped waiting, or
+        # was told False for another event of the call). They are kept until the
+        # caller sends them again, however many other ids are written meanwhile.
+        self.kept = OrderedDict()  # type: OrderedDict
+        # The requests the engine could not tell of and still cannot, oldest first,
+        # and the ids of their events.
+        self.held = []  # type: List[_Held]
+        self.held_ids = set()  # type: set
+        # The sending that runs, or the last one that ran, and how many events of the
+        # buffer are with the engine in its request: out of `items`, not written yet.
+        self.sending = None  # type: Optional[_Sending]
+        self.flying = 0
         self.failing = False
         self.counters = {"accepted": 0, "written": 0, "duplicates": 0, "dropped": 0,
-                         "rejected": 0, "failures": 0, "flushes": 0}
+                         "rejected": 0, "failures": 0, "flushes": 0, "stalls": 0}
         self.unreported = {"dropped": 0, "rejected": 0}  # type: Dict[str, Any]
         self.last_error = None  # type: Optional[str]
         self.last_success = None  # type: Optional[float]
@@ -67,7 +169,8 @@ class Writer(object):
 
     engine: anything with `ingest(name, events) -> {"ingested": n, "rejected": m}`.
     now: a clock returning epoch seconds. log: called with one line when writes start to
-    fail and when they recover.
+    fail and when they recover. request_seconds, inline_seconds, unsure_seconds: the
+    limits of the module docstring, when they are not the ones of the environment.
     """
 
     def __init__(self, engine: Any, now: Optional[Callable[[], float]] = None,
@@ -75,8 +178,10 @@ class Writer(object):
                  flush_events: int = FLUSH_EVENTS, flush_bytes: int = FLUSH_BYTES,
                  batch_events: int = BATCH_EVENTS, batch_bytes: int = BATCH_BYTES,
                  max_events: int = MAX_BUFFER_EVENTS, max_bytes: int = MAX_BUFFER_BYTES,
-                 recent_ids: int = RECENT_IDS) -> None:
-        import time
+                 recent_ids: int = RECENT_IDS, request_seconds: Optional[float] = None,
+                 inline_seconds: Optional[float] = None,
+                 unsure_seconds: Optional[float] = None,
+                 held_requests: int = HELD_REQUESTS) -> None:
         self.engine = engine
         self.now = now or time.time
         self.log = log
@@ -87,6 +192,13 @@ class Writer(object):
         self.max_events = max(1, int(max_events))
         self.max_bytes = max(1, int(max_bytes))
         self.recent_ids = max(0, int(recent_ids))
+        self.request_seconds = max(LOOK_SECONDS, float(
+            REQUEST_SECONDS if request_seconds is None else request_seconds))
+        self.inline_seconds = min(self.request_seconds, max(0.0, float(
+            INLINE_SECONDS if inline_seconds is None else inline_seconds)))
+        self.unsure_seconds = max(0.0, float(
+            UNSURE_SECONDS if unsure_seconds is None else unsure_seconds))
+        self.held_requests = max(1, int(held_requests))
         self._lock = threading.Lock()
         self._buffers = {}  # type: Dict[str, _Buffer]
 
@@ -97,26 +209,43 @@ class Writer(object):
                 found = self._buffers.setdefault(index, _Buffer(index))
         return found
 
+    def _say(self, line: str) -> None:
+        """One line for the log. A log that fails must not stop a write."""
+        if self.log is None:
+            return
+        try:
+            self.log(line)
+        except Exception:  # noqa: BLE001
+            pass
+
     # -- accepting events ------------------------------------------------------------
+
+    @staticmethod
+    def _known(buffer: _Buffer, event_id: Any) -> bool:
+        """An event with this id is written, or is with the engine in a request it
+        cannot tell of. Lock held."""
+        return event_id in buffer.recent or event_id in buffer.kept \
+            or event_id in buffer.held_ids
 
     def seen(self, index: str, event_id: str) -> bool:
         """True when an event with this `_id` is buffered or was written lately."""
         buffer = self._buffer(index)
         with self._lock:
-            return event_id in buffer.pending_ids or event_id in buffer.recent
+            return event_id in buffer.pending_ids or self._known(buffer, event_id)
 
     def add(self, index: str, event: Dict[str, Any]) -> bool:
         """Buffer one finished event. Returns False when its `_id` was already accepted.
 
         Sends the buffer at once when it has grown large, unless the engine is known to
-        be failing; then the next `flush` retries.
+        be failing; then the next `flush` retries. It waits for that sending no longer
+        than `inline_seconds`, and not at all when another one is already running.
         """
         buffer = self._buffer(index)
         size = encoded_size(event)
         event_id = event.get("_id")
         with self._lock:
             if event_id is not None:
-                if event_id in buffer.pending_ids or event_id in buffer.recent:
+                if event_id in buffer.pending_ids or self._known(buffer, event_id):
                     buffer.counters["duplicates"] += 1
                     return False
                 buffer.pending_ids.add(event_id)
@@ -127,7 +256,8 @@ class Writer(object):
             large = (len(buffer.items) >= self.flush_events
                      or buffer.bytes >= self.flush_bytes) and not buffer.failing
         if large:
-            self._send_buffer(buffer, wait=False)
+            self._run(buffer, lambda: self._send_buffer(buffer),
+                      patience=self.inline_seconds, behind=False)
         return True
 
     def _bound(self, buffer: _Buffer) -> None:
@@ -150,6 +280,159 @@ class Writer(object):
             if not pending.get("newest") or when > pending["newest"]:
                 pending["newest"] = when
 
+    # -- one sending at a time, and no wait without a limit --------------------------
+
+    def _run(self, buffer: _Buffer, work: Callable[[], bool],
+             patience: Optional[float] = None, behind: bool = True,
+             events: Optional[List[Dict[str, Any]]] = None,
+             needed: Optional[Callable[[], bool]] = None) -> Optional[bool]:
+        """Have `work`, a sending of one index, done on a thread of its own, and wait
+        for it. Returns what it returned, or None when the wait ended first: the
+        sending goes on, and what it sends is neither lost nor sent a second time.
+
+        The wait ends when one engine request has been out for `request_seconds`, and
+        after `patience` seconds in all when that is given. One sending of an index
+        runs at a time. A caller that finds one waits for it first, within the same
+        limits, and then starts its own; with `behind` false it returns True at once
+        instead, as another thread is already sending. `needed`, asked with the lock
+        held when the index is free: False when there is nothing to send after all."""
+        until = None if patience is None else time.monotonic() + patience
+        while True:
+            gone = False
+            with self._lock:
+                other = buffer.sending
+                if other is not None and not other.ended and other.thread is not None \
+                        and not other.thread.is_alive():
+                    # Its thread is gone and never said so (`_sending` always does).
+                    other.ended, gone = True, True
+                    other.done.set()
+                if other is None or other.ended:
+                    if needed is not None and not needed():
+                        mine = None
+                    else:
+                        mine = _Sending(events)
+                        buffer.sending = mine
+                    free = True
+                else:
+                    free = False
+            if gone:
+                self._failed(buffer, "the thread that wrote to the index is gone; "
+                                     "what it had not sent is sent by the next one")
+            if free:
+                break
+            if not behind:
+                return True
+            if not self._wait(buffer, other, until):
+                return None
+        if mine is None:
+            return True
+        try:
+            thread = threading.Thread(target=self._sending, args=(buffer, mine, work),
+                                      name="trailgrep-sysindex-" + buffer.name, daemon=True)
+            thread.start()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            with self._lock:
+                mine.ended = True
+            mine.done.set()
+            self._failed(buffer, "no thread could be started for the write: %s: %s"
+                         % (type(err).__name__, err))
+            return False
+        mine.thread = thread
+        if not self._wait(buffer, mine, until):
+            return None
+        return mine.result
+
+    def _sending(self, buffer: _Buffer, sending: _Sending, work: Callable[[], bool]) -> None:
+        """The thread of one sending. It always says that it ended, whatever happened
+        to it, so that the next sending can start."""
+        result, recovered = False, False
+        try:
+            result = work() is True
+        except BaseException as err:  # noqa: BLE001 - the thread ends here; say so
+            self._failed(buffer, "the thread that writes to the index stopped: %s: %s"
+                         % (type(err).__name__, err))
+        finally:
+            with self._lock:
+                sending.result = result
+                sending.ended = True
+                if sending.events is not None:
+                    self._told(buffer, sending.events, result and not sending.given_up)
+                if sending.given_up and result and buffer.failing and not buffer.held:
+                    # A caller had stopped waiting just as the last request ended.
+                    buffer.failing, recovered = False, True
+            sending.done.set()
+            if recovered:
+                self._say("sysindex: writes to the %s index work again" % buffer.name)
+
+    def _told(self, buffer: _Buffer, events: List[Dict[str, Any]], told: bool) -> None:
+        """A `send` ended. Its caller was told that everything is written: the ids
+        need no keeping. It was not: the ids that are written are kept until it
+        sends them again, so that the repeat is not written a second time. Lock held."""
+        for event in events:
+            event_id = event.get("_id")
+            if event_id is None:
+                continue
+            if told:
+                buffer.kept.pop(event_id, None)
+            elif event_id in buffer.recent or event_id in buffer.kept:
+                buffer.kept[event_id] = None
+                buffer.kept.move_to_end(event_id)
+        while len(buffer.kept) > max(self.recent_ids, self.batch_events):
+            buffer.kept.popitem(last=False)
+
+    def _wait(self, buffer: _Buffer, sending: _Sending, until: Optional[float]) -> bool:
+        """Wait for a sending to end. True when it did. False when one of its engine
+        requests has been out for `request_seconds` (it is then given up, once, for
+        every caller), or when `until` came."""
+        while True:
+            now = time.monotonic()
+            asked = sending.asked
+            limits = [now + LOOK_SECONDS]
+            if asked is not None:
+                if now - asked >= self.request_seconds:
+                    return not self._give_up(buffer, sending, now - asked)
+                limits.append(asked + self.request_seconds)
+            if until is not None:
+                if now >= until:
+                    return sending.ended
+                limits.append(until)
+            if sending.done.wait(max(0.0, min(limits) - now)):
+                return True
+
+    def _give_up(self, buffer: _Buffer, sending: _Sending, out: float) -> bool:
+        """A caller stops waiting for a sending whose request the engine does not
+        answer. False when it ended meanwhile. The index counts as failing from the
+        first caller on, and the log says so once."""
+        with self._lock:
+            if sending.ended:
+                return False
+            first, sending.given_up = not sending.given_up, True
+            began = False
+            if first:
+                buffer.counters["stalls"] += 1
+                buffer.last_error = (
+                    "the engine has not answered a request for %.0f seconds; its events "
+                    "are kept, and nothing else is sent to the index until it answers"
+                    % out)
+                buffer.last_failure = self.now()
+                began, buffer.failing = not buffer.failing, True
+        if began:
+            self._say("sysindex: writes to the %s index are failing and will be retried: %s"
+                      % (buffer.name, buffer.last_error))
+        return True
+
+    def _engine(self, buffer: _Buffer, call: Callable[..., Any], *args: Any) -> Any:
+        """One request to the engine for an index. The sending that makes it notes when
+        it began, which is what its callers measure their wait by."""
+        sending = buffer.sending
+        if sending is not None and not sending.ended:
+            sending.asked = time.monotonic()
+        try:
+            return call(*args)
+        finally:
+            if sending is not None:
+                sending.asked = None
+
     # -- sending ---------------------------------------------------------------------
 
     def _take(self, buffer: _Buffer) -> List[Item]:
@@ -164,6 +447,14 @@ class Writer(object):
             size += item[1]
         buffer.bytes -= size
         return batch
+
+    def _back(self, buffer: _Buffer, items: List[Item]) -> None:
+        """Put items that came out of the buffer back in front of it, in order."""
+        with self._lock:
+            buffer.flying = 0
+            buffer.items.extendleft(reversed(items))
+            buffer.bytes += sum(size for _, size in items)
+            self._bound(buffer)
 
     def _remember(self, buffer: _Buffer, ids: Iterable[Any]) -> None:
         """Record ids as written. Lock held."""
@@ -188,11 +479,11 @@ class Writer(object):
         accepted = min(max(accepted, 0), sent)
         return accepted, min(max(rejected, 0), accepted)
 
-    def _verdict(self, name: str, pending: Dict[str, Any]) -> Optional[bool]:
+    def _verdict(self, buffer: _Buffer, pending: Dict[str, Any]) -> Optional[bool]:
         """What the engine says became of a request it could not tell of: True stored,
         False not stored, None when it still cannot say or fails when asked."""
         try:
-            verdict = self.engine.resolve(name, pending)
+            verdict = self._engine(buffer, self.engine.resolve, buffer.name, pending)
         except Exception:  # noqa: BLE001 - it still cannot say
             return None
         return verdict if verdict is True or verdict is False else None
@@ -204,9 +495,9 @@ class Writer(object):
             buffer.last_failure = self.now()
             began = not buffer.failing
             buffer.failing = True
-        if began and self.log is not None:
-            self.log("sysindex: writes to the %s index are failing and will be retried: %s"
-                     % (buffer.name, buffer.last_error))
+        if began:
+            self._say("sysindex: writes to the %s index are failing and will be retried: %s"
+                      % (buffer.name, failure))
 
     def _written(self, buffer: _Buffer, events: List[Dict[str, Any]], rejected: int) -> None:
         """Count events the engine has: stored, or `rejected` of them refused for good."""
@@ -216,12 +507,22 @@ class Writer(object):
             buffer.last_success = self.now()
             buffer.counters["flushes"] += 1
             buffer.counters["written"] += len(events) - rejected
+            buffer.flying = max(0, buffer.flying - len(events))
             if rejected:
                 buffer.counters["rejected"] += rejected
                 self._note_loss(buffer, "rejected", rejected)
             self._remember(buffer, [event.get("_id") for event in events])
-        if recovered and self.log is not None:
-            self.log("sysindex: writes to the %s index work again" % buffer.name)
+        if recovered:
+            self._say("sysindex: writes to the %s index work again" % buffer.name)
+
+    def _hold(self, buffer: _Buffer, pending: Dict[str, Any], events: List[Dict[str, Any]],
+              items: Optional[List[Item]]) -> None:
+        with self._lock:
+            if items is not None:
+                buffer.flying = 0
+            buffer.held.append(_Held(pending, events, items, self.now()))
+            buffer.held_ids.update(event.get("_id") for event in events
+                                   if event.get("_id") is not None)
 
     def _ingest(self, buffer: _Buffer, events: List[Dict[str, Any]],
                 items: Optional[List[Item]] = None) -> Optional[int]:
@@ -229,22 +530,21 @@ class Writer(object):
         engine has (stored, or refused for good); they are counted and remembered as
         written. All of them: the request went through. Fewer: it failed, and the rest
         is the caller's to send again. None: the engine does not know what became of
-        the request and cannot find out yet. The request is then held in
-        `buffer.unsure` (with `items` when its events came out of the buffer), and
-        nothing more is sent to the index until the engine can say (`_ask_again`)."""
+        the request and cannot find out yet. The request is then held (`buffer.held`,
+        with `items` when its events came out of the buffer) and is asked about at
+        the start of every later sending (`_ask_again`)."""
         try:
-            result = self.engine.ingest(buffer.name, events)
+            result = self._engine(buffer, self.engine.ingest, buffer.name, events)
         except Exception as err:  # noqa: BLE001 - any failure keeps the events
             failure = "%s: %s" % (type(err).__name__, err)
             pending = getattr(err, "pending", None)
             if getattr(err, "unknown", False) and isinstance(pending, dict) \
                     and callable(getattr(self.engine, "resolve", None)):
-                verdict = self._verdict(buffer.name, pending)
+                verdict = self._verdict(buffer, pending)
                 if verdict is None:
-                    with self._lock:
-                        buffer.unsure = (pending, events, items)
+                    self._hold(buffer, pending, events, items)
                     self._failed(buffer, "the engine cannot say yet whether %d events are "
-                                         "stored; nothing is sent until it can: %s"
+                                         "stored; they are held and not sent again: %s"
                                          % (len(events), failure))
                     return None
                 if verdict:
@@ -256,96 +556,150 @@ class Writer(object):
                     return taken
             self._failed(buffer, failure)
             return 0
-        counts = result if isinstance(result, Mapping) else {}
-        self._written(buffer, events, int(counts.get("rejected") or 0))
+        # The engine has the request. Nothing from here on may send it again.
+        rejected = 0
+        try:
+            if isinstance(result, Mapping):
+                rejected = min(max(int(result.get("rejected") or 0), 0), len(events))
+        except (TypeError, ValueError):
+            rejected = 0
+        self._written(buffer, events, rejected)
         return len(events)
 
     def _ask_again(self, buffer: _Buffer) -> bool:
-        """Before anything is sent to an index: ask about the request the engine could
-        not tell of, when there is one. False while it still cannot say. Stored: its
-        events count as written, as far as the engine took them. Not stored, or the
-        ones it did not take: back to the front of the buffer, when they came from
-        there; a caller of `send` has kept its own."""
+        """At the start of a sending: ask about every request the engine could not
+        tell of. Stored: its events count as written, as far as the engine took them.
+        Not stored, or the ones it did not take: back to the front of the buffer, when
+        they came from there; a caller of `send` has kept its own.
+
+        Returns whether the index may be sent to. Not while a request is held for less
+        than `unsure_seconds`, and not while as many as `held_requests` are held."""
         with self._lock:
-            unsure = buffer.unsure
-        if unsure is None:
+            held = list(buffer.held)
+        if not held:
             return True
-        pending, events, items = unsure
-        verdict = self._verdict(buffer.name, pending)
-        if verdict is None:
-            self._failed(buffer, "the engine still cannot say whether %d events are stored"
-                         % (len(events),))
-            return False
-        settled, refused = self._counts(pending, len(events)) if verdict else (0, 0)
-        if settled:
-            self._written(buffer, events[:settled], refused)
+        verdicts = [(item, self._verdict(buffer, item.pending)) for item in held]
+        # The newest first, so that what goes back to the buffer is in order again.
+        for item, verdict in reversed(verdicts):
+            if verdict is not None:
+                self._settle(buffer, item, verdict)
         with self._lock:
-            buffer.unsure = None
-            if items is not None and settled < len(items):
-                rest = items[settled:]
+            left, now = list(buffer.held), self.now()
+            waited_for = [item for item in left
+                          if now - item.since < self.unsure_seconds]
+            passed = [item for item in left if item not in waited_for and not item.passed]
+            for item in passed:
+                item.passed = True
+            full = len(left) >= self.held_requests
+        for item in passed:
+            self._say("sysindex: the engine could not say for %.0f seconds whether %d "
+                      "events of the %s index are stored. They stay held and are asked "
+                      "about; newer events are written again"
+                      % (max(0.0, now - item.since), len(item.events), buffer.name))
+        if waited_for:
+            self._failed(buffer, "the engine still cannot say whether %d events are stored"
+                         % sum(len(item.events) for item in waited_for))
+            return False
+        if full:
+            self._failed(buffer, "the engine cannot say what became of %d requests; "
+                                 "nothing more is sent until it can" % len(left))
+            return False
+        return True
+
+    def _settle(self, buffer: _Buffer, held: _Held, stored: bool) -> None:
+        """The engine could say what became of a held request."""
+        settled, refused = self._counts(held.pending, len(held.events)) if stored else (0, 0)
+        if settled:
+            self._written(buffer, held.events[:settled], refused)
+        with self._lock:
+            if held in buffer.held:
+                buffer.held.remove(held)
+            buffer.held_ids = set(event.get("_id") for item in buffer.held
+                                  for event in item.events if event.get("_id") is not None)
+            if held.items is None:
+                # The caller of `send` was told False and will send these again.
+                self._told(buffer, held.events[:settled], False)
+            elif settled < len(held.items):
+                rest = held.items[settled:]
                 buffer.items.extendleft(reversed(rest))
                 buffer.bytes += sum(size for _, size in rest)
                 self._bound(buffer)
-        return True
 
-    def _send_buffer(self, buffer: _Buffer, wait: bool = True) -> bool:
-        """Send the buffer batch by batch. Returns False when a batch failed."""
-        if not buffer.sending.acquire(wait):
-            return True  # another thread is already sending this buffer
-        try:
-            while True:
-                if not self._ask_again(buffer):
-                    return False
-                with self._lock:
-                    batch = self._take(buffer)
-                if not batch:
-                    return True
+    def _send_buffer(self, buffer: _Buffer) -> bool:
+        """Send the buffer batch by batch. Returns False when a batch failed, and
+        while a request is held. It sends what waited when it began: events that are
+        added while it runs are the next sending's, so it ends however fast they come."""
+        if not self._ask_again(buffer):
+            return False
+        with self._lock:
+            left = len(buffer.items)
+        while True:
+            with self._lock:
+                batch = self._take(buffer) if left > 0 else []
+                held = bool(buffer.held)
+                buffer.flying = len(batch)
+            left -= len(batch)
+            if not batch:
+                return not held
+            try:
                 taken = self._ingest(buffer, [event for event, _ in batch], batch)
-                if taken is None:
-                    return False        # held in `buffer.unsure`, not in the buffer
-                if taken < len(batch):
-                    rest = batch[taken:]
-                    with self._lock:
-                        buffer.items.extendleft(reversed(rest))
-                        buffer.bytes += sum(size for _, size in rest)
-                        self._bound(buffer)
-                    return False
-        finally:
-            buffer.sending.release()
+            except BaseException:
+                # Not an answer of the engine: this thread is ending. Nothing says
+                # that the engine took the batch, so it goes back to the buffer.
+                self._back(buffer, batch)
+                raise
+            if taken is None:
+                return False        # held, not in the buffer
+            if taken < len(batch):
+                self._back(buffer, batch[taken:])
+                return False
+
+    def _has_work(self, buffer: _Buffer) -> bool:
+        """Something of the buffer waits to be sent or asked about. Lock held."""
+        return bool(buffer.items or buffer.held)
 
     def flush(self, index: Optional[str] = None) -> bool:
         """Send what is buffered, for one index or for all. Returns True when nothing is
-        left waiting because of a failure."""
+        left waiting because of a failure. It waits for no engine request longer than
+        `request_seconds`; what is not sent by then is still waiting, so False."""
         with self._lock:
             buffers = [self._buffers[index]] if index in self._buffers else (
                 [] if index is not None else list(self._buffers.values()))
         done = True
         for buffer in buffers:
-            done = self._send_buffer(buffer) and done
+            sent = self._run(buffer, lambda buffer=buffer: self._send_buffer(buffer),
+                             needed=lambda buffer=buffer: self._has_work(buffer))
+            done = sent is True and done
         return done
 
     def send(self, index: str, events: List[Dict[str, Any]]) -> bool:
         """Write events that are kept safe somewhere else (the store's audit outbox),
         without buffering them. Returns True when every event was written or was a repeat
-        of one already written; on False the caller keeps them and tries again later."""
+        of one already written; on False the caller keeps them and tries again later.
+        False also when the engine did not answer within `request_seconds`: the request
+        goes on, and what it writes is not written again when the caller repeats it."""
         buffer = self._buffer(index)
-        with buffer.sending:
-            return self._send_direct(buffer, events)
+        events = list(events)
+        return self._run(buffer, lambda: self._send_direct(buffer, events),
+                         events=events) is True
 
     def _send_direct(self, buffer: _Buffer, events: List[Dict[str, Any]]) -> bool:
         if not self._ask_again(buffer):
             return False
         with self._lock:
-            fresh = []
+            fresh, held = [], False
             for event in events:
-                if event.get("_id") in buffer.recent:
+                event_id = event.get("_id")
+                if event_id in buffer.recent or event_id in buffer.kept:
                     buffer.counters["duplicates"] += 1
+                elif event_id is not None and event_id in buffer.held_ids:
+                    held = True     # the engine cannot say yet whether it has it
                 else:
                     fresh.append(event)
         for batch in self._batches(fresh):
             if self._ingest(buffer, batch) != len(batch):
                 return False
-        return True
+        return not held
 
     def _batches(self, events: List[Dict[str, Any]]) -> Iterable[List[Dict[str, Any]]]:
         batch = []  # type: List[Dict[str, Any]]
@@ -388,11 +742,18 @@ class Writer(object):
 
     @staticmethod
     def _waiting(buffer: _Buffer) -> int:
-        """Events of the buffer that are not written: the ones in it, and the ones of
-        a request the engine cannot tell of that came out of it."""
-        held = buffer.unsure
-        return len(buffer.items) + (len(held[2]) if held is not None and held[2] is not None
-                                    else 0)
+        """Events of the buffer that are not written: the ones in it, the ones that
+        are with the engine in a request now, and the ones of the requests the engine
+        cannot tell of that came out of it."""
+        return len(buffer.items) + buffer.flying + sum(
+            len(held.items) for held in buffer.held if held.items is not None)
+
+    def _out(self, buffer: _Buffer) -> Optional[float]:
+        """Seconds the engine request of the index that is out now has been out; None
+        when none is. Lock held."""
+        sending = buffer.sending
+        asked = None if sending is None or sending.ended else sending.asked
+        return None if asked is None else max(0.0, time.monotonic() - asked)
 
     def stats(self) -> Dict[str, Any]:
         """Counters per index and in total.
@@ -400,23 +761,36 @@ class Writer(object):
         accepted: events taken by `add`. written: accepted by the engine (buffered and
         direct). duplicates: skipped because the `_id` was already accepted. dropped: lost
         because the buffer was full. rejected: refused by the engine. failures: engine
-        requests that failed. buffered, buffered_bytes: waiting now.
+        requests that failed. buffered, buffered_bytes: waiting now. stalls: times a
+        caller stopped waiting for a request the engine did not answer.
+        waiting_seconds: how long the request that is out now has been out, None when
+        none is; stalled: longer than `request_seconds`. held, held_requests: events
+        and requests the engine cannot tell of; held_seconds: for how long, the oldest.
         """
         with self._lock:
             indexes = {}
+            now = self.now()
             for name, buffer in sorted(self._buffers.items()):
                 entry = dict(buffer.counters)
+                out = self._out(buffer)
                 entry.update({
                     "buffered": self._waiting(buffer), "buffered_bytes": buffer.bytes,
                     "failing": buffer.failing, "last_error": buffer.last_error,
                     "last_success": buffer.last_success, "last_failure": buffer.last_failure,
                     "unreported_dropped": buffer.unreported["dropped"],
-                    "unreported_rejected": buffer.unreported["rejected"]})
+                    "unreported_rejected": buffer.unreported["rejected"],
+                    "waiting_seconds": out,
+                    "stalled": out is not None and out >= self.request_seconds,
+                    "held": sum(len(held.events) for held in buffer.held),
+                    "held_requests": len(buffer.held),
+                    "held_seconds": max(0.0, now - buffer.held[0].since)
+                    if buffer.held else None})
                 indexes[name] = entry
         totals = {}  # type: Dict[str, Any]
         for name in ("accepted", "written", "duplicates", "dropped", "rejected", "failures",
-                     "buffered", "buffered_bytes"):
+                     "buffered", "buffered_bytes", "stalls", "held", "held_requests"):
             totals[name] = sum(entry[name] for entry in indexes.values())
         totals["failing"] = any(entry["failing"] for entry in indexes.values())
+        totals["stalled"] = any(entry["stalled"] for entry in indexes.values())
         totals["indexes"] = indexes
         return totals

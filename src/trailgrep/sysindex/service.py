@@ -7,6 +7,9 @@
     service.tick(now)        # every 5 seconds: drain the audit outbox, flush, report losses
 
 Other features never write to these indexes themselves (docs/spec/server.md section 5).
+Nothing here waits for the engine without a limit: the writer's requests and the
+creation of an index are waited for `REQUEST_SECONDS` at most (`trailgrep.sysindex.writer`),
+and `stop` gives its last round `STOP_SECONDS`.
 The event shapes are in `trailgrep.sysindex.events`; buffering and retry in
 `trailgrep.sysindex.writer`; roll-ups and the cost estimate in `trailgrep.sysindex.usage`.
 """
@@ -20,10 +23,17 @@ from trailgrep.store.usage import USAGE_METRICS
 from . import events as shapes
 from . import usage as rollups
 from .names import AUDIT, DETECTIONS, SYSTEM_INDEXES, USAGE, SystemIndex, resolve_index
-from .writer import Writer
+from .writer import Writer, seconds_setting
 
 NAME = "sysindex"
 TICK_SECONDS = 5
+#: Seconds `stop` waits for its last round, which writes what is buffered. An engine
+#: that does not answer must not keep the process from stopping. 0: do not wait.
+STOP_VARIABLE = "TRAILGREP_SYSINDEX_STOP_SECONDS"
+DEFAULT_STOP_SECONDS = 10.0
+STOP_SECONDS_MOST = 600.0
+STOP_SECONDS: float = seconds_setting(STOP_VARIABLE, DEFAULT_STOP_SECONDS, 0.0,
+                                      STOP_SECONDS_MOST)
 
 #: Days the built-in indexes keep events when no setting says otherwise.
 DEFAULT_RETENTION_DAYS = {AUDIT: 2555, USAGE: 1095, DETECTIONS: 1095}
@@ -66,6 +76,9 @@ class SysIndexService(object):
         self._reports = {}  # type: Dict[str, int]
         self._lock = threading.Lock()
         self._last_error = None  # type: Optional[str]
+        # The creation of an index that is with the engine: its name, its thread and
+        # what became of it. One at a time, so a hung engine holds one thread.
+        self._creating = None  # type: Optional[tuple]
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -101,22 +114,73 @@ class SysIndexService(object):
             return True
         retention = self.retention_days()
         for name in list(self._missing):
-            try:
-                self.engine.create_index(name, retention_days=retention.get(name),
-                                         exist_ok=True)
-            except Exception as err:  # noqa: BLE001 - the engine may not be up yet
-                self._problem("cannot create the %s index yet: %s: %s"
-                              % (name, type(err).__name__, err))
+            if not self._create(name, retention.get(name)):
                 return False
             self._missing.remove(name)
+        return True
+
+    def _create(self, name: str, days: Optional[int]) -> bool:
+        """Have the engine create one index, on a thread of its own, and wait for it
+        no longer than the writer waits for a request. True when the index is there.
+        While a creation has not come back no second one is started."""
+        def run(box: Dict[str, Any]) -> None:
+            try:
+                self.engine.create_index(name, retention_days=days, exist_ok=True)
+                box["made"] = True
+            except Exception as err:  # noqa: BLE001 - the engine may not be up yet
+                box["error"] = "%s: %s" % (type(err).__name__, err)
+
+        with self._lock:
+            creating = self._creating
+            if creating is not None and creating[0] != name and not creating[1].is_alive():
+                creating = self._creating = None    # of an index that is not asked for
+            if creating is None:
+                box = {}  # type: Dict[str, Any]
+                thread = threading.Thread(target=run, args=(box,),
+                                          name="trailgrep-sysindex-create", daemon=True)
+                try:
+                    thread.start()
+                except Exception as err:  # noqa: BLE001 - "can't start new thread"
+                    self._problem("cannot create the %s index yet: %s: %s"
+                                  % (name, type(err).__name__, err))
+                    return False
+                creating = self._creating = (name, thread, box)
+        made, thread, box = creating
+        thread.join(self.writer.request_seconds)
+        if thread.is_alive():
+            self._problem("the engine has not answered the creation of the %s index; "
+                          "it is waited for, and nothing is created meanwhile" % made)
+            return False
+        with self._lock:
+            if self._creating is creating:
+                self._creating = None
+        if made != name:
+            return False            # another index's creation ended; this one is next
+        if not box.get("made"):
+            self._problem("cannot create the %s index yet: %s"
+                          % (name, box.get("error") or "the creation ended without a word"))
+            return False
         return True
 
     def start(self) -> None:
         self.ensure_indexes()
 
     def stop(self) -> None:
-        """Last chance to write what is buffered."""
-        self.tick(self.now())
+        """Last chance to write what is buffered: one more round, waited for no longer
+        than `STOP_SECONDS`. The log says what was left unwritten when it did not end."""
+        moment = self.now()
+        thread = threading.Thread(target=self.tick, args=(moment,),
+                                  name="trailgrep-sysindex-stop", daemon=True)
+        try:
+            thread.start()
+        except Exception:  # noqa: BLE001 - no thread: the round is made here, with
+            self.tick(moment)             # the writer's own limits on every request
+            return
+        thread.join(STOP_SECONDS)
+        if thread.is_alive() and self.log is not None:
+            self.log("sysindex: the last round did not end within %g seconds; %d events "
+                     "that were buffered are not written" % (STOP_SECONDS,
+                                                             self.writer.buffered()))
 
     def _problem(self, message: str) -> None:
         if message != self._last_error:
