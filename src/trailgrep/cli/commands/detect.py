@@ -403,11 +403,14 @@ def rules_backtest(ctx: Context) -> None:
         ctx.write(output.to_json(report))
         return
     raised = report.get("would_raise", report.get("alerts", 0))
+    # A part of the range that was not read or not evaluated makes the number a lower
+    # bound. The first line says so; the notes below say which part, and why.
+    least = "at least " if report.get("partial") or report.get("lower_bound") else ""
     ctx.write("Rule %s from %s to %s (%s)." % (
         report.get("rule_id", rule_id), output.short_time(report.get("start") or start),
         output.short_time(report.get("end") or end), report.get("mode") or "replay"))
-    ctx.write("It would have raised %s (%d more suppressed as repeats) from %s read."
-              % (_plural(int(raised or 0), "alert"), int(report.get("suppressed") or 0),
+    ctx.write("It would have raised %s%s (%d more suppressed as repeats) from %s read."
+              % (least, _plural(int(raised or 0), "alert"), int(report.get("suppressed") or 0),
                  _plural(int(report.get("events_scanned", report.get("events_read")) or 0),
                          "event")))
     days = report.get("days") or []
@@ -418,8 +421,13 @@ def rules_backtest(ctx: Context) -> None:
     if report.get("truncated"):
         ctx.note("The report was cut short: the range holds more than the backtest reads. "
                  "Use a shorter range.")
+    # The server lists what limited the backtest in `warnings`, and again in `notes`
+    # next to its other remarks: each is printed once, in the order it was given.
+    said = []  # type: List[Any]
     for warning in (report.get("warnings") or []) + (report.get("notes") or []):
-        ctx.note(warning if isinstance(warning, str) else output.cell(warning, None))
+        if warning not in said:
+            said.append(warning)
+            ctx.note(warning if isinstance(warning, str) else output.cell(warning, None))
 
 
 # -- packs -------------------------------------------------------------------------------

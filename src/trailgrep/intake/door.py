@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from trailgrep.connections.push import NOT_WRITABLE
 from trailgrep.connections.receivers import GZIP_MAGIC, PushRejected, decode_body
 from trailgrep.connections.senders import MAX_BODY_BYTES
 
@@ -103,11 +104,18 @@ def body(headers: Mapping[str, str], raw: bytes, limit: int = MAX_BODY_BYTES) ->
 
 
 def keep(service: Any, connection: Any, collect: Any, records: List[Dict[str, Any]],
-         size: int) -> int:
+         size: int, receiver: str = "push", unwritable: Optional[List[int]] = None,
+         numbers: Optional[List[int]] = None) -> int:
     """Store the records as the receivers do for an HTTP push. Returns how many were
-    kept. Raises `DoorRejected` 503 when storage refuses; nothing is half-written."""
+    kept. Raises `DoorRejected` 503 when storage refuses; nothing is half-written.
+
+    A record that can never be written (text UTF-8 cannot hold) is left out and listed
+    in the connection's rejected records under `receiver`, and the others are stored;
+    `unwritable` gets its position in `records`, from 0. `numbers`: the number each
+    record has for its sender, from 1, for that list."""
     try:
-        return service.receivers._keep(connection, collect, records, size)
+        return service.receivers._keep(connection, collect, records, size, receiver,
+                                       numbers, unwritable)
     except PushRejected as err:
         raise rejected(err)
 
@@ -141,5 +149,5 @@ def receiver(app: Any, receiver_id: str) -> Tuple[Any, Any, Any]:
     return service, connection, collect
 
 
-__all__ = ["authorize", "body", "connections", "keep", "receiver", "rejected",
+__all__ = ["NOT_WRITABLE", "authorize", "body", "connections", "keep", "receiver", "rejected",
            "token_headers"]

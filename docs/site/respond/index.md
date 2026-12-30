@@ -185,6 +185,11 @@ changes and how to undo it.
 - The approval is for the playbook as it was when the run was requested. If the playbook
   is changed or deleted while a run waits, the run is cancelled and you request a new
   one.
+- A run is made from one version of the playbook: its steps, how many people must
+  approve it, whether it is enabled and how often it may run all come from the same
+  saved version. A run that is requested at the moment the playbook is saved is either
+  a run of the earlier version, which the save cancels, or a run of the saved version
+  with everything the saved version asks for. It is never a mix of the two.
 - `POST /v1/playbook-runs/{run_id}/reject` ends a waiting run without running anything
   more. Anyone with `alerts:write`, such as the person who asked, can `cancel` a run
   that has not finished.
@@ -221,7 +226,12 @@ alert must fit all the keys you give:
 `rule_id`, `tags` and `source_type` accept `*` as a wildcard. An alert that keeps no
 sample events fits no `source_type`. Trailgrep looks for new alerts every 30 seconds. It
 runs the playbook once per alert, only for alerts raised after the playbook was last
-saved and within the last hour, so saving a playbook never acts on old alerts.
+saved and within the last hour, so saving a playbook never acts on old alerts. That
+holds for a save made while Trailgrep is working through the alerts as well: it starts
+nothing more for the playbook as it was, and looks again 30 seconds later with the
+saved match and steps. Once per alert also holds when two worker processes look at the
+same moment, as can happen when one takes over from the other: the run is created by
+one of them, and each step of a run is carried out by the process that took it.
 
 Such a run is requested by `system`. Its low-risk steps run at once; its high-risk steps
 still wait for a person to approve them.

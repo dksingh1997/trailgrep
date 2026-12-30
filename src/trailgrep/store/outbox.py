@@ -21,7 +21,14 @@ done: it looks at what is recorded before it does anything a second time.
 
 Rows are not store records: no version, no audit event. A topic keeps at most
 `MAX_ROWS` messages; `add` drops the oldest beyond that, so a topic nobody drains
-cannot grow without end. What was dropped that way is counted in `trimmed`.
+cannot grow without end. What was dropped that way is counted in `trimmed`, and in the
+store itself, in the transaction that dropped it: nothing else is left of such a
+message, so the count must outlive the process and be the same for every process.
+
+    outbox.figures("case_event")    # {"waiting", "begun", "oldest", "removed"}
+
+says how a topic stands, for a status page: how many messages wait, on how many of them
+the work has started, when the oldest was added, how many were dropped.
 """
 
 import json
@@ -39,6 +46,9 @@ _INDEX = "CREATE INDEX IF NOT EXISTS server_outbox_topic ON server_outbox (topic
 #: Added after the first release of the outbox: when the work on a message began, NULL
 #: until then. A table made before has no such column.
 _STARTED = "ALTER TABLE server_outbox ADD COLUMN started REAL"
+#: How many messages of a topic were dropped unhandled beyond `MAX_ROWS`, ever.
+_REMOVED = ("CREATE TABLE IF NOT EXISTS server_outbox_removed ("
+            "topic TEXT PRIMARY KEY, removed INTEGER NOT NULL)")
 
 
 class Outbox(object):
@@ -48,7 +58,9 @@ class Outbox(object):
         self.store = store
         self._adds = 0
         #: Messages `add` removed unhandled because their topic held more than
-        #: `MAX_ROWS`, since this object was made.
+        #: `MAX_ROWS`, since this object was made. A change that is undone after it
+        #: gives them back and they stay counted here; the count in the store
+        #: (`figures`) is undone with the change and is the one that holds.
         self.trimmed = 0
 
     @staticmethod
@@ -60,6 +72,7 @@ class Outbox(object):
         if "started" not in [row[1] for row in conn.execute(
                 "PRAGMA table_info(server_outbox)")]:
             conn.execute(_STARTED)
+        conn.execute(_REMOVED)
 
     def add(self, topic: str, body: Dict[str, Any], now: Optional[float] = None) -> int:
         """Queue a message. Returns its sequence number. Raises ValueError for a body
@@ -78,10 +91,17 @@ class Outbox(object):
                                (topic, text, moment)).lastrowid
             self._adds += 1
             if self._adds % 100 == 1:
-                self.trimmed += max(0, conn.execute(
+                removed = max(0, conn.execute(
                     "DELETE FROM server_outbox WHERE topic = ? AND seq <= ("
                     "SELECT seq FROM server_outbox WHERE topic = ? ORDER BY seq DESC "
                     "LIMIT 1 OFFSET ?)", (topic, topic, MAX_ROWS)).rowcount)
+                if removed:
+                    self.trimmed += removed
+                    if not conn.execute(
+                            "UPDATE server_outbox_removed SET removed = removed + ? "
+                            "WHERE topic = ?", (removed, topic)).rowcount:
+                        conn.execute("INSERT INTO server_outbox_removed (topic, removed) "
+                                     "VALUES (?, ?)", (topic, removed))
         return int(seq)
 
     def take(self, topic: str, limit: int = 100) -> List[Dict[str, Any]]:
@@ -129,6 +149,32 @@ class Outbox(object):
                     "DELETE FROM server_outbox WHERE seq IN (%s)" % ",".join("?" * len(part)),
                     part).rowcount
         return removed
+
+    def figures(self, topic: str) -> Dict[str, Any]:
+        """How a topic stands: `waiting` messages in the outbox, `begun` of them whose
+        work has started and is not acknowledged, `oldest`, when the oldest of them was
+        added (None when none waits), and `removed`, how many were ever dropped beyond
+        `MAX_ROWS`.
+
+        It only reads, and does not take the store's write lock, so that a status page
+        is not kept waiting by a writer and is answered by a store that takes no write.
+        An outbox nobody wrote to yet has no tables, and one of an older release lacks a
+        part of them: what is not there counts as nothing."""
+        waiting, begun, oldest, removed = 0, 0, None, 0
+        with self.store._reading() as conn:  # noqa: SLF001 - a part of the store
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(server_outbox)")]
+            if columns:
+                waiting, begun, oldest = conn.execute(
+                    "SELECT COUNT(*), %s, MIN(at) FROM server_outbox WHERE topic = ?"
+                    % ("COUNT(started)" if "started" in columns else "0"),
+                    (topic,)).fetchone()
+            if conn.execute("PRAGMA table_info(server_outbox_removed)").fetchone():
+                row = conn.execute("SELECT removed FROM server_outbox_removed "
+                                   "WHERE topic = ?", (topic,)).fetchone()
+                removed = row[0] if row else 0
+        return {"waiting": int(waiting), "begun": int(begun),
+                "oldest": None if oldest is None else float(oldest),
+                "removed": int(removed)}
 
     def backlog(self, topic: Optional[str] = None) -> int:
         """How many messages wait, of one topic or of all."""
