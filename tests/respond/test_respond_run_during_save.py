@@ -255,3 +255,25 @@ def test_a_save_between_the_run_and_its_first_step_cancels_the_run():
     else:
         raise AssertionError("a cancelled run was approved")
     assert wire.requests == []
+
+
+def test_what_is_sent_is_of_the_version_whose_approvals_were_given():
+    """The save changes the high-risk step and the number of approvers at once. The run
+    is of the saved version in both: the step that is sent in the end is the saved
+    one, and it is sent only after the two approvals the saved version asks for."""
+    app, service, wire, people, record = setup(approvals_required=1)
+    alert_id = alert(app).id
+    changes = {"approvals_required": 2,
+               "steps": [note_step(), okta_step(user="bob@example.com")]}
+    saved = save_at_the_read(app, service, record.id, changes, people["dana"])
+    run = service.run(caller(app, people["tomas"]), record.id, alert_id)
+    stored = service.get(record.id)
+    assert saved and stored.version == 2
+    assert (run["playbook_version"], run["approvals_required"]) == (2, 2), (
+        "a run of version %r that needs %r approval(s); version 2 asks for 2"
+        % (run["playbook_version"], run["approvals_required"]))
+    after = service.approve(caller(app, people["erin"]), run["id"])
+    assert after["status"] == "pending_approval" and wire.requests == []
+    done = service.approve(caller(app, people["femi"]), run["id"])
+    assert done["status"] == "succeeded"
+    assert wire.urls() == [SUSPEND.replace("alice", "bob")]
