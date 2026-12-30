@@ -23,7 +23,7 @@ from trailgrep.cluster.ingestnode import Claimer, job_status, partition_of
 from trailgrep.engine import EngineError, open_engine
 from trailgrep.engine.fake import FakeEngine
 from trailgrep.ingest import DONE, FAILED, PARTIAL, FileRecord
-from trailgrep.objstore import LocalStore
+from trailgrep.objstore import LocalStore, read_current
 from trailgrep.objstore.lease import Lease
 
 from test_cluster_ingest import (BATCH, INDEX, PER_OBJECT, RULE, Clock, Counting, Killed,
@@ -1210,6 +1210,8 @@ def test_index_rejects_lost_ingest_progress(tmp_path, damage):
     for _ in range(2):
         refused(run(settings), "StaleJob", "checkpoint", "restore")
         assert sequences(tmp_path) == list(range(2 * BATCH))
+        if damage in ("whole_job_store", "job"):
+            assert not (root / JOB / "job.json").exists(), "no new job over the old index"
 
 
 @pytest.mark.parametrize("later_index", [True, False])
@@ -1634,6 +1636,8 @@ def test_a_part_of_the_release_before_is_bound_to_its_index_at_the_first_run(tmp
     for _ in range(2):
         refused(run(one_part(tmp_path)), "StaleJob", "checkpoint", "restore")
         assert sequences(tmp_path) == wanted
+        if damage != "parts":
+            assert not (root / JOB / "job.json").exists(), "no new job over the old index"
 
 
 def test_a_part_of_the_release_before_is_bound_before_anything_more_is_ingested(tmp_path):
@@ -1876,3 +1880,194 @@ def test_bad_checkpoint_diagnostics_never_include_provider_details_or_content(mo
     with pytest.raises(ValueError, match="JSONDecodeError, 9 bytes") as problem:
         state._read("part")
     assert "sensitive" not in str(problem.value)
+
+
+# ------------------------------------- the checkpoint and its record, rule by rule
+#
+# Each of these fails when one rule of `_PartState` or `IndexProgress` is taken out.
+# A review that changed the code one rule at a time found them unguarded.
+
+
+def test_a_holder_does_not_reuse_the_generation_of_a_state_object_that_is_there(tmp_path):
+    """A copy of the stores that leaves the leases out starts their numbers again, so
+    the next holder is given the number of the state object it reads. It writes the
+    next one. (With a chunk index its record says the same; this is the rule for a
+    job without one.)"""
+    wanted = fill(tmp_path, objects=1, per_object=2 * BATCH + 3)
+    settings = apart(tmp_path, partitions=1)
+    engine = FakeEngine()
+
+    def one_request():
+        stop = threading.Event()
+        report = Claimer(settings, stop, engine=Counting(engine, after={1: stop.set})).run()
+        assert report["ok"] and report["events"] == BATCH, report
+
+    one_request()
+    assert sorted(state_files(tmp_path)) == ["p0000.g0000000001.state.json"]
+    parts = os.path.join(job_folder(tmp_path), "parts")
+    lease, = [name for name in os.listdir(parts) if ".lease." in name]
+    os.unlink(os.path.join(parts, lease))
+    one_request()
+    assert sorted(state_files(tmp_path)) == ["p0000.g0000000002.state.json"]
+    assert run(settings, engine)["events"] == 3
+    assert numbers(engine) == wanted
+
+
+def test_only_the_newest_index_record_of_a_part_speaks_for_it(tmp_path, monkeypatch):
+    """A holder removes the records of the generations before it, and that can fail.
+    What is left over says what the part had published then, and is not read."""
+    wanted = fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    delete = LocalStore.delete
+
+    def keep_index_records(self, key):
+        if "/ingested." in key:
+            raise OSError("delete refused")
+        return delete(self, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalStore, "delete", keep_index_records)
+        _ingest_batches(tmp_path, 1)
+    first, second = records(tmp_path).values()
+    assert first != second and b"pending/" not in first + second
+    again = run(one_part(tmp_path))
+    assert again["ok"] and again["events"] == 0, again
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_checkpoint_that_publishes_without_its_pending_receipt_is_refused(
+        tmp_path, monkeypatch):
+    """Never: a checkpoint that names a segment on its way and has lost the receipt
+    that says which events it holds, read as one that has published nothing. The
+    files would be sent again, and the segment is in the index."""
+    wanted = fill(tmp_path, objects=1, per_object=BATCH)
+    settings = one_part(tmp_path)
+    advance = ingestnode.IndexProgress.advance
+
+    def settle_then_die(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        if value != ingestnode.NOTHING and not value.startswith(b"pending/"):
+            raise Killed("after the index record was settled")
+
+    clock = Clock()
+    worker = Claimer(settings, threading.Event(), clock=clock)
+    worker.open()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(ingestnode.IndexProgress, "advance", settle_then_die)
+            with pytest.raises(Killed):
+                worker._pass(ingestnode._new_report())
+    finally:
+        worker.engine.close()
+    assert sequences(tmp_path) == wanted
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    found = json.loads(state.read_bytes())
+    assert found["publishing"] and found.pop("pending")
+    state.write_bytes(json.dumps(found).encode())
+    refused(_holder(settings, clock), "StaleJob", "missing pending receipt")
+    assert sequences(tmp_path) == wanted
+
+
+@pytest.mark.parametrize("field, value", [
+    ("publication", 7), ("publication", ""), ("publication", ["s"]),
+    ("publishing", 7), ("publishing", ""), ("publishing", True)])
+def test_a_checkpoint_with_an_unreadable_publication_stops_the_writer(tmp_path, field, value):
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    found = json.loads(state.read_bytes())
+    assert found["publication"]
+    found[field] = value
+    damaged = json.dumps(found).encode()
+    state.write_bytes(damaged)
+    claimer = Claimer(one_part(tmp_path), threading.Event())
+    claimer.open()
+    try:
+        with pytest.raises(ValueError, match="cannot read ingest publication"):
+            claimer._pass(ingestnode._new_report())
+        assert claimer.monitor.get("checkpoint_failures_total") == 1
+    finally:
+        claimer.engine.close()
+    assert state.read_bytes() == damaged
+    assert sequences(tmp_path) == list(range(BATCH))
+
+
+def test_an_index_record_that_vanishes_while_it_is_read_is_not_a_match(tmp_path, monkeypatch):
+    """Another holder replaced the record between the listing and the read. That says
+    nothing of what the part has published: the node looks again with the lease."""
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+
+    def vanished(self, keys):
+        raise FileNotFoundError("advanced by another holder")
+
+    monkeypatch.setattr(ingestnode.IndexProgress, "current", vanished)
+    refused(run(one_part(tmp_path)), "StaleJob", "does not match the index")
+    assert sequences(tmp_path) == list(range(BATCH))
+
+
+RECEIPT = {"request": {"kind": "receipt", "segment": "seg-1", "size": 10}, "end": 5}
+OWN_RECORD = "main/ingested.tag.6a6f62.p0000.g0000000001"
+
+
+def _file(pending=None, status=PARTIAL):
+    return FileRecord(rule_id="r1", key="a", etag="e1", status=status, events=0,
+                      pending=None if pending is None else dict(pending))
+
+
+def _reserving(tmp_path):
+    """The state of a holder as `Claimer._work` makes it (generation 1, with a
+    witness), and the records of an index that has none for the part yet."""
+    index = ingestnode.IndexProgress(LocalStore(str(tmp_path / "index")),
+                                     "main/ingested.tag.6a6f62.")
+    state = ingestnode._PartState(LocalStore(str(tmp_path / "state")),
+                                  "parts/p0000.state.json", "r1", generation=1,
+                                  protect=True).load()
+    assert state.matches(index) and index.keys() == []
+    return state, index
+
+
+def test_no_segment_is_reserved_once_the_lease_ended_during_the_checkpoint(tmp_path):
+    """The lease is looked at again between the checkpoint and the record that lets
+    the engine publish. A holder that lost it there leaves its own record, which
+    says that nothing was published, and no reservation."""
+    state, index = _reserving(tmp_path)
+    # Held at the start, at the flush and after the holder's own record; then not.
+    answers = [True, True, True]
+    state.writable = lambda: bool(answers and answers.pop(0))
+    with pytest.raises(ingestnode._Halted):
+        state.checkpoint([_file(RECEIPT)])
+    assert not answers
+    assert "parts/p0000.g0000000001.state.json" in [
+        info.key for info in state.store.list("parts/")]
+    assert index.keys() == [OWN_RECORD]
+    assert read_current(index.store, OWN_RECORD) == ingestnode.NOTHING
+
+
+def test_a_shared_receipt_is_not_settled_in_the_index_without_the_lease(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    assert index.current(index.keys()) == b"pending//seg-1"
+    state.writable = lambda: False
+    with pytest.raises(ingestnode._Halted):
+        state.checkpoint([_file(None, DONE)])
+    assert index.current(index.keys()) == b"pending//seg-1"
+
+
+def test_offsets_are_not_saved_once_the_lease_ended_while_the_index_was_settled(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    saved = read_current(state.store, state.own)
+    state.put(_file(None, DONE))            # the receipt was resolved after a takeover
+    answers = [True]
+    state.writable = lambda: bool(answers and answers.pop(0))
+    with pytest.raises(ingestnode._Halted):
+        state.flush()
+    assert read_current(state.store, state.own) == saved
+
+
+def test_a_flush_does_not_settle_the_index_while_the_receipt_is_pending(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    state.progress([("b", "e2", 3)])
+    assert index.current(index.keys()) == b"pending//seg-1"
