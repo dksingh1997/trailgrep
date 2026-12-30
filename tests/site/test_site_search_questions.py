@@ -168,7 +168,7 @@ FIRST = [
     ("authenticat", "docs/admin/authentication/"),
     ("glossar", "docs/overview/glossary/"),
     ("limits", "docs/overview/limits/"),
-    ("compare trailgrep with a siem", "compare/"),
+    ("compare siem search with sql on a data lake", "compare/"),
     ("incident response", "docs/use-cases/incident-response/"),
     # Asked after the ranking was changed, to see what it still got wrong.
     ("sizing", "docs/getting-started/sizing/"),
@@ -585,6 +585,135 @@ EITHER = [
     ("response playbooks", ("docs/respond/", "docs/api/reference/playbooks/")),
     ("administration", ("docs/admin/", "docs/api/reference/admin/")),
     ("use cases", ("docs/use-cases/", "use-cases/")),
+    # How-to questions with two answers. The page that is named for the thing comes before
+    # the page that has a part on the action: "Rate limits" says what a caller meets and
+    # "Request limits" how to set them, and a reader who asks how to set the rate limits
+    # finds both at the top. The others are answered in two places of the documentation.
+    ("how do I set the rate limits", ("docs/api/rate-limits/", "docs/operations/request-limits/")),
+    ("how do I keep threat feeds fresh",
+     ("docs/ingestion/threat-feeds/", "docs/transform/threat-intelligence/")),
+    ("how do I rotate the secret key", ("docs/admin/secrets/", "docs/operations/configuration/")),
+    ("how do I measure detection latency",
+     ("docs/overview/detection-engine/", "docs/detections/streaming-and-scheduled/")),
+    ("how do I check detection rules in ci",
+     ("docs/cli/rules/", "docs/detections/detection-as-code/")),
+    ("how do I install a compliance pack as a scheduled report",
+     ("docs/api/reference/compliance/", "docs/compliance/api/")),
+    ("how do I use a lookup table at ingest",
+     ("docs/transform/lookup-tables/", "docs/api/reference/lookups/")),
+    ("how do I mask a field", ("docs/admin/roles-and-permissions/", "docs/admin/data-scope/")),
+    ("compare trailgrep with a siem", ("docs/overview/comparison/", "compare/")),
+]
+
+# The fourth table: how to do one thing, an action or a setting, and the page that tells
+# how, which must be the first result. The answer is a part of a page more often than a
+# page: a heading, or a clause of the description, which lists what the page is for. "how
+# do I set retention" used to give a guide for small teams first, for its heading "8. Set
+# retention, access and backup", before the page on retention. The first half was written
+# while the rule was made; the second half, from "rebuild an index", was written from the
+# headings and descriptions of other pages before any rule was tried on it.
+HOW_TO = [
+    ("how do I set retention", "docs/operations/retention-and-deletion/"),
+    ("how do I change the retention period", "docs/operations/retention-and-deletion/"),
+    ("how do I choose a retention period", "docs/operations/retention-and-deletion/"),
+    ("how do I delete an index", "docs/operations/retention-and-deletion/"),
+    ("how do I turn on two-step sign-in", "docs/admin/mfa/"),
+    ("how do I reset a lost authenticator", "docs/admin/mfa/"),
+    ("how do I rotate the encryption key", "docs/admin/secrets/"),
+    ("how do I create the first administrator", "docs/admin/authentication/"),
+    ("how do I set up sso with okta", "docs/admin/sso/"),
+    ("how do I install a rule pack", "docs/detections/rule-packs/"),
+    ("how do I upgrade a rule pack", "docs/detections/rule-packs/"),
+    ("how do I change the profile of a source", "docs/ingestion/index-profiles/"),
+    ("how do I limit a backfill to a time range", "docs/ingestion/backfill/"),
+    ("how do I fix events at the wrong time", "docs/ingestion/timestamps/"),
+    ("how do I save a query", "docs/query/saved-and-jobs/"),
+    ("how do I run a long query as a job", "docs/query/saved-and-jobs/"),
+    ("how do I check a query without running it", "docs/query/saved-and-jobs/"),
+    ("how do I make a slow query fast", "docs/query/performance/"),
+    ("how do I set the scan limit", "docs/query/performance/"),
+    ("how do I make a rule run as a stream", "docs/detections/streaming-and-scheduled/"),
+    ("how do I fix a slow rule", "docs/detections/rule-health/"),
+    ("how do I fix a rule with errors", "docs/detections/rule-health/"),
+    ("how do I close an alert", "docs/triage/alerts/"),
+    ("how do I delete a case", "docs/triage/cases/"),
+    ("how do I choose a chart", "docs/dashboards/panels/"),
+    ("how do I keep a dashboard fast", "docs/dashboards/building/"),
+    ("how do I verify the webhook signature", "docs/detections/sinks/webhook/"),
+    ("how do I change the webhook body", "docs/detections/sinks/webhook/"),
+    ("how do I choose a redaction mode", "docs/transform/redaction/"),
+    ("how do I add the geoip database", "docs/transform/geoip/"),
+    ("how do I create a key for an agent", "docs/ai/mcp/"),
+    ("how do I change the entity weights", "docs/triage/entities/"),
+    ("how do I set up the s3 notification", "docs/ingestion/storage/amazon-s3/"),
+    ("how do I create a read-only sas token", "docs/ingestion/storage/azure-blob-storage/"),
+    ("how do I use my own rates", "docs/operations/usage-and-cost/"),
+    ("how do I connect my monitoring system", "docs/operations/health/"),
+    ("how do I change an index rule", "docs/ingestion/index-rules/"),
+    ("how do I replay rejected records", "docs/ingestion/rejected-records/"),
+    ("how do I set the cadence of a source", "docs/ingestion/source-health/"),
+    ("how do I place a legal hold", "docs/admin/data-lifecycle/"),
+    ("how do I set an ingest budget", "docs/admin/data-lifecycle/"),
+    ("how do I choose the deduplication period", "docs/detections/deduplication/"),
+    ("how do I run the rule tests", "docs/detections/testing-rules/"),
+    ("how do I write my own skill", "docs/ai/skills/"),
+    ("how do I configure the pagerduty sink", "docs/detections/sinks/pagerduty/"),
+    ("how do I move a deployment to the chunk engine", "docs/operations/chunk-engine/"),
+    ("how do I start a playbook from a template", "docs/respond/"),
+    ("how do I rebuild an index from the lake", "docs/overview/security-data-lake/"),
+    ("how do I remove the demo data", "docs/getting-started/demo-data/"),
+    ("how do I load sample data in docker", "docs/getting-started/docker/"),
+    ("how do I create the hmac key", "docs/ingestion/storage/google-cloud-storage/"),
+    ("how do I connect a google cloud storage bucket",
+     "docs/ingestion/storage/google-cloud-storage/"),
+    ("how do I set up guardduty", "docs/ingestion/sources/aws-guardduty/"),
+    ("how do I set up the okta system log", "docs/ingestion/sources/okta-system/"),
+    ("how do I set up windows sysmon", "docs/ingestion/sources/windows-sysmon/"),
+    ("how do I run a reader on the server", "docs/ingestion/streams/"),
+    ("how do I encrypt the connection to kafka", "docs/ingestion/streams/kafka/"),
+    ("how do I send from cribl to s3", "docs/ingestion/streams/cribl/"),
+    ("how do I keep landed objects in my own bucket", "docs/ingestion/landed-objects/"),
+    ("how do I read the notification queue", "docs/ingestion/troubleshooting/"),
+    ("how do I run my own code in a transform", "docs/transform/steps/"),
+    ("how do I compare numbers and text", "docs/query/fields/"),
+    ("how do I group by hour of the day", "docs/query/time/"),
+    ("how do I write a regular expression", "docs/query/regex/"),
+    ("how do I extract one value", "docs/query/regex/"),
+    ("how do I filter by the result of another query", "docs/query/joins/"),
+    ("how do I keep only rows without a match", "docs/query/joins/"),
+    ("how do I add columns with lookup", "docs/query/lookups/"),
+    ("how do I save a rule", "docs/detections/writing-rules/"),
+    ("how do I find the rules that need tuning", "docs/detections/tuning-and-exceptions/"),
+    ("how do I test a sink", "docs/detections/sinks/"),
+    ("how do I configure the slack sink", "docs/detections/sinks/slack/"),
+    ("how do I close an opsgenie alert on resolve", "docs/detections/sinks/opsgenie/"),
+    ("how do I filter sns messages by attribute", "docs/detections/sinks/sns/"),
+    ("how do I take ownership of a dashboard", "docs/dashboards/sharing/"),
+    ("how do I restore a backup", "docs/operations/backup-and-restore/"),
+    ("how do I connect my scim provider", "docs/admin/scim/"),
+    ("how do I configure the ai analyst", "docs/ai/ai-analyst/"),
+    ("how do I read a whole list from the api", "docs/api/paging/"),
+    ("how do I install the python sdk", "docs/sdk/"),
+    ("how do I test my own code without a server", "docs/sdk/examples/"),
+    ("how do I choose where trailgrep runs", "docs/getting-started/aws-setup/"),
+    ("how do I check my size after a week", "docs/getting-started/sizing/"),
+    ("how do I delete matching events from the terminal", "docs/cli/search/"),
+    ("how do I use an idempotency key", "docs/api/idempotency/"),
+    ("how do I read the rate headers", "docs/api/rate-limits/"),
+    ("how do I change the sign-in settings", "docs/admin/authentication/"),
+    ("how do I set the session lifetime", "docs/admin/authentication/"),
+    ("how do I set an expiry on an api key", "docs/admin/api-keys/"),
+    ("how do I limit an api key to a network range", "docs/admin/api-keys/"),
+    ("how do I revoke an api key", "docs/admin/api-keys/"),
+    ("how do I set a daily cap for a connection", "docs/admin/data-lifecycle/"),
+    ("how do I pause ingestion when the budget is used up", "docs/admin/data-lifecycle/"),
+    ("how do I set a server setting", "docs/operations/configuration/"),
+    ("how do I review settings before production", "docs/operations/configuration/"),
+    ("how do I write a restriction filter", "docs/admin/roles-and-permissions/"),
+    ("how do I delete a role", "docs/admin/roles-and-permissions/"),
+    ("how do I map provider groups to roles", "docs/admin/sso/"),
+    ("how do I set up entra id for single sign-on", "docs/admin/sso/"),
+    ("how do I choose the indexes for a query", "docs/query/indexes/"),
 ]
 
 # The name of an error, a setting, a variable or a metric, and a page that defines it. The
@@ -650,7 +779,8 @@ def real_index(tmp_path_factory):
 @pytest.fixture(scope="module")
 def answers(real_index):
     queries = [question for question, _page in
-               FAILED_BEFORE + RIGHT_BEFORE + TERMS + FIRST + PAGES + EITHER + NAMES + AS_WRITTEN]
+               FAILED_BEFORE + RIGHT_BEFORE + TERMS + FIRST + PAGES + EITHER + NAMES + AS_WRITTEN
+               + HOW_TO]
     queries += ["syntax zzzz", "zzzz", "legal zzzz", "restore backup zzzz", "zzzz qqqq backup"]
     queries += ["script alert 1 script", "c trail", "a b", "I can't sign in", "sign in",
                 "I don't see my logs", "I see my logs"]
@@ -680,6 +810,21 @@ def test_the_article_on_cloudtrail_follows_the_page_named_for_it(answers):
 @pytest.mark.parametrize("question,page", FIRST + PAGES)
 def test_the_page_a_reader_wants_is_the_first_result(answers, question, page):
     assert answers[question][:1] == [page], (question, answers[question][:5])
+
+
+@pytest.mark.parametrize("question,page", HOW_TO)
+def test_a_how_to_question_finds_the_page_that_tells_how(answers, question, page):
+    assert answers[question][:1] == [page], (question, answers[question][:5])
+
+
+def test_the_how_to_table_asks_about_settings_and_about_actions():
+    questions = [question for question, _page in HOW_TO]
+    assert len(questions) >= 60 and len(set(questions)) == len(questions)
+    assert all(question.startswith("how do I ") for question in questions)
+    settings = [question for question in questions
+                if question.split()[3] in ("set", "change", "choose", "configure", "limit")]
+    assert len(settings) >= 20, "questions about a setting"
+    assert len(set(page for _question, page in HOW_TO)) >= 50, "pages that answer"
 
 
 @pytest.mark.parametrize("question,page", AS_WRITTEN)
@@ -766,14 +911,15 @@ def test_the_order_of_the_words_changes_nothing(real_index):
     score, so the results are the same pages in the same order. Each question of the tables
     is typed backwards and with its first word last, question words included. It used to
     lose its answer to the second or third place in 7 of 132 cases."""
-    questions = [question for question, _page in FIRST + PAGES + EITHER]
+    questions = [question for question, _page in FIRST + PAGES + EITHER + HOW_TO]
     orders = {}
     for question in questions:
         words = question.split()
         if len(words) > 1:
             orders[question] = [" ".join(reversed(words)), " ".join(words[1:] + words[:1])]
     said = {"why is my search slow": "slow search why", "how do I set up alerts to slack":
-            "slack alerts set up how", "what is a SIEM": "SIEM what is"}
+            "slack alerts set up how", "what is a SIEM": "SIEM what is",
+            "how do I set retention": "retention set how"}
     queries = sorted(set(orders) | set(query for each in orders.values() for query in each)
                      | set(said) | set(said.values()))
     found = run_node({"index": real_index, "queries": queries}, ORDER_SCRIPT)
@@ -781,9 +927,57 @@ def test_the_order_of_the_words_changes_nothing(real_index):
              for question in sorted(orders) for query in orders[question]
              if found[query] != found[question]]
     assert wrong == [], wrong[:5]
-    assert sum(len(each) for each in orders.values()) > 700, "the tables in two other orders"
+    assert sum(len(each) for each in orders.values()) > 900, "the tables in two other orders"
     for question, other in sorted(said.items()):
         assert found[other][:1] == found[question][:1] != [], (question, other)
+
+
+# A first place must not hang on a hair. Every new page changes how many pages have each
+# word, and with that how much the word counts: fifty pages more moved the lead of a first
+# result by up to seven hundredths of its score. Below a twentieth a question is not found
+# by what its page is about: it gets a more exact question, or a row in EITHER when two
+# pages answer it. A higher bar would refuse rows that are first for a plain reason, the
+# lowest of which lead by a twelfth.
+LEAD = 0.05
+# How many pages the site gains in the test below: about an eighth more than it has.
+NEW_PAGES = 50
+
+
+def strict_questions():
+    return sorted(set(question for question, _page in TERMS + FIRST + PAGES + HOW_TO + AS_WRITTEN))
+
+
+def test_no_answer_is_first_by_a_hair(real_index):
+    found = run_node({"index": real_index, "queries": strict_questions()}, ORDER_SCRIPT)
+    close = [(question, found[question][:2]) for question in strict_questions()
+             if len(found[question]) > 1
+             and found[question][0][1] - found[question][1][1] < LEAD * found[question][0][1]]
+    assert close == [], close[:5]
+
+
+def grown(index, text_of):
+    """The index with NEW_PAGES pages more, under titles that no question asks for."""
+    more = [{"u": "docs/new/page-%d/" % number, "t": "Qqqq %d" % number, "s": "New", "d": "",
+             "h": [], "x": text_of(number)} for number in range(NEW_PAGES)]
+    return {"v": index["v"], "pages": index["pages"] + more}
+
+
+def test_new_pages_change_no_first_answer(real_index, answers):
+    """New documentation must not turn a table round: the site gains fifty empty pages, which
+    makes every word rarer by a share that differs from word to word, and then fifty pages
+    that repeat the text of pages it has, which makes their words more common."""
+    def repeated(number):
+        page = real_index["pages"][(number * 8 + 3) % len(real_index["pages"])]
+        text = [page["t"], page["d"], page["x"]] + [heading[0] for heading in page["h"]]
+        return " ".join(search.words(" ".join(text)))
+
+    for name, text_of in (("empty pages", lambda number: ""), ("repeated text", repeated)):
+        found = run_node({"index": grown(real_index, text_of),
+                          "queries": strict_questions()})["found"]
+        changed = [(question, answers[question][:1], found[question][:1])
+                   for question in strict_questions()
+                   if found[question][:1] != answers[question][:1]]
+        assert changed == [], (name, changed[:5])
 
 
 def other_number(word):
