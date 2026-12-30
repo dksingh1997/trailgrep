@@ -43,7 +43,8 @@ def test_a_file_that_could_not_be_opened_is_read_by_the_next_run(tmp_path):
 
 @pytest.mark.parametrize("name, text", [
     ("TRAILGREP_INGEST_OBJECT_RETRY_SECONDS", "soon"),
-    ("TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS", "0")])
+    ("TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS", "0"),
+    ("TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS", "an hour")])
 def test_a_wait_that_is_no_number_is_said_before_anything_is_ingested(
         tmp_path, monkeypatch, name, text):
     folder, _ = fill(tmp_path, objects=1)

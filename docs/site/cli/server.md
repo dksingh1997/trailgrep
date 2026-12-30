@@ -916,6 +916,11 @@ worker process failed or a file could not be read. A file that could not be read
 because the store failed is read again by the next run, and by a node that watches
 after a wait; a file that is damaged is given up after three reads.
 
+With `--watch`, a worker process that cannot open the job because the bucket or the
+search engine does not answer says so on the standard error and asks again until it
+can; the node is not ready meanwhile. Without `--watch` such a worker ends, and the
+node ends with status 1.
+
 ## trailgrep node status
 
 `node status` shows how far the job of a source has got and which nodes work on it.

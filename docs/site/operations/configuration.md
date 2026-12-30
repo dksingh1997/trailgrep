@@ -384,6 +384,8 @@ The [production checklist](production-checklist.md) and the
   `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` (5, from 1 to 3,600) and
   `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` (300, from 1 to 86,400): how long a
   file waits before it is read again after the store failed, first and at most.
+  `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` (3,600, from 0 to 604,800) is the
+  time over which a node counts the worker processes it started again.
   [Run on several machines](several-machines.md) has the table of them, under
   "Writer readiness and resource limits".
 - There is no setting for the number of worker threads.

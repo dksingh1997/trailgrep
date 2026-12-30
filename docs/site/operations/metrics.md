@@ -298,6 +298,16 @@ an unexpected worker death to the replacement's first ready signal. This
 includes restart backoff and repeated startup failures. It ends before the
 worker necessarily commits data or a previous lease expires.
 
+A writer that is short of a worker process reports
+`trailgrep_writer_workers_alive` below `trailgrep_writer_workers_configured` and
+is not ready. It is short while a worker that ended waits for its turn to be
+started again (`TRAILGREP_INGEST_WORKER_RESTARTS` starts in
+`TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS`), and for good after a worker
+that the job refused. The writer says which on its standard error.
+`trailgrep_writer_worker_restarts_total` counts the workers it started again. A
+worker that cannot open its job because the bucket or the engine does not answer
+counts as alive and is not ready until it can.
+
 The recovery panel shows the mean of successful samples over an hour. Gaps
 mean no observed recoveries. For full VM outages use the independent scrape
 history and freshness probe. A dead node cannot measure its own downtime.

@@ -26,6 +26,9 @@ MERGE_FORCE = "TRAILGREP_MERGE_FORCE_SEGMENTS"
 #: long after each further one in a row, up to the second number.
 OBJECT_RETRY = "TRAILGREP_INGEST_OBJECT_RETRY_SECONDS"
 OBJECT_RETRY_MAX = "TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS"
+#: The seconds over which a node counts the worker processes it started again
+#: (`ingestnode.RESTARTS_VARIABLE` is how many it may start in that time).
+RESTART_WINDOW = "TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -67,6 +70,14 @@ def check_retry_settings() -> None:
     file the store fails on."""
     if object_retry_max_seconds() < object_retry_seconds():
         raise ValueError("%s must not be less than %s" % (OBJECT_RETRY_MAX, OBJECT_RETRY))
+
+
+def restart_window() -> int:
+    """Seconds a start of a worker process counts against the number a node may start
+    again: a start that is longer ago is forgotten, so the allowance comes back by
+    itself. 0: every start counts for as long as the node runs, as before 30 December
+    2026."""
+    return _number(RESTART_WINDOW, 3600, 0, 604800)
 
 
 def _locations(destination: Any, state: Any) -> Iterable[str]:
