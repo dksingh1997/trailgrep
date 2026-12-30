@@ -356,10 +356,25 @@ the events already present in the index.
 
 A stopped copy with intact progress can resume even if the lease object was
 omitted. Leave live leases alone. Restart all writers on the same release.
-Older snapshots that predate these records gain protection for each part on
-its next receipt checkpoint. If both the index-side record and all progress
-are absent, the writer cannot distinguish a damaged restore from a new job.
-Keep the independent inventory and verify it before starting writers.
+Since 30 December 2026 a job is of version 3, and an earlier release refuses a
+job that this release has opened. A snapshot that predates these records gains
+protection the first time a writer of this release starts on it: for each part
+with ingested files the writer saves a record in the index, and then a
+checkpoint that names it, before it ingests anything more. It does that also
+when nothing is left to ingest. If both the index-side record and all progress
+are absent, the writer cannot distinguish a damaged restore from a new job. That
+is the case for a job of an earlier release whose progress is lost before a
+writer of this release has started on it once. Keep the independent inventory
+and verify it before starting writers.
+
+One refusal is not a damaged restore. A writer of an earlier release that was
+still running while the job was upgraded can write to a part afterwards. Writers
+of this release then stop at that part with `StaleJob`, and nothing was lost.
+[Several machines](several-machines.md) has the way out by hand: with every
+writer stopped, remove the witnesses of that part (`*.checkpoint.*` next to its
+state) and its `ingested.*` records inside the index, both. Use it only when you
+know that the progress and the index are current. After a restore, restore both
+stores from the same verified snapshot instead.
 
 This rehearsal covers a consistent local snapshot of the partition writer and the
 built-in chunk engine. It does not exercise a live copy, an older database against a

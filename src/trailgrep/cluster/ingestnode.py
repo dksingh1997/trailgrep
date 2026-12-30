@@ -61,6 +61,13 @@ the job wrote down, and the nodes started next read every file again. An engine
 that cannot tell one creation of a name from another is trusted for as long as an
 index of that name exists.
 
+With the chunk engine a part is also held to what it last published. Its holder
+keeps a record of that under the index itself (`indexprogress`), and a part whose
+state, witness and record do not agree is refused: the job and the index are then
+not from the same point in time. A part that a release before these records wrote
+has none. Its first holder of this release writes one, and a checkpoint that names
+it, before it ingests anything more (`_PartState.bind`).
+
 The engine is whatever the deployment uses. With the chunk engine each claimer
 writes segments straight into the index; with another engine it sends the events to
 that engine, and `--state` says where the job is kept.
@@ -68,6 +75,7 @@ that engine, and `--state` says where the job is kept.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import multiprocessing
@@ -140,15 +148,24 @@ MOST_RESTARTS = 1000
 #: Seconds between two such starts.
 RESTART_SECONDS = 5.0
 #: 2: a job knows the index it writes into, and every holder of a part writes a state
-#: object of its own. A release that wrote 1 does not read those, and refuses a job
-#: of 2; this release goes on with a job of 1 and makes it one of 2.
-STATE_VERSION = 2
-_KNOWN_VERSIONS = (1, 2)
+#: object of its own. 3: a part also keeps a witness of its newest checkpoint and a
+#: record with the index of what it last published (`indexprogress`), and a holder
+#: refuses a part whose state, witness and record do not agree. A release refuses a
+#: job of a version it does not know. That is what keeps a release that wrote 2 off a
+#: job of 3: it would go on, remove the state object of this release and write one
+#: that knows neither witness nor record, and this release would then refuse the part
+#: for good although nothing was lost. This release goes on with a job of 1 or 2 and
+#: makes it one of 3 when it opens it.
+STATE_VERSION = 3
+_KNOWN_VERSIONS = (1, 2, 3)
 #: How the name of a state object ends. `p0007.state.json` is what version 1 wrote.
 _STATE = ".state.json"
 # A separate witness survives an accidentally omitted checkpoint on restore.
 # It follows the same generation and epoch fencing as the state it protects.
 _WITNESS = ".checkpoint."
+#: How the publication begins that a holder gives a part of an earlier release: what
+#: such a release ingested has no segment to name (`_PartState.bind`).
+_LEGACY = "legacy."
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
 
 #: What a pass came to. `_LOST`: the lease of the part ended while the claimer worked on
@@ -386,6 +403,9 @@ class _PartState(object):
         self._provisional = False
         #: Whether this generation has its own record with the index (`_claim_index`).
         self._claimed = False
+        #: Whether the part has ingested files and no record with the index yet: what
+        #: `matches` found, and `bind` puts right before anything more is ingested.
+        self.unbound = False
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -527,6 +547,16 @@ class _PartState(object):
             if actual in (candidate, b"pending/" + candidate):
                 self._publication = self._publishing
         self._publishing = None
+        self.unbound = False
+        if self._publication is None and self._ingested():
+            identity = self._legacy(actual)
+            if identity is not None:
+                if not self.own or not self._protect:
+                    return False    # only the holder of the part binds it: take the lease
+                # What `bind` writes down, before anything more of the part is sent.
+                self._publication, self.unbound, self._dirty = identity, True, True
+                self._provisional = False
+                return True
         expected = self._mark(self._publication) if self._publication else None
         # A pre-receipt copy of an index can name exactly the same segment
         # as a later, completed checkpoint. Only an unresolved checkpoint
@@ -534,6 +564,59 @@ class _PartState(object):
         self._provisional = bool(expected and actual == b"pending/" + expected and any(
             self._receipt(record.pending) == self._publication for record in self.files.values()))
         return actual == expected or self._provisional
+
+    def _ingested(self) -> bool:
+        """Whether the checkpoint says that the index may hold something of the part:
+        a file that is done, events that were counted, or a request that the engine
+        may have stored."""
+        return any(record.status == DONE or record.events or record.pending is not None
+                   for record in self.files.values())
+
+    def _legacy(self, actual: Optional[bytes]) -> Optional[str]:
+        """The publication for a part whose checkpoint has ingested files and names
+        none, when the part is one to bind (`bind`); None when it is not.
+
+        Such a checkpoint was written by a release that kept no record with the
+        index. Nothing ties it to the index then: with the job folder lost, or only
+        its `parts/`, the next node would start the part again and store every event
+        of it twice. So the first holder of this release gives the part a publication
+        of its own, which names no segment: the number of its generation and a digest
+        of what the checkpoint says of every file.
+
+        There are two such parts. One has no record at all (not even the one that
+        says "nothing published": a holder of this release writes that before its
+        first checkpoint, so a part with it was never left without). The other has
+        the record of a holder that stopped between the record and the checkpoint:
+        it is taken up when the checkpoint still says exactly what that holder read
+        (the digest), and refused when it does not, because the job was then put
+        back from a copy older than the index."""
+        digest = hashlib.sha256(json.dumps(sorted(
+            [key, record.etag, record.status, record.events, record.pending]
+            for key, record in self.files.items()), sort_keys=True,
+            separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+        if not self._prior:
+            name = self.own.rsplit("/", 1)[-1][:-len(_STATE)] if self.own else ""
+            return "%s%s.%s" % (_LEGACY, name.rsplit(".", 1)[-1], digest)
+        start = self._mark(_LEGACY)
+        if actual is not None and actual.startswith(start) \
+                and actual.endswith(("." + digest).encode()):
+            try:
+                return actual[len(self._mark("")):].decode("ascii")
+            except UnicodeDecodeError:
+                return None
+        return None
+
+    def bind(self) -> bool:
+        """Write down the publication that `matches` gave a part which had none: the
+        record with the index first and then the checkpoint that names it (the order
+        of `_claim_index`), both before anything more of the part is ingested, and
+        also when nothing of it is left to ingest. False when the lease ended first:
+        nothing was written then, or the record alone, which the next holder finds
+        and completes (`_legacy`)."""
+        if self.unbound:
+            self.flush()
+            self.unbound = self._dirty
+        return not self.unbound
 
     def _advance_index(self, segment: str, provisional: bool) -> None:
         assert self._index is not None and self.own is not None
@@ -1286,7 +1369,7 @@ class Claimer(object):
             self.monitor.set("pending_bytes", sum(state._todo.values()))
             self.monitor.set("pending_receipts", _receipt_count(
                 r.pending for r in state.files.values() if r.pending is not None))
-            if not todo:
+            if not todo and not state.unbound:
                 return _WORKED
             self._check_job()
             ended: List[bool] = []
@@ -1301,6 +1384,14 @@ class Claimer(object):
                 return False
 
             state.writable = held
+            # A part of an earlier release gets its record with the index now, with
+            # the lease held and before any of it is sent (`_PartState.bind`).
+            if not state.bind():
+                self.monitor.inc("lease_lost_total")
+                report["errors"].append("the lease of part %d was lost" % (number,))
+                return _LOST
+            if not todo:
+                return _WORKED
             subset = _Subset(self.source, todo,
                              lambda: bool(not held() or self.stop.is_set()))
             guarded = _Guarded(self.engine,

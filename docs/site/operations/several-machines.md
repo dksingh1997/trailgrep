@@ -339,11 +339,41 @@ ingests what is there then. A node that is not started with `--watch` ends witho
 the file and says to start it again. A file in a local folder that is still being
 written is therefore not ingested until it stops changing.
 
-Run every node of a job with the same release of Trailgrep. Since 26 December 2026
-each holder of a part writes a state object of its own, and the job says which index
-it writes into. A node of this release goes on with a job that an earlier release
-started. A node of an earlier release refuses a job that this release has worked on,
-so stop every node of a job before you upgrade them.
+Run every node of a job with the same release of Trailgrep. Since 30 December 2026
+a job is of version 3: each part also keeps a witness of its newest checkpoint, and
+a record inside the index of what it last published. A node of this release goes on
+with a job that an earlier release started, and the job says 3 from that first start
+on. A node of an earlier release that is started afterwards refuses the job and says
+that it was `written by another release of Trailgrep`. So stop every node of a job
+before you upgrade them, and do not start an earlier release on the job again.
+
+The first start of this release also writes the record for every part that an
+earlier release has ingested, before it ingests anything more. From then on a job
+folder that is lost or put back from another copy stops the nodes instead of
+ingesting every file again. A job folder that is lost before that first start
+cannot be told from a new job, so upgrade while the job folder is intact.
+
+A node of an earlier release that was still running during the upgrade is not held
+off: it read the job before. When such a node wrote to a part afterwards, the nodes
+of this release stop at that part and say `missing established ingest checkpoint` or
+`ingest checkpoint does not match the index`. Nothing was lost. Stop every node of
+the job, and for the part the message names (`p0007` here) remove both kinds of
+objects below. `<hex job name>` is the job name with every character as two
+hexadecimal digits (`printf %s trail | xxd -p`).
+
+```text
+<where the job is kept>/_ingest/<job>/parts/p0007.g*.checkpoint.*
+<where the index is kept>/<index id>/ingested.*.<hex job name>.p0007.g*
+```
+
+Then start the nodes of this release again. They go on after the files that are
+written down, and no event is stored twice. Removing only one of the two kinds is
+still refused. A node names one part at a time, so repeat this for each part it
+names. Do this only when the job folder is complete and current. When the job
+folder or the index was restored from a copy, restore both from the same snapshot
+instead, as [Backup and restore](backup-and-restore.md) says. Do not use `--forget`
+for this: the nodes would read every file again, and every event that is in the
+index would be stored a second time.
 
 ## When a node fails
 
