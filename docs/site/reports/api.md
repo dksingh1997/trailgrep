@@ -83,7 +83,28 @@ every key. The calls were made as the server itself, which is why `ran_as` is `s
 | `GET /v1/reports/{id}/runs/{run_id}/download` | The output. Add `?file=<name>` for one file of several | `dashboards:read` |
 
 Create, change, delete, take ownership, run and download each write an event to the
-[audit log](../system-indexes/audit.md).
+[audit log](../system-indexes/audit.md). The event of a run, `report.run`, carries
+`status` and, in its detail, `complete` and how many parts of the run failed
+(`errors`), are incomplete (`incomplete`), were cut (`cut`) or were left out
+(`skipped`), so the audit log tells a run that was sent with less than the report asks
+for from one that holds all of it.
+
+For a run that failed, the detail has `code`: one word for what failed. It is the code
+of the first part that failed (`invalid_query`, `partial_result`,
+`unverified_publication`, `lower_bound`, `evidence_failed`, or an error code of the
+API), `owner_cannot_run` when the account the report runs as could not run it,
+`output_too_large`, `not_delivered` when the report was made and could not be sent, and
+`run_failed` for anything else. For a run that did not fail it is null.
+
+The event does not carry the run's `error`. That text is put together while the data is
+read: it names the part that failed and gives the engine's message, the note of a query
+with its counts, or the answer of a sink, so it can quote what the run read. The audit
+log is read with `audit:read`, also by people whose
+[data scope](../admin/data-scope.md) hides those events, and an event is the same for
+every reader. The text is on the run (`GET /v1/reports/{id}/runs/{run_id}`), where it is
+given to those who may read the run's output. The numbers stay in the event: they count
+parts and copy nothing that was read, and a query that a run makes for an account is in
+the audit log itself (`query.run`), with how many events it matched.
 
 Every route refuses what it does not read. A query parameter or a body field that is
 not listed for the route answers 400 `invalid_request`, names it in `field` and lists
@@ -137,9 +158,30 @@ would otherwise be dropped without a word.
 
 The server adds these read-only fields: `id`, `version`, `owner`, `created_by`,
 `schedule_text`, `next_run_at`, `last_run_at`, `last_status`, `last_run_id`,
-`section_count`, `created_at` and `updated_at`. You can send a report back as you read
-it. A changed `id`, `owner` or `created_by` is refused with 400, not ignored: the id
-never changes, and the owner changes only through `take-ownership`.
+`last_complete`, `last_cut`, `last_incomplete`, `last_skipped`, `section_count`,
+`created_at` and `updated_at`. You can send a report back as you read it. A changed
+`id`, `owner` or `created_by` is refused with 400, not ignored: the id never changes,
+and the owner changes only through `take-ownership`.
+
+`last_status` alone does not say whether the last run holds all of what the report
+asks for: a run with rows or a part left out is `succeeded` or `delivered`. Read it
+together with these four, in the list and on the report:
+
+| Field | Meaning |
+|---|---|
+| `last_complete` | `complete` of the last run: `true` only when no part failed, none is incomplete, none is cut and none was left out |
+| `last_cut` | How many parts of the last run keep fewer rows than their query returned |
+| `last_incomplete` | How many parts of the last run did not read every matching event |
+| `last_skipped` | How many parts of the last run were left out |
+
+All four are null when the report has not run, and when its last run was recorded
+before runs said this: whether such a run is complete is not known.
+
+The four are made from the data the last run read. A caller who may not read the output
+of that run (its `readable` is `false`, see below) gets the report without them, in the
+list and on the report: `last_status`, `last_run_at` and `last_run_id` are all it says
+of the run. A field that is absent was withheld; it does not mean that the run is
+complete.
 
 `PUT` and `PATCH` accept `version`, the version you read. When someone else changed the
 report in between, the call answers 409 and changes nothing.
@@ -187,16 +229,17 @@ report in between, the call answers 409 and changes nothing.
 | `trigger` | `schedule` or `manual` |
 | `scheduled_for` | The scheduled time this run stands for; null for a manual run |
 | `status` | `succeeded` (kept for download), `delivered` (also sent) or `failed` |
-| `error` | Why the run failed, in a sentence |
+| `error` | Why the run failed, in a sentence. A scheduled run takes its due time before the report is sent. When what happened after that was never written, the run stays `failed` and `error` says that it is not known whether the report was delivered: the server stopped during or after the send. Another server process on the same data folder reads the same words while the report is being sent |
 | `ran_as` | The account whose access the queries ran with |
 | `readable` | `true` when you may download the output. `false` when your data scope is limited and the run was made under another scope, or when the run holds a dashboard that is not shared with you; `download` is then null and `not_readable_reason` says why |
 | `period` | The times the run covered |
 | `range` | The one-off `range` sent with "Run now"; null when the run used the report's own period |
-| `errors` | How many parts failed, counting the parts that are incomplete |
+| `errors` | How many parts failed, counting the parts that are incomplete. A part is a query section, a panel of a dashboard, or an item of a compliance pack under one control |
 | `incomplete` | The parts whose query did not read every matching event: `id`, `title`, `code` (`partial_result`, `unverified_publication` or `lower_bound`) and `message` for each. A run with one is `failed` and is not delivered; its output is kept and marked. See "Results that are not complete" in [Scheduled reports](index.md) |
 | `cut` | The parts that keep fewer rows than their query returned: `id`, `title`, `kept`, `of`, `at_least` (true when `of` is a lower bound) and `limit` for each. Such a run is not a failure |
-| `complete` | `true` only when no part failed, none is incomplete, none is cut and no section was left out. A run made before this field existed does not have it |
-| `skipped` | The sections that were left out of this run because their dashboard is not shared with the account the run was made as: `id`, `title` and `note` for each. Empty when nothing was left out. A section that was left out is not an error |
+| `next_try` | For a scheduled run that failed, or whose outcome is not recorded: the next due time, when the report is made again. A failed run is made once for its due time, not again every minute. Null for every other run |
+| `complete` | `true` only when no part failed, none is incomplete, none is cut and none was left out. A `succeeded` or `delivered` run with `complete: false` holds less than the report asks for, and `cut` or `skipped` says what. Null on a run recorded before runs said this: not known |
+| `skipped` | The parts that were left out of this run: a section whose dashboard is not shared with the account the run was made as, and an item of a compliance pack that was not collected because that account may not read what it needs. `id`, `title` and `note` for each. Empty when nothing was left out. A part that was left out is not an error |
 | `run_id` | The same value as `id` |
 | `delivery` | What happened to the delivery; null when the report has none or the run was not sent |
 
@@ -250,8 +293,9 @@ out to run the report's own period.
 files it would produce, without keeping a run and without delivering anything. It needs
 `query:run` as well, because it runs whatever queries you send. The body is the report
 object itself, or `{"report": {...}}` with nothing beside it. The answer carries
-`errors`, `error`, `incomplete`, `cut` and `complete` with the meaning they have on a
-run, so a preview shows that a result is not complete before the report is saved.
+`errors`, `error`, `incomplete`, `cut`, `skipped` and `complete` with the meaning they
+have on a run, so a preview shows that a result is not complete before the report is
+saved.
 
 ## Downloading
 
@@ -262,6 +306,18 @@ compression and with a fixed date, so it is the same bytes for the same files.
 The answer is sent as an attachment with `X-Content-Type-Options: nosniff` and a
 `Content-Security-Policy` that sandboxes it. A report holds values from your logs, and a
 browser must not run anything it finds in them.
+
+The file may be all that a script keeps of a run, so the answer says in its headers
+what the run says of itself:
+
+| Header | Holds |
+|---|---|
+| `X-Trailgrep-Run-Status` | The `status` of the run: `succeeded`, `delivered` or `failed`. The output of a failed run is kept and can be downloaded |
+| `X-Trailgrep-Complete` | `true`, `false`, or `unknown` for a run recorded before runs said this. `false` means that the file holds less than the report asks for |
+| `X-Trailgrep-Partial` | `true` when a part of the run did not read every matching event. Left out otherwise. An export of a search sends the same header |
+
+The same headers are sent with `?file=<name>`: one file of a run that is not complete
+may be the one that is whole, and the header speaks for the run.
 
 ## Errors
 

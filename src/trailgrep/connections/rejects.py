@@ -322,6 +322,46 @@ def push_refused(svc: Any, connection: Any, receiver: str, refused: Iterable[Any
     _write(svc, connection.id, rows)
 
 
+def collected_refused(svc: Any, connection: Any, by: str, refused: Iterable[Any],
+                      more: Optional[Mapping[str, int]] = None) -> None:
+    """Events that a pull or a stream connection collected and could not keep: `(code,
+    text or None)` each. by: what refused them (`buffer`, for an event that cannot be
+    written to a buffer object). more: how many others there were of each code, that
+    are counted and not kept.
+
+    An event that is collected a second time (a poll that is asked for again, a
+    stretch of a stream that is read again) gives the same entry, which the table
+    then ignores. Never raises."""
+    refused = list(refused or ())
+    counts = dict(more or {})
+    if not refused and not counts:
+        return
+    try:
+        keep_text = keeps_text(connection.body)
+        mask = mask_of(svc, connection.body)
+        now = svc.now()
+        rows: List[Any] = []
+        for code, text in refused:
+            if len(rows) >= PER_OBJECT:
+                counts[code] = counts.get(code, 0) + 1
+                continue
+            body: Dict[str, Any] = {"by": by}
+            kept, status, truncated = mask.keep(text) if keep_text else (None, OFF, False)
+            _with_text(body, keep_text, kept, status, truncated, mask.signature)
+            rows.append((now, code, 1, body,
+                         _digest("c|%s|%s|%s" % (by, code, text)) if text is not None
+                         else None, False))
+        for code, count in sorted(counts.items()):
+            if count > 0:
+                rows.append((now, code, count, {"by": by, "text_status": NO_TEXT},
+                             None, False))
+    except Exception as err:  # noqa: BLE001 - the run goes on all the same
+        svc.app.log("connections: rejected records of %s were not kept (%s)"
+                    % (connection.id, type(err).__name__))
+        return
+    _write(svc, connection.id, rows)
+
+
 def request_refused(svc: Any, connection: Any, receiver: str, message: str,
                     record: Optional[int] = None) -> None:
     """A push request that was refused as a whole after its token was accepted. One
@@ -541,6 +581,7 @@ def settle(svc: Any, record: Any) -> int:
 
 __all__ = ["DAY", "EMPTY_OBJECT", "ENGINE_REJECTED", "HIDDEN", "KEEP_SECONDS", "Keeper",
            "MAX_ENTRIES", "OBJECT_UNREADABLE", "OFF", "PER_OBJECT", "REASONS",
-           "RECORD_NOT_WRITABLE", "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear", "empty_summary",
+           "RECORD_NOT_WRITABLE", "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear",
+           "collected_refused", "empty_summary",
            "engine_refused", "entry", "keeps_text", "mask_of", "page", "push_refused",
            "read_option", "refused_of", "request_refused", "settle", "summaries", "summary"]

@@ -463,14 +463,21 @@ class RemoteFan(object):
         """Every address that was named, asked now and side by side, for `trailgrep
         engine show`: the node behind it, whether a search node answers there, whether
         it takes chunks and how many worker processes it has. An address whose name
-        gives no host is listed without a node. The searches are told nothing of it."""
-        def ask(place: Tuple[str, str, int, bool]) -> Dict[str, Any]:
+        gives no host is listed without a node. The searches are told nothing of it.
+
+        The nodes have, all together, as long as one look may take (a connection and
+        an answer). The timeout of a request is for each step of it, so a node that
+        sends its answer a byte at a time would never run into it: such a node does
+        not answer, and its request is given up, which frees the thread that made it.
+        A node that no thread was free to ask in that time is listed with
+        `asked: False`: nothing is known of it."""
+        def ask(place: Tuple[str, str, int, bool], call: _Call) -> Dict[str, Any]:
             name, host, port, secure = place
             try:
                 status, _, body = self._request(host, port, secure, "GET", HEALTH_PATH, b"",
-                                                {}, _HEALTH_TIMEOUT)
+                                                {}, _HEALTH_TIMEOUT, call)
                 said = _said(body) if status == 200 else None
-            except (OSError, http.client.HTTPException, ValueError):
+            except (OSError, http.client.HTTPException, ValueError, _Down):
                 said = None
             workers = 0
             there = (isinstance(said, dict) and said.get("role") == "search"
@@ -484,7 +491,23 @@ class RemoteFan(object):
                     "ready": there and said.get("ready") is not False, "workers": workers}
 
         places = self._places()
-        found = list(self._pool().map(ask, places))
+        calls = [_Call() for _ in places]
+        asked = [self._pool().submit(ask, place, call) for place, call in zip(places, calls)]
+        wait_for(asked, timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        # What was not started is taken back first: a thread that a request given up
+        # below sets free then finds nothing left to ask.
+        unasked = set(future for future in asked if future.cancel())
+        found = []
+        for (name, host, port, _), call, future in zip(places, calls, asked):
+            if future not in unasked and future.done():
+                found.append(future.result())
+                continue
+            call.give_up()
+            late = {"address": name, "node": "%s:%d" % (host, port), "answers": False,
+                    "ready": False, "workers": 0}
+            if future in unasked:       # every thread was held: nothing is known of it
+                late["asked"] = False
+            found.append(late)
         reached = set(place[0] for place in places)
         found.extend({"address": address, "node": None, "answers": False, "ready": False,
                       "workers": 0} for address in self.addresses if address not in reached)

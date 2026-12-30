@@ -16,7 +16,7 @@ import { h } from "../../lib/dom.js";
 import { formatBytes, plural } from "../../lib/format.js";
 import { badge, button } from "../../components/index.js";
 import { act, exactTime, saveFile, timeAgo } from "../alerts/kit.js";
-import { isHtmlFile, runShortfall, runTone, runWord, sentText } from "./model.js";
+import { isHtmlFile, lastShortfall, runShortfall, runTone, runWord, sentText } from "./model.js";
 
 function fileButton(ctx, report, run, file) {
   return button({
@@ -87,11 +87,12 @@ function runPeriod(run) {
 
 // How the last run of a report went: its status, what it held less than the report asks
 // for, and when. `run` is that run when the page has read it; a list of reports has no
-// runs and goes by what the report says of its last run (`last_complete`). null for a
-// report that never ran.
+// runs and goes by what the report says of its last run (`last_complete`, `last_cut`,
+// `last_incomplete`, `last_skipped`: model.js lastShortfall), with the marks a run gets.
+// null for a report that never ran.
 export function lastRun(report, run) {
   if (!report || !report.last_status) return null;
-  const marks = run ? runMarks(run) : report.last_complete === false && report.last_status !== "failed" ? [badge("Not complete", { tone: "warn" })] : [];
+  const marks = run ? runMarks(run) : lastShortfall(report).map((mark) => badge(mark.label, { tone: mark.tone }));
   return h("span", { class: "reports-last" }, badge(runWord(report.last_status), { tone: runTone(report.last_status) }), marks, timeAgo(report.last_run_at));
 }
 

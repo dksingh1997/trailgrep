@@ -190,7 +190,8 @@ def test_part_routes_success_shapes():
     status, body = get(app, router, "/v1/health/engine")
     assert status == 200 and set(body) == common | {
         "reachable", "url", "provider", "indexes", "system_indexes", "events", "size_bytes",
-        "per_index", "partial", "indexes_counted", "ingest", "ingest_lag_seconds"}
+        "per_index", "indexes_listed", "partial", "indexes_counted", "ingest",
+        "ingest_lag_seconds"}
     assert body["reachable"] is True and body["indexes"] == 1 and body["ingest_lag_seconds"] == 38
     assert body["summary"] == (
         "Reachable, 1 index; Delay p95 38 seconds, median 38 seconds at the slowest source "

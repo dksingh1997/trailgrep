@@ -177,6 +177,14 @@ def deletions_audited(app):
     return [event for event in audited(app) if event["action"] == "events.delete"]
 
 
+def later(app):
+    """The time of a check that comes when the request of a deletion has had its time.
+    Until then a check leaves the audit event to the request: it cannot see whether
+    the request is still at work, in this process or in another one."""
+    from trailgrep.lifecycle import deletions
+    return app.now() + deletions.AUDIT_WAIT_SECONDS
+
+
 def test_a_deletion_whose_request_died_gets_its_audit_event_from_the_check(real, ask, person):
     """The request is cut short when the engine has the delete request and before the
     audit event: the deletion goes on, and the audit log must still say who and why."""
@@ -199,6 +207,10 @@ def test_a_deletion_whose_request_died_gets_its_audit_event_from_the_check(real,
     assert deletions_audited(real) == []
     real.engine.mature()
     real.services["lifecycle"].tick(real.now())
+    # The deletion is carried out, and its event is left to the request for now.
+    assert data(ask("GET", URL, principal=admin))["items"][0]["state"] == "applied"
+    assert deletions_audited(real) == []
+    real.services["lifecycle"].tick(later(real))
     [event] = deletions_audited(real)
     assert event["resource"] == {"id": "main"} and event["outcome"] == "success"
     assert event["actor"]["name"] == "root" and event["actor"]["type"] == "user"
@@ -207,7 +219,7 @@ def test_a_deletion_whose_request_died_gets_its_audit_event_from_the_check(real,
     assert detail["reason"] == "Erasure request 7" and detail["count"] == 10
     assert detail["query"] == "user.name=alice" and detail["recovered"] is True
     assert data(ask("GET", URL, principal=admin))["items"][0]["state"] == "applied"
-    real.services["lifecycle"].tick(real.now())
+    real.services["lifecycle"].tick(later(real))
     assert deletions_audited(real) == [], "the event was written a second time"
 
 
@@ -233,10 +245,12 @@ def test_an_audit_event_the_server_could_not_write_is_written_by_the_check(real,
     assert deletions_audited(real) == [] and real.audit_state["failed"] == 1
     failing.pop()
     real.services["lifecycle"].tick(real.now())
+    assert deletions_audited(real) == []        # the request may still be at work
+    real.services["lifecycle"].tick(later(real))
     [event] = deletions_audited(real)
     assert event["actor"]["name"] == "root" and event["detail"]["recovered"] is True
     assert event["detail"]["reason"] == "Erasure request 7"
-    real.services["lifecycle"].tick(real.now())
+    real.services["lifecycle"].tick(later(real))
     assert deletions_audited(real) == []
 
 

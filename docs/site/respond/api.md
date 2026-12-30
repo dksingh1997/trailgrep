@@ -360,7 +360,7 @@ kept.
 
 | Field | Meaning |
 |---|---|
-| `approvals_required` | How many different people must approve, copied from the playbook when the run was requested |
+| `approvals_required` | How many different people must approve, copied from the playbook when the run was requested. For a waiting run it is never fewer than its version of the playbook asks for |
 | `approvals` | The approvals given so far: who (`by`), when (`at`) and the `comment` |
 | `approvals_remaining` | How many more are needed while the run waits. 0 in every other status |
 | `approved_by` | Everyone who approved, joined with a comma, once the last approval is in. `approver` is the last one |
@@ -409,7 +409,7 @@ One entry of `steps`:
 | `status` | `pending`, `awaiting_approval`, `running`, `succeeded`, `failed` or `skipped` |
 | `attempts` | How many times the step was tried |
 | `started_at` | When the step was started the last time |
-| `first_started_at` | When the step was started the first time. It differs from `started_at` only when the step was repeated after the server was restarted. It is missing until the step starts |
+| `first_started_at` | When the step was started the first time. It differs from `started_at` only when the step was repeated after the server was restarted or the run was taken over by another server process. It is missing until the step starts |
 | `summary` | What the step does, in a sentence, with the values of this run |
 | `requests` | Every request of the step with secrets masked. `sent` says whether it left the server, and `status` is the answer's status code |
 | `error` | Why the step failed. Text from the other side is masked and cut short |
@@ -455,6 +455,12 @@ and the other is refused, and the run keeps waiting for someone else.
 A run that waited longer than the approval expiry cannot be approved. The call answers
 409 `run_expired`, and the run is `expired` from then on, even when the timer had not
 reached it yet.
+
+A run counts the approvals its version of the playbook asks for, also when its own
+record names fewer, which a run requested during a save could under an earlier release.
+The first approval of such a run writes the right number into the run. If the run is of
+a version of the playbook that is disabled, the call answers 409 `playbook_disabled`
+and the run is cancelled.
 
 ## Settings
 
@@ -506,7 +512,7 @@ them at the next check, which comes within 30 seconds.
 | 409 | `version_conflict` | The `version` you sent is stale |
 | 409 | `duplicate` | Another playbook has that name |
 | 409 | `respond_disabled` | Response actions are switched off |
-| 409 | `playbook_disabled` | The playbook is disabled |
+| 409 | `playbook_disabled` | The playbook is disabled. On an approval: the run is of a disabled version of the playbook, and it is cancelled |
 | 409 | `not_pending_approval` | The run is not waiting for approval |
 | 409 | `run_expired` | The run waited for approval longer than the expiry. It is now `expired` |
 | 409 | `playbook_changed` | The playbook was changed or deleted after the run was requested. The run is cancelled |
