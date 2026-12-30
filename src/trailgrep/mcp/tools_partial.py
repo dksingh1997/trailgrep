@@ -28,7 +28,7 @@ from .common import records
 from .render import clip
 
 __all__ = ["env_int", "is_partial", "counted", "scan_note", "SCAN_STOPPED", "edge", "oldest",
-           "cut_lists", "events_left_out"]
+           "cut_lists", "events_left_out", "NARROW_QUERIES", "NARROW_QUERIES_VARIABLE"]
 
 #: What a result says when a read stopped at the scan limit.
 SCAN_STOPPED = ("The scan limit stopped the query early, so counts are a lower bound. "
@@ -126,6 +126,21 @@ def edge(rows: Any, name: str, pick: Any) -> Optional[str]:
     return pick(timed)[1] if timed else None
 
 
+#: The setting that bounds the counts one call asks for to find the first events of a
+#: range that one read cannot sort (`oldest`).
+NARROW_QUERIES_VARIABLE = "TRAILGREP_MCP_NARROW_QUERIES"
+
+
+def _narrow_queries() -> int:
+    """`TRAILGREP_MCP_NARROW_QUERIES`, read once when the program starts: from 0 to 500.
+    With 0 no range is narrowed. The first events of a range of 30 days are found with
+    32 counts at most, and of 50 years with 46."""
+    return env_int(NARROW_QUERIES_VARIABLE, 64, 0, 500)
+
+
+NARROW_QUERIES = _narrow_queries()
+
+
 def _sorted_head(ctx: Any, text: str, start: Any, end: Any, count: int) -> Any:
     return ctx.query("%s | sort _time | head %d" % (text.strip() or "*", count), start, end,
                      limit=count)
@@ -140,46 +155,107 @@ def oldest(ctx: Any, text: str, start: Optional[int], end: Optional[int], count:
 
     The engine hands events out newest first, so the oldest are found by sorting what a
     read returns, and a read that stopped at the scan limit sorted the newest events
-    only. Then the range is narrowed from its start, a few seconds at first, until the
-    engine's count says it holds `count` events, and that range is sorted. What is
-    still cut after that (more events in the narrowed range than one read holds) is
-    said, never passed over.
+    only. Then the range is narrowed from its start (`_narrowed`) and the narrower range
+    is sorted. What is still cut after that is said, never passed over: the range ends
+    in one second that no read can sort, or the first events were not reached within
+    the counts one call may ask for (`NARROW_QUERIES`).
     """
     result = _sorted_head(ctx, text, start, end, count)
     if not is_partial(result):
         return _oldest_first(result, count), None, bool(_meta(result).get("more"))
     if start is None or end is None:
         return _oldest_first(result, count), _not_oldest(result), True
-    width, last = 1, None
-    while start + width < end:
-        tally = ctx.query("%s | stats count() as events" % (text.strip() or "*"), start,
-                          start + width, limit=1)
-        rows = records(tally)
-        found = rows[0].get("events") if rows else 0
-        if isinstance(found, int) and found >= count:
-            last = start + width  # a lower bound is enough: the events are in there
-            break
-        if is_partial(tally):
-            break  # the count itself stopped early: nothing shows where the events are
-        width *= 4
-    if last is None:
-        return _oldest_first(result, count), _not_oldest(result), True
-    narrowed = _sorted_head(ctx, text, start, last, count)
-    if is_partial(narrowed):
-        return _oldest_first(narrowed, count), _not_oldest(narrowed), True
+    narrowed, why = _narrowed(ctx, text, int(start), int(end), count,
+                              _meta(result).get("scanned"))
+    if narrowed is None:
+        return _oldest_first(result, count), _not_oldest(result, why), True
     # The range holds more than the scan limit, so more than `count`: there are more.
     return _oldest_first(narrowed, count), None, True
+
+
+def _narrowed(ctx: Any, text: str, start: int, end: int, count: int, sorted_before: Any
+              ) -> Tuple[Any, str]:
+    """`(result, why)`: a read, not cut, of a range from `start` that holds the `count`
+    oldest events of `[start, end)`, which one read could not sort; or None and why no
+    such read was made. `sorted_before` is the number of events the cut read had read.
+
+    The search is for the shortest range from `start` that is not known to hold fewer
+    than `count` events: every shorter one was counted whole and held fewer, so its
+    events are the oldest of the range and one read of it has the best chance to hold
+    them all. A count of a range says one of three things:
+
+    - it is whole and below `count`: the range is too short;
+    - it is `count` or more (a lower bound is enough): the events are in there;
+    - it stopped early below `count` (the server counts the events it reads itself and
+      read the newest ones only): the older events of the range were not looked at, so
+      the range is too long to tell, and a shorter one is tried.
+
+    The first says so of every shorter range and the other two of none, so the place
+    where they meet is found with few counts: ranges that grow by fours from one second
+    until one is not too short, and then halves of what lies between the last two. A
+    range whose count is whole and no larger than what a read had sorted is read at
+    once, once; otherwise the range the search ends at is read. The reads decide: only
+    one that is not cut is returned.
+    """
+    filter_text = text.strip() or "*"
+    low, high = start, end  # too short up to `low`; `[start, high)` is not
+    width, growing, asked, tried, cut_at = 1, True, 0, False, end
+    while high - low > 1 and asked < NARROW_QUERIES:
+        if growing and start + width < high:
+            point = start + width
+            width *= 4
+        else:
+            growing = False
+            point = low + (high - low) // 2
+        asked += 1
+        tally = ctx.query("%s | stats count() as events" % filter_text, start, point, limit=1)
+        rows = records(tally)
+        found = rows[0].get("events") if rows else 0
+        if not isinstance(found, int) or isinstance(found, bool):
+            found = 0
+        whole = not is_partial(tally)
+        if whole and found < count:
+            low = point
+            continue
+        high, growing = point, False
+        fits = not isinstance(sorted_before, int) or isinstance(sorted_before, bool) \
+            or found <= sorted_before
+        if whole and fits and not tried:
+            tried = True
+            read = _sorted_head(ctx, text, start, point, count)
+            if not is_partial(read):
+                return read, ""
+            cut_at = point
+    if high < cut_at:
+        read = _sorted_head(ctx, text, start, high, count)
+        if not is_partial(read):
+            return read, ""
+    if high - low > 1:  # the counts of one call ran out, or none is allowed
+        if not asked:
+            return None, ""
+        return None, ("Its first events were not reached by counting %d narrower ranges, "
+                      "which is as many as one call counts. Narrow the range." % asked)
+    # `[start, low)` was counted whole and is too short, and one second more was read
+    # and cut (the read that came here when `high` is the end of the range).
+    if low == start:
+        return None, ("The range cannot be narrowed further: the second from %s alone "
+                      "holds more events than one read may sort. Add filter terms."
+                      % ctx.stamp(low))
+    return None, ("Narrowing the range does not help: %s before %s, and with the second "
+                  "that follows there are more events than one read may sort. Add filter "
+                  "terms." % ("none matches" if count == 1 else "fewer than %d match" % count,
+                              ctx.stamp(low)))
 
 
 def _oldest_first(result: Any, count: int) -> List[Dict[str, Any]]:
     return sorted(records(result), key=oldest_first_key)[:count]
 
 
-def _not_oldest(result: Any) -> str:
+def _not_oldest(result: Any, why: str = "") -> str:
     said = scan_note(result)
     return ("More events match in this range than one read may sort, so these are the "
-            "oldest of the newest events read, not the oldest of all. Narrow the range.%s"
-            % (" The server says: %s" % said if said else ""))
+            "oldest of the newest events read, not the oldest of all. %s%s"
+            % (why or "Narrow the range.", " The server says: %s" % said if said else ""))
 
 
 def cut_lists(out: Dict[str, Any], **lists: Any) -> None:
