@@ -146,6 +146,24 @@ const partName = (entry) => String((entry && (entry.title || entry.id)) || "a pa
 //   text   the same in one sentence, for a message
 // All three are empty for a complete run, and for a run made before the server said
 // `complete`: there is nothing to go by.
+// The same marks for the last run of a report, from what the report itself says of it:
+// `last_complete`, and how many parts of that run were cut (`last_cut`), did not read
+// every matching event (`last_incomplete`) or were left out (`last_skipped`). A list of
+// reports has no runs to read and goes by these. A report that says none of them (a
+// reader who may not read the run, a server that does not send them) gets no mark: what
+// is not said is not guessed. -> [{label, tone}]
+export function lastShortfall(report) {
+  const r = report || {};
+  const some = (value) => (typeof value === "number" && value > 0 ? value : 0);
+  const marks = [];
+  if (some(r.last_incomplete)) marks.push({ label: "Incomplete result", tone: "warn" });
+  if (some(r.last_cut)) marks.push({ label: "Rows left out", tone: "warn" });
+  // A failed run says so itself, as in runShortfall.
+  if (r.last_status !== "failed" && some(r.last_skipped)) marks.push({ label: some(r.last_skipped) === 1 ? "Section left out" : "Sections left out", tone: "warn" });
+  if (!marks.length && r.last_complete === false && r.last_status !== "failed") marks.push({ label: "Not complete", tone: "warn" });
+  return marks;
+}
+
 export function runShortfall(run) {
   const r = run || {};
   const list = (value) => (Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") : []);
