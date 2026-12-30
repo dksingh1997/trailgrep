@@ -1313,6 +1313,17 @@ one. The cache is not part of a backup.
   A write that was carried out before its call got an error is found by the call
   itself, which then answers that the events are stored; only one that is carried
   out after the call has looked is read late.
+  When such a call could not see whether its segment was stored, and it was not, the
+  engine keeps answering that it does not know for as long as the index exists: a
+  segment that is not there now may still arrive, so nothing says that the events
+  are not stored, and the batch stays pending until you decide. And a store that
+  answers a write with success without carrying it out loses those events without
+  an error. None of this can be closed for such an index, because nothing but the
+  segment itself says that it counts. An index with receipts, which is what you get
+  unless
+  `TRAILGREP_CHUNK_RECEIPTS` is `0`, has none of it: a segment counts from its
+  receipt, a call that failed can be sent again, and a segment that a receipt names
+  and that is not stored makes every search of the index fail and say so.
   Nothing switches an existing index to receipts.
 - **An ingest call can fail without knowing whether its events are stored.** The
   error says so, and `trailgrep collect`, a connection and an ingest node ask the
