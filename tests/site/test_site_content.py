@@ -429,17 +429,43 @@ def test_unknown_component_and_escaped_code_directive(tmp_path):
 
 # -- the real docs tree ------------------------------------------------------------------
 
-def test_real_docs_tree_builds_into_valid_pages(tmp_path):
+@pytest.fixture(scope="module")
+def real_site(tmp_path_factory):
+    """The site built from the real `docs/site`, with each page parsed once."""
     real = os.path.join(lib.REPO, "docs", "site")
     if not os.path.isdir(real):
         pytest.skip("docs/site has not been written yet")
-    built = lib.build(tmp_path, real, write=False, allow_broken_links=True)
+    built = lib.build(tmp_path_factory.mktemp("real"), real, write=False,
+                      allow_broken_links=True)
+    return built, {path: lib.parse(markup) for path, markup in built.pages.items()}
+
+
+def test_real_docs_tree_builds_into_valid_pages(real_site):
+    built, trees = real_site
     assert built.docs_pages >= 1
-    for path, markup in built.pages.items():
-        tree = lib.parse(markup)
+    for path, tree in trees.items():
         assert tree.problems == [], "%s: %s" % (path, tree.problems[:3])
         assert len(tree.root.find_all("h1")) == 1, path
         assert tree.root.find("title").text.strip(), path
         article = tree.root.find("article")
         if article is not None:
             assert article.find("script") is None and article.find("iframe") is None, path
+
+
+def test_no_two_indexed_pages_share_a_title_or_a_description(real_site):
+    """A search result shows a page's title and description. Two pages with the same one
+    compete for one result, and the reader cannot tell which of them is which."""
+    _built, trees = real_site
+    titles, descriptions = {}, {}
+    for path, tree in trees.items():
+        head = tree.root.find("head")
+        robots = head.find("meta", name="robots")
+        if robots is not None and "noindex" in robots.attrs.get("content", ""):
+            continue
+        titles.setdefault(head.find("title").text.strip(), []).append(path)
+        description = head.find("meta", name="description")
+        assert description is not None and description.attrs["content"].strip(), path
+        descriptions.setdefault(description.attrs["content"].strip(), []).append(path)
+    assert len(titles) > 100
+    assert {title: paths for title, paths in titles.items() if len(paths) > 1} == {}
+    assert {text: paths for text, paths in descriptions.items() if len(paths) > 1} == {}
