@@ -338,9 +338,10 @@ def test_every_event_with_a_country_leaves_no_unknown_row():
 
 
 def test_rows_of_one_country_that_have_no_value_together_are_shown_as_a_table():
-    """`de` and `DE` are one country. Their counts are added; their averages are not."""
+    """`de` and `DE` are one country. Their counts are added; their averages are not,
+    and an average is no share of anything: every row of the result is in the table."""
     data = draw("_type=t | stats avg(n) as mean by country", "map-table")
     assert data["kind"] == "table" and data["total_rows"] == 4
-    assert data["note"] == ("Several rows of this result fall on the same country, and their "
-                            "values of `mean` cannot be made into one. The result is shown "
-                            "as a table.")
+    assert len(data["rows"]) == 4 and "share" not in str(data)
+    assert data["note"].startswith("A map table shows the parts of a whole, and `mean` is "
+                                   "not a count or a sum")

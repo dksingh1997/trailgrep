@@ -119,7 +119,8 @@ def test_the_table_on_the_page_shows_fewer_rows_when_asked_and_never_more():
     ("bar", "Drawn from the first 10 of 250 rows the query returned."),
     ("pie", "Drawn from the first 10 of 250 rows the query returned."),
     ("line", "Drawn from the first 10 of 250 rows the query returned."),
-    ("stat", "This number is taken from the first 10 of 250 rows the query returned.")])
+    # A number of a result with several rows is the first row's, whatever was kept.
+    ("stat", "This number is from the first of the 250 rows the query returned.")])
 def test_a_chart_and_a_number_say_from_how_many_rows_they_were_made(kind, words):
     found = document([{"title": "By user", "query": BY_USER, "kind": kind, "limit": 10}])
     page = render.render(found, "html")[0]["data"].decode("utf-8")
@@ -134,7 +135,10 @@ def test_a_chart_of_every_row_says_nothing_of_a_cut():
     block = one_block(found)
     assert block["cut"] is None and sorted(block["table"]) == ["columns", "rows"]
     page = render.render(found, "html")[0]["data"].decode("utf-8")
-    assert "Drawn from the first" not in page and "Only the largest groups are drawn." in page
+    assert "Drawn from the first" not in page
+    # Seven bars of 250 groups: the first the query returned, and the page says that.
+    assert "A chart over names keeps the first groups the query returned" in page
+    assert "Only the largest groups are drawn." not in page
     assert found["cut"] == 0
 
 

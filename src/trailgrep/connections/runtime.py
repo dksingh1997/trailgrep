@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 
 from trailgrep.collect.errors import AuthError, CollectorError, RateLimited
 from trailgrep.ingest import DONE, FileRecord, PushBuffer, RunAborted
+from trailgrep.ingest.push import encode_event
 
 from .checks import pull_failure, queue_failure, scrub, storage_failure
 from .errors import ConnectionsError
@@ -161,8 +162,14 @@ class RecordingBuffer(object):
         return key
 
     def add(self, event: Dict[str, Any]) -> Optional[str]:
+        """Buffer one event. An event that can never be written raises `NotWritable`
+        before anything is done with it: it says nothing about the store."""
+        return self.add_line(encode_event(event))
+
+    def add_line(self, line: bytes) -> Optional[str]:
+        """Buffer one event that is already a line (`encode_event`)."""
         self._record()
-        key = self.inner.add(event)
+        key = self.inner.add_line(line)
         try:
             return self._note(key)
         except Exception as err:
@@ -257,9 +264,30 @@ _NEVER_FULL = 1 << 62
 def event_id(event: Dict[str, Any]) -> bytes:
     """What names one polled event among the events of its connection: the first
     `ID_BYTES` bytes of the SHA-256 of its JSON with the keys sorted. An event the
-    vendor sends a second time has the same name, in whatever order its fields come."""
-    text = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).digest()[:ID_BYTES]
+    vendor sends a second time has the same name, in whatever order its fields come.
+
+    Never raises. An event that cannot be written as JSON in UTF-8 is in no buffer
+    object (`trailgrep.ingest.push.NotWritable`); it gets a name all the same, so
+    that the events around it can be told apart."""
+    try:
+        text = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        raw = text.encode("utf-8")
+    except (ValueError, TypeError, RecursionError):   # UnicodeError is a ValueError
+        try:
+            raw = repr(event).encode("utf-8", "backslashreplace")
+        except RecursionError:
+            raw = b"an event that is nested too deep to write"
+    return hashlib.sha256(raw).digest()[:ID_BYTES]
+
+
+def unwritable_text(event: Any) -> Optional[str]:
+    """An event that cannot be written, as text that can be, for the rejected records:
+    plain ASCII, with what UTF-8 cannot hold as a `\\u` escape. None when there is no
+    such text."""
+    try:
+        return json.dumps(event, separators=(",", ":"), default=str)
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def pack_ids(ids: Iterable[bytes]) -> str:
@@ -299,7 +327,7 @@ def buffer_payload(events: Iterable[Dict[str, Any]]) -> bytes:
     buffer = PushBuffer(kept, "", "again", max_bytes=_NEVER_FULL,  # type: ignore[arg-type]
                         max_age=float("inf"))
     for event in events:
-        buffer.add(event)
+        buffer.add_line(encode_event(event))
     buffer.flush()
     return kept.objects[-1][1] if kept.objects else b""
 
@@ -448,7 +476,8 @@ def explain(err: BaseException, method: str, source_type: str,
 __all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES", "Kept",
            "PrefixedStreamState", "RecordingBuffer",
            "StoreAway", "Written", "buffer_ids", "buffer_payload",
-           "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids"]
+           "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids",
+           "unwritable_text"]
 
 
 def event_hook(detect: Any, plan: Any) -> Any:

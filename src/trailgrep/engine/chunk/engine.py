@@ -38,7 +38,7 @@ from urllib.parse import unquote, urlparse
 
 from ... import measurements
 from ...core.scrub import scrub
-from ..contract import exact_total
+from ..contract import checked_origins, exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
 from . import fanout, maintain, remote, search
@@ -624,6 +624,30 @@ class ChunkEngine(object):
             return "created-%d" % int(created)
         return None
 
+    def index_origins(self, name: str) -> List[Dict[str, Any]]:
+        """The indexes this one is a copy of, nearest first, as `set_index_origins`
+        left them in the settings: `[{"uid", "at"}]`; empty for an index that was not
+        copied. Settings that hold something else there name no origin. A 404
+        `EngineError` when the index does not exist."""
+        kept = self._meta(name).get("origins") or []
+        try:
+            return checked_origins(kept)
+        except EngineError:
+            return []
+
+    def set_index_origins(self, name: str, origins: List[Dict[str, Any]]) -> None:
+        """Write into the settings of the index which indexes it is a copy of. Its
+        own identity (`index_uid`) stays as it is: that is what tells its segments
+        from those of another index, and a copy has segments of its own."""
+        kept = checked_origins(origins)
+        folder = self._folder(name)
+        uid = folder.uid()
+        with folder.locked():
+            self._held(folder, name, uid)
+            meta = folder.meta()
+            meta["origins"] = kept
+            folder.write_meta(meta)
+
     def _forget_names(self) -> None:
         """The names of the indexes have changed: list them again."""
         self._names = None
@@ -761,13 +785,20 @@ class ChunkEngine(object):
                 # are written only when there are none: a request of an earlier
                 # creation that arrives late does not replace them.
                 uid = os.urandom(8).hex()
-                folder.start(uid)
-                folder.write_meta({"v": META_VERSION, "profile": caps.profile,
-                                   "retention_days": retention_days,
-                                   "commit_timeout_secs": commit_timeout_secs,
-                                   "created": int(time.time()), "delete_tasks": [],
-                                   "opstamp": 0, "uid": uid, "commits": COMMITS()},
-                                  new=True)
+                record, older = folder.start(uid)
+                made = folder.write_meta({"v": META_VERSION, "profile": caps.profile,
+                                          "retention_days": retention_days,
+                                          "commit_timeout_secs": commit_timeout_secs,
+                                          "created": int(time.time()), "delete_tasks": [],
+                                          "opstamp": 0, "uid": uid, "commits": COMMITS()},
+                                         new=True)
+                # Two creators at the same moment: the one whose settings were not
+                # written takes back its record and has the index of the other one.
+                # It lost nothing and is told of no error. What was stored before
+                # goes only for the one that made the index (`IndexFolder.started`).
+                folder.started(record, older, made)
+                if not made and not exist_ok:
+                    raise EngineError("index %r already exists" % (name,), status=400)
             elif not exist_ok:
                 raise EngineError("index %r already exists" % (name,), status=400)
 
