@@ -574,7 +574,7 @@ nothing.
 | `GET /v1/indexes`, `GET /v1/indexes/{name}/deletions` | `indexes:read` |
 | `PATCH /v1/indexes/{name}` (retention) | `settings:write` |
 | `POST` and `DELETE /v1/indexes/{name}/legal-hold` | `indexes:hold` |
-| `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete` |
+| `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete`, and the caller must be able to read the whole index |
 | `POST /v1/indexes/{name}/deletions` | `events:delete`, and the caller must be able to read the whole index |
 | `GET /v1/usage/budget` | `usage:read` |
 | `PUT /v1/usage/budget` | `settings:write` |
@@ -586,16 +586,14 @@ built-in roles only `admin` holds any of the three; see
 [Roles and permissions](roles-and-permissions.md).
 
 A caller whose [data scope](data-scope.md) hides part of the index, through a
-restriction filter or because the index is outside the role's indexes, cannot delete
-from it: the answer is 403. A deletion would otherwise remove events its author cannot
-see.
+restriction filter, through masked fields or because the index is outside the role's
+indexes, cannot delete from it: the answer is 403. A deletion would otherwise remove
+events its author cannot see.
 
-That caller is given no number of the events they cannot see. The refusal says that the
-role hides some of the matching events, not how many. In a preview `already_pending` is
-0 for a caller whose roles hide rows or fields of the index, because it is counted over
-the whole index. The refusal itself still tells the caller that an event they cannot
-see matches the filter they sent, so give `events:delete` and `settings:write` to roles
-that read the whole index where that must stay unknown.
+The preview is refused for that caller in the same way. Both are refused before
+anything is counted, and the answer is the same whatever the filter matches: a count,
+or a refusal only where hidden events match, would tell the caller that those events
+exist.
 
 The same caller sees the index in `GET /v1/indexes` with figures of their own. Under a
 restriction filter `events`, `earliest_at` and `latest_at` are counted by searches run

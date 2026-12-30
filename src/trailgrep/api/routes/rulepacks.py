@@ -120,7 +120,7 @@ def install_rule_pack(app: Any, request: Any) -> Any:
         result = packs.install_pack(app.store, request.params["id"], status=status,
                                     actor=request.principal, force=force, root=_root(app),
                                     can_promote=can_promote, now=app.now(),
-                                    tuned=_tuned_rules(app))
+                                    tuned=lambda rule_id: rule_id in _tuned_rules(app))
         if activate:
             # An install keeps the status of rules that are there already. `activate`
             # is "turn this pack on" in one call: those are made active as well.

@@ -254,6 +254,18 @@ note: 11 more evaluation(s) matched inside the dedup period of 1h and would not 
 The table has one line per day so that you can see whether a rule is noisy before you
 enable it. `--json` prints the whole report, including sample events.
 
+When a part of the range could not be read or could not be evaluated, the number is a
+lower bound. The first line then says `at least`, and a note says which part is missing
+and why. Each note is printed once:
+
+```text
+It would have raised at least 1 alert (0 more suppressed as repeats) from 5 events read.
+```
+
+```text
+note: 1 of 12 evaluations failed, so alerts may be missing: the window ending at 2026-12-24T03:00:00Z (the search timed out). The number of alerts is a lower bound. Run the backtest again to cover it.
+```
+
 ## trailgrep rules backtest-all
 
 `backtest-all` checks a past time range against many rules in one go and lists the rules

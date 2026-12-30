@@ -54,7 +54,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
 from .backtesting import backtest
-from .delivery import Deliverer
+from .delivery import Deliverer, raise_alert
 from .evaluator import DEFAULT_CATCH_UP_WINDOWS, STREAM_NOTE, Evaluator
 from .exceptions import ExceptionSet
 from .hunt import DEFAULT_WORKERS, MAX_WORKERS, HuntJobs
@@ -310,17 +310,29 @@ class DetectService(object):
         with self._lock:
             self.evaluator.restore_stream(self.now())
             self._say_restore()
-        self.deliverer.start()
+        try:
+            self.deliverer.start()
+        except Exception:  # noqa: BLE001 - "can't start new thread": the deliverer said so
+            pass                        # `keep_running` and the next alert ask again
+
+    def keep_running(self) -> None:
+        """Ask again for what `start` could not get: a delivery worker whose thread the
+        system refused is started once it gives one. The server calls this at every
+        renewal of its worker lease. Never raises."""
+        self.deliverer.retry()
 
     def stop(self) -> None:
         """Stop delivering, and write the buckets of the stream rules once more, so that
         a stop loses none of the matches counted since the last tick. What is counted
         after this (the server stops its collectors after this service) is written a
-        moment later (`_write_late`)."""
-        self.deliverer.stop()
-        with self._lock:
-            self.evaluator.release_stream(self.now())
-        self._stopped = True
+        moment later (`_write_late`). The buckets are written whatever the stop of the
+        deliverer does."""
+        try:
+            self.deliverer.stop()
+        finally:
+            with self._lock:
+                self.evaluator.release_stream(self.now())
+            self._stopped = True
 
     def _take_up(self) -> None:
         """Read the stored stream buckets back before the first event is counted, when
@@ -796,7 +808,10 @@ class DetectService(object):
             "matcher_errors": matcher["errors"],
             "delivery": {"pending": self.deliverer.pending, "sent": self.deliverer.sent,
                          "dropped": self.deliverer.dropped,
-                         "worker": self.deliverer.running},
+                         "worker": self.deliverer.running,
+                         # Meant to run and not running: its thread was refused.
+                         "worker_expected": self.deliverer.expected,
+                         "worker_start_failures": self.deliverer.start_failures},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
@@ -1038,19 +1053,19 @@ class DetectService(object):
                     continue
                 # The detection and its alert together, so that neither is left alone,
                 # and the rule read with them: a pause that was answered is seen here.
-                with self.store.transaction():
-                    live = self._alerting(rule.id)
-                    alert = self.detections.add_alerted(record) if live else None
-                if not live:
-                    counts["not_opened"] += 1
+                # With `notify` the delivery is written in that transaction too.
+                live = [True]
+
+                def open_alert(one: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        return self.detections.add_alerted(one) if live[0] else None
+
+                if raise_alert(self.deliverer if notify else None, open_alert, record,
+                               rule.to_dict) is None:
+                    counts["existing" if live[0] else "not_opened"] += 1
                     continue
-                if alert is None:
-                    counts["existing"] += 1
-                    continue
-                record["alert_id"] = alert.get("id")
                 counts["opened"] += 1
-                if notify:
-                    self.deliverer.submit(record, rule.to_dict(), alert.get("id"))
                 try:
                     self._index(record)
                 except Exception:  # noqa: BLE001 - the alert is open; the index is extra
@@ -1077,11 +1092,44 @@ class DetectService(object):
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
                      ) -> Optional[Dict[str, Any]]:
-        return self.detections.update_alert(alert_id, changes, actor, self.now())
+        """Apply a triage change to an alert. None when there is no such alert.
+
+        `case_id` is not a field of the alert alone: the alert's case and the case's
+        list of alerts are one fact. A change of it goes through the cases service
+        (`CaseManager.move_alert`), in one store transaction with the rest of the
+        change: the alert names a case that exists, that case lists the alert, and a
+        case it leaves no longer lists it. What the cases refuse comes back as an
+        `AlertError` on `case_id`: 400 for a case that does not exist, 409 for an alert
+        that is in another case. Nothing of the change is kept then."""
+        cases = getattr(self.app, "services", None) or {}
+        move = getattr(cases.get("cases"), "move_alert", None)
+        if not isinstance(changes, dict) or "case_id" not in changes or not callable(move):
+            return self.detections.update_alert(alert_id, changes, actor, self.now())
+        from trailgrep.store.errors import StoreError
+        from .store import AlertError
+        case_id = changes["case_id"]
+        if case_id is not None and (not isinstance(case_id, str) or not case_id.strip()):
+            raise AlertError("`case_id` must be a case id, or null to unlink.", "case_id")
+        rest = {key: value for key, value in changes.items() if key != "case_id"}
+        with self.store.transaction():
+            if self.detections.get_alert(alert_id) is None:
+                return None
+            try:
+                move(alert_id, case_id, actor=actor)
+            except StoreError as err:
+                if err.status not in (400, 409):
+                    raise
+                raise AlertError(err.message, "case_id", err.status)
+            if rest:
+                return self.detections.update_alert(alert_id, rest, actor, self.now())
+            return self.detections.get_alert(alert_id)
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
-        """Link an alert to a case, or unlink it with None. Used by the cases service."""
-        if self.update_alert(alert_id, {"case_id": case_id}, actor) is None:
+        """Write the case of an alert on the alert, or none with None. The cases service
+        calls this inside the transaction in which it changes the case; nothing else
+        should, because it changes the alert alone (`update_alert` changes both)."""
+        if self.detections.update_alert(alert_id, {"case_id": case_id}, actor,
+                                        self.now()) is None:
             from trailgrep.store import NotFoundError
             raise NotFoundError("no alert with id %r" % alert_id)
 
@@ -1101,11 +1149,9 @@ class DetectService(object):
         found.setdefault("suppressed", False)
         found.setdefault("dedup_key", dedup_key(
             str(found["rule_id"]), [str(group[name]) for name in sorted(group)]))
-        alert = self.detections.add_alerted(found)      # both, or neither and it raises
-        if alert is None:
+        # The alert and its delivery: both, or neither and it raises.
+        if raise_alert(self.deliverer, self.detections.add_alerted, found) is None:
             return None
-        found["alert_id"] = alert.get("id")
-        self.deliverer.submit(found, None, alert.get("id"))
         try:
             self._index(found)
         except Exception as err:  # noqa: BLE001 - recorded and alerted; the index is extra

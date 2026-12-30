@@ -80,6 +80,7 @@ from . import (DEFAULT_PROFILE, INDEX_NAME, INDEX_PREFIX, MAX_PAGE, PROFILES, En
                IndexCaps, caps_for, has_column, weakest_caps, with_time_range)
 from ..core.flatten import (ALL_FIELD, LONG_FIELD, all_values, flatten, is_long_value,
                             long_value_paths)
+from ..core.jsonnumber import FLOAT_MOST as _FLOAT_MOST
 from ..core.timeutil import TimeError, parse_rfc3339
 from ..core.tokenize import MAX_TOKEN_BYTES
 
@@ -851,11 +852,14 @@ def _agg_date_histogram(params: Any, subs: List[Tuple[str, Aggregation]]) -> Agg
 
 
 def _numbers(docs: List[_Doc], name: str) -> List[Any]:
-    """Every number in the value column of a field. Text is ignored, even "42"."""
+    """Every number in the value column of a field. Text is ignored, even "42", and so
+    is a whole number beyond the largest float: nothing here can add it up (`float()`
+    of it raises), and one stored event must not fail every aggregate over its field."""
     out = []
     for doc in docs:
         for leaf in doc.leaves.get(name, ()):
-            if _is_number(leaf):
+            if _is_number(leaf) and (leaf.__class__ is not int
+                                     or -_FLOAT_MOST <= leaf <= _FLOAT_MOST):
                 out.append(leaf)
     return out
 
@@ -870,9 +874,14 @@ def _metric_field(params: Any, what: str, allowed: Tuple[str, ...] = ("field",))
 def _stats_of(values: List[Any]) -> Dict[str, Any]:
     if not values:
         return {"count": 0, "min": None, "max": None, "sum": 0.0, "avg": None}
-    total = float(sum(values))
+    try:
+        total = float(sum(values))  # type: Optional[float]
+    except OverflowError:
+        # Whole numbers that each fit a float and whose sum does not: no sum, no
+        # average, as for a field without numbers.
+        total = None
     return {"count": len(values), "min": float(min(values)), "max": float(max(values)),
-            "sum": total, "avg": total / len(values)}
+            "sum": total, "avg": None if total is None else total / len(values)}
 
 
 #: The precision of the value column of a datetime field, in nanoseconds (the index template).
@@ -933,7 +942,12 @@ def _percentile(values: List[Any], percent: float) -> float:
     low = int(rank)
     if low + 1 >= len(values):
         return float(values[-1])
-    return float(values[low] + (values[low + 1] - values[low]) * (rank - low))
+    try:
+        return float(values[low] + (values[low + 1] - values[low]) * (rank - low))
+    except OverflowError:
+        # Two whole numbers further apart than a float holds: weigh them as floats.
+        part = rank - low
+        return float(values[low]) * (1.0 - part) + float(values[low + 1]) * part
 
 
 def _agg_percentiles(params: Any, subs: List[Tuple[str, Aggregation]]) -> Aggregation:
