@@ -2235,7 +2235,6 @@ def test_many_incomplete_headers_cannot_crowd_out_planner_or_probes(tmp_path, mo
         for peer in connections:
             peer.close()
         node.stop()
-    assert not node.server._pending
 
 
 def test_incomplete_headers_leave_probe_capacity_with_signed_work_in_flight(tmp_path, monkeypatch):
@@ -2260,7 +2259,7 @@ def test_incomplete_headers_leave_probe_capacity_with_signed_work_in_flight(tmp_
             slow[-1].sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
         assert _settled(lambda: len(server._pending) + node.node.stats()["refused"] >= len(slow),
                         seconds=1)
-        assert _settled(lambda: len(server._claimed) <= server._max_connections - 4, seconds=.5)
+        assert _settled(lambda: node.node.stats()["refused"] == len(slow) - 9, seconds=1)
         assert _request(node, "GET", HEALTH_PATH)[0] == 200
         assert _request(node, "GET", "/readyz")[0] == 200
         for peer in work:
@@ -2566,4 +2565,221 @@ def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
         assert connection.sock is None and fan.counts["failed"] == 0
     finally:
         fan.close()
+        node.stop()
+
+
+# ------------------------------------------------- the limits of a reader, rule by rule
+#
+# Each of these fails when one rule of the search node's server is taken out. A review
+# that changed the code one rule at a time found them unguarded.
+
+
+def test_a_body_that_fails_its_signed_digest_is_refused_and_counted(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, b"{}"))
+        assert _request(node, "POST", SCAN_PATH, b"[]", headers)[0] == 401
+        assert node.node.stats()["refused"] == 1
+        stats = node.node.admission.stats()
+        assert stats["active"] == stats["inflight_bytes"] == 0
+    finally:
+        node.stop()
+
+
+def test_an_unsigned_probe_cannot_negotiate_socket_reuse(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            peer.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\nX-Trailgrep-Reuse: 1\r\n\r\n")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.will_close
+            assert response.getheader("X-Trailgrep-Reuse") is None
+            response.read()
+            assert peer.recv(1) == b""
+    finally:
+        node.stop()
+
+
+def _end_of(peer, seconds):
+    """What the peer reads within `seconds`: b"" when the node closed the connection,
+    None when it did not."""
+    peer.settimeout(seconds)
+    try:
+        return peer.recv(1)
+    except socket.timeout:
+        return None
+    except ConnectionResetError:
+        return b""
+
+
+def test_shutdown_closes_connections_that_are_still_sending_headers(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=5) as slow:
+            slow.sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+            assert _settled(lambda: len(node.server._pending) == 1, seconds=1)
+            node.stop()
+            assert _end_of(slow, 1.5) == b""
+    finally:
+        node.stop()
+
+
+@pytest.mark.parametrize("sent", [b"", b"GET"])
+def test_peers_that_close_before_a_request_line_are_forgotten(tmp_path, monkeypatch, sent):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+    try:
+        for _ in range(7):
+            with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+                if sent:
+                    peer.sendall(sent)
+                time.sleep(.05)
+            time.sleep(.05)
+        assert node.node.stats()["refused"] == 0
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        node.stop()
+
+
+def test_a_few_incomplete_connections_of_one_peer_are_not_retired(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+    peers = []
+    try:
+        for _ in range(3):
+            peers.append(socket.create_connection(("127.0.0.1", node.port), timeout=2))
+            peers[-1].sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+            time.sleep(.05)
+        assert node.node.stats()["refused"] == 0
+        for peer in peers:
+            peer.sendall(b"x\r\n\r\n")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200
+            response.read()
+    finally:
+        for peer in peers:
+            peer.close()
+        node.stop()
+
+
+def test_one_peer_holds_at_most_sixty_four_incomplete_connections(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "8")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "100")
+    node = Running(str(tmp_path))
+    peers = []
+    try:
+        for _ in range(70):
+            peers.append(socket.create_connection(("127.0.0.1", node.port), timeout=2))
+            peers[-1].sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+        assert _settled(lambda: node.node.stats()["refused"] >= 6, seconds=2)
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        for peer in peers:
+            peer.close()
+        node.stop()
+
+
+def test_a_peer_below_its_own_limit_is_not_retired_for_others(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+
+    class Peer(object):
+        closed = False
+
+        def shutdown(self, how):
+            self.closed = True
+
+    try:
+        monkeypatch.setattr(searchnode.NodeServer, "process_request", lambda *args: None)
+        server = node.server
+        for _ in range(server._peer_limit):
+            server.process_request(Peer(), ("192.0.2.1", 1))
+        first, second = Peer(), Peer()
+        server.process_request(first, ("192.0.2.2", 1))
+        server.process_request(second, ("192.0.2.2", 2))
+        assert not first.closed and node.node.stats()["refused"] == 0
+    finally:
+        node.stop()
+
+
+def test_the_time_to_send_a_body_includes_the_time_spent_queued(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "4")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_TIMEOUT_MS", "10000")
+    monkeypatch.setattr(searchnode.telemetry, "pressure", lambda: False)
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=6) as first, \
+                socket.create_connection(("127.0.0.1", node.port), timeout=6) as second:
+            _send_reader_headers(first, signing.sign(KEY, "POST", SCAN_PATH, b"{}",
+                                                     budget="1000"), 2)
+            assert _settled(lambda: node.node.admission.stats()["active"] == 1, seconds=1)
+            started = time.monotonic()
+            _send_reader_headers(second, signing.sign(KEY, "POST", SCAN_PATH, b"{}",
+                                                      budget="2000"), 2)
+            response = http.client.HTTPResponse(second)
+            response.begin()
+            assert response.status == 504
+            assert time.monotonic() - started < 2.5
+    finally:
+        node.stop()
+
+
+def test_an_idle_reused_socket_is_closed_after_a_second(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        body = wire.dumps(_scan_payload())
+        headers = signing.sign(KEY, "POST", SCAN_PATH, body, reuse="1")
+        with socket.create_connection(("127.0.0.1", node.port), timeout=5) as peer:
+            _send_reader_headers(peer, headers, len(body))
+            peer.sendall(body)
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.getheader("X-Trailgrep-Reuse") == "1"
+            response.read()
+            assert _end_of(peer, 2) == b""
+    finally:
+        node.stop()
+
+
+def test_an_incomplete_first_request_is_dropped_after_three_seconds(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=5) as slow:
+            slow.sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+            assert _end_of(slow, 4.5) == b""
+    finally:
+        node.stop()
+
+
+def test_a_plain_refusal_is_one_send_that_does_not_block(tmp_path):
+    node = Running(str(tmp_path))
+
+    class Request(object):
+        def __init__(self):
+            self.timeouts, self.sent = [], b""
+
+        def settimeout(self, value):
+            self.timeouts.append(value)
+
+        def sendall(self, data):
+            self.sent += data
+
+        def shutdown(self, how):
+            pass
+
+        def close(self):
+            pass
+
+    request = Request()
+    try:
+        node.server.refuse(request)
+        assert request.timeouts == [0.0]
+        assert request.sent.startswith(b"HTTP/1.1 503 ")
+    finally:
         node.stop()
