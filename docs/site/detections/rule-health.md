@@ -218,7 +218,9 @@ recorded. The rule evaluates that window again at its next evaluation time, befo
 newer windows, and once for each evaluation time and not on every tick. So what
 happened during an outage of the search engine is evaluated when the engine is back,
 and a restart begins at the window that failed. What a cut-short search did find is
-raised at once, and the second evaluation records nothing twice.
+raised at once, and the second evaluation records nothing twice. A first-seen rule
+counts a value as seen only once its detection is recorded, so the second evaluation
+raises the alert that the first could not record, also after a restart.
 
 A rule whose query is a filter reads the matching events of its window 10,000 at a
 time. A window that holds more is read on until none is left, so a group whose events

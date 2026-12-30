@@ -113,6 +113,10 @@ and the first 500 are listed. `partial: true` with `notes` means the query was s
 by a limit, so values may be missing. The dashboard page prints both next to the list.
 Choosing "All" does not depend on the list: it takes the term out of the query.
 
+A `query` variable whose query failed has `error` with the reason and no options. The
+dashboard page then shows a box to type a value in, with the reason beside it. It says
+so as well when the query ran and returned no values.
+
 | Key | Meaning |
 |---|---|
 | `name` | The name used in queries. Letters, digits and underscores |
@@ -210,10 +214,15 @@ At most four panel queries of one run are executed at the same time.
 |---|---|
 | Panels in a dashboard | 60 |
 | Variables | 20 |
-| Options of a `list` or `query` variable | 500 |
-| Rows a panel query returns | 2,000 |
+| Values of a `list` variable | 500 |
+| Options a `query` variable lists | 500, or `TRAILGREP_DASHBOARD_VARIABLE_OPTIONS` (10 to 10,000) |
+| Events a panel reads | 2,000, or `TRAILGREP_DASHBOARD_PANEL_EVENTS` (100 to 100,000) |
+| Rows of a result a chart draws | 5,000, or `TRAILGREP_DASHBOARD_CHART_ROWS` (100 to 100,000) |
 | Query length | 20,000 characters |
 | Refresh interval | 10 seconds to 24 hours |
+
+The three variables are environment variables of the server, read when it starts. A
+value outside the range is held to it, and a value that is no whole number is ignored.
 
 - A panel is one query. A chart cannot combine the results of two queries; use `join`
   or `union` in the query.

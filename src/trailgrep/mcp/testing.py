@@ -85,19 +85,21 @@ class ScopedApp(FakeApp):
         return NOW
 
     def query(self, request: Any, text: str, start: Any = None, end: Any = None,
-              limit: int = 100, max_scan: Optional[int] = None, source: str = "api") -> Any:
+              limit: int = 100, max_scan: Optional[int] = None, source: str = "api",
+              after: Any = None) -> Any:
         principal = getattr(request, "principal", request)
         access = getattr(request, "access", None)
         scope = getattr(access, "scope", None)
         self.queries.append({"query": text, "start": start, "end": end, "source": source,
                              "actor": getattr(principal, "id", None)})
         if scope is None or getattr(principal, "kind", None) == "system":
-            return FakeApp.query(self, request, text, start, end, limit, max_scan, source)
+            return FakeApp.query(self, request, text, start, end, limit, max_scan, source,
+                                 after)
         from trailgrep.query import execute, parse
         from trailgrep.server.scoped import run_scoped
         return run_scoped(parse(text), self.engine, scope, execute, start, end, limit=limit,
                           max_scan=max_scan or 200000, lookups=None, now=self.now(),
-                          parse=parse)
+                          parse=parse, after=after)
 
     @property
     def queries(self) -> List[Dict[str, Any]]:

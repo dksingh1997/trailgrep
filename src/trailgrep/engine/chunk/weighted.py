@@ -27,7 +27,8 @@ from __future__ import annotations
 from ... import searchlimits
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from ..fake import (_COLUMN_PRECISION, _DATETIME, _INTERVAL, _INTERVAL_MS, _RAW_FAST,
+from ..fake import (_COLUMN_PRECISION, _DATETIME, _FLOAT_MOST, _INTERVAL, _INTERVAL_MS,
+                    _RAW_FAST,
                     _bucket_key, _date_key, _is_number, _kind, _spend)
 
 __all__ = ["compile_aggs", "aggregate"]
@@ -167,8 +168,12 @@ def _metric(what: str) -> Callable[[Dict[str, Any], List[Tuple[str, Weighted]]],
                     if not _is_number(leaf):
                         continue
                     if type(leaf) is int:
+                        if not -_EXACT < leaf < _EXACT:
+                            if not -_FLOAT_MOST <= leaf <= _FLOAT_MOST:
+                                # Beyond a float: the reference leaves it out.
+                                raise _Inexact()
+                            large = True
                         total += leaf * weight
-                        large = large or not -_EXACT < leaf < _EXACT
                     elif sums or type(leaf) is not float or not -_EXACT < leaf < _EXACT:
                         # A fraction in a sum, or a value no order can place (not a
                         # number, infinite), or one the reference may fail to add.
@@ -182,9 +187,12 @@ def _metric(what: str) -> Callable[[Dict[str, Any], List[Tuple[str, Weighted]]],
             stats = _EMPTY
             if values:
                 # Of whole numbers the sum is exact, however they are grouped; it is
-                # turned into a float once, as the reference does (and fails as it
-                # does when the sum is beyond a float).
-                whole = float(total)
+                # turned into a float once, as the reference does. A sum beyond a
+                # float is the reference's to answer.
+                try:
+                    whole = float(total)
+                except OverflowError:
+                    raise _Inexact() from None
                 stats = {"count": count, "min": float(min(values)), "max": float(max(values)),
                          "sum": whole, "avg": whole / count}
             return dict(stats) if what == "stats" else {"value": stats[what]}

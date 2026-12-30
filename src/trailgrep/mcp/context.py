@@ -293,8 +293,10 @@ class ToolContext(object):
             raise query_error(text, err)
 
     def query(self, text: str, start: Optional[int], end: Optional[int], limit: int = 100,
-              max_scan: Optional[int] = None) -> Any:
-        """Run a query as the caller and return the `trailgrep.query.Result`."""
+              max_scan: Optional[int] = None, after: Any = None) -> Any:
+        """Run a query as the caller and return the `trailgrep.query.Result`. `after` is
+        the `cursor` of an earlier result of the same query and range: the events that
+        follow it are returned, inside the same data scope."""
         self.check_cancelled()
         self.parse(text)
         record = {"query": text, "start": iso(start), "end": iso(end)}  # type: Dict[str, Any]
@@ -302,7 +304,8 @@ class ToolContext(object):
         try:
             result = self.app.query(self.request, text, start, end, limit=limit,
                                     max_scan=max_scan if max_scan is not None else MAX_SCAN,
-                                    source=self.source)
+                                    source=self.source,
+                                    **({} if after is None else {"after": after}))
         except QueryError as err:
             record["error"] = str(err)
             raise query_error(text, err)

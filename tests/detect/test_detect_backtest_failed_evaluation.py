@@ -446,9 +446,10 @@ def test_the_command_line_says_it_in_a_note(tmp_path):
     path = cli.write("rules/readers.yml", yaml.safe_dump(READERS_DOC, sort_keys=False))
     result = cli.ok("rules", "backtest", path, "--start", iso(T0), "--end", iso(END))
     assert [T0 + 2 * STEP] in failed
-    assert "It would have raised 2 alerts" in result.out
+    # The first line says that the number is a lower bound, and the note is said once.
+    assert "It would have raised at least 2 alerts" in result.out
     notes = [line for line in result.err.splitlines() if "evaluations failed" in line]
-    assert notes and all(line.startswith("note: 1 of 3 evaluations failed") for line in notes)
+    assert len(notes) == 1 and notes[0].startswith("note: 1 of 3 evaluations failed")
     assert iso(T0 + 2 * STEP) in notes[0] and AWAY in notes[0]
     # As JSON it is the answer of the API. (Each command starts its own server here,
     # so the search fails once for this one as well.)

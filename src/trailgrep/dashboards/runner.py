@@ -32,16 +32,32 @@ from trailgrep.query import QueryError, parse
 from trailgrep.store import ValidationError, timestamp
 
 from .model import clean_selection, render_as, resolve_range
-from .shape import events_counted, shape
+from .shape import events_counted, shape, whole_number
 from .variables import ALL, VariableError, references, substitute
 
-__all__ = ["Runner", "describe_error", "scope_key", "geoip_configured", "needs_of"]
+__all__ = ["Runner", "describe_error", "scope_key", "geoip_configured", "needs_of",
+           "PANEL_ROWS", "PANEL_ROWS_VARIABLE", "VARIABLE_OPTIONS",
+           "VARIABLE_OPTIONS_VARIABLE"]
 
 DEFAULT_WORKERS = 4
 CACHE_SECONDS = 30
 CACHE_ENTRIES = 500
-PANEL_ROWS = 2000
-VARIABLE_OPTIONS = 500
+#: The most events one panel reads: `TRAILGREP_DASHBOARD_PANEL_EVENTS`, from 100 to
+#: 100,000. The server's `query_max_limit` holds every query as well, so a panel never
+#: reads more than that either. A panel over more matching events says so (`meta.more`,
+#: `truncated`), and its number is counted by the query, not from the events it read.
+PANEL_ROWS_VARIABLE = "TRAILGREP_DASHBOARD_PANEL_EVENTS"
+DEFAULT_PANEL_ROWS = 2000
+PANEL_ROWS_RANGE = (100, 100000)
+PANEL_ROWS: int = whole_number(PANEL_ROWS_VARIABLE, DEFAULT_PANEL_ROWS, *PANEL_ROWS_RANGE)
+#: The most choices a variable lists from its query:
+#: `TRAILGREP_DASHBOARD_VARIABLE_OPTIONS`, from 10 to 10,000. A query that returns more
+#: values says so on the variable (`truncated`, `total_options`).
+VARIABLE_OPTIONS_VARIABLE = "TRAILGREP_DASHBOARD_VARIABLE_OPTIONS"
+DEFAULT_VARIABLE_OPTIONS = 500
+VARIABLE_OPTIONS_RANGE = (10, 10000)
+VARIABLE_OPTIONS: int = whole_number(VARIABLE_OPTIONS_VARIABLE, DEFAULT_VARIABLE_OPTIONS,
+                                     *VARIABLE_OPTIONS_RANGE)
 
 
 def _iso(epoch: float) -> str:

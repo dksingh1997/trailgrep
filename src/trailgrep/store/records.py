@@ -12,6 +12,7 @@ from .errors import ValidationError
 from .secrets import REDACTED
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+_ID_CHARACTERS = 26
 _ACTOR_KEYS = ("id", "type", "name", "ip", "via", "user_id", "key_id", "session_id",
                "user_agent", "key_created_by")
 _ACTOR_PREFIXES = {"usr_": "user", "key_": "api_key", "scim_": "scim", "sso_": "sso"}
@@ -75,9 +76,14 @@ def new_id(prefix: str, now: Optional[float] = None) -> str:
     part comes from the operating system, so ids cannot be guessed.
     """
     millis = int((time.time() if now is None else now) * 1000) & ((1 << 48) - 1)
-    number = (millis << 80) | int.from_bytes(os.urandom(10), "big")
+    return id_text(prefix, (millis << 80) | int.from_bytes(os.urandom(10), "big"))
+
+
+def id_text(prefix: str, number: int) -> str:
+    """`<prefix>_<26 characters>` for a number of up to 130 bits. Every id has this form,
+    and the order of two ids as text is the order of their numbers."""
     chars = []
-    for _ in range(26):
+    for _ in range(_ID_CHARACTERS):
         chars.append(_CROCKFORD[number & 31])
         number >>= 5
     return "%s_%s" % (prefix, "".join(reversed(chars)))

@@ -183,7 +183,10 @@ setting is still at version `N`. A setting is one value for everything it config
 (`auth` is the whole sign-in policy), so send the version whenever you change one field
 of a value you read: otherwise your copy writes over a field someone else changed in
 between. A setting that was deleted since you read it also answers `version_conflict`,
-and is not created again from the old copy.
+and is not created again from the old copy. A setting that is not stored yet (`GET`
+answers 404) is at version 0: `{"value": ..., "version": 0}` stores the first value
+only while there is still none. `GET /v1/alerts/sla` and `PUT /v1/alerts/sla`, which
+read and write the setting `alert_sla`, hand out and take the same version.
 
 ## Events are different
 

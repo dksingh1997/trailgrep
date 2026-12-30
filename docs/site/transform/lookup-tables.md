@@ -112,20 +112,25 @@ print(store.get("users").lookup("ALICE"))
 ## Where tables are kept
 
 A `LookupTableStore` keeps tables in a directory, one folder per table, with the file you
-uploaded and a `meta.json` that describes it. The server keeps its tables in the
+uploaded and a `meta.json` that describes it. Beside the folders there is one empty file,
+`.lock`, which a program locks while it changes a table. The server keeps its tables in the
 `lookups` folder of the data directory. Steps read from the same place by default:
 `$TRAILGREP_LOOKUP_DIR` when it is set, otherwise `$TRAILGREP_DATA_DIR/lookups`, otherwise
 `./trailgrep-data/lookups`.
 
 Because a store is only files, the directory can be a local disk, a network mount or a
-folder that you sync from object storage.
+folder that you sync from object storage. Programs that write to the same directory
+must be able to lock a file in it. On a mount that has no file locks, a write is refused
+with a message that says so; reading needs no lock.
 
 ## Manage tables
 
 | Call | What it does |
 |---|---|
 | `store.put(name, file, kind, key_column, key_type, description)` | Creates or replaces a table. `file` is a path, bytes or an open binary file. Options that you leave out keep their current values when the table exists |
+| `store.update(name, key_column, key_type, description)` | Changes options of a table and leaves its content. Options that you leave out keep their values |
 | `store.get(name)` | Returns the table, with `lookup(key)` and `rows()` |
+| `store.open(name)` | Returns the metadata and the uploaded file, open for reading. The two are of one version, and the file stays readable when the table is replaced or deleted afterwards. Close the file when you are done |
 | `store.info(name)` | Returns the metadata: `name`, `kind`, `columns`, `rows`, `size`, `checksum` (SHA-256), `updated`, `key_column`, `key_type`, `version`, `description` |
 | `store.list()` | Returns the metadata of every table, sorted by name |
 | `store.exists(name)` | Says whether the table exists |
@@ -166,6 +171,44 @@ Replacing a table is atomic. The new file is written beside the old one and chec
 then the metadata is switched with one rename. A reader gets the old table or the new
 one, never a mixture. A file that cannot be read as a table is refused and the existing
 table stays as it was, as the example above shows.
+
+Any number of threads and programs can read and write the same directory at the same
+time.
+
+- Writers take turns. A `put`, an `update` and a `delete` each hold the lock of the
+  directory while they switch a table. The upload is copied and checked before that,
+  so a large file keeps nobody waiting. The options that a `put` keeps are those of the
+  table it replaces when its turn comes.
+- Readers do not wait for writers and never fail because a table is being replaced. If
+  a table is replaced several times while a reader is opening it, the reader reads the
+  newest version.
+- A reader of a table that is deleted at that moment gets `no lookup table named ...`.
+- The file of the version before the current one stays on disk. Putting the content
+  that a table already has keeps it too.
+- A `delete` leaves an upload to the same table that is still under way alone. When
+  that upload finishes, the table exists again with the new content.
+- A writer that makes its new content from the table it read (rows added to it, a feed
+  merged into it) passes `replaces`, the `version` of the table it read, or `None` when
+  there was none: `store.put(name, file, replaces=version)`. If another writer has
+  replaced the table in the meantime, the `put` raises `LookupTableChanged` and changes
+  nothing. Read the table again and make the change from what is there now. A threat
+  feed refresh does this, so it does not write over rows that were added while the feed
+  was being fetched.
+
+If someone removes a table's file by hand, the next read fails at once with
+`lookup table ...: its data file is missing`. Upload the table again to repair it.
+
+`store.path(name)` returns where the file of the current version is. Use it to show the
+place. To read the file, use `store.open(name)`: after two replacements or a delete the
+file at that path is gone.
+
+The server's API takes one more lock above this one. Every change of a table through
+`/v1/lookup-tables` first takes the gate of that table, a lock file in `.gates` of the
+same directory (see [Running more than one process](../operations/running-more-than-one.md)),
+and then calls the store, which takes `.lock` for the moment of the switch. The gate is
+always taken first, and the store never asks for a gate, so the two cannot block each
+other. A threat feed and a program of your own that uses the store take only `.lock`.
+Readers take neither lock.
 
 A step that names a table with `table` follows replacements while ingest runs. It asks
 the store at most once every 30 seconds, so a new version is in use within about 30

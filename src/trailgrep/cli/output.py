@@ -130,14 +130,33 @@ def _csv_cell(value: Any) -> Any:
         return "true" if value else "false"
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)
+    if isinstance(value, str):
+        return _no_formula(value)
     return value
 
 
+#: What a spreadsheet takes for the start of a formula (the same as the server's export).
+_FORMULA_START = "=+-@\t\r"
+
+
+def _no_formula(text: str) -> str:
+    """Text that a spreadsheet would run as a formula gets a `'` in front; a number
+    (`-5`, `+1e3`) is left as it is. Field names and values come from whoever sent the
+    events, so the heading row is guarded as every other row is."""
+    if len(text) > 1 and text[0] in _FORMULA_START:
+        try:
+            float(text)
+        except ValueError:
+            return "'" + text
+    return text
+
+
 def to_csv(rows: Iterable[Any], columns: Sequence[Column]) -> str:
-    """CSV text with a heading row and `\\n` line ends."""
+    """CSV text with a heading row and `\\n` line ends. Headings and cells that a
+    spreadsheet would run as a formula get a leading `'` (`_no_formula`)."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow([heading for heading, _ in columns])
+    writer.writerow([_no_formula(str(heading)) for heading, _ in columns])
     for row in rows:
         writer.writerow([_csv_cell(_value(row, key)) for _, key in columns])
     return buffer.getvalue()
