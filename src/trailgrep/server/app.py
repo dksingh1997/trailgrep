@@ -469,7 +469,7 @@ class App(object):
 
     def query(self, request: Any, text: str, start: Any = None, end: Any = None,
               limit: int = 100, max_scan: Optional[int] = None, source: str = "api", *,
-              record: bool = True) -> Any:
+              record: bool = True, after: Any = None) -> Any:
         """Run a query as the caller and return a `trailgrep.query.Result`.
 
         `request` is a `Request` or a `Principal`. The caller's allowed indexes,
@@ -484,6 +484,11 @@ class App(object):
         audit event with the text, the time range, the indexes read, the rows returned,
         the events and bytes scanned and the duration. `bytes_scanned` is the executor's
         own figure when it gives one, else an estimate (see `_bytes_scanned`).
+
+        `after` is the `cursor` of an earlier result of the same query, range and
+        caller: the events that follow it are returned (`trailgrep.query.Result`). An
+        export reads on with it when more events share one second than one query may
+        return.
         """
         from trailgrep.query import parse
         is_request = isinstance(request, Request)
@@ -529,7 +534,7 @@ class App(object):
                 result = run_scoped(parsed, self.engine, scope, self._executor(), first, last,
                                     limit=limit, max_scan=max_scan, lookups=self._lookups(),
                                     now=self.now(), parse=parse,
-                                    exclusions=self._pending_groups)
+                                    exclusions=self._pending_groups, after=after)
             outcome = admission.outcome(result.meta or {})
             if outcome == "integrity" and not self.config["search_allow_partial_results"]:
                 raise ApiError.unavailable("Publication could not be verified. Retry the search.",

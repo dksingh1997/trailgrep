@@ -373,13 +373,19 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
                start: Optional[int], end: Optional[int], limit: int = 100,
                max_scan: int = 200000, lookups: Any = None, now: Any = None,
                parse: Optional[Callable[[str], Any]] = None,
-               exclusions: Optional[Exclusions] = None) -> Result:
+               exclusions: Optional[Exclusions] = None, after: Any = None) -> Result:
     """Run a parsed query inside a data scope. See the module docstring.
 
     scope: a `trailgrep.auth.DataScope`. execute: `trailgrep.query.execute` or a stand-in with
     the same signature. exclusions: `trailgrep.lifecycle.exclusion_groups` for the app, or
     None when nothing can be pending. Raises `Refused` (403) or `ApiError` (400, or 503
     when the pending deletions cannot be applied) with plain messages.
+
+    after: the `cursor` of an earlier result of this query for this caller; the events
+    that follow it are returned (`trailgrep.query.execute`). A result has a cursor only
+    when one call to the executor answered it. A query that is put together in memory
+    here has none, and `after` with such a query is a 409 (`cursor_invalid`): what the
+    query reads changed between the two calls.
     """
     if parse is None:
         from trailgrep.query import parse as parse_query
@@ -434,12 +440,21 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
             # Nothing the caller may read matches what they wrote. The executor's note
             # must quote their words, never the stand-in the query now holds.
             options["asked_indexes"] = written
+        if after is not None:
+            options["after"] = after
         result = execute(query, engine, start, end, limit=limit, max_scan=max_scan,
                          lookups=lookups, now=now, restrict=restrict,
                          allowed_indexes=sorted(touched), **options)
         _hide_stand_in(result)
         return mask_result(result, groups[0][1]) if groups else result
 
+    if after is not None:
+        # The earlier result came from one call to the executor; this one would be put
+        # together from several. There is no place in it to go on from.
+        raise ApiError.conflict(
+            "The query cannot be continued where it stopped: what it reads changed "
+            "meanwhile (your roles, or events that are being deleted). Run it again.",
+            "cursor_invalid")
     if not _is_simple(query):
         if len(groups) > 1:
             shown = "; ".join(", ".join(_shown(name) for name in names) for names, _ in groups)

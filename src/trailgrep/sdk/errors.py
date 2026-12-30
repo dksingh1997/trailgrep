@@ -22,7 +22,7 @@ class ApiError(Exception):
     """An API call that did not succeed.
 
     status: the HTTP status, or 0 when no response arrived (the server could not be
-        reached, or the answer was not understood).
+        reached, the answer was not understood, or it broke off part way).
     code: the error code of the API, for example `invalid_query` or `not_found`.
     message: one sentence that says what went wrong and what to do.
     details: every other field of the error object, for example `position`, `field`
