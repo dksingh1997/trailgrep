@@ -231,6 +231,12 @@ from them reads as one that never fired. In `GET /v1/health` and in the history 
 summary of this check then says how many rules run, fail, are slow, muted or waiting,
 and not how many never fired or are noisy.
 
+The items name the rules and quote their errors, as the rule list does. A caller
+without `rules:read` (the built-in role `ingest`, for one) is told the state of the
+check and how many rules run, fail and are slow, in `GET /v1/health/rules` and in
+`GET /v1/health`. They get no items, and where the thing to do would name a rule it
+says that someone who reads rules sees which.
+
 A rule that alerts on a combination it has not seen before keeps what it has seen, at
 most 50,000 combinations for each rule. Its item says how much that is under `seen`
 (`entries` of `cap`), and `notes` holds a sentence when the rule no longer knows all

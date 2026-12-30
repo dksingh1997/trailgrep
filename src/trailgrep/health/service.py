@@ -28,8 +28,8 @@ from typing import Any, Deque, Dict, List, Mapping, Optional
 
 from trailgrep.store import timestamp
 
-from .checks import (CHECKS, STATUS_WORDS, plural, rules_for, rules_in_brief, run_check,
-                     worst)
+from .checks import (CHECKS, STATUS_WORDS, plural, rules_for, rules_in_brief, rules_unnamed,
+                     run_check, worst)
 from .platform import PlatformMonitor
 
 __all__ = ["NAME", "TICK_SECONDS", "HealthService", "create"]
@@ -66,6 +66,9 @@ _INDEX = "_index"
 #: is not shown it: the part in full is made for them from the alerts they may see, and
 #: where it is shown in brief its words leave those counts out. A change of level of the
 #: part keeps those words under `_LIMITED`, which is not a part of the answer.
+#: The rows of the part name the rules and quote their errors, which is what the rule
+#: list shows: a caller without `rules:read` is given the part without rows, and without
+#: the fix that names a rule (`rules_unnamed`).
 _LIMITED = "_limited"
 
 
@@ -235,14 +238,20 @@ class HealthService(object):
     def overall(self, refresh: bool = False, request: Any = None) -> Dict[str, Any]:
         """The whole system: status, the reason in words, and each part in brief. With a
         `request`, the lifecycle items are the ones its caller may see, and the rules
-        part says nothing counted from alerts to a caller whose data scope is limited."""
+        part says nothing counted from alerts to a caller whose data scope is limited,
+        and names no rule to a caller who may not read rules."""
         self._fresh(refresh)
+        named = self._names_rules(request)
         limited = self._counted(request) is not None
         with self._lock:
             out = dict(self._overall or {})
-            out["components"] = [self._brief(
-                rules_in_brief(self._checks[ident]) if limited and ident == "rules"
-                else self._checks[ident]) for ident, _ in CHECKS]
+            rules = self._checks.get("rules") or {}
+            shown = rules if named and not limited else \
+                rules_in_brief(rules) if named else rules_unnamed(rules)
+            out["components"] = [self._brief(shown if ident == "rules"
+                                             else self._checks[ident]) for ident, _ in CHECKS]
+            if not named and out.get("fix") and out.get("fix") == rules.get("fix"):
+                out["fix"] = shown.get("fix")    # the fix of the whole was that of a rule
             out["history"] = self.history(limit=50, request=request)
             out["platform"] = self.platform.status()
             out["processes"] = self.processes()
@@ -339,14 +348,16 @@ class HealthService(object):
               request: Any = None) -> Optional[Dict[str, Any]]:
         """One part in full, or None when there is no such part. The engine reading
         carries the ingest lag with it. With a `request`, the rules part counts only
-        the alerts its caller may see."""
+        the alerts its caller may see, and has no rows for a caller who may not read
+        rules."""
         self._fresh(refresh)
-        mine = self._rules_for(request) if ident == "rules" else None
+        named = ident != "rules" or self._names_rules(request)
+        mine = self._rules_for(request) if ident == "rules" and named else None
         with self._lock:
             found = self._checks.get(ident)
             if found is None:
                 return None
-            out = dict(found)
+            out = dict(found) if named else rules_unnamed(found)
             if mine is not None:
                 out = dict(mine, since=found.get("since"))
             out.pop("headline", None)
@@ -366,6 +377,13 @@ class HealthService(object):
                     out["detail"] = out["summary"]
             out["history"] = self.history(ident, limit=20, request=request)
             return out
+
+    @classmethod
+    def _names_rules(cls, request: Any) -> bool:
+        """False for a caller who may not read rules (`rules:read`): the rule list is
+        refused to them, so no health answer names a rule to them. True when nobody
+        asks."""
+        return request is None or cls._may(request, "rules:read")
 
     @staticmethod
     def _counted(request: Any) -> Any:
@@ -401,8 +419,9 @@ class HealthService(object):
                 request: Any = None) -> List[Dict[str, Any]]:
         """Changes of level, newest first: when a problem started and when it ended.
         With a `request` whose caller has a limited data scope, a change of the rules
-        part is told without what was counted from alerts."""
-        limited = self._counted(request) is not None
+        part is told without what was counted from alerts. So it is to a caller who may
+        not read rules."""
+        limited = self._counted(request) is not None or not self._names_rules(request)
         with self._lock:
             found = [dict(entry) for entry in reversed(self._history)
                      if ident is None or entry["id"] == ident]

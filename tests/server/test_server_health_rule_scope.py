@@ -9,6 +9,11 @@ rules never fired or are noisy over alerts they may not see.
 
 Now the part in full and the status answer are made for such a caller from the alerts
 they may see, and where the part is shown in brief its words leave those counts out.
+
+The rows of the part also name every rule and quote its error. That is what the rule
+list shows, and the health routes ask for `health:read` only: the built-in role `ingest`
+("Reads no data") was given each rule's name with its figures. A caller without
+`rules:read` is now given the part without rows.
 The whole server answers here (every route module, every service), through `App.handle`.
 """
 
@@ -195,6 +200,110 @@ def test_a_role_with_every_index_and_no_filter_is_given_the_shared_reading(world
         assert mine[key] == theirs[key], key
 
 
+# ------------------------------------- three places that tell of one rule, side by side
+
+
+def figures(who):
+    """What three places tell this caller about the rule: the alert list, the rule
+    health report, and the rule rows of the health page."""
+    listed = who.get("/v1/alerts").json_body()["total"]
+    report = [item for item in who.get("/v1/rules/health").json_body()["items"]
+              if item["rule_id"] == RULE][0]
+    page = row(rules_part(who))
+    return {"alert list": listed,
+            "GET /v1/rules/health": (report["alerts"], report["last_fired_at"] is not None),
+            "GET /v1/health/rules": (page["alerts"], page["last_fired_at"] is not None,
+                                     page["alerts_per_day"])}
+
+
+def test_the_health_page_counts_only_the_alerts_its_reader_may_see(world, people):
+    """A caller who may read the index `main` only is shown one alert of the rule in
+    the alert list. The health page told them the rule raised six, and how many a day."""
+    seen = figures(people["main"])
+    assert seen["alert list"] == 1 and seen["GET /v1/rules/health"] == (1, True)
+    assert seen["GET /v1/health/rules"][0] == 1, (
+        "A caller who may read `main` only is told: %r" % (seen,))
+
+
+def test_the_health_page_tells_a_caller_who_sees_no_alert_of_none(world, people):
+    """A caller who may read none of the indexes the alerts came from sees an empty
+    alert list. The health page told them that the rule fired, how often and when."""
+    seen = figures(people["none"])
+    assert seen["alert list"] == 0 and seen["GET /v1/rules/health"] == (0, False)
+    assert seen["GET /v1/health/rules"][:2] == (0, False), (
+        "A caller who may read none of the alerts' indexes is told: %r" % (seen,))
+
+
+def test_a_caller_who_reads_everything_is_told_the_same_in_all_three_places(world, people,
+                                                                           admin):
+    """The control: for the administrator and for a role that reads every index the
+    three places agree on six alerts."""
+    for who in (admin, people["all"]):
+        seen = figures(who)
+        assert seen["alert list"] == 6 and seen["GET /v1/rules/health"] == (6, True)
+        assert seen["GET /v1/health/rules"][:2] == (6, True)
+
+
+# ------------------------------------------------- a caller who may not read the rules
+
+
+def fail_the_rule(app, admin):
+    rules_part(admin)                               # the first reading: all is well
+    app.services["detect"].evaluator.errors[RULE] = {"error": "the query failed",
+                                                     "time": "2026-12-20T10:12:00Z"}
+    whole = rules_part(admin)
+    assert whole["level"] == "fail" and row(whole)["name"]
+    return row(whole)["name"]
+
+
+def test_the_rules_part_names_no_rule_to_a_caller_who_may_not_read_rules(world, app, admin):
+    """The built-in role `ingest` has `health:read` and neither `rules:read` nor
+    `alerts:read`: the rule list and the alert list are refused to it."""
+    name = fail_the_rule(app, admin)
+    add_role(admin, "watcher", ["health:read"], indexes=["*"])
+    for role in ("ingest", "watcher"):
+        who = sign_in(app, admin, "%s@example.com" % role, role)
+        assert who.get("/v1/rules").status == 403 and who.get("/v1/alerts").status == 403
+        assert who.get("/v1/rules/health").status == 403
+        part = rules_part(who)
+        # The state of the part is told: one rule runs and it fails.
+        assert (part["level"], part["status"], part["summary"]) == (
+            "fail", "down", "1 running, 1 with errors"), (role, part)
+        assert part["items"] == [] and part["counts"] == {"error": 1}, (role, part)
+        assert "rules:read" in part["fix"]
+        for hidden in (name, RULE, "the query failed", "last_fired_at", "alerts_per_day"):
+            assert hidden not in str(part), (role, hidden, part)
+        assert who.get("/v1/health/rules?status=error").json_body()["items"] == []
+    # Whoever reads rules is told which rule and what it said, as before.
+    assert name in rules_part(admin)["fix"] and "the query failed" in rules_part(admin)["fix"]
+
+
+def test_the_whole_reading_names_no_rule_to_a_caller_who_may_not_read_rules(world, app,
+                                                                           admin):
+    """`GET /v1/health`: the rules part in brief, the fix of the whole (that of the
+    failing rule) and the history."""
+    for actor, alert_id in world.items():
+        if actor != "alice":
+            assert admin.patch("/v1/alerts/" + alert_id, {
+                "status": "closed", "resolution": "false_positive"}).status == 200
+    name = fail_the_rule(app, admin)
+    found, body = brief(admin)
+    assert name in found["fix"] and name in body["fix"], "the control: an administrator"
+    assert "1 noisy" in found["summary"]
+    add_role(admin, "watcher", ["health:read"], indexes=["*"])
+    for role in ("ingest", "watcher"):
+        who = sign_in(app, admin, "%s@example.com" % role, role)
+        found, body = brief(who)
+        assert found["summary"] == "1 running, 1 with errors" and found["level"] == "fail"
+        assert "rules:read" in found["fix"] and body["fix"] == found["fix"], (role, body)
+        assert body["level"] == "fail", "the state of the whole is the same for everyone"
+        for hidden in (name, RULE, "the query failed", "1 noisy"):
+            assert hidden not in str(body), (role, hidden)
+        told = [entry["summary"] for entry in who.get("/v1/health/history").json_body()["items"]
+                if entry["id"] == "rules"]
+        assert told == ["1 running, 1 with errors"], (role, told)
+
+
 # ---------------------------------------- a detect service that cannot count per caller
 
 
@@ -234,6 +343,10 @@ def test_a_service_that_cannot_count_per_caller_gives_no_figure_of_alerts():
             assert item[key] is None, (item["rule_id"], key)
         assert item["never_fired"] is False and item["status"] == "ok"
     assert checks.rules_in_brief(shared)["summary"] == "2 running"
+    unnamed = checks.rules_unnamed(shared)
+    assert unnamed["summary"] == "2 running" and unnamed["items"] == []
+    assert unnamed["counts"] == {} and unnamed["fix"] is None and unnamed["level"] == "ok"
+    assert len(shared["items"]) == 2
     assert shared["summary"] == "2 running, 1 never fired, 1 noisy", "the reading is not changed"
 
 

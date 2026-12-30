@@ -36,7 +36,7 @@ from . import probe
 __all__ = [
     "CHECKS", "LEVELS", "STATUS_WORDS", "check_engine", "check_ingest", "check_rules",
     "check_sinks", "check_sources", "check_storage", "human_bytes", "human_duration",
-    "make", "plural", "rules_for", "rules_in_brief", "run_check", "worst",
+    "make", "plural", "rules_for", "rules_in_brief", "rules_unnamed", "run_check", "worst",
 ]
 
 LEVELS = ("ok", "warn", "fail", "unknown")
@@ -580,6 +580,29 @@ def rules_in_brief(result: Mapping[str, Any]) -> Dict[str, Any]:
         summary, fix = _IMPAIRED_SUMMARY % summary, _IMPAIRED_FIX % why
     out["summary"] = out["detail"] = summary
     out["fix"] = fix
+    return out
+
+
+_UNNAMED_FIX = ("Someone whose role reads rules (`rules:read`) sees on this page which rules "
+                "these are and what to do about each.")
+
+
+def rules_unnamed(result: Mapping[str, Any]) -> Dict[str, Any]:
+    """The reading of the rules part for a caller who may not read rules: its level, and
+    in words how many rules run, fail and are slow. It has no rows, so it names no rule
+    and gives no rule's error text, and like `rules_in_brief` it says nothing counted
+    from alerts. The rule list is refused to such a caller; this says no more."""
+    out = rules_in_brief(result)
+    items = result.get("items")
+    if not isinstance(items, list) or not items:
+        return out
+    counts = {}  # type: Dict[str, int]
+    for item in items:
+        if item.get("status") in ("error", "slow"):
+            counts[item["status"]] = counts.get(item["status"], 0) + 1
+    out["items"], out["counts"] = [], counts
+    if out.get("fix") and not out.get("impaired"):
+        out["fix"] = _UNNAMED_FIX       # the fix of a rule names it and quotes its error
     return out
 
 
