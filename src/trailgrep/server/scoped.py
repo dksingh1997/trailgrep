@@ -540,6 +540,10 @@ def _run_in_memory(query: ast.Query, engine: Any,
       n events and got them, which is not "more".
     - `partial`: a scan stopped at `max_scan` (or the engine cut a read short). Then
       `exact` is false, `more` is true and a note says how much was read.
+    - `exact`: false as well when a scan ended at the limit with matching events left
+      unread. `matched` then counts the events read so far and not the events that
+      match, and nobody may take it for the total (an export decides from it whether
+      its file is cut).
 
     Under a mask with a free-text term the engine also matches inside hidden fields, so
     nothing the engine says about its own hits is passed on from such a scan: not its
@@ -563,6 +567,7 @@ def _run_in_memory(query: ast.Query, engine: Any,
     budget = max(int(max_scan), 0)
     cut = False   # a scan stopped before it had read every matching event
     left = False  # a scan reached the limit with matching events unread
+    counted = True  # every scan read every matching event: `matched` is their number
 
     for names, index_scope, leave_out in groups:
         restrict = _restriction(index_scope, parse)
@@ -591,6 +596,8 @@ def _run_in_memory(query: ast.Query, engine: Any,
                 break
             ask = min(budget, max(ask * 4, 1))
         unread = stopped or bool(found.meta.get("more"))
+        if unread:
+            counted = False
         if stopped or (unread and (not event_only or len(kept) < need)):
             cut = True   # the budget, not the limit, ended this scan; more may match
         elif unread and verify is None:
@@ -610,6 +617,9 @@ def _run_in_memory(query: ast.Query, engine: Any,
     result = Result(meta=meta)
     meta["indexes"] = sorted(searched)
     meta["matched"] = len(events)
+    if not counted:
+        # The events read so far, not the events that match: see `trailgrep.query.Result`.
+        meta["exact"] = False
     if event_only:
         result.events = events[:want]
         meta["more"] = limited and (left or len(events) > want)
