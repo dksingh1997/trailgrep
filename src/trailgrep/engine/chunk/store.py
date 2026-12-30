@@ -1436,7 +1436,8 @@ class IndexFolder(object):
 
         path = write_segment(self.path, segment_id, chunks, token_index, kinds, replaces,
                              opstamp, created, self.formats.index_end(token_index), uid,
-                             reserve if acked and fcntl is not None else None)
+                             reserve if acked and fcntl is not None else None,
+                             stands=not acked and not replaces)
         self._wrote(segment_id, replaces)
         if acked:
             try:
@@ -1658,16 +1659,29 @@ class IndexFolder(object):
         if replaces and self._mine():
             self._pending.add(segment_id)
 
-    def discard(self, segment_ids: Sequence[str]) -> None:
-        """Remove segments this process has just written, by their ids, without asking
-        what the index holds: they turned out to be for an index that is gone, or are
-        a rewrite that was not committed. Their receipts go first. What cannot be
-        removed stays; it is not read (`strangers`, `Survey.loose`)."""
+    def discard(self, segment_ids: Sequence[str]) -> List[str]:
+        """Remove segments this process has just written, by their ids: they turned
+        out to be for an index that is gone, or are a rewrite that was not committed.
+        Their receipts go first. What cannot be removed stays; it is not read
+        (`strangers`, `Survey.loose`).
+
+        What the caller concluded does not decide alone: it concluded it from answers
+        of the store, and a store can carry a call out and answer it with an error.
+        So the commit records that are stored are read first. A segment one of them
+        speaks for is or was part of an index (`_spoken_for`): then the caller was
+        wrong, and nothing is removed. Nothing is removed either when what is stored
+        cannot be looked at. Returns the ids this call did not remove, none when it
+        removed every one: those that are left stored, and those that were not there,
+        which somebody else took away (a merge that took them in, or whoever deleted
+        the index). A caller that tells someone to send events again asks."""
         wanted = set(segment_ids)
         try:
             receipts = self._entries()[2]
-        except EngineError:
-            receipts = {}
+            if self._spoken_for(wanted):
+                return sorted(wanted)
+        except EngineError as err:
+            # No folder: nothing is stored. Anything else: it cannot be told.
+            return [] if err.status == 404 else sorted(wanted)
         kept = set()
         for name, parts in receipts.items():
             if parts[0] in wanted:
@@ -1683,7 +1697,54 @@ class IndexFolder(object):
             try:
                 os.unlink(os.path.join(self.path, segment_id + SUFFIX))
             except OSError:
-                pass
+                kept.add(segment_id)        # not there counts: this did not remove it
+        return sorted(kept)
+
+    def take_back(self, segment_ids: Sequence[str]) -> List[str]:
+        """`discard` for a writer that holds no lock: one of new events, which found
+        its index gone after it had written. The commit records are read and the
+        segments removed with the lock of the index held. Without it another writer
+        named a segment in a commit record between the two, and the record then
+        named a segment that was gone. The lock is not waited for: when somebody has
+        it, nothing is removed. Returns what `discard` returns; every id when the
+        lock was not had, and none when there is no folder to lock."""
+        try:
+            with self.locked(wait=False) as held:
+                if held:
+                    return self.discard(segment_ids)
+        except EngineError as err:
+            if err.status == 404:
+                return []
+        return sorted(set(segment_ids))
+
+    def _spoken_for(self, wanted: Any) -> set:
+        """Of some segment ids, those a commit record that is stored names, as part of
+        its index or as removed from it. Every stored record is read, whatever index
+        it is for and whatever its number; there are one or two. A record that went
+        while they were read was replaced by a newer one, so they are listed again.
+        An `EngineError` when the records cannot be listed or read: then nothing is
+        known of any of the ids."""
+        for _ in range(LOOKS):
+            found = set()
+            try:
+                for _, name in self._records():
+                    record = self._record_named(name)
+                    found.update(key for key in wanted
+                                 if key in record.segments or key in record.removed)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as err:
+                raise EngineError("chunk engine: the commit records of the index %s cannot "
+                                  "be read: %s" % (self.name, err))
+            return found
+        raise EngineError("chunk engine: the commit records of the index %s keep changing"
+                          % (self.name,))
+
+    def _record_named(self, name: str) -> Commit:
+        """The commit record stored under this name. FileNotFoundError when there is
+        none, ValueError when what is there is no record."""
+        with open(os.path.join(self.path, name), "rb") as handle:
+            return Commit.read(handle.read())
 
     def retire(self, segments: Sequence[Segment]) -> None:
         """Take away segments that a merge has just replaced. A search that still has
@@ -1795,29 +1856,72 @@ class IndexFolder(object):
 
     def _publish(self, record: Commit) -> bool:
         """Store a commit record under its name, which is its number and the index it
-        is for, only when nothing has that name. False when something has."""
+        is for, only when nothing has that name. False when something has.
+
+        The answer of the link does not say which. A shared folder can carry a call
+        out and answer it with an error, and answer a request it was sent twice with
+        "file exists" for the file the first one made. So after any answer but a plain
+        yes the name is read: the record is stored exactly when what is there is this
+        record, and the name is taken when it is another one. When what is there
+        cannot be read, this says that it cannot be told. Whichever it was, what the
+        holder wrote is removed on the way out only when no stored record names it
+        (`discard`). The temporary file is not the record: it goes when it can, and
+        with `sweep` when it cannot, and a record that is stored is not called
+        unwritten for it."""
         final = os.path.join(self.path, name_of(record.number, record.index))
         temporary = "%s.%d.%s.tmp" % (final, os.getpid(), os.urandom(4).hex())
+        data = record.pack()
+        refused: Optional[OSError] = None
         try:
             with open(temporary, "wb") as out:
-                out.write(record.pack())
+                out.write(data)
                 out.flush()
                 os.fsync(out.fileno())
             try:
                 os.link(temporary, final)      # fails when the name is taken
-            except FileExistsError:
+            except FileExistsError as err:
+                # Taken by this link itself, when the name holds the file that was
+                # linked (`_linked`). Else what is under the name is read, below.
                 if not _linked(temporary, final):
-                    return False
-            finally:
-                # From the link on the record is published. A temporary file that
-                # cannot be removed must not make this say that it was not written:
-                # its writer would take away the segments the record names.
-                _drop(temporary)
-            sync_folder(self.path)
+                    refused = err
+            except OSError as err:
+                refused = err
         except OSError as err:
             raise EngineError("chunk engine: cannot write the commit record of the index "
                               "%s: %s" % (self.name, err))
+        finally:
+            # From the link on the record is published. A temporary file that
+            # cannot be removed must not make this say that it was not written:
+            # its writer would take away the segments the record names.
+            _drop(temporary)
+        if refused is not None:
+            try:
+                stored = self._holds(final, data)
+            except OSError as err:
+                raise EngineError("chunk engine: it cannot be told whether the commit "
+                                  "record %s of the index %s was stored (%s, then %s). Run "
+                                  "the operation again." % (os.path.basename(final),
+                                                            self.name, refused, err))
+            if stored is None and not isinstance(refused, FileExistsError):
+                raise EngineError("chunk engine: cannot write the commit record of the "
+                                  "index %s: %s" % (self.name, refused))
+            if not stored:
+                return False
+        try:
+            sync_folder(self.path)
+        except OSError:
+            pass                         # as `sync_folder` itself: it is stored
         return True
+
+    @staticmethod
+    def _holds(path: str, data: bytes) -> Optional[bool]:
+        """Whether the file at `path` holds exactly `data`; None when there is no such
+        file. An `OSError` when it cannot be read."""
+        try:
+            with open(path, "rb") as handle:
+                return handle.read(len(data) + 1) == data
+        except FileNotFoundError:
+            return None
 
     def _drop_records(self, names: Sequence[str]) -> None:
         """Remove commit records a newer one has taken the place of, by their names:

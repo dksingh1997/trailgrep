@@ -194,7 +194,40 @@ What the engine does about it:
   reservation of a receipt are written to a temporary file and linked into place.
   A temporary file that cannot be removed afterwards is left for the next sweep, and
   a link that is said to have found its name taken is looked at: when the name
-  holds the file that was linked, the link took it.
+  holds the file that was linked, the link took it. For a commit record, any other
+  answer of the link than a plain yes, an I/O error included, has the name read. The
+  record is stored when what is under the name is the record that was written, and
+  another writer has the number when it is another record. When the name cannot be
+  read either, the merge or the deletion fails with `it cannot be told whether the
+  commit record ... was stored`, removes nothing, and is run again.
+- **Nothing a commit record speaks for is removed as a leftover.** A writer removes
+  what it wrote when its merge or its deletion was not committed, and when the index
+  turned out to be deleted while it wrote. Before it removes a segment it reads the
+  commit records that are stored. A segment that one of them names, or says is
+  removed, is or was part of an index: it stays, and so does everything while the
+  records cannot be read. What stays that way and is part of nothing is removed by
+  the next sweep once it is an hour old.
+- **A writer that takes its index for deleted says "send them again" only when it
+  took its events back.** After its events are stored, an ingest call looks whether
+  the index is still the one they were written for; the settings are asked for as
+  the entry below says. When they are not there and the call cannot take back what
+  it wrote, because a commit record names it, because its segment is no longer where
+  it was written (a merge takes segments in), or because the folder does not answer,
+  it does not say "send them again". It says that it does not know, with status 503,
+  and the engine is asked again before anything is sent a second time. In a folder
+  the call reads the commit records and removes its segment with the lock of the
+  index held, so that no record can come to name the segment between the two; it
+  does not wait for the lock, and removes nothing when another writer has it. In a
+  bucket a writer of new events takes no lease, and this last step is not closed.
+- **A segment whose rename answers with an error is looked for.** A segment is
+  written under a temporary name and renamed. When the rename answers with an error,
+  the files say what happened. The segment is stored when the file that was written
+  is under its name, and the call goes on. It is not stored when the temporary file
+  could still be removed, and the call fails as before. When neither can be seen, a
+  call into an index without receipts says that it does not know whether its events
+  are stored. With receipts the reservation keeps such a segment out of the index,
+  and the call fails plainly. With the index in a bucket, a segment without a
+  receipt whose request failed is asked for in the same way.
 - **"No such file" for the settings of an index is asked again before it is
   believed.** The file `index.json` is what makes a folder an index. When the
   engine is told that it is not there, or that the folder of the index or the
@@ -234,6 +267,16 @@ the segment and left the receipt: from then on every search of the index ended w
 stored in the merged segment. A merge whose commit record was in place, and whose
 temporary file could not be removed, would have ended the same way: that was found
 by reading and is closed, and was not seen to happen.
+
+Three more were found the same day by tests that make one call of the folder
+misbehave once, and were not seen to happen either. A commit record whose link was
+carried out and answered with an I/O error was taken for unwritten, and the merge
+removed the segment the record names, as above. A writer that was told once that the
+settings of its index were not there took the index for deleted and removed the
+segment it had just stored, which another writer had named in the commit record a
+moment before. And in an index without receipts, a segment whose rename was carried
+out and answered with an error was reported as not written: the batch was sent again
+and its events were there twice.
 
 Until 30 December 2026 one "no such file" for `index.json` was also taken as it
 came, as "there is no such index" or as "the index is empty". A search of an index
@@ -1267,6 +1310,20 @@ one. The cache is not part of a backup.
   then finds the lock free. A segment that is lost before that is missing from
   searches without an error. In such an index an upload of new events that arrives
   after its call failed is read as well, so events you sent again are there twice.
+  A write that was carried out before its call got an error is found by the call
+  itself, which then answers that the events are stored; only one that is carried
+  out after the call has looked is read late.
+  When such a call could not see whether its segment was stored, and it was not, the
+  engine keeps answering that it does not know for as long as the index exists: a
+  segment that is not there now may still arrive, so nothing says that the events
+  are not stored, and the batch stays pending until you decide. And a store that
+  answers a write with success without carrying it out loses those events without
+  an error. None of this can be closed for such an index, because nothing but the
+  segment itself says that it counts. An index with receipts, which is what you get
+  unless
+  `TRAILGREP_CHUNK_RECEIPTS` is `0`, has none of it: a segment counts from its
+  receipt, a call that failed can be sent again, and a segment that a receipt names
+  and that is not stored makes every search of the index fail and say so.
   Nothing switches an existing index to receipts.
 - **An ingest call can fail without knowing whether its events are stored.** The
   error says so, and `trailgrep collect`, a connection and an ingest node ask the
