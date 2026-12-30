@@ -246,7 +246,9 @@ transform step fails on one of its events, is given up and counted as a failed f
 before: the vendor's answer would end the same. An answer that holds only a part of a
 partly indexed file is not used; the vendor is asked again.
 
-What the vendor's answer does not hold is waited for over 5 polls. If the vendor has
+What the vendor's answer does not hold is waited for over 5 polls. The environment
+variable `TRAILGREP_CONNECTIONS_REFETCH_POLLS` sets the number. It is a whole number
+from 1 to 1000, read when the server starts; the default is 5. If the vendor has
 not sent the lost events by then, the run says how many events are not indexed. If a
 partly indexed file could not be put together again, the run says how many events may
 be stored twice. In every other case each event of the poll is stored once.

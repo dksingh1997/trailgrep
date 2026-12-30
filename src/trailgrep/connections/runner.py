@@ -86,8 +86,11 @@ THROTTLE_SECONDS = 60.0
 NEVER = 365 * 86400.0          # a buffer age that never passes: callers flush themselves
 #: Polls for which a pull keeps what it remembers of a poll it had to ask for again
 #: (`Worker._ask_again`). The first answer holds that poll whole unless the vendor cut
-#: it short; what it left out comes with the next ones.
-REFETCH_POLLS = 5
+#: it short; what it left out comes with the next ones. A vendor that answers a
+#: question in many small parts needs more of them.
+REFETCH_POLLS_VARIABLE = "TRAILGREP_CONNECTIONS_REFETCH_POLLS"
+DEFAULT_REFETCH_POLLS = 5
+REFETCH_POLLS_MOST = 1000
 #: Where a buffer object of a saved poll stands (`Worker._look`).
 FINISHED, READY, LOST = "finished", "ready", "lost"
 BUFFER_FIX = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
@@ -104,21 +107,35 @@ STORE_AWAY_FIX = ("Check that the bucket or folder of this connection can be rea
                   "them.")
 
 
+def _whole_number(variable: str, default: int, most: int) -> int:
+    """An environment variable that is a whole number from 1 to `most`: the default
+    when it is not set or is no such number, `most` when it is more than that."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    if found < 1:
+        found = default
+    return min(found, most)
+
+
 def _gone_attempts() -> int:
     """`TRAILGREP_CONNECTIONS_GONE_ATTEMPTS`, read once when the program starts: a
     whole number from 1 to `GONE_ATTEMPTS_MOST`; the default when it is not set or is
     no such number."""
-    text = os.environ.get(GONE_ATTEMPTS_VARIABLE, "").strip()
-    try:
-        found = int(text) if text else DEFAULT_GONE_ATTEMPTS
-    except ValueError:
-        found = DEFAULT_GONE_ATTEMPTS
-    if found < 1:
-        found = DEFAULT_GONE_ATTEMPTS
-    return min(found, GONE_ATTEMPTS_MOST)
+    return _whole_number(GONE_ATTEMPTS_VARIABLE, DEFAULT_GONE_ATTEMPTS, GONE_ATTEMPTS_MOST)
+
+
+def _refetch_polls() -> int:
+    """`TRAILGREP_CONNECTIONS_REFETCH_POLLS`, read once when the program starts: a
+    whole number from 1 to `REFETCH_POLLS_MOST`; the default when it is not set or is
+    no such number."""
+    return _whole_number(REFETCH_POLLS_VARIABLE, DEFAULT_REFETCH_POLLS, REFETCH_POLLS_MOST)
 
 
 GONE_ATTEMPTS: int = _gone_attempts()
+REFETCH_POLLS: int = _refetch_polls()
 
 
 class Live(object):
