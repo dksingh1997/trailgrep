@@ -23,6 +23,11 @@ History is one record per run in the store kind `query_jobs` with `"record": "hi
 query over the same range again updates the newest entry instead of adding one. Each
 caller keeps the newest `history_per_user` entries. The owner of saved queries and of
 history is the user, however they signed in.
+
+`matched` of an entry is the number of events that matched, and only that. A run that
+stopped before it had counted them all (its `limit`, or the scan limit) knows how many
+it had found by then, not how many there are: the entry then has `matched` null,
+`more` true and that number as `at_least`.
 """
 
 from typing import Any, Dict, List, Optional
@@ -31,7 +36,7 @@ from . import settings
 from .errors import bad_request, forbidden, not_found
 from .timerange import resolve_range, rfc3339
 
-__all__ = ["SavedQueries", "History", "owner_of", "SHARING", "SORTABLE"]
+__all__ = ["SavedQueries", "History", "counted", "owner_of", "SHARING", "SORTABLE"]
 
 SAVED = "saved_queries"
 JOBS = "query_jobs"
@@ -187,6 +192,24 @@ class SavedQueries(object):
         return {"deleted": True, "id": record_id}
 
 
+def counted(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """What a run's `meta` says about how many events matched, as history keeps it:
+    `{"matched", "more", "at_least"}`.
+
+    `meta.matched` is the number of events that match when the index answered the
+    filter (`exact`), and when the run read to the end. A run that stopped earlier, at
+    its `limit` or at the scan limit, has in `matched` the events it had found by then:
+    that is kept as `at_least`, with `more` true and `matched` None, so that nobody
+    reads it as the total."""
+    meta = meta or {}
+    found = meta.get("matched")
+    if isinstance(found, bool) or not isinstance(found, (int, float)):
+        return {"matched": None, "more": None, "at_least": None}
+    cut = meta.get("exact") is not True and bool(meta.get("more") or meta.get("partial"))
+    return {"matched": None if cut else found, "more": cut,
+            "at_least": found if cut else None}
+
+
 class History(object):
     def __init__(self, app: Any):
         self.app = app
@@ -204,11 +227,13 @@ class History(object):
         entry = {"record": "history", "owner": owner, "query": text,
                  "start": start if isinstance(start, (str, int, float)) else None,
                  "end": end if isinstance(end, (str, int, float)) else None,
-                 "ran_at": now, "runs": 1, "matched": meta.get("matched"),
+                 "ran_at": now, "runs": 1,
                  "total_ms": meta.get("total_ms"), "source": source, "how": how}
+        entry.update(counted(meta))
         store = self.app.store
+        mine = {"record": "history", "owner": owner}
         try:
-            newest = store.list(JOBS, {"record": "history", "owner": owner}, 1, order="desc").items
+            newest = store.list(JOBS, mine, 1, order="desc").items
             same = newest and all(newest[0].body.get(name) == entry[name]
                                   for name in ("query", "start", "end"))
             if same:
@@ -217,9 +242,9 @@ class History(object):
                 return
             store.create(JOBS, entry, actor=principal)
             keep = settings.load(self.app)["history_per_user"]
-            extra = store.count(JOBS, {"record": "history", "owner": owner}) - keep
+            extra = store.count(JOBS, mine) - keep
             if extra > 0:
-                for old in store.list(JOBS, {"record": "history", "owner": owner}, extra).items:
+                for old in store.list(JOBS, mine, extra).items:
                     store.delete(JOBS, old.id)
         except Exception as err:  # noqa: BLE001 - history is a convenience, the query ran
             self.app.log("query history was not written: %s: %s" % (type(err).__name__, err))
@@ -234,6 +259,9 @@ class History(object):
             items.append({"id": record.id, "query": body.get("query"), "start": body.get("start"),
                           "end": body.get("end"), "ran_at": rfc3339(body.get("ran_at")),
                           "runs": body.get("runs"), "matched": body.get("matched"),
+                          # None on an entry written before these were kept: whether
+                          # its `matched` is the total is then not known.
+                          "more": body.get("more"), "at_least": body.get("at_least"),
                           "total_ms": body.get("total_ms"), "source": body.get("source"),
                           "how": body.get("how")})
         return {"items": items, "total": self.app.store.count(JOBS, mine),
