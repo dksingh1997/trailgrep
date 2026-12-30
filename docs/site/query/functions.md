@@ -39,6 +39,12 @@ bob                    svc-backup                  long-term
   column named `us` minus other columns.
 - **Column names with special characters** go in backticks: `` `interface-id` ``.
 - **Truth.** `null`, `false`, `0` and empty text are false. Everything else is true.
+- **The largest number.** A number is at most 1.7976931348623157e308, the largest a
+  decimal number holds, in a query and in an event. Arithmetic and functions give `null`
+  when the result is larger, so `x * x` repeated ends in `null` and not in a longer
+  number. Text of more digits than that, such as a key written with 400 digits, is text
+  and not a number: `tonumber` gives `null` for it, and it is compared and sorted as
+  text.
 
 Operators, from the one that binds first to the one that binds last:
 

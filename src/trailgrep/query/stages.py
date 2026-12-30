@@ -25,6 +25,7 @@ from .. import searchguard, searchlimits
 from ..core.flatten import leaf_to_str
 from . import ast
 from .errors import QueryError
+from .lexer import _LARGEST
 from .expr import (
     _compile_col, all_leaves, compile_expr, compile_regex, format_micros, round_half_up,
     time_micros, to_text, truthy,
@@ -118,6 +119,22 @@ def _number(leaf: Any) -> Any:
     return None
 
 
+#: The largest and the smallest number an aggregate gives: what a float holds, which is
+#: the limit the lexer gives a number that a query writes. A whole number in an event can
+#: be larger (text that is read as a number cannot: `parse_number`), and whole numbers
+#: add up exactly, so a sum can be.
+_HIGH = int(_LARGEST)
+_LOW = -_HIGH
+
+
+def _in_range(number: Any) -> Any:
+    """What an aggregate worked out, or None when it is beyond the range of a number: a
+    sum of floats that came to infinity, a sum of whole numbers larger than any float."""
+    if number.__class__ is int:
+        return number if _LOW <= number <= _HIGH else None
+    return number if number == number and number not in (math.inf, -math.inf) else None
+
+
 # --------------------------------------------------------------------------- accumulators
 # One object per aggregate per group. add(leaves, micros) sees the aggregate's input leaves
 # for one record and that record's `_time` in microseconds (None when it is not needed).
@@ -200,21 +217,38 @@ class _Sum:
         self.n = 0
 
     def add(self, leaves: Any, micros: Any) -> None:
-        for leaf in leaves:
-            number = leaf if leaf.__class__ is int else _number(leaf)
-            if number is not None:
-                self.total += number
-                self.n += 1
+        try:
+            for leaf in leaves:
+                number = leaf if leaf.__class__ is int else _number(leaf)
+                if number is not None:
+                    self.total += number
+                    self.n += 1
+        except OverflowError:
+            # A whole number beyond what a float holds (one value, or the exact sum of
+            # several) and a float cannot be added. The sum has left the range of a
+            # number and stays out of it: `result` gives null.
+            self.total = math.nan
+            self.n += 1
 
     def result(self) -> Any:
-        return self.total if self.n else None
+        return _in_range(self.total) if self.n else None
 
 
 class _Avg(_Sum):
     __slots__ = ()
 
     def result(self) -> Any:
-        return self.total / float(self.n) if self.n else None
+        if not self.n:
+            return None
+        try:
+            return _in_range(self.total / float(self.n))
+        except OverflowError:
+            # The sum of whole numbers is beyond what a float holds. Their average need
+            # not be: divided as whole numbers it is rounded once, at the end.
+            try:
+                return _in_range(self.total / self.n)
+            except OverflowError:
+                return None
 
 
 class _Extreme:
@@ -291,10 +325,18 @@ class _Percentile(_Numbers):
         if part == 0:
             return values[low]
         below, above = values[low], values[low + 1]
-        if below.__class__ is int and above.__class__ is int:
-            exact = below + (above - below) * part
-            return int(exact) if exact.denominator == 1 else float(exact)
-        return below + (above - below) * float(part)
+        try:
+            if below.__class__ is int and above.__class__ is int:
+                exact = below + (above - below) * part
+                return _in_range(int(exact) if exact.denominator == 1 else float(exact))
+            weight = float(part)
+            value = below + (above - below) * weight
+            if value != value or value in (math.inf, -math.inf):
+                # The two are further apart than a float holds: weigh each instead.
+                value = below * (1 - weight) + above * weight
+        except OverflowError:
+            return None     # one of the two is a whole number no float holds
+        return _in_range(value)
 
 
 class _Variance(_Numbers):
@@ -309,9 +351,14 @@ class _Variance(_Numbers):
         count = len(self.values)
         if count < 2:
             return None
-        mean = math.fsum(self.values) / count
-        variance = math.fsum((value - mean) ** 2 for value in self.values) / (count - 1)
-        return math.sqrt(variance) if self.root else variance
+        try:
+            mean = math.fsum(self.values) / count
+            variance = math.fsum((value - mean) ** 2 for value in self.values) / (count - 1)
+        except (OverflowError, ValueError):
+            # The sum of the values, or the square of a distance from their mean, is
+            # beyond what a float holds.
+            return None
+        return _in_range(math.sqrt(variance) if self.root else variance)
 
 
 class _Mode:

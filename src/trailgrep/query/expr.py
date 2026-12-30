@@ -30,6 +30,7 @@ from ..core.flatten import leaf_to_str
 from ..core.timeutil import TimeError, from_epoch, parse_duration
 from . import ast
 from .errors import QueryError
+from .lexer import _LARGEST
 from .predicate import (
     _EPOCH, compile_predicate, instant_key, ipv4_int, ipv6_int, parse_network, parse_number,
     path_leaves, rfc3339_micros,
@@ -101,8 +102,23 @@ def to_text(value: Any) -> Optional[str]:
     return leaf_to_str(value)
 
 
+#: The largest whole number arithmetic gives: the largest a float holds, which is the
+#: limit the lexer gives a number that a query writes.
+_MOST = int(_LARGEST)
+_LEAST = -_MOST
+_INFINITIES = (math.inf, -math.inf)
+
+
 def _finite(value: Any) -> Any:
-    if type(value) is float and (value != value or value in (math.inf, -math.inf)):
+    """What arithmetic or a function worked out, or None when it is not a number: a
+    float that is not finite, or a whole number beyond the largest float. Whole numbers
+    have no size of their own, so without this `n * n` over and over is a number of
+    millions of digits."""
+    kind = type(value)
+    if kind is float:
+        if value != value or value in (math.inf, -math.inf):
+            return None
+    elif kind is int and (value > _MOST or value < _LEAST):
         return None
     return value
 
@@ -345,7 +361,7 @@ def _fn_round(value: Any, digits: Any = 0) -> Any:
     number, digits = to_number(value), to_number(digits)
     if number is None or digits is None or digits != int(digits) or abs(digits) > 300:
         return None
-    return round_half_up(number, int(digits))
+    return _finite(round_half_up(number, int(digits)))
 
 
 def _fn_abs(value: Any) -> Any:
@@ -355,12 +371,12 @@ def _fn_abs(value: Any) -> Any:
 
 def _fn_floor(value: Any) -> Any:
     number = to_number(value)
-    return None if number is None else math.floor(number)
+    return None if number is None else _finite(math.floor(number))
 
 
 def _fn_ceil(value: Any) -> Any:
     number = to_number(value)
-    return None if number is None else math.ceil(number)
+    return None if number is None else _finite(math.ceil(number))
 
 
 def _address(text: str) -> Optional[Tuple[int, int]]:
@@ -662,9 +678,16 @@ def _compile_binary(node: ast.Binary) -> Compiled:
             if b is None:
                 return None
             try:
-                return _finite(apply(a, b))
+                value = apply(a, b)
             except (ArithmeticError, ValueError):
                 return None
+            # What `_finite` does, here because this runs once for every record.
+            kind = value.__class__
+            if kind is int:
+                return value if _LEAST <= value <= _MOST else None
+            if kind is float and (value != value or value in _INFINITIES):
+                return None
+            return value
 
         return arithmetic
     raise QueryError("unknown operator %r in an expression" % (op,))
@@ -765,7 +788,7 @@ def _compile(node: Any) -> Compiled:
         if node.op == "-":
             def negate(row: Dict[str, Any], now: Any) -> Any:
                 number = to_number(operand(row, now))
-                return None if number is None else -number
+                return None if number is None else _finite(-number)
 
             return negate
         if node.op == "+":
