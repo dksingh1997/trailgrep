@@ -175,12 +175,13 @@ it the answer is 403. The other answers when `case_id` is in a change of an aler
 | Answer | When |
 |---|---|
 | 400 `invalid_alert_change`, `field` `case_id` | There is no case with that id, or none that you may see |
-| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases |
+| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases. Or the case was merged into another: the message names that one, link the alert there |
 | 403 `forbidden` | Your role does not allow changing cases; or, with a limited data scope, the alert is in a case that holds more than you may see, so you cannot take it out |
 
 Nothing of the change is kept then: a status or a note sent in the same request is
 not written either. In `PATCH /v1/alerts`, an alert that is in another case is listed
-in `failed` and the others are linked.
+in `failed` and the others are linked; for a case that was merged into another, every
+alert is listed in `failed`.
 
 ## What does not open an alert
 

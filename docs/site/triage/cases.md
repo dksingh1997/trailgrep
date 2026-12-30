@@ -395,6 +395,21 @@ the source case into the case in the path, together with its tags and history. T
 target takes the higher of the two severities. The source case is kept, marked `resolved`, with `merged_into` pointing at
 the target; the target lists it in `merged_from`.
 
+The source case takes no alert after that. Linking one to it, here or by setting
+`case_id` on the alert, is refused with 409 `conflict`: the message says where the case
+went, and through this route `case_id` in the error is the id of that case. Link the
+alert there. An alert can still be unlinked from a merged case.
+
+```json
+{
+  "error": {
+    "code": "conflict",
+    "message": "case case_01ma9n7nqrd9j8ww4ysp004fw9 was merged into case_01ma9n7nqry0e0q83ywjdd6agt; link the alert there",
+    "case_id": "case_01ma9n7nqry0e0q83ywjdd6agt"
+  }
+}
+```
+
 ## Find cases
 
 `GET /v1/cases` lists cases, newest first. Filters: `status`, `severity`, `owner` (or

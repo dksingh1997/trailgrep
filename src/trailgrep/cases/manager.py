@@ -15,7 +15,7 @@ Rules:
 - An alert belongs to at most one case. Linking sets the alert's `case_id` through the
   detect service (`set_alert_case(alert_id, case_id, actor=)`) when that service offers
   it, and on the alert record otherwise. Linking an alert that is in another case is
-  refused; merge the cases instead.
+  refused; merge the cases instead. So is linking one to a case that was merged away.
 - The alert's `case_id` and the case's list of alerts are one fact, written in one
   store transaction whichever side a request names: the case (`link_alerts`,
   `unlink_alert`, `merge`, `delete`) or the alert (`move_alert`, which the detect
@@ -441,10 +441,19 @@ class CaseManager(object):
                 self._set_alert_case(alert_id, None, actor)
 
     def link_alerts(self, case_id: str, alert_ids: Any, actor: Any = None) -> Any:
-        """Link alerts to the case. Alerts already linked here are left as they are."""
+        """Link alerts to the case. Alerts already linked here are left as they are.
+
+        A case that was merged into another takes no alert (`CaseConflict`, which names
+        the case it was merged into): its alerts went there with the merge, and one
+        linked to it afterwards would be where nobody works."""
         ids = _ids(alert_ids, "alerts")
         with self.store.transaction():
             record = self.store.get("cases", case_id)
+            if record.body.get("merged_into"):
+                raise CaseConflict(
+                    "case %s was merged into %s; link the alert there"
+                    % (case_id, record.body["merged_into"]),
+                    case_id=record.body["merged_into"])
             body = copy.deepcopy(record.body)
             linked = list(body.get("alerts") or [])
             added = []
