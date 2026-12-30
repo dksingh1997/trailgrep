@@ -610,8 +610,11 @@ What to know before you rely on an export:
       match. Naming one index (`_index=name`) is enough when only your roles differ
       between the indexes.
 - **Spreadsheet formulas.** In CSV, text that a spreadsheet would run as a formula (it
-  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. Set
-  `raw_cells` to `true` when a program reads the file and not a spreadsheet.
+  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. The
+  heading row is treated the same way as every other row: a field name is whatever the
+  sender of an event wrote, so a heading can hold a formula as a value can. Set
+  `raw_cells` to `true` when a program reads the file and not a spreadsheet; then
+  headings and values are written as they are.
 - **Several values in one cell.** In CSV, a field with several values is written as a
   JSON list.
 - **Errors come first.** The first page is read before the download starts, so a query

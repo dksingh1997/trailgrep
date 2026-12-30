@@ -47,7 +47,8 @@ every field path found in the first page: `_time`, `_index` (the index the event
 read from) and `_type`, then the others by name. Each cell is the field's
 leaf: one value as text, several as a JSON array. Text that a spreadsheet would run as a
 formula (it starts with `=`, `+`, `-` or `@` and is not a number) gets a leading `'`,
-unless `raw_cells` is set.
+unless `raw_cells` is set. The heading row is guarded as the cells are (`_heading`): a
+field name is whatever the sender of an event wrote as a key.
 
 JSON lines. One event or one table row (an object keyed by column) per line. With
 `fields`, each event is cut down to those field paths.
@@ -222,6 +223,13 @@ def _is_number(text: str) -> bool:
     return True
 
 
+def _heading(names: Sequence[Any], guard: bool) -> List[str]:
+    """The heading row. A name is guarded as a cell is: a field name is whatever the
+    sender of an event wrote as a key, and a column name whatever a query calls it, so
+    the first row can hold a formula as any other row can."""
+    return [_cell(str(name), guard) for name in names]
+
+
 def _csv(rows: Sequence[Sequence[str]]) -> bytes:
     out = io.StringIO()
     csv.writer(out, lineterminator="\r\n").writerows(rows)
@@ -298,7 +306,7 @@ def export(app: Any, request: Any, text: str, start: Optional[int], end: Optiona
 
             def table() -> Iterator[bytes]:
                 if as_csv:
-                    yield _csv([columns])
+                    yield _csv([_heading(columns, guard)])
                 for offset in range(0, len(rows), page):
                     part = rows[offset:offset + page]
                     if as_csv:
@@ -343,7 +351,7 @@ def export(app: Any, request: Any, text: str, start: Optional[int], end: Optiona
 
     def events() -> Iterator[bytes]:
         if as_csv:
-            yield _csv([header])
+            yield _csv([_heading(header, guard)])
         for part in pages:
             if not as_csv and not fields:
                 yield _jsonl(part)
