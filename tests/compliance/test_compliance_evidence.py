@@ -132,12 +132,12 @@ def test_the_evidence_has_the_pack_the_period_and_the_statement(soc2):
     summary = evidence["summary"]
     assert summary["controls"] == 10 and summary["items"] == 37
     assert summary["collected"] + summary["empty"] + summary["not_collected"] \
-        + summary["error"] == 37
+        + summary["error"] == 37 and summary["partial"] == 0
     assert set(evidence["controls"][0]["items"][0]) == {
         "id", "title", "type", "why", "query", "source", "status", "note", "columns", "rows",
-        "truncated", "meta", "coverage", "sources"}
-    assert set(summary) == {"controls", "items", "collected", "empty", "not_collected",
-                            "error", "no_source"}
+        "truncated", "total_rows", "meta", "coverage", "sources"}
+    assert set(summary) == {"controls", "items", "collected", "empty", "partial",
+                            "not_collected", "error", "no_source"}
     for name in ("compliant", "score", "passed", "result", "verdict"):
         assert name not in evidence and name not in evidence["controls"][0]
 

@@ -159,6 +159,16 @@ missing. It indexes the files that are there, says that the poll was interrupted
 asks the vendor again for the rest. A [backfill](backfill.md) of the connection that
 runs later finds no file of that poll to read a second time.
 
+An event that can never be written to a file does not stop a poll. That is an event
+with text that is not valid Unicode (half of a surrogate pair, such as an emoji that
+was cut in two, which JSON can carry as `"\ud83d"`) or with a value JSON has no form
+for. It is left out and kept in the connection's
+[rejected records](rejected-records.md) as `record_not_writable`; the other events of
+the poll are stored and the position moves past it. Before, such a poll failed on
+every run and the connection collected nothing more. In a test, a page of three events
+whose second one held half of a surrogate pair left two events in the index, one
+rejected record and no failed run.
+
 The saved files hold the vendor's records unchanged. For that reason a bucket
 connection of the same source type reads files of those records that someone else
 wrote, for 29 of the pulled source types; see

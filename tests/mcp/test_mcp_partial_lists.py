@@ -111,6 +111,112 @@ def test_the_range_of_list_alerts_is_decided_by_the_instant():
     assert sorted(titles(payload)) == ["Alert 1", "Alert 3"]
 
 
+def untimed(number, seconds_ago, **changes):
+    """An alert that has no `time`: only the detection service writes that field, and a
+    record can come from elsewhere. `created_at` is the moment it stands at."""
+    body = alert(number, seconds_ago)
+    del body["time"]
+    body.update(changes)
+    return body
+
+
+def untimed_app(newer, older=5):
+    """`alerts_app` with alerts that have no `time`."""
+    app = make_app({})
+    for number in range(older):
+        app.store.create("alerts", untimed(number, 20 * 86400 + number))
+    for number in range(newer):
+        app.store.create("alerts", untimed(100 + number, 60 + number))
+    return app
+
+
+def test_alerts_without_a_time_are_not_left_out_of_a_range():
+    """The store was asked for a range of `time`, and it leaves a record without the
+    field out of one. Alerts that have only `created_at` were never read by a call with
+    a start or an end, which then said "No alert matches these filters." They are read
+    alert by alert, as before the store read the range."""
+    app = untimed_app(400)
+    client = client_of(app)
+    found = ok(client, "list_alerts", TWENTY_DAYS_AGO)
+    assert sorted(titles(found)) == ["Alert %d" % n for n in range(5)]
+    assert "partial" not in found and "next" not in found and "note" not in found
+    recent = ok(client, "list_alerts", {"start": "-1d", "limit": 200})
+    assert recent["returned"] == 200 and recent["note"].startswith("More alerts match.")
+
+
+def test_alerts_without_a_time_behind_more_than_one_call_reads_are_not_no_match(monkeypatch):
+    """The same alerts behind more newer ones than one call reads: the call stopped at
+    its bound, so it says that not all alerts were looked at, and `next` goes on to
+    them. This is the answer the range in the store had undone."""
+    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
+    client = client_of(untimed_app(400))
+    first = ok(client, "list_alerts", TWENTY_DAYS_AGO)
+    assert first["alerts"] == [] and first["partial"] is True and first["scanned"] == 200
+    assert first["note"].startswith("Not all alerts were looked at: this call read the "
+                                    "newest 200 ")
+    assert "None of them matches; an older alert may." in first["note"]
+    second = ok(client, "list_alerts", {"cursor": first["next"]})
+    assert second["alerts"] == [] and second["partial"] is True
+    third = ok(client, "list_alerts", {"cursor": second["next"]})
+    assert sorted(titles(third)) == ["Alert %d" % n for n in range(5)]
+    assert "partial" not in third and "next" not in third and "note" not in third
+
+
+@pytest.mark.parametrize("time_field", [
+    {}, {"time": None}, {"time": 1798000000}, {"time": ["2026-12-04T10:00:00.000Z"]},
+    {"time": True}, {"time": " " + stamp(20 * 86400 + 30)},
+], ids=["none", "null", "number", "list", "boolean", "text after a space"])
+def test_one_alert_the_store_cannot_place_in_time_is_still_listed(time_field):
+    """One alert among those the detection service wrote has no `time`, or one that is
+    not a text the store can compare with the range. The store would leave it out, so
+    the range is checked alert by alert and the alert is listed with the others."""
+    app = alerts_app(30)
+    app.store.create("alerts", untimed(7, 20 * 86400 + 30, **time_field))
+    payload = ok(client_of(app), "list_alerts", TWENTY_DAYS_AGO)
+    assert sorted(titles(payload)) == ["Alert %d" % n for n in (0, 1, 2, 3, 4, 7)]
+    assert "partial" not in payload and "note" not in payload
+    outside = ok(client_of(app), "list_alerts", {"start": "-18d", "end": "-2d"})
+    assert outside == {"alerts": [], "returned": 0, "note": "No alert matches these filters."}
+
+
+def test_a_time_that_is_a_text_and_no_time_is_in_no_range():
+    """A `time` that is a text decides, as it does in the lists of the API: one that
+    cannot be read as a time is in no range, whatever `created_at` says."""
+    app = alerts_app(30)
+    for number, text in ((7, "soon"), (8, "2026"), (9, "")):
+        app.store.create("alerts", untimed(number, 20 * 86400 + 30, time=text))
+    payload = ok(client_of(app), "list_alerts", TWENTY_DAYS_AGO)
+    assert sorted(titles(payload)) == ["Alert %d" % n for n in range(5)]
+    assert ok(client_of(app), "list_alerts", {"limit": 200})["returned"] == 38
+    # The same where the store reads the range: a text that begins like a time.
+    app = alerts_app(30)
+    app.store.create("alerts", untimed(8, 20 * 86400 + 30, time="2026"))
+    payload = ok(client_of(app), "list_alerts", TWENTY_DAYS_AGO)
+    assert sorted(titles(payload)) == ["Alert %d" % n for n in range(5)]
+
+
+def test_a_cursor_goes_on_the_way_its_call_read_the_range():
+    """`next` says whether its call had the store read the range or checked it alert by
+    alert, so the call that goes on reads the same list whatever was stored or deleted
+    in between."""
+    app = alerts_app(0, older=25)
+    client = client_of(app)
+    ranged = dict(TWENTY_DAYS_AGO, limit=10)
+    first = ok(client, "list_alerts", ranged)
+    stray = app.store.create("alerts", untimed(50, 20 * 86400 + 50)).id
+    second = ok(client, "list_alerts", {"cursor": first["next"], "limit": 10})
+    third = ok(client, "list_alerts", {"cursor": second["next"], "limit": 10})
+    assert titles(first) + titles(second) + titles(third) \
+        == ["Alert %d" % (24 - n) for n in range(25)] and "next" not in third
+    # A call made now checks alert by alert, and its cursor goes on that way.
+    again = ok(client, "list_alerts", ranged)
+    assert titles(again)[0] == "Alert 50" and again["returned"] == 10
+    app.store.delete("alerts", stray)
+    rest = ok(client, "list_alerts", {"cursor": again["next"], "limit": 50})
+    assert titles(again)[1:] + titles(rest) == ["Alert %d" % (24 - n) for n in range(25)]
+    assert "next" not in rest
+
+
 def test_list_alerts_gives_next_whenever_the_list_is_cut():
     """A list cut by `limit` said "more alerts match" and gave nothing to go on from.
     `next` carries the range of its call, so the call that goes on needs no times and a
