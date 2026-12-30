@@ -91,6 +91,7 @@ On the demo, the answer ended with this summary:
   "items": 37,
   "collected": 23,
   "empty": 12,
+  "partial": 0,
   "not_collected": 0,
   "error": 2,
   "no_source": 0
@@ -99,7 +100,9 @@ On the demo, the answer ended with this summary:
 
 An item is one table of evidence. `collected` means it has rows. `empty` means no
 matching event was found in the period, which is an answer too: the item for use of the
-AWS root account is empty here. `no_source` counts the empty items for which no source
+AWS root account is empty here. `partial` counts the items whose query stopped before
+it had read every matching event; such an item is never given as empty or as whole.
+`no_source` counts the empty items for which no source
 is connected at all, which is no logs and not no events. The two items in `error` are
 "Changes to users, roles and keys in Trailgrep" and "Changes to detection rules". They
 read Trailgrep's own audit index, which the test process did not have. A running server

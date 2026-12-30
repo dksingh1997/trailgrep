@@ -165,6 +165,8 @@ def _search_node(node: Dict[str, Any]) -> str:
     if node.get("node") is None:
         return "%s: no host has this name" % node["address"]
     where = "%s (%s)" % (node["address"], node["node"])
+    if node.get("asked") is False:
+        return "%s: was not asked, the look at the other nodes took all its time" % where
     if not node["answers"]:
         return "%s: does not answer" % where
     workers = "%d worker%s" % (node["workers"], "" if node["workers"] == 1 else "s")
@@ -244,6 +246,7 @@ def engine_show(ctx: Context) -> int:
     _local(ctx, "`trailgrep engine show`")
     package = _package()
     from trailgrep.engine import move
+    from trailgrep.health import probe
     provider, url = ctx.engine, ctx.engine_url
     engine = ctx.open_engine()
     shown = {"provider": provider, "url": url, "answers": _answers(engine),
@@ -261,11 +264,19 @@ def engine_show(ctx: Context) -> int:
         pairs.append(("chunk writer", CHUNK_READERS.get(writer, writer)))
     survey = getattr(engine, "survey_search_nodes", None)
     if callable(survey):                # the built-in engine, when search nodes are named
+        # The engine gives the nodes a time of their own, after which one that has not
+        # answered is listed as such. The bound here is for the look as a whole, with
+        # what comes before a node is asked: a name that is slow to look up.
+        nodes, why = None, None
         try:
-            nodes = survey()
-        except package.EngineError as err:
-            nodes = None
-            pairs.append(("search nodes", "could not be asked: %s" % output.one_line(err)))
+            nodes = probe.alone("cli-search-nodes", survey, probe.CHECK_SECONDS)
+        except (package.EngineError, probe.NotAsked) as err:
+            why = output.one_line(err)
+        except probe.Unfinished as err:
+            why = "no answer within %s" % probe.words(err.seconds)
+        if why is not None:             # said with --json too: no node is not the same
+            shown["search_nodes_error"] = why
+            pairs.append(("search nodes", "could not be asked: %s" % why))
         if nodes is not None:
             shown["search_nodes"] = nodes
             pairs.append(("search nodes", "%d of %d answer"
@@ -277,11 +288,15 @@ def engine_show(ctx: Context) -> int:
                        "the settings engine and engine_url (%s and %s)."
                        % (provider, url, PROVIDER_VARIABLE, URL_VARIABLE))
     try:
-        for name in engine.list_indexes():
+        # An engine that says it is there and then hangs in its listing is not waited
+        # for longer than one that hangs in its health check. Counting the events of an
+        # index is a search, and takes the time a search takes.
+        for name in probe.alone("cli-engine-listing", engine.list_indexes,
+                                probe.ENGINE_SECONDS, "the listing"):
             shown["indexes"].append({"index": name,
                                      "documents": move.count_documents(engine, name),
                                      "profile": engine.index_caps(name).profile})
-    except package.EngineError as err:
+    except (package.EngineError, probe.Unfinished, probe.NotAsked) as err:
         raise CliError("The search engine (%s at %s) could not list its indexes: %s"
                        % (provider, url, output.one_line(err)))
     pairs.append(("indexes", len(shown["indexes"])))
@@ -375,6 +390,7 @@ def engine_move(ctx: Context) -> int:
         said = output.one_line(err)
         raise CliError("%s%s. Check --to-url." % (said[:1].upper(), said[1:]))
     reports = result["indexes"]
+    _keep_origins(ctx, reports)
     shown["indexes"] = reports
     shown["ok"] = bool(result["ok"])
     lines = ["", output.table(reports, RESULT_COLUMNS, empty="Nothing to move.")]
@@ -400,6 +416,38 @@ def engine_move(ctx: Context) -> int:
         raise CliError("%d of %d indexes did not verify: %s. The server still uses %s at "
                        "%s." % (len(failed), len(reports), ", ".join(failed), here, here_url))
     return 0
+
+
+def _keep_origins(ctx: Context, reports: List[Dict[str, Any]]) -> None:
+    """An index that verified is told which index it is a copy of, so that `trailgrep
+    ingest` does not send it the files of that one again (`engine.move`). For an
+    engine with no place for it (`origins_kept` is false in the report) it is written
+    into the data directory, beside what that command remembers about its files,
+    which is where it looks. A data directory that cannot be written makes it a note
+    of the report."""
+    todo = [report for report in reports
+            if report.get("ok") and report.get("origins") and not report.get("origins_kept")
+            and report.get("target_uid") is not None]
+    if not todo:
+        return
+    import sqlite3
+    from trailgrep.ingest.runner import note_origins
+    from trailgrep.ingest.state import SqliteFileState
+    try:
+        os.makedirs(ctx.data_dir, exist_ok=True)
+        state = SqliteFileState(os.path.join(ctx.data_dir, "ingest.db"))
+        try:
+            for report in todo:
+                note_origins(state, report["target_uid"], report["origins"])
+        finally:
+            state.close()
+    except (OSError, sqlite3.Error) as err:
+        for report in todo:
+            report.setdefault("notes", []).append(
+                "the new engine has no place to keep which index this one is a copy of, "
+                "and the data directory %s could not be written (%s): the first "
+                "`trailgrep ingest` for the new engine reads every file again"
+                % (ctx.data_dir, getattr(err, "strerror", None) or err))
 
 
 # --------------------------------------------------------------------------- engine compact

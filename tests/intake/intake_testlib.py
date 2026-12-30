@@ -17,6 +17,7 @@ from trailgrep.api.routes import connections as connection_routes
 from trailgrep.api.routes import intake as intake_routes
 from trailgrep.api.testing import FakeApp, call
 from trailgrep.connections import Clients, ConnectionsService
+from trailgrep.core.timeutil import parse_time
 from trailgrep.engine.fake import FakeEngine
 from trailgrep.intake.service import IntakeService
 
@@ -236,9 +237,13 @@ def syslog_push(api):
 
 
 def indexed(app, svc, clock, index=INDEX):
-    """Run the connections tick and return what reached the engine, oldest first."""
+    """Run the connections tick and return what reached the engine, oldest first.
+
+    The order is that of the instants, not of their text: a time is handed back
+    without trailing zeros, and "…18.45Z" sorts after "…18.454Z" as text. Events of
+    one instant stay in the order the engine holds them."""
     svc.tick(clock.advance(10))
-    return sorted(app.engine.events(index), key=lambda event: event["_time"])
+    return sorted(app.engine.events(index), key=lambda event: parse_time(event["_time"]))
 
 
 # -- building OTLP requests by hand ------------------------------------------------------
