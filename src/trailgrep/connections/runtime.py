@@ -187,6 +187,16 @@ def _secret_values(values: Optional[Mapping[str, Any]]) -> List[str]:
     return found
 
 
+class BufferGone(Exception):
+    """Buffer objects that are remembered as waiting to be indexed are not in the store.
+    `message` says which and what happens to their events, `fix` what to check."""
+
+    def __init__(self, message: str, fix: str):
+        super().__init__(message)
+        self.message = message
+        self.fix = fix
+
+
 def explain(err: BaseException, method: str, source_type: str,
             settings: Optional[Mapping[str, Any]] = None, prefix: str = "",
             stage: str = "") -> Dict[str, Any]:
@@ -209,6 +219,9 @@ def explain(err: BaseException, method: str, source_type: str,
     if isinstance(err, ConnectionsError):
         return {"kind": "config", "retry_after": None, "message": err.message,
                 "fix": "Edit the connection and correct that setting."}
+    if isinstance(err, BufferGone):
+        return {"kind": "other", "retry_after": None, "message": err.message,
+                "fix": err.fix}
     if isinstance(err, CollectorError):
         found = pull_failure(err, source_type, secrets)
         kind = "other"
@@ -245,8 +258,8 @@ def explain(err: BaseException, method: str, source_type: str,
                    "connection_id) to see which step fails. Trailgrep keeps retrying."}
 
 
-__all__ = ["BUSY", "ClaimedState", "Claims", "PrefixedStreamState", "RecordingBuffer",
-           "event_hook", "explain"]
+__all__ = ["BUSY", "BufferGone", "ClaimedState", "Claims", "PrefixedStreamState",
+           "RecordingBuffer", "event_hook", "explain"]
 
 
 def event_hook(detect: Any, plan: Any) -> Any:
