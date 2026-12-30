@@ -291,8 +291,11 @@ export function columnChoices(fields, chosen) {
 }
 
 // The server's history (GET /v1/query/history items: {id, query, start, end, ran_at,
-// runs, matched, total_ms, how}) as rows for the history dialog, newest first, one row
-// per query text and time range.
+// runs, matched, more, at_least, total_ms, how}) as rows for the history dialog, newest
+// first, one row per query text and time range. A run that stopped before it had counted
+// every matching event has no total: `matched` is null, `more` is true and `at_least` is
+// how many it had found. The row keeps that as `atLeast` (null when the run was whole,
+// or when the entry does not say).
 export function historyRows(items) {
   const seen = new Set();
   const out = [];
@@ -326,6 +329,8 @@ export function mergeHistory(local, serverItems) {
     const clean = typeof text === "string" ? text.trim() : "";
     if (clean === "" || clean === "*" || seen.has(clean)) return;
     seen.add(clean);
+      cut: item.more === true,
+      atLeast: item.more === true && typeof item.at_least === "number" ? item.at_least : null,
     out.push(clean);
   };
   for (const text of local || []) add(text);
