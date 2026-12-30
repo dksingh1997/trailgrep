@@ -72,6 +72,35 @@ test("response times: the times in force per severity, saved through the checked
   assert.equal(t.calls("getAlertSla").length, 2);
 });
 
+test("response times: the version that was read goes back with the save; a save over someone else's change is refused, said and read again", async () => {
+  const theirs = Object.assign({}, SLA, { version: 4, targets: Object.assign({}, SLA.targets, { critical: target("5m", 300, "4h", 14400) }) });
+  const reads = [Object.assign({}, SLA, { version: 3 }), theirs];
+  let answer = refusal(409, { code: "version_conflict", message: "setting alert_sla was changed by someone else: you sent version 3, the current version is 4; read it again and retry", expected: 3, actual: 4 });
+  let read = 0;
+  const t = await open("alert_sla.js", { getAlertSla: () => Promise.resolve(reads[Math.min(read++, 1)]), putAlertSla: (...args) => answer(...args) });
+  type(fieldNamed(t.el, "low.resolve"), "5d");
+  await submit(t.el);
+  assert.equal(t.calls("putAlertSla")[0].args[0].version, 3);
+  assert.ok(toasts().includes("Someone else changed the response times while this page was open, so nothing was saved."), toasts());
+  assert.equal(toasts().includes("Saved the response times"), false);
+  // The form shows what the other administrator saved; the next save starts from it.
+  assert.equal(t.calls("getAlertSla").length, 2);
+  assert.equal(fieldNamed(t.el, "critical.acknowledge").value, "5m");
+  assert.equal(fieldNamed(t.el, "low.resolve").value, "7d");
+  answer = () => Promise.resolve(theirs);
+  type(fieldNamed(t.el, "low.resolve"), "5d");
+  await submit(t.el);
+  const again = t.calls("putAlertSla")[1].args[0];
+  assert.equal(again.version, 4);
+  assert.deepEqual([again.value.critical.acknowledge, again.value.low.resolve], ["5m", "5d"]);
+  assert.ok(toasts().includes("Saved the response times"));
+
+  // Nothing stored is version 0, and the first save says so.
+  const first = await open("alert_sla.js", { getAlertSla: () => Promise.resolve(Object.assign({}, SLA, { version: 0 })), putAlertSla: () => Promise.resolve(SLA) });
+  await submit(first.el);
+  assert.equal(first.calls("putAlertSla")[0].args[0].version, 0);
+});
+
 test("response times: Reset to defaults says what the defaults are and removes the setting; a stored value that is not used is said", async () => {
   const t = await open("alert_sla.js", { getAlertSla: () => Promise.resolve(Object.assign({}, SLA, { problems: ["The setting alert_sla is not used, so the default targets apply: `urgent` is not a severity."] })), deleteSetting: refusal(404, { code: "not_found", message: "no setting named alert_sla" }) });
   assert.ok(textOf(t.el).includes("`urgent` is not a severity."));
@@ -127,8 +156,31 @@ test("risk score: nothing stored shows the defaults; only what differs from them
   type(fieldNamed(t.el, "window_days"), "14");
   type(fieldNamed(t.el, "state.acknowledged"), "0.75");
   await submit(t.el);
-  assert.deepEqual(t.calls("putSetting")[0].args, ["entity_risk", { value: { window_days: 14, severity: { high: 30 }, state: { acknowledged: 0.75 }, watchlist: 25 } }]);
+  // Nothing was stored when the page read it: the save says so with version 0, and the
+  // server stores it only while that is still so.
+  assert.deepEqual(t.calls("putSetting")[0].args, ["entity_risk", { value: { window_days: 14, severity: { high: 30 }, state: { acknowledged: 0.75 }, watchlist: 25 }, version: 0 }]);
   assert.ok(toasts().includes("Saved the risk score"));
+});
+
+test("risk score: the version that was read goes back with the save; a save over someone else's change is refused, said and read again", async () => {
+  const theirs = { name: "entity_risk", value: { severity: { high: 55 } }, version: 3, updated_at: "2026-12-24T10:05:00.000000Z" };
+  const reads = [{ name: "entity_risk", value: { severity: { high: 30 } }, version: 2, updated_at: "2026-12-24T10:00:00.000000Z" }, theirs];
+  let answer = refusal(409, { code: "version_conflict", message: "setting entity_risk was changed by someone else: you sent version 2, the current version is 3; read it again and retry", expected: 2, actual: 3 });
+  let read = 0;
+  const t = await open("entity_risk.js", { getSetting: () => Promise.resolve(reads[Math.min(read++, 1)]), putSetting: (...args) => answer(...args) });
+  type(fieldNamed(t.el, "watchlist"), "25");
+  await submit(t.el);
+  assert.deepEqual(t.calls("putSetting")[0].args, ["entity_risk", { value: { severity: { high: 30 }, watchlist: 25 }, version: 2 }]);
+  assert.ok(toasts().includes("Someone else changed the risk score while this page was open, so nothing was saved."), toasts());
+  assert.equal(toasts().includes("Saved the risk score"), false);
+  // The form shows what the other administrator saved; the next save starts from it.
+  assert.equal(t.calls("getSetting").length, 2);
+  assert.equal(fieldNamed(t.el, "severity.high").value, "55");
+  assert.equal(fieldNamed(t.el, "watchlist").value, "10");
+  answer = () => Promise.resolve(Object.assign({}, theirs, { version: 4 }));
+  type(fieldNamed(t.el, "watchlist"), "25");
+  await submit(t.el);
+  assert.deepEqual(t.calls("putSetting")[1].args, ["entity_risk", { value: { severity: { high: 55 }, watchlist: 25 }, version: 3 }]);
 });
 
 test("risk score: a stored value is shown over the defaults; the server's key path lands at that field", async () => {
