@@ -237,6 +237,21 @@ Two things follow:
 `GET /v1/status` shows for each job, under `scheduler.jobs`, how often this process
 found the interval already taken (`already_run`).
 
+## Connections with more than one process
+
+The position of every connection (its cursor, its counters, its error streak, the
+progress of a backfill) is in `connections.db` in the data directory, and every process
+opens that file. The process that holds the lease runs the connections. Any process
+answers requests, and some requests write to the same state: rotating credentials and
+resuming clear the error streak, a pushed request counts what it received, a cancel
+marks a backfill. Each such change is one transaction that changes only its own fields,
+so a request answered by one process does not undo the cursor that the other process
+saved at the same moment, and no event is read from a vendor twice because of it.
+
+Two processes that start at the same moment on a new data directory, or on one of an
+earlier release that has to be brought up to date, both come up with their connections
+service.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
