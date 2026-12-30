@@ -323,6 +323,23 @@ Columns the engine does not aggregate, such as `values(...)`, are made from a re
 at most 1,000 events of each group that becomes an alert. Whether the rule fires never
 depends on that read.
 
+One request of the screen asks for at most 20,000 buckets. A range that holds more
+windows than that (about 69 days of a five-minute window, 14 of a one-minute window) is
+asked for in pieces, and every piece ends where a bucket ends, wherever the range
+starts. Each bucket of a group is so counted once, with all its events. The number is
+`TRAILGREP_DETECT_SCREEN_BUCKETS`, from 1 to 60000, read from the environment when the
+server starts; a value that is not a whole number is replaced by the default, and one
+outside the range by the nearest end of it. A smaller number makes more and smaller
+requests and changes no result. When the pass that counts per group, or the one with
+shorter buckets, would need more than 16 requests, that pass is not made: every
+candidate the pass before it left is then decided by the rule's own query, which is
+slower and leaves nothing out.
+
+A group value that is a number in some events and the same digits as text in others
+(`7` and `"7"`) is two rows of the rule's result and one group of the screen. The screen
+adds the two, so it can only keep such a group as a candidate, and the rule's own query
+decides it: the buckets never settle it.
+
 ### When an evaluation fails
 
 A backtest evaluates the rule many times, and one evaluation can fail by itself: the
@@ -369,6 +386,9 @@ result to mark and the backtest fails with the error.
   was read, and the result is then `partial`.
 - In `screened` and `aggregate` mode at most 1,500 evaluations are run. Beyond that the
   newest ones are, and the result is `partial`.
+- In `screened` mode a range of more than 20,000 windows
+  (`TRAILGREP_DETECT_SCREEN_BUCKETS`) is screened in pieces. The result is the same as
+  for a shorter range; it is not `partial` for that.
 - A rule whose first stage the engine cannot compute, or whose filter the engine cannot
   answer exactly (a pattern made of punctuation, for example), is computed from events.
   When they do not fit one read, the newest are read and the result is `partial`.

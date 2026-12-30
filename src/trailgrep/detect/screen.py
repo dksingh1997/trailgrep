@@ -241,18 +241,51 @@ def decide(expr: Any, values: Dict[str, Interval]) -> Optional[bool]:
 
 
 class Buckets(object):
-    """The rows of a screen query: per bucket start and group value, the columns."""
+    """The rows of a screen query: per bucket start and group value, the columns.
 
-    def __init__(self, span: int) -> None:
+    aggs: the aggregates the query asked for. Their `func` says how a second row of one
+    bucket and group is taken together with the first (`add`)."""
+
+    def __init__(self, span: int, aggs: Sequence[Any] = ()) -> None:
         self.span = int(span)
         self.cells: Dict[int, Dict[Optional[str], Dict[str, Any]]] = {}
         self.raw: Dict[str, Any] = {}       # group as text -> the value the engine gave
+        self.kinds: Dict[str, str] = dict((agg.alias, agg.func) for agg in aggs)
+        #: The groups whose cells are a bound from above and not what the bucket holds
+        #: exactly: a bucket of the group came back in more than one row, or the text
+        #: of the group stands for more than one value of the engine (the number 1 and
+        #: the text "1"), each of which is a row of its own in the rule's result. The
+        #: coarse pass needs no more than a bound. The fine pass leaves such a group
+        #: to the rule's own query.
+        self.loose: Set[Optional[str]] = set()
 
     def groups(self, start: int) -> Dict[Optional[str], Dict[str, Any]]:
         return self.cells.get(int(start)) or {}
 
     def starts(self) -> List[int]:
         return sorted(self.cells)
+
+    def add(self, start: int, group: Optional[str], row: Dict[str, Any]) -> None:
+        """Take the row of one bucket and group. A second row for the same bucket and
+        group is added to the first, never put in its place: a part of the events of
+        the bucket counted for all of them is how a group that fires gets left out."""
+        cells = self.cells.setdefault(int(start), {})
+        held = cells.get(group)
+        if held is None:
+            cells[group] = row
+            return
+        both = dict(held)
+        for column, kind in self.kinds.items():
+            both[column] = _together(kind, held.get(column), row.get(column))
+        cells[group] = both
+        self.loose.add(group)
+
+    def stands_for(self, group: str, value: Any) -> None:
+        """Keep the value the engine gave for a group. Two values with one text (the
+        number 1 and the text "1") are one group here and two rows of the rule."""
+        held = self.raw.setdefault(group, value)
+        if type(held) is not type(value) or held != value:
+            self.loose.add(group)
 
 
 def _as_number(value: Any) -> Optional[float]:
@@ -262,27 +295,55 @@ def _as_number(value: Any) -> Optional[float]:
     return None if math.isnan(number) or math.isinf(number) else number
 
 
-def read_buckets(result: Any, span: int, group: Optional[str]) -> Optional[Buckets]:
+def _together(kind: str, first: Any, second: Any) -> Any:
+    """What a column holds for two rows of one bucket and group taken together, as a
+    bound: counts and sums are added, distinct counts too (the two rows hold at most
+    that many values between them), of a minimum the smaller and of a maximum the
+    larger is kept. A row without a number there says nothing about the other. Of an
+    aggregate this module does not ask for, nothing is known."""
+    if _as_number(first) is None:
+        return second
+    if _as_number(second) is None:
+        return first
+    if kind in ("count", "sum", "dc"):
+        return first + second
+    if kind == "min":
+        return min(first, second)
+    if kind == "max":
+        return max(first, second)
+    return None
+
+
+def read_buckets(result: Any, span: int, group: Optional[str],
+                 into: Optional[Buckets] = None) -> Optional[Buckets]:
     """The buckets of a `timechart` result, or None when it cannot be relied on: it was
-    not computed by the engine's aggregation, a list of groups was cut, or a bucket does
-    not start on a multiple of `span`."""
+    not computed by the engine's aggregation, a list of groups was cut, a bucket does
+    not start on a multiple of `span`, or a row does not say how many events it holds.
+
+    into: the buckets to add the rows to (`Buckets.add`); those of the same query over
+    another range. Without it they are read by themselves, and a (bucket, group) that
+    comes back in two rows cannot be relied on: nothing says how to add them."""
     meta = getattr(result, "meta", None)
     meta = meta if isinstance(meta, dict) else {}
     if not getattr(result, "is_table", False) or not meta.get("pushdown") \
             or meta.get("partial") or meta.get("more"):
         return None
-    out = Buckets(span)
+    out = Buckets(span) if into is None else into
     for row in result.records():
         moment = epoch(row.get("_time"))
         if moment is None or int(moment) != moment or int(moment) % int(span):
+            return None
+        if COUNT in out.kinds and _as_number(row.get(COUNT)) is None:
             return None
         value = None
         if group is not None:
             if row.get(group) is None:
                 return None
             value = leaf_to_str(row[group])
-            out.raw.setdefault(value, row[group])
-        out.cells.setdefault(int(moment), {})[value] = row
+            out.stands_for(value, row[group])
+        if not out.kinds and value in out.groups(int(moment)):
+            return None
+        out.add(int(moment), value, row)
     return out
 
 
