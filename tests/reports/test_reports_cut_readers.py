@@ -203,7 +203,7 @@ def test_the_audit_entry_of_a_run_says_whether_it_is_complete_and_what_is_missin
     assert entry["action"] == "report.run" and entry["outcome"] == "success"
     assert entry["detail"] == {
         "run_id": run["id"], "trigger": "manual", "status": "delivered", "ran_as": "system",
-        "scheduled_for": None, "error": None, "complete": False, "errors": 0,
+        "scheduled_for": None, "code": None, "complete": False, "errors": 0,
         "incomplete": 0, "cut": 1, "skipped": 0}
     whole = service.create(report([WHOLE], name="Whole"))
     service.run_now(caller(app), whole.id)

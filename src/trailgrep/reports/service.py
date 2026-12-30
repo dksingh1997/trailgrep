@@ -58,10 +58,17 @@ Sent once for a due time
     full disk), nothing is sent and nothing is recorded, and the next tick tries
     again. A run that failed is made once for its due time and names the next due
     time as the time the report is made again (`next_try`).
+
+What the audit log is told of a run
+    That it was made, what started it, for which due time, as which account, how it
+    ended, and how much of the report it holds as numbers. For a failed run it is told
+    one fixed word for what failed (`code`), and never the run's `error`: see
+    `_audited`.
 """
 
 import hashlib
 import os
+import re
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -79,7 +86,8 @@ from .runner import skipped as left_out
 from .runs import DEFAULT_KEEP, RunLog
 
 __all__ = ["NAME", "TICK_SECONDS", "ReportService", "NotOwner", "create",
-           "MAX_OUTPUT_BYTES", "SCHEDULE_PERMISSION", "QUERY_PERMISSION", "UNKNOWN_OUTCOME"]
+           "MAX_OUTPUT_BYTES", "SCHEDULE_PERMISSION", "QUERY_PERMISSION", "UNKNOWN_OUTCOME",
+           "OWNER_CANNOT_RUN", "OUTPUT_TOO_LARGE", "NOT_DELIVERED", "RUN_FAILED"]
 
 NAME = "reports"
 TICK_SECONDS = 60
@@ -92,6 +100,15 @@ UNKNOWN_OUTCOME = ("This run was recorded before the report was sent, and what h
                    "or the server stopped or could not write the outcome: then it is not "
                    "known whether the report was delivered. It is not sent again for "
                    "this due time: when it did not arrive, run the report by hand.")
+#: What the audit event of a failed run says failed, in place of the run's error text.
+#: A part that failed gives its own code (`invalid_query`, `partial_result`,
+#: `lower_bound`, `evidence_failed`, ...). These are the words for the rest: the account
+#: the report runs as could not run it; the output is more than is kept for one run;
+#: the report was made and could not be sent; and anything else.
+OWNER_CANNOT_RUN, OUTPUT_TOO_LARGE = "owner_cannot_run", "output_too_large"
+NOT_DELIVERED, RUN_FAILED = "not_delivered", "run_failed"
+#: A code is a word of the program. Anything else is not passed on as one.
+_CODE = re.compile(r"^[a-z][a-z0-9_]*$")
 #: What an owner must still hold for the schedule to run in their name.
 SCHEDULE_PERMISSION = "dashboards:write"
 #: A report runs queries, so the account it runs as must be allowed to run them.
@@ -150,9 +167,9 @@ class ReportService(object):
         #: the send takes, in which its record says that nothing is recorded yet.
         self._sending = {}  # type: Dict[str, str]
         #: Scheduled runs that were sent and whose outcome could not be written over
-        #: their record yet: run id -> (actor, run). A later tick writes it; until then
-        #: a reader here gets the outcome from this.
-        self._unwritten = {}  # type: Dict[str, Tuple[Any, Dict[str, Any]]]
+        #: their record yet: run id -> (actor, run, what failed). A later tick writes
+        #: it; until then a reader here gets the outcome from this.
+        self._unwritten = {}  # type: Dict[str, Tuple[Any, Dict[str, Any], Optional[str]]]
 
     def stop(self) -> None:
         # One more try for an outcome that is known here and not on the file yet: without
@@ -441,16 +458,17 @@ class ReportService(object):
         return model.iso(found) if found is not None else None
 
     def _finish(self, actor: Any, run: Dict[str, Any], files: List[Dict[str, Any]],
-                claimed: bool = False) -> Optional[Dict[str, Any]]:
+                claimed: bool = False, why: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Record a run that has ended and write its audit event. `claimed`: the run
-        took its due time before it was sent. None for a scheduled run whose due time
-        another process recorded first: that due time has its run, and this is not it."""
+        took its due time before it was sent. `why`: for a failed run, the word for
+        what failed. None for a scheduled run whose due time another process recorded
+        first: that due time has its run, and this is not it."""
         run["finished_at"] = model.iso(self.app.now())
         if claimed:
             # The report went out. What happened is kept here until it is written over
             # the record: when that fails now, a later tick writes it, and the due time
             # stays taken either way.
-            self._unwritten[run["id"]] = (actor, run)
+            self._unwritten[run["id"]] = (actor, run, why)
             try:
                 return self._settle(run["id"], files)
             except Exception as err:  # noqa: BLE001 - written at a later tick
@@ -462,7 +480,7 @@ class ReportService(object):
             self.log.add(run, files)
         elif not self.log.claim(run, files):
             return None
-        return self._audited(actor, run)
+        return self._audited(actor, run, why)
 
     def _settle(self, run_id: str,
                 files: Sequence[Mapping[str, Any]] = ()) -> Optional[Dict[str, Any]]:
@@ -474,26 +492,46 @@ class ReportService(object):
         held = self._unwritten.get(run_id)
         if held is None:
             return None             # written already
-        actor, run = held
+        actor, run, why = held
         kept = self.store.find("reports", run["report_id"]) is not None
         if kept:
             self.log.add(run, files)
         self._unwritten.pop(run_id, None)
-        self._audited(actor, run)
+        self._audited(actor, run, why)
         return run if kept else None
 
-    def _audited(self, actor: Any, run: Dict[str, Any]) -> Dict[str, Any]:
+    def _audited(self, actor: Any, run: Dict[str, Any],
+                 why: Optional[str] = None) -> Dict[str, Any]:
+        """Write the audit event of a run that has ended. `why`: for a failed run, the
+        word for what failed.
+
+        The event does not carry the run's `error`. That text is put together while the
+        data is read and rendered: the engine's message for a part, the note of a query
+        with its counts, the words of an exception, the answer of a sink. So it can
+        quote what the run read. The audit log is read with `audit:read`, also by
+        people whose data scope hides those events, and an event is the same for every
+        reader: what a caller who may not read the run is not told on the run, they
+        are not told here. The text stays on the run, for who may read its output, and
+        the event names the run. In its place the event says what failed as one fixed
+        word (`code`).
+
+        The numbers stay. They count parts and copy nothing a run read. A query that
+        a run makes for an account is in the audit log itself, with how many events it
+        matched and whether it read all of them (`query.run`), so the numbers tell an
+        audit reader little that the log does not hold already. And the status does not
+        say it: a run that was sent can hold less than the report asks for."""
         run.pop("slot", None)
+        failed = run["status"] == "failed"
+        if failed and not (isinstance(why, str) and _CODE.match(why)):
+            why = RUN_FAILED
         self.app.audit(actor, "report.run", run["report_id"],
                        {"run_id": run["id"], "trigger": run["trigger"], "status": run["status"],
                         "ran_as": run["ran_as"], "scheduled_for": run["scheduled_for"],
-                        "error": run["error"],
-                        # The status does not say it: a run that was sent can hold less
-                        # than the report asks for.
+                        "code": why if failed else None,
                         "complete": run["complete"], "errors": run["errors"],
                         "incomplete": len(run["incomplete"]), "cut": len(run["cut"]),
                         "skipped": len(run["skipped"])},
-                       "failure" if run["status"] == "failed" else "success")
+                       "failure" if failed else "success")
         return run
 
     def _held(self, body: Mapping[str, Any],
@@ -537,6 +575,7 @@ class ReportService(object):
         files = []  # type: List[Dict[str, Any]]
         document = None
         to_send = False
+        why = None  # type: Optional[str]     # what failed, for the audit event
         try:
             document = self.runner.document(request, body, as_of, report_id=record.id,
                                             ran_as=run["ran_as"], as_owner=as_owner)
@@ -553,6 +592,7 @@ class ReportService(object):
             total = sum(len(item["data"]) for item in files)
             if total > MAX_OUTPUT_BYTES:
                 files = []
+                why = OUTPUT_TOO_LARGE
                 raise ValueError("The output is %d MB, more than the %d MB kept for one "
                                  "run. Narrow the queries or lower the row limits."
                                  % (total // (1024 * 1024), MAX_OUTPUT_BYTES // (1024 * 1024)))
@@ -563,6 +603,7 @@ class ReportService(object):
                             for item in files]
             failed = first_failure(document)
             if failed is not None:
+                why = failed.get("code")
                 run["error"] = "%s: %s" % (failed["where"], failed["message"]) \
                     if failed.get("where") else str(failed["message"])
                 if document["errors"] > 1:
@@ -572,6 +613,7 @@ class ReportService(object):
             else:
                 run["status"] = "succeeded"
         except Exception as err:  # noqa: BLE001 - the run records why it failed
+            why = why or getattr(err, "code", None)
             self._failed(record, run, err)
         claimed = False
         try:
@@ -597,12 +639,14 @@ class ReportService(object):
                     if outcome["status"] == "delivered":
                         run["status"] = "delivered"
                     else:
+                        why = NOT_DELIVERED
                         run["error"] = outcome["detail"]
                 except Exception as err:  # noqa: BLE001 - the run records why it failed
+                    why = NOT_DELIVERED
                     self._failed(record, run, err)
             if run["status"] == "failed":
                 run["next_try"] = self._next_try(body, slot)
-            return self._finish(request, run, files, claimed)
+            return self._finish(request, run, files, claimed, why)
         finally:
             # Its outcome is written, or kept in `_unwritten`: a reader may see the run.
             self._sending.pop(run["id"], None)
@@ -697,7 +741,8 @@ class ReportService(object):
                                           record.body.get("owner") or "system")
                         run["error"] = reason
                         run["next_try"] = self._next_try(record.body, slot)
-                        done = self._finish(Principal.system(), run, [])
+                        done = self._finish(Principal.system(), run, [],
+                                            why=OWNER_CANNOT_RUN)
                     else:
                         done = self._execute(record, request, slot, "schedule", slot,
                                              as_owner=True)

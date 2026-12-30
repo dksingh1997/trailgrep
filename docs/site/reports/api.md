@@ -89,6 +89,23 @@ Create, change, delete, take ownership, run and download each write an event to 
 (`skipped`), so the audit log tells a run that was sent with less than the report asks
 for from one that holds all of it.
 
+For a run that failed, the detail has `code`: one word for what failed. It is the code
+of the first part that failed (`invalid_query`, `partial_result`,
+`unverified_publication`, `lower_bound`, `evidence_failed`, or an error code of the
+API), `owner_cannot_run` when the account the report runs as could not run it,
+`output_too_large`, `not_delivered` when the report was made and could not be sent, and
+`run_failed` for anything else. For a run that did not fail it is null.
+
+The event does not carry the run's `error`. That text is put together while the data is
+read: it names the part that failed and gives the engine's message, the note of a query
+with its counts, or the answer of a sink, so it can quote what the run read. The audit
+log is read with `audit:read`, also by people whose
+[data scope](../admin/data-scope.md) hides those events, and an event is the same for
+every reader. The text is on the run (`GET /v1/reports/{id}/runs/{run_id}`), where it is
+given to those who may read the run's output. The numbers stay in the event: they count
+parts and copy nothing that was read, and a query that a run makes for an account is in
+the audit log itself (`query.run`), with how many events it matched.
+
 Every route refuses what it does not read. A query parameter or a body field that is
 not listed for the route answers 400 `invalid_request`, names it in `field` and lists
 what the route takes in `accepted`:
