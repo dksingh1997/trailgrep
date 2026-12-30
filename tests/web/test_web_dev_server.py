@@ -311,3 +311,83 @@ def test_demo_falls_back_to_its_own_small_seeding():
         assert found["events"][0]["eventName"] == "CreateUser"
     finally:
         made.close()
+
+
+def test_a_server_without_its_routes_fails_at_once_and_says_why(monkeypatch):
+    """Under six suites at once the test server twice came up without its sign-in routes.
+    All that was printed was `POST /v1/auth/setup answered 404: No such endpoint`, two
+    minutes into the test, because three places kept the reason to themselves: `pkgutil`
+    answers a folder it cannot list with no modules, the server started with no
+    endpoint, and the builder tried its other seeding on a second server. Now the first
+    of them speaks, at the start."""
+    import errno
+    from mockgen import realapp
+    from trailgrep.api import routes
+    folder = os.path.abspath(routes.__path__[0])
+    real = os.listdir
+
+    def refused(path="."):
+        if os.path.abspath(str(path)) == folder:
+            raise PermissionError(errno.EPERM, "Operation not permitted", path)
+        return real(path)
+
+    monkeypatch.setattr(os, "listdir", refused)
+    started = []
+    monkeypatch.setattr(realapp, "set_up", lambda demo: started.append(demo))
+    for asked in ({"fallback": False}, {}, {"first_run": True}):
+        with pytest.raises(routes.RoutesMissing) as caught:
+            dev_server.make_demo(now=realapp.TEST_NOW, **asked)
+        assert str(caught.value).endswith("cannot be read (Operation not permitted).")
+    assert started == [], "no setup was tried on a server without routes"
+
+
+def test_a_server_that_lacks_one_route_module_is_not_handed_out(monkeypatch):
+    import importlib
+    from mockgen import realapp
+    real = importlib.import_module
+
+    def load(name, package=None):
+        if name == "trailgrep.api.routes.reports":
+            raise ImportError("reports.py cannot be read")
+        return real(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", load)
+    with pytest.raises(realapp.Incomplete) as caught:
+        realapp.build(first_run=True)
+    assert str(caught.value) == ("The server started without the route module reports (ImportError: reports.py "
+                                 "cannot be read), so its endpoints would answer 404.")
+
+
+def test_a_demo_package_that_fails_is_an_error_for_the_tests_and_a_reason_for_a_demo(monkeypatch):
+    from mockgen import realapp
+
+    def failing(app, **asked):
+        raise ValueError("the story has no events")
+
+    # The web tests are written against the package's data: its own error, as raised.
+    monkeypatch.setattr(realapp, "package_seed", lambda: (failing, None))
+    with pytest.raises(ValueError, match="the story has no events"):
+        realapp.build(now=realapp.TEST_NOW, fallback=False)
+    monkeypatch.setattr(realapp, "package_seed", lambda: (None, "trailgrep.demo cannot be imported (ImportError: no)"))
+    with pytest.raises(RuntimeError) as caught:
+        realapp.build(now=realapp.TEST_NOW, fallback=False)
+    assert str(caught.value) == "The demo data cannot be loaded: trailgrep.demo cannot be imported (ImportError: no)."
+
+    # A demo for a person still starts, with the small seeding, and says why.
+    monkeypatch.setattr(realapp, "package_seed", lambda: (failing, None))
+    made = realapp.build(now=realapp.TEST_NOW)
+    try:
+        assert made.seeded["by"] == "web/mockgen/realapp.py"
+        assert made.seeded["why"] == "trailgrep.demo.seed failed (ValueError: the story has no events)"
+    finally:
+        made.close()
+
+    # When the small seeding fails as well, the error says what led to it.
+    def broken(demo, now, scale, why):
+        raise RuntimeError("POST /v1/rules answered 500")
+
+    monkeypatch.setattr(realapp, "_from_here", broken)
+    with pytest.raises(RuntimeError) as caught:
+        realapp.build(now=realapp.TEST_NOW)
+    assert str(caught.value) == ("The small seeding failed (RuntimeError: POST /v1/rules answered 500). It was used "
+                                 "because: trailgrep.demo.seed failed (ValueError: the story has no events).")

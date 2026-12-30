@@ -60,7 +60,7 @@ AUDIT_ACTIONS = {
 #: How many of the audit events that still wait to be indexed one table looks at, to
 #: count the changes among them that it does not hold.
 WAITING_LOOK = 20000
-_MICROS_A_SECOND = 10 ** 6
+_MILLIS_A_SECOND = 1000
 
 
 def _iso(epoch: Optional[float]) -> Optional[str]:
@@ -157,13 +157,12 @@ def _waiting(app: Any, source: str, start: int, end: int) -> Tuple[int, bool]:
     """The changes of a source whose audit events still wait to be indexed: `(how many,
     whether more events wait than were looked at)`. The period is taken with its last
     second, so that no change at its end is left uncounted."""
-    places = app.store.newest_audit((int(end) + 1) * _MICROS_A_SECOND,
-                                    int(start) * _MICROS_A_SECOND, WAITING_LOOK + 1)
-    looked = places[:WAITING_LOOK]
-    events = app.store.audit_events([outbox_id for _, outbox_id in looked])
-    count = sum(1 for event in events.values()
+    events = app.store.waiting_audit(((int(end) + 1) * _MILLIS_A_SECOND, ""),
+                                     int(start) * _MILLIS_A_SECOND, WAITING_LOOK + 1)
+    looked = events[:WAITING_LOOK]
+    count = sum(1 for event in looked
                 if matches(event.get("action") or "", AUDIT_ACTIONS[source]))
-    return count, len(places) > len(looked)
+    return count, len(events) > len(looked)
 
 
 def _audit(source: str) -> Callable[..., Dict[str, Any]]:

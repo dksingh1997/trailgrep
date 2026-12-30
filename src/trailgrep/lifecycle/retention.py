@@ -17,6 +17,7 @@ What an index record carries for it:
 
     apply(app, "main")         push one index now -> {"applied", "engine_days", "note"}
     reconcile(app, now)        every managed or held index whose engine differs
+    create_index(app, "main", 30)   have the engine make an index that is missing
     may_expire(app, "main")    may old events of the index be removed now, and why not
 """
 
@@ -27,7 +28,7 @@ from ..queryapi.errors import conflict
 from ..queryapi.timerange import rfc3339
 
 __all__ = ["KIND", "apply", "reconcile", "engine_days", "target", "may_expire", "CANNOT",
-           "HELD"]
+           "HELD", "create_index"]
 
 KIND = "indexes"
 CANNOT = ("The period is saved, but this search engine cannot change the retention of an "
@@ -57,6 +58,37 @@ def target(body: Dict[str, Any]) -> Tuple[bool, Optional[int]]:
     if body.get("retention_managed"):
         return True, body.get("retention_days")
     return False, None
+
+
+def create_index(app: Any, engine_name: str, retention_days: Optional[int] = None,
+                 **options: Any) -> Optional[int]:
+    """Have the engine make the index when it does not have it (`create_index` of the
+    engine, with `options`), and return the retention period it was asked to make it
+    with. For whatever makes an index on the way to something else: a connection, the
+    built-in indexes at the start of the server.
+
+    A record can outlive its index: the engine lost the index, or was replaced by an
+    empty one. What the record says still stands, so the period is decided from it,
+    read with the gate of the index held (`holds.gate`):
+
+    - under legal hold the index is made without a period, whatever the caller asked
+      for. The engine removes old events by the period it holds, and Quickwit does so
+      by itself, so a period that waits for the daily comparison to be taken off again
+      is a day in which held events can go;
+    - a record whose period was set here (`retention_managed`) gives that period;
+    - otherwise the caller's period is used, as for a name without a record.
+
+    A hold that is placed at the same moment waits for the gate: it finds the index
+    made, and takes its period off. Raises what the engine raises, and 503
+    `index_busy` when the gate is not free in time; then nothing was made."""
+    from .holds import gate
+    with gate(app, engine_name):
+        record = app.store.find(KIND, engine_name)
+        managed, days = target(record.body if record is not None else {})
+        if not managed:
+            days = retention_days
+        app.engine.create_index(engine_name, retention_days=days, **options)
+    return days
 
 
 def apply(app: Any, engine_name: str, actor: Any = None, now: Optional[float] = None,

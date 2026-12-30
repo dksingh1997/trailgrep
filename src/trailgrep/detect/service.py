@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
@@ -593,31 +593,39 @@ class DetectService(object):
         return {"supported": not stream, "pending": False, "windows_missed": 0,
                 "note": STREAM_NOTE if stream else None}
 
-    def alert_stats(self, now: Optional[float] = None, days: int = 7) -> Dict[str, Dict[str, Any]]:
+    def alert_stats(self, now: Optional[float] = None, days: int = 7,
+                    visible: Any = None) -> Dict[str, Dict[str, Any]]:
         """Per rule: alerts in the last `days`, when it last fired, false-positive share.
         The store counts them over every alert of those days (`alert_counts`), so a
-        rule's figures do not depend on how many alerts other rules opened since."""
+        rule's figures do not depend on how many alerts other rules opened since.
+        `visible` is `Visibility.alert` of a caller whose data scope is limited: then
+        every alert and detection of those days is read, and only the ones it gives are
+        counted (None: every one, counted by the store)."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
         since = now - days * 86400
-        for rule_id, found in self.detections.alert_counts(start=since).items():
+        # A staging rule raises no alerts; what it would have raised is what counts.
+        staging = [rule.id for rule in self.rules() if rule.status == "staging"]
+        if visible is not None:
+            counted, staged = self._counts_seen(visible, since, staging)
+        else:
+            counted = self.detections.alert_counts(start=since)
+            staged = self.detections.detection_counts(staging, start=since, status="staging") \
+                if staging else {}
+        for rule_id, found in counted.items():
             row = out[rule_id] = {
                 "hits_7d": found["alerts"], "last_fired_at": found["last_fired_at"],
                 "judged": found["judged"], "false_positive": found["false_positive"]}
             if found["closed"]:
                 row["closed"] = found["closed"]
                 row["closed_false_positive"] = found["closed_false_positive"]
-        # A staging rule raises no alerts; what it would have raised is what counts.
-        staging = [rule.id for rule in self.rules() if rule.status == "staging"]
-        if staging:
-            for rule_id, found in self.detections.detection_counts(
-                    staging, start=since, status="staging").items():
-                row = out.setdefault(rule_id, {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += found["detections"]
-                fired = found["last_fired_at"]
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
+        for rule_id, found in staged.items():
+            row = out.setdefault(rule_id, {
+                "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
+            row["hits_7d"] += found["detections"]
+            fired = found["last_fired_at"]
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
         for row in out.values():
             row["alerts_per_day"] = round(row["hits_7d"] / float(days), 2)
             row["false_positive_share"] = round(row["false_positive"] / float(row["judged"]), 2) \
@@ -631,6 +639,43 @@ class DetectService(object):
                 or (row["judged"] >= MIN_JUDGED
                     and row["false_positive"] / float(row["judged"]) >= NOISY_FALSE_POSITIVE_RATE))
         return out
+
+    def _counts_seen(self, visible: Any, since: float, staging: Sequence[str]
+                     ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        """What `alert_counts` and `detection_counts` of the store give, for a caller
+        whose data scope is limited: every alert and every staging detection since
+        `since` is read, and only the ones `visible` gives are counted."""
+        alerts: Dict[str, Dict[str, Any]] = {}
+        for alert in self.detections.all_alerts(start=since):
+            if visible(alert) is None:
+                continue            # outside the caller's data scope: not counted
+            row = alerts.setdefault(str(alert.get("rule_id")), {
+                "alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+                "closed": 0, "closed_false_positive": 0})
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        detections: Dict[str, Dict[str, Any]] = {}
+        if staging:
+            for found in self.detections.list_detections(
+                    rule_ids=staging, start=since, time_field="_time", suppressed=False):
+                if found.get("status") != "staging" or visible(found) is None:
+                    continue
+                row = detections.setdefault(str(found.get("rule_id")),
+                                            {"detections": 0, "last_fired_at": None})
+                row["detections"] += 1
+                fired = found.get("_time")
+                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                    row["last_fired_at"] = fired
+        return alerts, detections
 
     def _restore_runs(self) -> None:
         """After a restart a rule that ran before still has a last run: the one the
@@ -699,15 +744,15 @@ class DetectService(object):
                                          % (type(err).__name__, err)]}
         return out
 
-    def rule_health(self) -> List[Dict[str, Any]]:
+    def rule_health(self, visible: Any = None) -> List[Dict[str, Any]]:
         """One row per rule that is evaluated, for the health page. Besides run state, a
         row says how noisy the rule is (`alerts_per_day` and `false_positive_share` over
         the last 7 days, `closed_false_positive_share` of the alerts that were closed, and
         `noisy`, by the thresholds of the noise report), whether it is muted and what
-        its last catch-up did."""
+        its last catch-up did. `visible`: as for `alert_stats`."""
         now = self.now()
-        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS)
-        week = self.alert_stats(now, days=7)
+        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS, visible=visible)
+        week = self.alert_stats(now, days=7, visible=visible)
         rows = []
         loaded, problems = self.rulebook.load()
         for rule, record in loaded:
@@ -801,10 +846,11 @@ class DetectService(object):
         return coverage(self.rulebook.rules(), self.connected_source_types())
 
     def noise(self, start: Optional[float] = None, end: Optional[float] = None,
-              limit: int = 100) -> Dict[str, Any]:
+              limit: int = 100, visible: Any = None) -> Dict[str, Any]:
         end = self.now() if end is None else end
         start = end - 7 * 86400 if start is None else start
-        return noise_report(self.detections, self.rulebook.rules(), start, end, limit)
+        return noise_report(self.detections, self.rulebook.rules(), start, end, limit,
+                            visible)
 
     def backtest(self, rule: Rule, start: float, end: float,
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,

@@ -223,9 +223,13 @@ answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 very large table takes longer than that. 409 `lookup_table_changed` means that the
 table's record was changed by something that does not take turns, for example a server
 of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. The turns are kept with
+the table again and repeat the request if it is still wanted. Adding rows answers the
+same when a threat feed replaced the table's file while the rows were being added: the
+rows are not written over what the feed put. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there.
+empty and stay there. Whatever writes a table's files, a threat feed too, also holds
+`lookups/.lock` for the moment it switches the table
+(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
 
 Alert deliveries that a request asks for are sent by the holder as well. Today that
 means the alerts opened from a backtest with `notify`. The process that answered writes
