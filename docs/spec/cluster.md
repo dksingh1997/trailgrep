@@ -230,11 +230,19 @@ If an offline restore omitted the lease and reset numbering, the holder uses one
 more than the highest surviving state generation. For each file, the furthest
 recorded offset across all the state objects counts. A write of a former
 holder that arrives late therefore cannot take back what the next holder wrote. A
-holder removes the state objects it read once its own holds all they said. This is
-version 2 of the state (`STATE_VERSION`), of 26 Dec 2026. Version 1 kept one object,
-`p0007.state.json`, for a part. This release goes on with a job of version 1 and makes
-it one of version 2; a release that wrote version 1 refuses a job of version 2. So
-every node of a job runs the same release.
+holder removes the state objects it read once its own holds all they said.
+
+This is version 3 of the state (`STATE_VERSION`), of 30 Dec 2026. Version 1 kept one
+object, `p0007.state.json`, for a part. Version 2 gave every holder a state object of
+its own and wrote the index into `job.json`. Version 3 adds the witness of a
+checkpoint and the record with the index, which the next paragraphs describe.
+`job.json` says the version. This release goes on with a job of version 1 or 2 and
+makes it one of version 3 when it opens it. A release refuses a job of a version it
+does not know, so a release that wrote version 2 refuses a job this release has
+opened. It has to: it would replace the state object of a part with one that names no
+publication, next to a witness and a record it knows nothing of, and this release
+would then refuse the part although nothing was lost. So every node of a job runs the
+same release, and every node of a job is stopped before it is upgraded.
 
 The chunk writer also keeps an independent record under the index itself,
 `<index id>/ingested.<index tag>.<hex job name>.p0007.g<number>`. This stores the
@@ -263,6 +271,39 @@ and the next holder removes it. A holder that stops between its record and its
 first checkpoint leaves a record with a generation no state object has. When a
 restore omitted the leases, the next holder therefore numbers itself above the
 newest record as well as above the newest state object.
+
+A part that a release before version 3 wrote has ingested files and no record.
+Nothing ties such a part to its index: with `_ingest/` lost, or only its `parts/`,
+the next node would start the part again and store every event of it a second time.
+The first holder of this release therefore binds the part before it ingests
+anything, and also when nothing is left to ingest. It gives the part a publication
+of its own, `legacy.g<number>.<digest>`, which names no segment: the generation of
+the holder and a digest of what the checkpoint says of every file. It writes the
+record first and then the checkpoint that names it, in the order above. A node
+without the lease does not pass over such a part: it takes the lease once. A holder
+that stops between the two writes leaves the record without the checkpoint. The
+next holder takes up the same publication when the checkpoint still says what the
+first holder read, and stops with `StaleJob` when it does not: the job was then put
+back from an older copy than the index. A part whose checkpoint has no finished
+file, no counted event and no request the engine may have stored is not bound: it
+has published nothing. A loss before this release has opened the job once is not
+covered: a job folder of an earlier release that is lost before the upgrade looks
+like a new job.
+
+The version does not hold off a node of an earlier release that was running when
+this release first opened the job: it read `job.json` before. When such a node
+writes to a part, it leaves a state object that names no publication, and the
+witness and the record of this release stay where they are. This release then stops
+at that part with `StaleJob` (`missing established ingest checkpoint`, or `ingest
+checkpoint does not match the index`), and nothing was lost. The way out is by hand.
+Stop every node of the job. For the part the message names, remove its witnesses
+(`_ingest/<job>/parts/p0007.g*.checkpoint.*`) and its records with the index
+(`<index id>/ingested.<index tag>.<hex job name>.p0007.g*`), both: either alone is
+still refused. The part is then one of the earlier release again, and the next
+holder binds it as above and goes on after the files that are written down. This is
+only right while the job folder is the newest there is. When the job or the index
+was put back from a copy, both are restored from the same snapshot instead.
+`--forget` is no way out here: it reads every file again.
 
 The events themselves go where every ingest goes: each request to the engine becomes
 one segment object `<index id>/<id>.tgs`. Writers take no lock for that: a segment has

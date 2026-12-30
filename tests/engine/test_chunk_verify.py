@@ -1,8 +1,10 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from trailgrep.engine import EngineError
+from trailgrep.engine.chunk import store
 from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.health.checks import check_engine
 
@@ -72,5 +74,28 @@ def test_deep_verification_compares_decoded_and_recorded_rows(tmp_path, monkeypa
         monkeypatch.setattr(engine.formats, "decode", wrong_count)
         with pytest.raises(EngineError, match="row count"):
             engine.verify_index("demo", deep=True)
+    finally:
+        engine.close()
+
+
+def test_verification_counts_a_publication_whose_receipt_is_missing(tmp_path, monkeypatch):
+    """A segment whose receipt is gone cannot be told from one that a writer is
+    still publishing. Verification counts it as unresolved, and the health check of
+    the engine fails on that."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", 600)
+    engine = ChunkEngine(str(tmp_path), scan_workers=0, background_maintenance=False)
+    engine.create_index("demo")
+    engine.ingest("demo", [{"_time": "2026-12-20T10:00:00Z", "_type": "custom:json", "n": 1}])
+    assert engine.verify_index("demo")["unresolved"] == 0
+    folder = engine._folder("demo")
+    receipt, = folder.survey().receipts.values()
+    (Path(folder.path) / receipt).unlink()
+    engine.close()
+    engine = ChunkEngine(str(tmp_path), scan_workers=0, background_maintenance=False)
+    try:
+        assert engine.verify_index("demo")["unresolved"] == 1
+        app = SimpleNamespace(engine=engine, config={"engine": "chunk"})
+        assert check_engine(app, 1234)["level"] == "fail"
+        assert app.index_verification["unresolved"] == 1
     finally:
         engine.close()

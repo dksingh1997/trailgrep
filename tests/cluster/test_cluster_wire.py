@@ -1,6 +1,8 @@
 """What crosses between a search node and the process that plans: the wire format and
 the signatures."""
 
+import hashlib
+import hmac
 import json
 import zlib
 
@@ -144,3 +146,19 @@ def test_the_key_of_the_environment():
         b"0123456789abcdef"
     with pytest.raises(ValueError):
         signing.cluster_key({signing.KEY_VARIABLE: "too-short"})
+
+
+@pytest.mark.parametrize("digest", ["", "ab", "0" * 63, "0" * 65, "A" * 64, "g" * 64,
+                                    "0" * 63 + " "])
+def test_only_a_sha256_in_lowercase_hex_is_authenticated_as_a_digest(digest):
+    """The signature covers whatever text the caller says the digest of the body is.
+    A node compares that text with the digest it computes, so a text of another form
+    must not be authenticated at all, however well it is signed."""
+    def signed(value):
+        text = "\n".join(("v1", "POST", "/v1/scan", "1000", value))
+        return hmac.new(KEY, text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    good = hashlib.sha256(b"body").hexdigest()
+    assert signing.verify_digest(KEY, "POST", "/v1/scan", good, "1000", signed(good), now=1000)
+    assert not signing.verify_digest(KEY, "POST", "/v1/scan", digest, "1000", signed(digest),
+                                     now=1000)
