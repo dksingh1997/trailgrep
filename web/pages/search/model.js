@@ -124,6 +124,22 @@ export function queryText(text) {
   return raw.trim() === "" ? "*" : raw;
 }
 
+// The query and the time range that gave the result on screen: {text, range}. The
+// editor may hold another text by now, typed and not run. What is made from a result (its
+// chart, a dashboard panel, an export) is made of the query that gave it. Before there is
+// a result, and for a state that does not say (`resultText`), the editor's own.
+export function resultQuery(state) {
+  const s = state || {};
+  const known = Boolean(s.result) && typeof s.resultText === "string";
+  return { text: known ? s.resultText : queryText(s.text), range: (known && s.resultRange) || s.range || null };
+}
+
+// Whether the editor holds another query than the one the result on screen answers.
+export function editorMoved(state) {
+  const s = state || {};
+  return Boolean(s.result) && typeof s.resultText === "string" && queryText(s.text) !== s.resultText;
+}
+
 // "events" for an event query, "table" for a query with a table-making stage.
 export function resultKind(result) {
   if (!result) return "none";
@@ -313,6 +329,8 @@ export function historyRows(items) {
       ranAt: item.ran_at || null,
       runs: typeof item.runs === "number" ? item.runs : 1,
       matched: typeof item.matched === "number" ? item.matched : null,
+      cut: item.more === true,
+      atLeast: item.more === true && typeof item.at_least === "number" ? item.at_least : null,
       how: item.how || "query",
     });
   }
@@ -329,8 +347,6 @@ export function mergeHistory(local, serverItems) {
     const clean = typeof text === "string" ? text.trim() : "";
     if (clean === "" || clean === "*" || seen.has(clean)) return;
     seen.add(clean);
-      cut: item.more === true,
-      atLeast: item.more === true && typeof item.at_least === "number" ? item.at_least : null,
     out.push(clean);
   };
   for (const text of local || []) add(text);

@@ -133,6 +133,13 @@ export function render(ctx) {
   searches should read the range from `ctx.query` in `update` (`rangeFromQuery` in
   `lib/time.js`), so that the store subscription that follows sees nothing new and one
   request is sent, not two. `pages/search/index.js` is the worked example.
+- A page with an editor and a result keeps apart what the editor holds and what gave the
+  result on screen. Whatever is made from the result (its chart, a dashboard panel, an
+  export, "Load more") uses the query and the time range that gave it, and says so when
+  the editor holds another text: one that was typed and not run. A result that has left
+  the screen, because an error or a live view stands in its place, is forgotten, so that
+  nothing draws it again and nothing is made of it. In `pages/search` these are
+  `resultQuery` and `editorMoved` (model.js) and `forgetResult` (index.js).
 
 `ctx` holds: `params` (path parameters), `query` (query-string values), `path`, `route`,
 `navigate(path, query)`, `replace(path, query)`, `setQuery(patch, {push})`,
