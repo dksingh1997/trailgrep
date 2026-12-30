@@ -230,6 +230,8 @@ of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.di
 A held alert does not depend on the process staying alive. It is written to the metadata
 store before its delivery status becomes `queued`, and a process that starts after a
 restart or a kill goes on with the same window. See [After a restart](#after-a-restart).
+When two processes send for a short time, the digest is sent once, by the process that
+holds it. See [With more than one process](#with-more-than-one-process).
 
 ## Rate limits
 
@@ -302,6 +304,44 @@ delivery record with the status `failed` and the reason `unknown_sink`.
 
 What is written survives the kill of the process. It is a row of the metadata store like
 an alert or a delivery record, and is in every backup of that store.
+
+## With more than one process
+
+Several Trailgrep processes can share one data directory. One of them holds the worker
+lease and sends the alerts. The others accept alerts as well, for example from a backtest
+that is asked to notify, and send nothing. See
+[Running more than one process](../operations/running-more-than-one.md).
+
+- An alert is written to the metadata store when it is accepted, whichever process
+  accepts it. The process that sends looks in the store for alerts that no process is
+  sending. It does so at once for an alert it accepted itself, and every 2 seconds for
+  the others. No process has to be restarted for an alert to be sent.
+- Every waiting alert is held by one process at a time. A process asks the store whether
+  an alert, a digest or a summary is still its own before it sends it. For a short time
+  at a hand-over of the lease two processes can send. They do not send the same alert,
+  and a digest goes out once, from the process that holds it.
+- A process that stops gives back what it holds, and the next one takes it up at once.
+- A process that was killed keeps what it held until another process sees that it is
+  gone. Where the other process can look for it, that is at once. The rule is the one for
+  a killed holder of the lease, in the section "A restart" of
+  [Running more than one process](../operations/running-more-than-one.md). Where it
+  cannot look, as between two containers, that is after 60 seconds without a sign of
+  life.
+
+Two environment variables set the two times. Both are read once, when the process starts.
+
+| Variable | Default | Range | Meaning |
+|---|---|---|---|
+| `TRAILGREP_DETECT_DELIVERY_LOOK_SECONDS` | `2` | `0.2` to `60` | How often the process that sends looks in the store for alerts that another process accepted, gave back or left behind |
+| `TRAILGREP_DETECT_DELIVERY_CLAIM_SECONDS` | `60` | `15` to `3600` | How long the alerts a process holds stay its own without a sign of life from it |
+
+A value outside the range is replaced by the nearest end of the range. A value that is
+not a number is replaced by the default.
+
+Keep the second time longer than the largest `timeout_seconds` of your sinks. A process
+gives a sign of life between the attempts of a delivery and not during one attempt. With
+a shorter time, a destination that takes that long to answer can get the same message
+from two processes. Both messages then carry the same idempotency key.
 
 ## Resolve notifications
 
@@ -500,8 +540,9 @@ https://events.pagerduty.com/v2/enqueue
   builds, and the delivery engine with a fake transport and a fake clock.
 - Circuit breaker state, the count of a rate limit and duplicate state are kept in memory,
   per process. They start empty after a restart and are not shared between several
-  Trailgrep processes. Alerts that wait to be sent are in the metadata store. See
-  [After a restart](#after-a-restart).
+  Trailgrep processes. Alerts that wait to be sent are in the metadata store, and each is
+  held by one process at a time. See [After a restart](#after-a-restart) and
+  [With more than one process](#with-more-than-one-process).
 - The functions of `trailgrep.sinks`, called without the server, hold alerts in the memory
   of the `DeliveryState` they are given. Only the server writes them to its store.
 - A sink connects directly. HTTP proxies are not supported.

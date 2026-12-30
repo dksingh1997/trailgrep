@@ -11,128 +11,13 @@ reached the moment the test is about, kills it with SIGKILL and then starts a de
 on what that process left on disk.
 """
 
-import json
 import os
-import signal
-import subprocess
 import sys
-import threading
 import time
 
-import pytest
+sys.path.insert(0, os.path.dirname(__file__))
 
-from trailgrep.detect import Deliverer, StoreDetectionStore
-from trailgrep.sinks import Response
-from trailgrep.store import Store
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src")
-CHILD = os.path.join(HERE, "digest_kill_child.py")
-# The clock and the window of the child.
-T0 = 1797760800.0
-WINDOW = 60
-READY_SECONDS = 60
-# How long a read of the journal waits for an alert that is raised meanwhile.
-RACE_SECONDS = 0.5
-
-
-def killed(folder, scenario):
-    """Run the child until it says it is ready, then kill it. Nothing of it is left but
-    its files."""
-    env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1")
-    child = subprocess.Popen([sys.executable, "-B", CHILD, str(folder), scenario], env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        deadline = time.monotonic() + READY_SECONDS
-        while not os.path.exists(os.path.join(str(folder), "ready")):
-            if child.poll() is not None:
-                pytest.fail("the child ended by itself (exit %s):\n%s" % (
-                    child.returncode, child.stdout.read().decode("utf-8", "replace")))
-            if time.monotonic() > deadline:
-                pytest.fail("the child was not ready in %d seconds" % READY_SECONDS)
-            time.sleep(0.02)
-    finally:
-        if child.poll() is None:
-            os.kill(child.pid, signal.SIGKILL)
-        child.wait(30)
-        child.stdout.close()
-    assert child.returncode == -signal.SIGKILL
-
-
-def accepted(folder):
-    """What destinations accepted from the process that was killed."""
-    path = os.path.join(str(folder), "sent.jsonl")
-    if not os.path.exists(path):
-        return []
-    with open(path) as lines:
-        return [json.loads(line) for line in lines if line.strip()]
-
-
-class Destination(object):
-    """The destinations after the restart: records what arrives, answers from a queue."""
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.requests = []
-
-    def __call__(self, request):
-        self.requests.append({"url": request.url, "headers": dict(request.headers),
-                              "body": json.loads(request.body.decode("utf-8"))})
-        return Response(int(self.answers.pop(0) if self.answers else 200), {}, b"ok")
-
-    def alerts(self, number=0):
-        """The ids of the alerts in one message, in its order."""
-        body = self.requests[number]["body"]
-        if "alerts" in body:
-            return [item["detection_id"] for item in body["alerts"]]
-        return [body["detection_id"]]
-
-
-def sink(name, **options):
-    out = {"id": "snk_" + name, "name": name, "type": "webhook",
-           "config": {"url": "https://hooks.example.test/" + name}}
-    out.update(options)
-    return out
-
-
-class Restarted(object):
-    """The process that starts after the kill, on the same metadata store."""
-
-    def __init__(self, folder, sinks, *answers):
-        self.clock = [T0 + 10]
-        self.store = Store(os.path.join(str(folder), "meta.db"))
-        self.detections = StoreDetectionStore(self.store)
-        self.destination = Destination(*answers)
-        self.deliverer = Deliverer(self.detections, sinks, transport=self.destination,
-                                   sleep=lambda seconds: None, now=lambda: self.clock[0])
-
-    def waiting(self, kind=None):
-        """How many alerts are written down to be sent later, read from the database."""
-        journal = getattr(self.deliverer, "journal", None)
-        return journal.count(kind) if journal is not None else 0
-
-    def statuses(self):
-        return sorted(record["status"] for record in self.detections.list_deliveries())
-
-    def close(self):
-        self.store.close()
-
-
-@pytest.fixture
-def restart(tmp_path):
-    opened = []
-
-    def make(sinks, *answers):
-        opened.append(Restarted(tmp_path, sinks, *answers))
-        return opened[-1]
-
-    yield make
-    for one in opened:
-        one.deliverer.stop(timeout=0)
-        one.close()
-
-
-ALL = ["det_0000", "det_0001", "det_0002"]
+from journal_fixtures import (ALL, T0, WINDOW, accepted, killed, restart, sink)  # noqa: E402,F401
 
 
 # -- the reported shape: an open digest and a kill --------------------------------------
@@ -377,30 +262,3 @@ def test_a_journal_that_cannot_be_written_sends_the_alert_instead_of_holding_it(
     assert after.deliverer.submit(alert, None, "alert_9")
     assert [record["status"] for record in after.deliverer.drain()] == ["delivered"]
     assert after.destination.alerts() == ["det_0009"]
-
-
-def test_an_alert_raised_while_the_journal_is_read_back_is_not_set_aside(tmp_path, restart):
-    # A start reads the journal back while requests go on raising alerts. One that is
-    # written and queued between that read and the emptying of the queue must not end
-    # up in neither: it would wait for the next start.
-    after = restart([sink("one")])
-    read, late = after.deliverer.journal.rows, []
-
-    def rows(*args, **kwargs):
-        found = read(*args, **kwargs)
-        alert = {"detection_id": "det_0007", "severity": "low", "title": "Late",
-                 "rule_id": "rule-one", "_time": "2026-12-20T10:00:00.000Z"}
-        late.append(threading.Thread(target=after.deliverer.submit,
-                                     args=(alert, None, "alert_7")))
-        late[0].start()
-        late[0].join(RACE_SECONDS)      # with the gate it is still waiting for this read
-        return found
-
-    after.deliverer.journal.rows = rows
-    records = after.deliverer.drain()
-    late[0].join(READY_SECONDS)
-    assert not late[0].is_alive()
-    records += after.deliverer.drain()
-    assert [record["status"] for record in records] == ["delivered"]
-    assert len(after.destination.requests) == 1 and after.destination.alerts() == ["det_0007"]
-    assert after.waiting() == 0
