@@ -152,6 +152,20 @@ def _rows(value: Any) -> Optional[List[Dict[str, Any]]]:
     return [dict(item) for item in value if isinstance(item, Mapping)]
 
 
+def _did_not_start(app: Any, name: str) -> Optional[str]:
+    """Why the service `name` did not start, when it was to start and failed
+    (`app.services_failed`, kept by `trailgrep.api.services`). None when it runs, or is
+    simply not part of this process: that is `unknown`, a failed start is `fail`."""
+    failed = getattr(app, "services_failed", None)
+    why = failed.get(name) if isinstance(failed, Mapping) else None
+    return why if isinstance(why, str) and why else None
+
+
+_START_FIX = ("Remove the cause and restart the server; the server log has the full "
+              "error. A database of the data directory that cannot be opened is put back "
+              "from a backup with `trailgrep restore`.")
+
+
 def _call_first(service: Any, names: Sequence[str]) -> Tuple[bool, Any]:
     """(found, value) of the first method of `service` that exists among `names`."""
     for name in names:
@@ -210,6 +224,12 @@ def check_sources(app: Any, now: float) -> Dict[str, Any]:
     """Every connection's status, from the connections service."""
     name, path = "Sources", "/connections"
     service = app.services.get("connections")
+    if service is None and _did_not_start(app, "connections"):
+        return make("sources", name, "fail",
+                    "The connections service did not start (%s), so no source is collected "
+                    "and nothing is ingested." % _did_not_start(app, "connections"),
+                    _START_FIX, "the connections service did not start", path,
+                    items=[], total=0, counts={})
     if service is None:
         return make("sources", name, "unknown",
                     "The connections service is not running, so the state of the sources "
@@ -374,10 +394,34 @@ def _rule_item(row: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _impaired(result: Dict[str, Any], service: Any) -> Dict[str, Any]:
+    """A detect service that runs without something it needs (its state file could not
+    be opened: `service.impaired` says why) is trouble whatever its rules do: the part
+    is at least `warn`, and says why and what to do."""
+    why = getattr(service, "impaired", None)
+    if not isinstance(why, str) or not why.strip():
+        return result
+    why = " ".join(why.split())
+    if result["level"] in ("ok", "unknown"):
+        result["level"], result["status"] = "warn", STATUS_WORDS["warn"]
+    result["summary"] = result["detail"] = "%s; the detection state is not being saved" % (
+        result["summary"],)
+    result["headline"] = result.get("headline") or "the detection state is not being saved"
+    result["fix"] = "The detect service is impaired: %s" % why
+    result["impaired"] = why
+    return result
+
+
 def check_rules(app: Any, now: float) -> Dict[str, Any]:
     """Rules that fail when they run, run slowly, or have never fired."""
     name, path = "Detection rules", "/detections"
     service = app.services.get("detect")
+    if service is None and _did_not_start(app, "detect"):
+        return make("rules", name, "fail",
+                    "The detect service did not start (%s), so rules are not being "
+                    "evaluated and no alert is raised." % _did_not_start(app, "detect"),
+                    _START_FIX, "the detect service did not start", path,
+                    items=[], total=0, counts={})
     if service is None:
         return make("rules", name, "unknown",
                     "The detect service is not running, so rules are not being evaluated.",
@@ -397,9 +441,9 @@ def check_rules(app: Any, now: float) -> Dict[str, Any]:
     errors, slow, never = (counts.get("error", 0), counts.get("slow", 0),
                            counts.get("never_fired", 0))
     if not items:
-        return make("rules", name, "ok", "No rules are running yet.",
-                    "Enable the starter rules on the Detections page.", path=path,
-                    items=[], total=0, counts={})
+        return _impaired(make("rules", name, "ok", "No rules are running yet.",
+                              "Enable the starter rules on the Detections page.", path=path,
+                              items=[], total=0, counts={}), service)
     parts = ["%d running" % len(items)]
     if errors:
         parts.append("%d with errors" % errors)
@@ -441,8 +485,8 @@ def check_rules(app: Any, now: float) -> Dict[str, Any]:
                "that their filter still matches its events."
                % ("1 rule has never" if never == 1 else "%d rules have never" % never,
                   NEVER_FIRED_DAYS))
-    return make("rules", name, level, ", ".join(parts), fix, headline, path, items=items,
-                total=len(items), counts=counts)
+    return _impaired(make("rules", name, level, ", ".join(parts), fix, headline, path,
+                          items=items, total=len(items), counts=counts), service)
 
 
 # ----------------------------------------------------------------------------- sinks

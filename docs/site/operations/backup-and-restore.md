@@ -277,8 +277,12 @@ backup is the only copy.
    empty. Where an old state is still there, add `--force`; the old databases and
    their `-wal` and `-shm` files are moved aside.
 3. Start the server with the **same** secret key as when the backup was made.
-4. Check `GET /v1/status`: `store.schema_version` is the version you expect and
-   `services.missing` is empty.
+4. Check `GET /v1/status`, or run `trailgrep status`: `status` is `ok`,
+   `store.schema_version` is the version you expect and `services.missing` is empty.
+   A status of `degraded` names the fault under `reasons`: a service that did not
+   start or runs without its state file (`services.failed`, `services.impaired`), or
+   stored secrets that the secret key of step 3 cannot read
+   (`store.secrets_unreadable`). `trailgrep doctor` fails on the same faults.
 5. Check `GET /v1/health`.
 
 What to expect afterwards:

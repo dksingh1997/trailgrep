@@ -99,6 +99,13 @@ variable is read once, when the server starts.
 | Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed | Every destination that delivered anything is failing |
 | Storage | `GET /v1/health/storage` | Less than 10% or 5 GB is free | Less than 3% or 1 GB is free |
 
+A service that was to start and did not is not `unknown`: without the connections
+service the sources check fails, and without the detect service the rules check fails,
+each with the error that stopped the service. A detect service that runs without its
+state file (`detect.db` could not be opened) makes the rules check `warn` and says that
+the detection state is not being saved. `GET /v1/status` lists both kinds under
+`services.failed` and `services.impaired`.
+
 ### Search engine
 
 Asks the engine whether it is alive and lists its indexes. The answer also carries the
@@ -432,13 +439,22 @@ nothing. Add `?refresh=true` to run the checks now.
 | `store.schema_version` | The version of the metadata database, to compare before and after an upgrade |
 | `store.audit_backlog` | Audit events not yet written to the `_audit` index. A number that keeps growing means the engine refuses them |
 | `store.secret_key_set` | Whether a secret key is configured. Without one, inline secrets cannot be stored |
-| `services.missing` | Services that did not start. The server log says why |
+| `store.secrets_unreadable` | Stored secrets that are encrypted with a key the server was not started with, so it cannot read them. More than 0 after a restore means the server runs with another secret key than the one the backup was made with |
+| `services.missing` | Services that are not running in this process |
+| `services.failed` | Services that were to start and did not, each with the error. What such a service does is not done: without `connections` nothing is ingested, without `reports` no report is sent |
+| `services.impaired` | Services that run without something they need, each with the reason. The detect service is listed when it could not open `detect.db`: rules are evaluated, the state is kept in memory only, and a change to overrides or maintenance windows is refused with 503 `detect_state_unavailable` because it would be lost at the next restart |
 | `routes.skipped` | Route modules that did not load |
 | `scheduler.jobs` | Each background job: its interval, runs, failures, skipped runs and last error |
 | `process` | The role of the process that answered, and which process holds the worker lease and does the background work. See [Running more than one process](running-more-than-one.md) |
 
 A job with a rising `failures` count or a `last_error` is the first thing to read when
 ingestion or detection stops without an error in the web app.
+
+`status` at the top is `ok` only when none of this is wrong. It is `down` when the
+engine does not answer, and `degraded` when a route module was skipped, a job failed,
+`services.failed` or `services.impaired` names a service, or `store.secrets_unreadable`
+is not 0. `reasons` says which in words, under `services.<name>` and `store.secrets`,
+and `trailgrep status` prints them and exits with status 1.
 
 ## Watch Trailgrep with Trailgrep
 

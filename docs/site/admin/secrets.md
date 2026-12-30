@@ -215,6 +215,11 @@ Code that already holds the store can do the same with
 `TRAILGREP_SECRET_KEY_OLD` may hold several keys separated by commas. If the key is lost,
 inline secrets cannot be recovered. Enter them again. Secret references are unaffected.
 
+After a restore, or whenever the server may run with another key than the data was
+saved under, `trailgrep doctor` and `trailgrep status` say so: the `secret key` check
+fails, and the status is `degraded` with `store.secrets_unreadable` counting the stored
+secrets the key cannot read.
+
 ## Limits
 
 - No integration with a secrets manager such as AWS Secrets Manager or Vault. Mount the

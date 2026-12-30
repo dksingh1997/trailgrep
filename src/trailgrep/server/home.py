@@ -505,8 +505,60 @@ def engine_state(app: Any) -> Dict[str, Any]:
     return state
 
 
+def _services(app: Any, reasons: Dict[str, str]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """(failed, impaired): the services that were to start and did not, and those that
+    run without something they need, each with why (`trailgrep.api.services`). Each is
+    also a reason of the status, which is then not `ok`."""
+    from trailgrep.api.services import impaired
+    failed = dict(getattr(app, "services_failed", None) or {})
+    for name in list(failed):
+        if name in app.services:
+            del failed[name]                # it was started later, by other means
+    for name, why in sorted(failed.items()):
+        reasons["services.%s" % name] = (
+            "The %s service is not running: it did not start (%s). What it does is not "
+            "done until the cause is removed and the server is restarted." % (name, why))
+    held_back = impaired(app.services)
+    for name, why in sorted(held_back.items()):
+        reasons["services.%s" % name] = "The %s service is impaired: %s" % (name, why)
+    return failed, held_back
+
+
+def _stored_secrets(app: Any, reasons: Dict[str, str]) -> Optional[int]:
+    """How many stored secrets are under a key this process was not started with, so
+    that it cannot read them: the state after a restore with another secret key. None
+    when the store cannot say. More than none is a reason of the status."""
+    read = getattr(app.store, "secret_status", None)
+    if not callable(read):
+        return None
+    try:
+        unreadable = int(read(1).get("unreadable") or 0)
+    except Exception as err:  # noqa: BLE001 - status must answer, and must not say ok
+        app.log("status: the stored secrets could not be checked: %s: %s"
+                % (type(err).__name__, err))
+        reasons["store.secrets"] = ("The stored secrets could not be checked. The error "
+                                    "was logged.")
+        return None
+    if unreadable:
+        reasons["store.secrets"] = (
+            "%d stored secret%s encrypted with a key this server was not started with, so "
+            "the server cannot read %s: what uses %s (alert destinations, connections, "
+            "single sign-on) fails. Start the server with the secret key the data was "
+            "saved under, or put that key in TRAILGREP_SECRET_KEY_OLD. `trailgrep admin "
+            "rotate-secrets --status` lists them."
+            % (unreadable, " is" if unreadable == 1 else "s are",
+               "it" if unreadable == 1 else "them", "it" if unreadable == 1 else "them"))
+    return unreadable
+
+
 def status(app: Any, request: Any) -> Dict[str, Any]:
-    """`GET /v1/status`: the engine, sources, rules, sinks and the server's own parts."""
+    """`GET /v1/status`: the engine, sources, rules, sinks and the server's own parts.
+
+    `status` is `ok` only when nothing here is known to be wrong: `down` without the
+    engine; `degraded` when a route module was skipped, a job failed, a service that
+    was to start did not (`services.failed`) or runs without something it needs
+    (`services.impaired`), or stored secrets cannot be read with the key the server has
+    (`store.secrets_unreadable`). `reasons` says which, in words."""
     from .app import VERSION
     from .main import secret_key_set
     from trailgrep.api.services import SERVICE_MODULES
@@ -533,17 +585,22 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
+    failed, impaired = _services(app, reasons)
+    unreadable = _stored_secrets(app, reasons)
     overall = "down" if engine["status"] != "ok" else \
-        "degraded" if skipped or any(job["last_error"] for job in jobs) else "ok"
+        "degraded" if skipped or any(job["last_error"] for job in jobs) or failed \
+        or impaired or unreadable or "store.secrets" in reasons else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),
         "engine": engine, "sources": sources, "rules": rules, "sinks": sinks,
         "store": {"schema_version": app.store.schema_version(),
                   "audit_backlog": app.store.audit_backlog(),
-                  "secret_key_set": secret_key_set(app)},
+                  "secret_key_set": secret_key_set(app),
+                  "secrets_unreadable": unreadable},
         "services": {"running": sorted(app.services),
-                     "missing": [name for name in planned if name not in app.services]},
+                     "missing": [name for name in planned if name not in app.services],
+                     "failed": failed, "impaired": impaired},
         "routes": {"loaded": sorted(name for name, state in app.route_report.items()
                                     if state == "ok"), "skipped": skipped},
         "scheduler": {"running": app.scheduler.running, "jobs": jobs},
