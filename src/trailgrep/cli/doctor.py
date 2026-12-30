@@ -7,6 +7,11 @@ On a data directory it checks Python, PyYAML, the data directory, the secret key
 settings, the index prefix (`TRAILGREP_ENGINE_INDEX_PREFIX`), the search engine and object
 storage (the configured store and every stored storage account). With `--api-url` it
 checks Python and PyYAML here, and asks the server about the rest.
+
+Two things only the opened data directory, or the server, can say, and both fail the
+command: stored secrets that the secret key given cannot read (the `secret key` line:
+the key is set, and it is not the one the data was saved under), and a service that did
+not start or runs without something it needs (a line `services`, printed only then).
 """
 
 import os
@@ -25,6 +30,15 @@ MIN_PYTHON = (3, 9)
 SECRET_FIX = ("Set TRAILGREP_SECRET_KEY to a long random value and keep it: stored "
               "credentials are encrypted with it. One way to make one: python3 -c "
               "'import secrets; print(secrets.token_hex(32))'")
+WRONG_KEY_FIX = ("Start Trailgrep with the secret key these secrets were saved under: the "
+                 "key that was in use when the data, or the backup it was restored from, "
+                 "was written. When the key was changed on purpose, put the earlier key in "
+                 "TRAILGREP_SECRET_KEY_OLD and run `trailgrep admin rotate-secrets`. "
+                 "`trailgrep admin rotate-secrets --status` lists the secrets and the id of "
+                 "the key each is under.")
+SERVICES_FIX = ("Remove the cause named here, then restart; the server log has the full "
+                "error. A database in the data directory that cannot be opened is put "
+                "back from a backup with `trailgrep restore`.")
 
 
 class Check(object):
@@ -206,6 +220,54 @@ def _accounts(ctx: Context, client: Any) -> List[Check]:
     return found
 
 
+def _stored_secrets(store: Dict[str, Any], where: str = "") -> Optional[Check]:
+    """The `secret key` check when stored secrets cannot be read with the key that is
+    set (`store.secrets_unreadable` of the status); None when they can, or when the
+    status does not say."""
+    unreadable = store.get("secrets_unreadable")
+    if isinstance(unreadable, bool) or not isinstance(unreadable, int) or unreadable < 1:
+        return None
+    return Check("secret key", False,
+                 "TRAILGREP_SECRET_KEY is set%s, and %d stored secret%s encrypted with "
+                 "another key: %s cannot be read"
+                 % (where, unreadable, " is" if unreadable == 1 else "s are",
+                    "it" if unreadable == 1 else "they"), WRONG_KEY_FIX)
+
+
+def _services(status: Dict[str, Any]) -> Optional[Check]:
+    """A failed check `services` when a service did not start (`services.failed` of the
+    status) or runs without something it needs (`services.impaired`); None otherwise."""
+    services = status.get("services") if isinstance(status.get("services"), dict) else {}
+    found = []  # type: List[str]
+    for key, words in (("failed", "%s did not start (%s)"), ("impaired", "%s is impaired: %s")):
+        listed = services.get(key)
+        for name in sorted(listed) if isinstance(listed, dict) else []:
+            found.append(words % (name, listed[name]))
+    if not found:
+        return None
+    return Check("services", False, "; ".join(found), SERVICES_FIX)
+
+
+def _state(client: Any, checks: List[Check]) -> List[Check]:
+    """`checks` with what the status of the opened data directory adds: a `secret key`
+    that cannot read the stored secrets fails in place of the one that passed, and
+    `services` is added when one did not start or is impaired."""
+    try:
+        status = client.status()
+    except Exception as err:  # noqa: BLE001 - a check reports, it never stops the others
+        why = getattr(err, "message", None) or "%s: %s" % (type(err).__name__, err)
+        return checks + [Check("status", False, "the status cannot be read: %s" % why,
+                               "Run `trailgrep status --debug` to see why.")]
+    status = status if isinstance(status, dict) else {}
+    store = status.get("store") if isinstance(status.get("store"), dict) else {}
+    wrong_key = _stored_secrets(store)
+    if wrong_key is not None:
+        checks = [wrong_key if check.name == "secret key" and check.ok else check
+                  for check in checks]
+    services = _services(status)
+    return checks + ([services] if services is not None else [])
+
+
 def _local(ctx: Context) -> List[Check]:
     settings = _settings(ctx)
     prefix = _index_prefix(ctx)
@@ -225,7 +287,7 @@ def _local(ctx: Context) -> List[Check]:
         checks.append(Check("metadata database", False, err.message,
                             "Run `trailgrep doctor --debug` to see why it cannot be opened."))
         return checks
-    return checks + _accounts(ctx, client)
+    return _state(client, checks) + _accounts(ctx, client)
 
 
 def _remote(ctx: Context) -> List[Check]:
@@ -244,12 +306,14 @@ def _remote(ctx: Context) -> List[Check]:
               "%s is %s%s" % (engine.get("url"), engine.get("status"),
                               ": %s" % engine["error"] if engine.get("error") else ""),
               _server_engine_fix(engine.get("provider") or DEFAULT_ENGINE)),
+        _stored_secrets(store, " on the server") or
         Check("secret key", store.get("secret_key_set") is not False,
               "TRAILGREP_SECRET_KEY is %s on the server"
               % ("set" if store.get("secret_key_set") is not False else "not set"),
               SECRET_FIX),
     ]
-    return checks + _accounts(ctx, client)
+    services = _services(status)
+    return checks + ([services] if services is not None else []) + _accounts(ctx, client)
 
 
 def run(ctx: Context) -> None:
