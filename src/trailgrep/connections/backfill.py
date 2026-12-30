@@ -39,7 +39,7 @@ from .drafts import ACCOUNT_SECRETS
 from .errors import bad, conflict, not_found
 from .health import human_duration
 from .ingestrules import build_rule, compile_checked
-from .metering import Batch, rfc3339, source_bytes
+from .metering import Batch, claim, first_time, release, rfc3339, source_bytes
 from .runtime import BUSY, ClaimedState, event_hook, explain
 
 ESTIMATE_OBJECTS = 200000              # objects counted before the estimate says "at least"
@@ -844,11 +844,46 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
         last_accept: List[Optional[float]] = [None]
         failure: List[Any] = []
 
-        def absorb(result: Dict[str, Any]) -> None:
-            """Take in what one chunk reports: file records, metering, young events."""
-            raised = result.get("raised")
-            if raised and not failure:
-                failure.append(parallel.rebuild_error(raised))
+        # Where the meter keeps which requests are counted (`metering.first_time`):
+        # the state of the connection, or of the index rule when no connection has it.
+        ledger = connection_id or "index-rule:%s" % (rule_id,)
+
+        def count(batch: Any) -> None:
+            index, events, size, rejected, newest, request = batch[:6]
+            # A request that was counted after the fact is one request for every
+            # chunk that asked about it, and for the live reader as well.
+            if request and not first_time(svc.state, ledger, request):
+                return
+            svc.worker.on_batch(connection_id, source_type,
+                                Batch(index, events, size, rejected, newest, []), None)
+            with lock:
+                progress["events"] += events
+                progress["bytes"] += size
+
+        def take_in(result: Dict[str, Any]) -> None:
+            """Count what a chunk stored and write down what it read: of a chunk
+            that reports, and of one that is still reading (`parallel.Crew.so_far`),
+            so a thread calls it while another does.
+
+            A request that has a receipt is counted before its files are written
+            down as read, and its name is written down before that (`metering.claim`).
+            Until the files are written down they hold the receipt, and a backfill
+            that finds it there asks the engine and counts what it is told is stored:
+            the name says that this one has counted it. Written down as read first,
+            the files of a process that was gone before it counted said nothing of
+            their events any more, and nothing counted them. A request without a
+            receipt is counted after its files are written down, as it was: nothing
+            would say of it that it is counted, and its events would be sent again."""
+            batches = result["batches"]
+            if batches:
+                last_accept[0] = time.monotonic()
+            held = [batch for batch in batches if batch[5] or batch[6]]
+            receipts = [name for batch in held for name in batch[6] or ()]
+            mine = "backfill:%s:%s" % (backfill_id, os.urandom(8).hex())
+            if receipts:
+                claim(svc.state, ledger, mine, receipts)
+            for batch in held:
+                count(batch)
             if result.get("piece"):
                 # The piece's own row is written; the object's row follows its last piece.
                 whole = splitter.settle(result["piece"], result["records"])
@@ -857,16 +892,26 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
             else:
                 for item in result["records"]:
                     files.put(item)
+            for batch in batches:
+                if not (batch[5] or batch[6]):
+                    count(batch)
+            if receipts:
+                release(svc.state, ledger, mine)
+
+        def so_far(part: Dict[str, Any]) -> None:
+            """What a chunk finished since its last positions were saved."""
+            take_in(part)
+            with lock:
+                svc.state.update_backfill(backfill_id, **progress)
+
+        def absorb(result: Dict[str, Any]) -> None:
+            """Take in what one chunk reports: file records, metering, young events."""
+            raised = result.get("raised")
+            if raised and not failure:
+                failure.append(parallel.rebuild_error(raised))
+            take_in(result)
             if keeper is not None and result.get("refused"):
                 keeper.take(result["refused"])
-            if result["batches"]:
-                last_accept[0] = time.monotonic()
-            for index, events, size, rejected, newest in result["batches"]:
-                svc.worker.on_batch(connection_id, source_type,
-                                    Batch(index, events, size, rejected, newest, []), None)
-                with lock:
-                    progress["events"] += events
-                    progress["bytes"] += size
             for event in result.get("relayed") or ():
                 try:
                     hook(event)
@@ -928,7 +973,7 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
         with parallel.Crew(svc, rule, plan, store, settings, hook, workers,
                            relay_since=svc.now() - RELAY_SECONDS,
                            max_rejects=rejected.PER_OBJECT if keeper is not None else 0,
-                           checkpoint=written_down) as crew:
+                           checkpoint=written_down, so_far=so_far) as crew:
             with lock:
                 progress.update(objects_total=total, bytes_total=stored, phase="reading",
                                 workers=crew.workers, mode=crew.mode)

@@ -100,9 +100,11 @@ def _meta_flags(meta: Dict[str, Any]) -> Dict[str, Any]:
         out["partial"] = SCAN_STOPPED
     if meta.get("approximate"):
         out["approximate"] = "Distinct counts or percentiles are estimates."
-    notes = [str(note) for note in (meta.get("notes") or [])][:3]
+    notes = [str(note) for note in (meta.get("notes") or [])]
     if notes:
-        out["notes"] = notes
+        out["notes"] = notes[:3]
+    if len(notes) > 3:
+        out["notes_not_shown"] = len(notes) - 3
     return out
 
 

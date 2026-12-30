@@ -1,12 +1,15 @@
 """Settings (environment, YAML file, flags) with their validation messages, and the
 `serve` command with a stand-in for the socket server."""
 
+import errno
+import importlib
 import io
+import os
 
 import pytest
 from server_testlib import PASSWORD, SECRET_KEY, Client
 
-from trailgrep.api.routes import load_all
+from trailgrep.api.routes import REQUIRED, RoutesMissing, load_all
 from trailgrep.api.router import Router
 from trailgrep.server import App, Config, ConfigError, load_config, main
 from trailgrep.server.config import SETTINGS, from_mapping, settings_markdown, split_listen
@@ -382,6 +385,77 @@ def test_the_app_builds_with_every_route_and_service_in_the_tree(tmp_path):
         assert set(app.services) == {entry.name for entry in app.service_entries}
     finally:
         app.close()
+
+
+def test_a_folder_of_route_modules_that_cannot_be_listed_stops_the_start(tmp_path, monkeypatch):
+    # The operating system refuses the listing: wrong permissions after an upgrade, no
+    # file handle to be had. `pkgutil` answers that with no modules and no error, as the
+    # import system does, and the server used to start with no endpoint at all: it said
+    # that it was running and answered 404 "No such endpoint" to setup and sign-in.
+    from trailgrep.api import routes
+    folder = os.path.abspath(routes.__path__[0])
+    real = os.listdir
+
+    def refused(path="."):
+        if os.path.abspath(str(path)) == folder:
+            raise PermissionError(errno.EPERM, "Operation not permitted", path)
+        return real(path)
+
+    monkeypatch.setattr(os, "listdir", refused)
+    with pytest.raises(RoutesMissing) as caught:
+        load_all(Router())
+    assert str(caught.value) == ("No route module was found, so the server would have no "
+                                 "endpoint at all: %s cannot be read (Operation not "
+                                 "permitted)." % routes.__path__[0])
+
+    code, text, calls = _run(["serve"], _env(tmp_path))
+    assert code == 1 and calls == []
+    assert text.startswith("Trailgrep cannot start: No route module was found")
+    assert "Operation not permitted" in text and "Traceback" not in text
+
+
+def test_a_package_without_route_modules_stops_the_start(tmp_path, monkeypatch):
+    from trailgrep.api import routes
+    monkeypatch.setattr(routes, "__path__", [str(tmp_path)])
+    with pytest.raises(RoutesMissing) as caught:
+        load_all(Router())
+    assert "%s holds no route module" % tmp_path in str(caught.value)
+
+
+def test_a_route_module_the_server_cannot_do_without_stops_the_start(tmp_path, monkeypatch):
+    real = importlib.import_module
+
+    def without(which):
+        def load(name, package=None):
+            if name == "trailgrep.api.routes." + which:
+                raise ImportError("%s.py cannot be read" % which)
+            return real(name, package)
+        return load
+
+    # One feature that does not load is skipped and reported, as before.
+    monkeypatch.setattr(importlib, "import_module", without("reports"))
+    logs = []
+    report = load_all(Router(), logs.append)
+    assert report["reports"] == "ImportError: reports.py cannot be read"
+    assert [name for name, state in report.items() if state != "ok"] == ["reports"]
+    assert any("trailgrep.api.routes.reports was skipped" in line for line in logs)
+
+    # Liveness and sign-in are not features to go without: the process would look
+    # alive, or nobody could sign in or set the server up.
+    assert REQUIRED == ("auth", "core")
+    for name in REQUIRED:
+        monkeypatch.setattr(importlib, "import_module", without(name))
+        with pytest.raises(RoutesMissing) as caught:
+            load_all(Router())
+        assert str(caught.value) == ("A route module that every use of the server needs "
+                                     "did not load: %s (ImportError: %s.py cannot be "
+                                     "read)." % (name, name))
+
+    monkeypatch.setattr(importlib, "import_module", without("auth"))
+    code, text, calls = _run(["serve"], _env(tmp_path))
+    assert code == 1 and calls == []
+    assert text == ("Trailgrep cannot start: A route module that every use of the server "
+                    "needs did not load: auth (ImportError: auth.py cannot be read).\n")
 
 
 def test_the_app_has_the_attributes_of_the_server_contract(app):
