@@ -102,7 +102,19 @@ restarts those are is what Docker saw the node end with meanwhile (`left` in the
 proof): an end with the status of a kill, after the kernel said it killed for memory.
 A node that ended any other way while it was squeezed fails the run, and a squeeze
 that did not write down how its node ended lets no restart off. What is
-checked is what is checked of every run, and nothing less. Limits other than the
+checked is what is checked of every run, and nothing less.
+
+Every time a container of the fleet ends, and every kill for memory in one, is written
+down as Docker says it, from before the first container starts until the run is over
+(`left` in `events.jsonl`; `exits` in the summary). A node that leaves is started again
+by Docker before anyone looks, and the count of restarts Docker keeps begins anew
+when a drill starts the node, so a node that left by itself was not seen in a count
+at the end. Each end of a writer, a reader, a client, the store or the container for
+looking has to be the doing of a drill on it that ends containers (`kill`,
+`kill_all`, `restart`, `rolling`, `replace`, `auto_crash`), a kill for memory in a
+drill on it that makes memory scarce (`oom`, `squeeze`), or the stop of the writers:
+any other fails the run, and so does a record that was not kept from its start to
+its end. Limits other than the
 usual ones are in `plan.json` and in the summary of the report. `--only` takes the
 new kinds as well: `--plan shortage --only squeeze,kill,pause,disconnect` is a round
 that is short of memory only, and needs no disk with a size.
@@ -195,6 +207,24 @@ STORE_AWAY_KINDS = ("pause", "kill", "restart")
 _LEFT_FORMAT = '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "exitCode"}}'
 #: The status of a container whose first process the kernel killed: 128 and SIGKILL.
 KILLED_STATUS = 137
+#: What `docker events` is asked to say for the whole of a run: when, what, of which
+#: container, and for one that ended, its status.
+_EXITS_FORMAT = ('{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "name"}} '
+                 '{{index .Actor.Attributes "exitCode"}}')
+#: The status of a container that is only there to be seen leaving, and the seconds
+#: Docker is given to say that it left.
+SEEN_STATUS = 7
+SEEN_SECONDS = 30.0
+#: The drills that end a container themselves, and those in which the kernel may: of
+#: the second kind only a kill for memory is the drill's doing.
+ENDING_KINDS = ("kill", "kill_all", "restart", "rolling", "replace", "auto_crash")
+MEMORY_KINDS = ("oom", "squeeze")
+#: Seconds before a drill and after it in which what ended is still its doing.
+EXIT_SLACK = 2.0
+#: The containers of a fleet that only a drill, the stop of the writers or the end of
+#: the run may end. One that runs to its end (`again1`, `audit-after_merge`, `merge`,
+#: `sweep`) says its own status and is judged by that.
+_KEPT = re.compile(r"(?:writer|reader|client)[0-9]+|store|tools")
 #: Seconds between two looks at what every container of the fleet holds in memory.
 MEMORY_SECONDS = 15.0
 #: The status of a node that SIGTERM stopped before it had begun: 128 and the signal.
@@ -900,6 +930,24 @@ def _crash_application(expected: List[str]) -> None:
         os.close(fd)
 
 
+def _exit_of(line: str, prefix: str) -> Optional[Dict[str, Any]]:
+    """One line of `docker events` in `_EXITS_FORMAT`: who of the fleet with this
+    prefix it is about, what (`die`, with the status, or `oom`) and when by Docker's
+    clock. `unread` for a line about the fleet that is neither. None: not about it."""
+    words = line.split()
+    if len(words) < 3 or not words[2].startswith(prefix) or len(words[2]) == len(prefix):
+        return None
+    said: Dict[str, Any] = {"who": words[2][len(prefix):], "what": "unread"}
+    if not words[0].isdigit():
+        return said
+    said["at"] = int(words[0]) / 1e9
+    if words[1:2] == ["oom"] and len(words) == 3:
+        said["what"] = "oom"
+    elif words[1:2] == ["die"] and len(words) == 4 and words[3].isdigit():
+        said.update(what="die", status=int(words[3]))
+    return said
+
+
 def _running(state: Dict[str, Any]) -> bool:
     return (state.get("running") is True and state.get("oom_killed") is False
             and state.get("exit") == 0 and type(state.get("restarts")) is int
@@ -957,6 +1005,12 @@ class Fleet(object):
         self.rng = random.Random(args.seed)
         self._watched = threading.Event()
         self._watcher: Optional[threading.Thread] = None
+        #: `docker events` for the whole run, who reads it, whether it was told to end,
+        #: and the containers that were seen leaving with the status they left with.
+        self._exit_stream: Any = None
+        self._exit_reader: Optional[threading.Thread] = None
+        self._exits_over = threading.Event()
+        self._seen: Dict[str, int] = {}
 
     # -- words ---------------------------------------------------------------------------
 
@@ -995,6 +1049,76 @@ class Fleet(object):
 
         self._watcher = threading.Thread(target=look, name="drill-memory", daemon=True)
         self._watcher.start()
+
+    def watch_exits(self) -> None:
+        """Write down every time a container of this fleet ends, and every kill for
+        memory in one, as Docker says it, from now until `keep_exits`. Docker starts a
+        node that left again before anyone looks, and its count of restarts begins
+        anew when a drill starts the node: only this says that a node left, and with
+        what. A container is seen leaving before anything else starts, so what is
+        written down is known to be what Docker says of this fleet."""
+        stream = subprocess.Popen(
+            ["docker", "events", "--filter", "type=container", "--filter", "event=die",
+             "--filter", "event=oom", "--format", _EXITS_FORMAT],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self._exit_stream = stream
+
+        def read() -> None:
+            for line in stream.stdout:
+                said = _exit_of(line, self.prefix)
+                if said is None or self._exits_over.is_set():
+                    continue
+                self.mark("left", **said)
+                if said["what"] == "die":
+                    with self._lock:
+                        self._seen[said["who"]] = said["status"]
+            if not self._exits_over.is_set():
+                # Docker stopped saying it: what ended after this is not known.
+                self.mark("exits_lost")
+
+        self._exit_reader = threading.Thread(target=read, name="drill-exits", daemon=True)
+        self._exit_reader.start()
+        if not self._seen_leaving():
+            raise DrillError("Docker did not say that a container of the fleet ended")
+        self.mark("exits_watched")
+
+    def _seen_leaving(self) -> bool:
+        """A container of this fleet that leaves with a status of its own: whether
+        what is written down has it within `SEEN_SECONDS`."""
+        name = "seen-" + os.urandom(3).hex()
+        self.docker("run", "--rm", "--pull=never", "--network", "none", "--name",
+                    self.prefix + name, "--entrypoint", "python", self.args.image, "-c",
+                    "import sys; sys.exit(%d)" % (SEEN_STATUS,), check=False, timeout=120)
+        until = time.monotonic() + SEEN_SECONDS
+        while True:
+            with self._lock:
+                if self._seen.get(name) == SEEN_STATUS:
+                    return True
+            alive = self._exit_reader is not None and self._exit_reader.is_alive()
+            if not alive or time.monotonic() >= until:
+                return False
+            time.sleep(0.1)
+
+    def keep_exits(self) -> None:
+        """The end of what `watch_exits` writes down, before the fleet is taken apart:
+        a last container is seen leaving, so nothing that ended before it is missing,
+        and Docker is asked no more. What ends after this is the end of the run."""
+        stream, self._exit_stream = self._exit_stream, None
+        if stream is None:
+            return
+        try:
+            if self._seen_leaving():
+                self.mark("exits_recorded")
+        except (DrillError, subprocess.TimeoutExpired, OSError):
+            pass
+        finally:
+            self._exits_over.set()
+            try:
+                stream.kill()
+            except OSError:
+                pass
+            if self._exit_reader is not None:
+                self._exit_reader.join(15)
 
     def docker(self, *words: str, check: bool = True, timeout: float = 300.0) -> str:
         done = subprocess.run(["docker"] + list(words), stdout=subprocess.PIPE,
@@ -1127,6 +1251,7 @@ class Fleet(object):
             os.makedirs(folder)
         self.docker("network", "create", "--internal", self.network)
         self.mark("network", name=self.network, code=self.args.code, image=self.args.image)
+        self.watch_exits()
         self.watch_memory()
         command, mounts = self.store_words()
         self.start("store", command, alias="store", tree=True, mounts=mounts)
@@ -2023,6 +2148,7 @@ class Fleet(object):
             self._monitor.join(15)
         if self._watcher is not None:
             self._watcher.join(90)
+        self.keep_exits()
         if self.clients:
             self.docker("stop", "--time", "20", *self._names(self.clients), check=False)
         states = {}
@@ -2207,7 +2333,10 @@ def run(args: Any) -> int:
                "set": _public_settings(given),
                "ingest": ingest_plan,
                "search": search_plan, "phases": phases, "code": args.code,
-               "image": args.image, "writers": args.writers, "readers": args.readers}
+               "image": args.image, "writers": args.writers, "readers": args.readers,
+               # What ended during this run is written down (`Fleet.watch_exits`), and
+               # the report holds every end to a drill: a run from before says nothing.
+               "exits": True}
     if fleet.allowed != limits_of(None):
         # A run with the limits it always had says nothing of them, as it always did.
         written["limits"] = fleet.allowed
@@ -2416,6 +2545,71 @@ def _memory_exits(left: Any) -> Tuple[int, List[int]]:
         else:
             return 0, []
     return killed, alone
+
+
+def _doing(said: Dict[str, Any], for_memory: bool,
+           pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]],
+           events: Dict[str, List[Dict[str, Any]]]) -> Optional[str]:
+    """Whose doing it was that a container ended: the drill on it that was going on
+    (`kill (search)`), `the stop of the writers`, or None. A drill that makes memory
+    scarce is behind a kill for memory, and behind nothing else."""
+    who, at = said["who"], said["t"]
+    for start, end in pairs:
+        if who not in (start.get("targets") or str(start.get("target")).split(",")):
+            continue
+        if not start["t"] - EXIT_SLACK <= at <= end["t"] + EXIT_SLACK:
+            continue
+        if start["kind"] in ENDING_KINDS or (start["kind"] in MEMORY_KINDS and for_memory):
+            return "%s (%s)" % (start["kind"], start["phase"])
+    if who.startswith("writer"):
+        for stopping, stopped in zip(events["writers_stopping"], events["writers_stopped"]):
+            if (stopping["t"] - EXIT_SLACK <= at <= stopped["t"] + EXIT_SLACK
+                    and who in (stopped.get("states") or {})):
+                return "the stop of the writers"
+    return None
+
+
+def _check_exits(events: Dict[str, List[Dict[str, Any]]],
+                 pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]],
+                 hard: List[str]) -> Dict[str, Any]:
+    """Hold every end of a writer, a reader, a client, the store and the container
+    for looking to what did it, from what Docker said while the run went on (`left`).
+    Until the review of 30 Dec a node could leave three times by itself in a run that
+    passed, and more often when a drill started it in between: Docker counts restarts
+    from the last time someone started the node. The summary has how many ended, by
+    what, and each one that nothing explains."""
+    watched, recorded = events["exits_watched"], events["exits_recorded"]
+    if (len(watched) != 1 or len(recorded) != 1 or events["exits_lost"]
+            or not watched[0]["t"] < recorded[0]["t"]):
+        hard.append("what ended during the run was not written down from its start to "
+                    "its end")
+    by: Dict[str, int] = {}
+    alone: List[Dict[str, Any]] = []
+    ended = 0
+    killing: Dict[str, bool] = {}       # the kernel killed for memory in it since it ended
+    lines = [said for said in events["left"]
+             if isinstance(said.get("who"), str) and _KEPT.fullmatch(said["who"])]
+    # In Docker's order: the kill for memory comes before the end it made.
+    for said in sorted(lines, key=lambda said: (
+            said["at"] if type(said.get("at")) in (int, float) else said["t"], said["t"])):
+        who = said["who"]
+        if said.get("what") == "oom":
+            killing[who] = True
+            continue
+        if said.get("what") != "die" or type(said.get("status")) is not int:
+            hard.append("Docker said of %s what cannot be read" % (who,))
+            continue
+        ended += 1
+        for_memory = killing.pop(who, False) and said["status"] == KILLED_STATUS
+        doing = _doing(said, for_memory, pairs, events)
+        if doing is not None:
+            by[doing] = by.get(doing, 0) + 1
+            continue
+        alone.append({"who": who, "status": said["status"], "for_memory": for_memory})
+        hard.append("%s %s and no drill did it" % (
+            who, "was killed for its memory" if for_memory
+            else "ended with status %d" % (said["status"],)))
+    return {"ended": ended, "by": dict(sorted(by.items())), "not_explained": alone}
 
 
 def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list) -> list:
@@ -3067,6 +3261,7 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             peaks[name] = max(peaks.get(name, 0), int(held))
 
     drills = []
+    pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     starts: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for event in events:
         if event["action"] == "drill_start":
@@ -3079,6 +3274,7 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             if begun is None or event["t"] <= begun["t"]:
                 hard.append("unmatched or invalid drill end")
                 continue
+            pairs.append((begun, event))
             item = {"phase": event["phase"], "kind": event["kind"], "target": event["target"],
                     "options": begun.get("options"), "error": event.get("error"),
                     "seconds": round(event["t"] - begun["t"], 1), "states": event.get("states")}
@@ -3123,6 +3319,7 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             drills.append(item)
     if starts:
         hard.append("unfinished drills")
+    exits = _check_exits(by_action, pairs, hard) if plan.get("exits") else None
     if any(row["verdict"] == "stale" for row in records):
         hard.append("stale answers after completion")
     quiet = None
@@ -3208,6 +3405,9 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             {key: item[key] for key in ("phase", "kind", "store_away_seconds", "asked_inside",
                                         "answered_inside", "waited_out",
                                         "longest_wait_seconds")} for item in away_drills]
+    # What ended while the run went on, in a run that wrote it down.
+    if exits is not None:
+        summary["exits"] = exits
     # The notices in the reports of writers, by log: a lease that was lost, and in a run
     # that made the store full, a write it refused. They fail nothing and are counted.
     if lease_notices:

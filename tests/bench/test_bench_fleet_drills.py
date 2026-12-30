@@ -363,7 +363,7 @@ def a_run():
 
 
 def judged(tmp_path, events, answers, logs=None, plan="smoke", only="kill", limits=None,
-           monitor=False, phases=("search", "merge", "sweep")):
+           monitor=False, phases=("search", "merge", "sweep"), exits=None):
     out = tmp_path / "run"
     (out / "logs").mkdir(parents=True)
     (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
@@ -373,6 +373,8 @@ def judged(tmp_path, events, answers, logs=None, plan="smoke", only="kill", limi
                 merge_kills=[], commit="a" * 40)
     if limits is not None:
         plan["limits"] = limits
+    if exits is not None:
+        plan["exits"] = exits
     (out / "plan.json").write_text(json.dumps(plan))
     with (out / "events.jsonl").open("a") as stream:
         print(json.dumps(dict(t=90, action="revision", commit=plan["commit"],
@@ -1594,6 +1596,398 @@ def test_a_drill_with_no_time_away_of_its_own_writes_none_down(tmp_path, monkeyp
     assert marks[-1][1]["error"] is None and "held" not in marks[-1][1]
 
 
+# --------------------------------------------------------------------------- what ended in a run
+
+
+@pytest.mark.parametrize("line, said", [
+    ("1767100000123456789 die tgd-x-reader1 139\n",
+     {"who": "reader1", "what": "die", "status": 139, "at": 1767100000.1234567}),
+    ("1767100000123456789 oom tgd-x-writer2 \n",
+     {"who": "writer2", "what": "oom", "at": 1767100000.1234567}),
+    ("1767100000123456789 die tgd-x-audit-after_merge 0\n",
+     {"who": "audit-after_merge", "what": "die", "status": 0, "at": 1767100000.1234567}),
+    # About this fleet, and not what was asked for: it is written down as that.
+    ("1767100000123456789 die tgd-x-reader1 \n",
+     {"who": "reader1", "what": "unread", "at": 1767100000.1234567}),
+    ("1767100000123456789 die tgd-x-reader1 killed\n",
+     {"who": "reader1", "what": "unread", "at": 1767100000.1234567}),
+    ("1767100000123456789 oom tgd-x-reader1 137\n",
+     {"who": "reader1", "what": "unread", "at": 1767100000.1234567}),
+    ("1767100000123456789 start tgd-x-reader1 \n",
+     {"who": "reader1", "what": "unread", "at": 1767100000.1234567}),
+    ("soon die tgd-x-reader1 1\n", {"who": "reader1", "what": "unread"}),
+    # Of another fleet on the same Docker, of no fleet, or no line at all.
+    ("1767100000123456789 die tgd-xy-reader1 139\n", None),
+    ("1767100000123456789 die tgd-y-reader1 139\n", None),
+    ("1767100000123456789 die other 139\n", None),
+    ("1767100000123456789 die tgd-x- 139\n", None),
+    ("1767100000123456789 die\n", None),
+    ("\n", None),
+])
+def test_what_docker_says_ended_is_read_for_the_containers_of_this_fleet(line, said):
+    assert drills._exit_of(line, "tgd-x-") == said
+
+
+class Said(object):
+    """`docker events` that goes on until it is killed: what it says is what is put
+    into it (`say`), a line at a time."""
+
+    def __init__(self):
+        import queue
+
+        self.lines = queue.Queue()
+        self.stdout = iter(self.lines.get, None)
+        self.killed = False
+
+    def say(self, line):
+        self.lines.put(line)
+
+    def kill(self):
+        self.killed = True
+        self.lines.put(None)
+
+
+class Leaving(object):
+    """`docker` for a fleet whose ends are watched: a container that is run to be
+    seen leaving is said to have left by `docker events`, unless Docker is `deaf`."""
+
+    def __init__(self, stream, deaf=False):
+        self.stream, self.deaf, self.ran = stream, deaf, []
+
+    def __call__(self, *words, **more):
+        if words[0] == "run":
+            name = words[words.index("--name") + 1]
+            self.ran.append(name)
+            assert words[words.index("--network") + 1] == "none" and "--rm" in words
+            assert words[-1] == "import sys; sys.exit(%d)" % (drills.SEEN_STATUS,)
+            if not self.deaf:
+                self.stream.say("17671000001%08d0 die %s %d\n"
+                                % (len(self.ran), name, drills.SEEN_STATUS))
+        return ""
+
+
+def a_watched_fleet(tmp_path, monkeypatch, deaf=False):
+    """A fleet with `docker events` and `docker` of the two classes above: the fleet,
+    what it marked, the stream, and the words `docker events` was started with."""
+    fleet = fleet_of(tmp_path, tag="x")
+    marks, started = [], []
+    stream = Said()
+
+    def popen(words, **more):
+        started.append(words)
+        return stream
+
+    monkeypatch.setattr(drills.subprocess, "Popen", popen)
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: marks.append((action, said)))
+    monkeypatch.setattr(fleet, "docker", Leaving(stream, deaf))
+    monkeypatch.setattr(drills, "SEEN_SECONDS", 0.5)
+    return fleet, marks, stream, started
+
+
+def until(found, seconds=10.0):
+    """Wait for what another thread does."""
+    end = time.monotonic() + seconds
+    while not found():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def test_every_end_of_a_container_of_a_fleet_is_written_down_until_the_run_is_over(
+        tmp_path, monkeypatch):
+    fleet, marks, stream, started = a_watched_fleet(tmp_path, monkeypatch)
+    fleet.watch_exits()
+    # Docker is asked for what ends and for a kill for memory, of every container: it
+    # is the name that says whose it is.
+    (words,) = started
+    assert words[:2] == ["docker", "events"]
+    assert pairs(words, "--filter") == ["type=container", "event=die", "event=oom"]
+    assert pairs(words, "--format") == [drills._EXITS_FORMAT]
+    assert "--since" not in words and "--until" not in words
+    # A container of the fleet was seen leaving before the record counts as one.
+    (first,) = fleet.docker.ran
+    assert first.startswith("tgd-x-seen-")
+    assert [action for action, _ in marks] == ["left", "exits_watched"]
+    assert marks[0][1]["who"] == first[len("tgd-x-"):]
+    assert marks[0][1]["status"] == drills.SEEN_STATUS
+    stream.say("1767100000200000000 oom tgd-x-writer2 \n")
+    stream.say("1767100000300000000 die tgd-x-writer2 137\n")
+    stream.say("1767100000400000000 die tgd-y-reader1 139\n")        # another fleet
+    stream.say("1767100000500000000 die tgd-x-reader1 139\n")
+    until(lambda: len(marks) == 5)
+    assert marks[2:] == [
+        ("left", {"who": "writer2", "what": "oom", "at": 1767100000.2}),
+        ("left", {"who": "writer2", "what": "die", "status": 137, "at": 1767100000.3}),
+        ("left", {"who": "reader1", "what": "die", "status": 139, "at": 1767100000.5})]
+    fleet.keep_exits()
+    # Another one was seen leaving at the end: nothing before it is missing.
+    assert len(fleet.docker.ran) == 2 and fleet.docker.ran[1] != first
+    assert [action for action, _ in marks[5:]] == ["left", "exits_recorded"]
+    assert stream.killed is True and not fleet._exit_reader.is_alive()
+    # What Docker was asked for is over: the end of the run is not written down.
+    assert all(action != "exits_lost" for action, _ in marks)
+    fleet.keep_exits()
+    assert len(fleet.docker.ran) == 2 and len(marks) == 7
+
+
+def test_a_fleet_is_not_started_when_docker_does_not_say_what_ends(tmp_path, monkeypatch):
+    fleet, marks, stream, _ = a_watched_fleet(tmp_path, monkeypatch, deaf=True)
+    with pytest.raises(drills.DrillError) as error:
+        fleet.watch_exits()
+    assert str(error.value) == "Docker did not say that a container of the fleet ended"
+    assert marks == []
+    # The run ends as every run does: Docker is asked no more, and nothing says that
+    # what ended was written down.
+    fleet.keep_exits()
+    assert stream.killed is True and all(action != "exits_recorded" for action, _ in marks)
+
+
+def test_a_record_of_what_ended_that_docker_broke_off_says_so(tmp_path, monkeypatch):
+    fleet, marks, stream, _ = a_watched_fleet(tmp_path, monkeypatch)
+    fleet.watch_exits()
+    stream.lines.put(None)                      # `docker events` ended by itself
+    until(lambda: not fleet._exit_reader.is_alive())
+    assert marks[-1] == ("exits_lost", {})
+    fleet.keep_exits()
+    assert [action for action, _ in marks] == ["left", "exits_watched", "exits_lost"]
+
+
+def test_a_last_container_that_docker_does_not_say_left_leaves_the_record_open(tmp_path,
+                                                                             monkeypatch):
+    fleet, marks, stream, _ = a_watched_fleet(tmp_path, monkeypatch)
+    fleet.watch_exits()
+    fleet.docker.deaf = True
+    fleet.keep_exits()
+    assert [action for action, _ in marks] == ["left", "exits_watched"]
+    assert stream.killed is True
+
+
+def test_what_ends_is_watched_before_a_fleet_starts_and_until_it_is_taken_apart(
+        tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, tag="x", keep_bucket=True)
+    did = []
+    monkeypatch.setattr(fleet, "docker", lambda *words, **more: did.append(words[0]) or "")
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: None)
+    for name in ("watch_exits", "watch_memory", "keep_exits"):
+        monkeypatch.setattr(fleet, name, lambda name=name: did.append(name))
+    monkeypatch.setattr(fleet, "start", lambda name, command, **more: did.append("start " + name))
+    monkeypatch.setattr(fleet, "start_reader", lambda name, number: did.append("start " + name))
+    monkeypatch.setattr(fleet, "wait_readers", lambda seconds: True)
+    monkeypatch.setattr(fleet, "keep_log", lambda name: None)
+    fleet.setup()
+    assert did[:3] == ["network", "watch_exits", "watch_memory"]
+    assert did.index("watch_exits") < min(at for at, what in enumerate(did)
+                                          if what.startswith("start "))
+    fleet.clients, fleet.made = ["client1"], ["store", "client1"]
+    del did[:]
+    fleet.teardown()
+    # Before a client is stopped and a container is removed: those are the end.
+    assert did[0] == "keep_exits" and did[1:3] == ["stop", "inspect"]
+
+
+def test_a_run_says_in_its_plan_that_what_ended_is_written_down(tmp_path, monkeypatch):
+    out, came_to = a_run_to_its_end(tmp_path, monkeypatch, [RUNTIME, RUNTIME])
+    assert json.loads((out / "plan.json").read_text())["exits"] is True
+    # Nothing was written down here, and the report holds the run to it.
+    assert came_to == 1
+    assert ("what ended during the run was not written down from its start to its end"
+            in json.loads((out / "report.json").read_text())["hard_failures"])
+
+
+WATCHED = [{"t": 95, "action": "exits_watched"}, {"t": 315, "action": "exits_recorded"}]
+NOT_KEPT = "what ended during the run was not written down from its start to its end"
+
+
+def an_end(t, who, status=137, at=None):
+    return {"t": t, "action": "left", "who": who, "what": "die", "status": status,
+            "at": t - 0.05 if at is None else at}
+
+
+def a_kill_for_memory(t, who):
+    return {"t": t, "action": "left", "who": who, "what": "oom", "at": t - 0.05}
+
+
+def ended_in(tmp_path, events, left, marks=WATCHED, **more):
+    """The report of a run that wrote down what ended in it."""
+    _, answers = a_run()
+    return judged(tmp_path, events + list(marks) + list(left), answers, exits=True, **more)
+
+
+def test_a_node_that_a_drill_ended_is_the_doing_of_the_drill(tmp_path):
+    events, _ = a_run()                         # reader1 is killed from 270 to 280
+    report = ended_in(tmp_path, events, [an_end(270.4, "reader1")])
+    assert report["passed"] is True and report["hard_failures"] == []
+    assert report["summary"]["exits"] == {"ended": 1, "by": {"kill (search)": 1},
+                                          "not_explained": []}
+
+
+def test_a_run_from_before_says_nothing_of_what_ended(tmp_path):
+    events, answers = a_run()
+    # Even with what would not be explained: the record is not known to be whole.
+    report = judged(tmp_path, events + [an_end(262, "reader1", 139)], answers)
+    assert report["passed"] is True and "exits" not in report["summary"]
+
+
+@pytest.mark.parametrize("who, t, status, said", [
+    ("reader1", 262.0, 139, "reader1 ended with status 139 and no drill did it"),
+    ("reader1", 262.0, 0, "reader1 ended with status 0 and no drill did it"),
+    ("reader1", 262.0, 137, "reader1 ended with status 137 and no drill did it"),
+    # While a drill went on that was on another node.
+    ("reader2", 272.0, 1, "reader2 ended with status 1 and no drill did it"),
+    ("store", 272.0, 1, "store ended with status 1 and no drill did it"),
+    ("client3", 272.0, 1, "client3 ended with status 1 and no drill did it"),
+    ("tools", 272.0, 137, "tools ended with status 137 and no drill did it"),
+    ("writer1", 150.0, 3, "writer1 ended with status 3 and no drill did it"),
+    # A little before the drill and a little after it is still the drill: no more.
+    ("reader1", 267.9, 137, "reader1 ended with status 137 and no drill did it"),
+    ("reader1", 282.1, 137, "reader1 ended with status 137 and no drill did it"),
+])
+def test_a_node_that_ended_and_no_drill_did_it_fails_the_run(tmp_path, who, t, status, said):
+    events, _ = a_run()
+    report = ended_in(tmp_path, events, [an_end(t, who, status)])
+    assert report["passed"] is False and report["hard_failures"] == [said]
+    assert report["summary"]["exits"] == {
+        "ended": 1, "by": {},
+        "not_explained": [{"who": who, "status": status, "for_memory": False}]}
+
+
+@pytest.mark.parametrize("t", [268.1, 270.0, 279.9, 281.9])
+def test_what_ended_from_a_little_before_a_drill_to_a_little_after_is_the_drill(tmp_path, t):
+    events, _ = a_run()
+    report = ended_in(tmp_path, events, [an_end(t, "reader1")])
+    assert report["hard_failures"] == []
+    assert report["summary"]["exits"]["by"] == {"kill (search)": 1}
+
+
+@pytest.mark.parametrize("kind, options", [
+    ("pause", {"hold": 8}), ("starve", {"hold": 8, "cpus": 0.1}), ("burn", {"hold": 8}),
+    ("disconnect", {"hold": 8}), ("stall", {"hold": 8}), ("stop_process", {"hold": 8}),
+    ("kill_process", {}), ("fill_disk", {"hold": 8})])
+def test_a_drill_that_ends_no_container_is_not_behind_a_node_that_ended(tmp_path, kind,
+                                                                      options):
+    events, answers = a_run_with(kind, "reader1", options, ended=280)
+    report = judged(tmp_path, events + WATCHED + [an_end(275, "reader1", 1)], answers,
+                    exits=True, only=kind, plan="standard" if kind != "fill_disk" else "shortage")
+    assert "reader1 ended with status 1 and no drill did it" in report["hard_failures"]
+    assert report["summary"]["exits"]["by"] == {}
+
+
+@pytest.mark.parametrize("kind", ["kill", "kill_all", "restart", "rolling", "replace",
+                                  "auto_crash"])
+def test_every_drill_that_ends_a_container_is_behind_the_ones_it_names(tmp_path, kind):
+    events, answers = a_run()
+    for line in events:
+        if line["action"] in ("drill_start", "drill_end"):
+            line.update(kind=kind, target="readers")
+        if line["action"] == "drill_start":
+            # Who a drill on `readers` was on is what it wrote down when it began.
+            line["targets"] = ["reader1", "reader2"]
+    left = [an_end(271, "reader1", 0), an_end(272, "reader2", 143), an_end(273, "reader3", 0)]
+    report = judged(tmp_path, events + WATCHED + left, answers, exits=True)
+    said = [line for line in report["hard_failures"] if "no drill did it" in line]
+    assert said == ["reader3 ended with status 0 and no drill did it"]
+    assert report["summary"]["exits"]["by"] == {"%s (search)" % (kind,): 2}
+    assert report["summary"]["exits"]["ended"] == 3
+
+
+@pytest.mark.parametrize("kind", ["oom", "squeeze"])
+def test_a_drill_that_makes_memory_scarce_is_behind_a_kill_for_memory_only(tmp_path, kind):
+    def said_of(left, at):
+        events, answers = a_run_with(kind, "reader1", {"hold": 8}, ended=280)
+        report = judged(tmp_path / str(at), events + WATCHED + left, answers, exits=True,
+                        only=kind, plan="standard" if kind == "oom" else "shortage")
+        return ([line for line in report["hard_failures"] if "no drill did it" in line],
+                report["summary"]["exits"])
+
+    # Killed for its memory twice, the second time after the kernel killed a worker
+    # of it first: both are the drill.
+    left = [a_kill_for_memory(272, "reader1"), an_end(272.1, "reader1"),
+            a_kill_for_memory(274, "reader1"), a_kill_for_memory(275, "reader1"),
+            an_end(275.1, "reader1")]
+    assert said_of(left, 1) == ([], {"ended": 2, "by": {"%s (search)" % (kind,): 2},
+                                     "not_explained": []})
+    # It ended with the status of a kill and the kernel did not say it killed.
+    assert said_of([an_end(272, "reader1")], 2)[0] == [
+        "reader1 ended with status 137 and no drill did it"]
+    # The kernel killed in it, and it left by itself with another status.
+    assert said_of([a_kill_for_memory(272, "reader1"), an_end(272.1, "reader1", 1)], 3)[0] == [
+        "reader1 ended with status 1 and no drill did it"]
+    # One kill for memory is behind one end: the next has to have its own.
+    left = [a_kill_for_memory(272, "reader1"), an_end(272.1, "reader1"),
+            an_end(274, "reader1")]
+    failed, exits = said_of(left, 4)
+    assert failed == ["reader1 ended with status 137 and no drill did it"]
+    assert exits["by"] == {"%s (search)" % (kind,): 1}
+    # In Docker's order and not in the order the lines came: the kill is first.
+    left = [an_end(272.2, "reader1", at=272.1), dict(a_kill_for_memory(272.3, "reader1"),
+                                                     at=272.0)]
+    assert said_of(left, 5)[0] == []
+    # The kernel killed in another node: that is not behind this one.
+    left = [a_kill_for_memory(272, "reader2"), an_end(272.1, "reader1")]
+    assert said_of(left, 6)[0] == ["reader1 ended with status 137 and no drill did it"]
+
+
+def test_a_node_killed_for_its_memory_outside_a_drill_on_its_memory_is_said_so(tmp_path):
+    events, _ = a_run()
+    left = [a_kill_for_memory(262, "reader1"), an_end(262.1, "reader1")]
+    report = ended_in(tmp_path, events, left)
+    assert report["hard_failures"] == ["reader1 was killed for its memory and no drill did it"]
+    assert report["summary"]["exits"]["not_explained"] == [
+        {"who": "reader1", "status": 137, "for_memory": True}]
+
+
+def test_a_writer_that_ends_when_the_writers_are_told_to_stop_is_the_stop(tmp_path):
+    events, _ = a_run()                          # the writers were stopped at 210
+    events.append({"t": 205, "action": "writers_stopping"})
+    report = ended_in(tmp_path, events, [an_end(207, "writer1", 0)])
+    assert report["hard_failures"] == []
+    assert report["summary"]["exits"] == {"ended": 1, "by": {"the stop of the writers": 1},
+                                          "not_explained": []}
+    # A reader that ended then was not told to stop, and a writer that is not one of
+    # those that were is not either.
+    left = [an_end(207, "reader1", 0), an_end(207, "writer2", 0), an_end(213, "writer1", 0)]
+    report = ended_in(tmp_path / "others", events, left)
+    assert report["hard_failures"] == [
+        "reader1 ended with status 0 and no drill did it",
+        "writer2 ended with status 0 and no drill did it",
+        "writer1 ended with status 0 and no drill did it"]
+
+
+def test_a_container_that_runs_to_its_end_is_not_held_to_a_drill(tmp_path):
+    events, _ = a_run()
+    left = [an_end(96, "seen-a1b2c3", 7), an_end(215, "again1", 0), an_end(231, "audit-after_ingest", 0),
+            an_end(236, "merge1", 137), an_end(240, "merge", 0), an_end(300, "sweep", 0),
+            an_end(314, "seen-d4e5f6", 7)]
+    report = ended_in(tmp_path, events, left)
+    assert report["passed"] is True
+    assert report["summary"]["exits"] == {"ended": 0, "by": {}, "not_explained": []}
+
+
+@pytest.mark.parametrize("marks", [
+    [],
+    WATCHED[:1],
+    WATCHED[1:],
+    WATCHED + [{"t": 200, "action": "exits_lost"}],
+    WATCHED + [{"t": 96, "action": "exits_watched"}],
+    [{"t": 315, "action": "exits_watched"}, {"t": 95, "action": "exits_recorded"}],
+])
+def test_a_record_of_what_ended_that_is_not_whole_fails_the_run(tmp_path, marks):
+    events, _ = a_run()
+    report = ended_in(tmp_path, events, [an_end(270.4, "reader1")], marks=marks)
+    assert report["passed"] is False and report["hard_failures"] == [NOT_KEPT]
+    # What there is of it is still held to the drills.
+    assert report["summary"]["exits"]["by"] == {"kill (search)": 1}
+
+
+def test_what_docker_said_of_a_node_and_cannot_be_read_fails_the_run(tmp_path):
+    events, _ = a_run()
+    left = [{"t": 272, "action": "left", "who": "reader1", "what": "unread"},
+            {"t": 273, "action": "left", "who": "reader1", "what": "die", "status": "137",
+             "at": 272.9}]
+    report = ended_in(tmp_path, events, left)
+    assert report["hard_failures"] == ["Docker said of reader1 what cannot be read"] * 2
+    assert report["summary"]["exits"]["ended"] == 0
+
+
 # --------------------------------------------------------------------------- what a run is held to
 
 
@@ -2173,13 +2567,14 @@ def test_a_run_writes_its_limits_down_only_when_they_are_not_the_usual_ones(tmp_
     out, looked, made = run_to_the_first_container(tmp_path / "plain", monkeypatch)
     text = (out / "plan.json").read_text()
     ingest, search = drills.plan_of("standard", 1)
-    # Byte for byte what a run wrote before it could be given limits.
+    # Byte for byte what a run wrote before it could be given limits, and that what
+    # ended in it is written down.
     assert text == json.dumps({
         "plan": "standard", "commit": "a" * 40, "image_id": "sha256:" + "d" * 64,
         "library_sha256": None, "merge_kills": [3.0, 9.0], "monitor": False, "seed": 1,
         "only": "", "set": {}, "ingest": ingest, "search": search,
         "phases": ["ingest-drills", "merge", "search", "sweep"], "code": "tree",
-        "image": "trailgrep:local", "writers": 6, "readers": 3}, indent=1)
+        "image": "trailgrep:local", "writers": 6, "readers": 3, "exits": True}, indent=1)
     assert "limits" not in json.loads(text) and made[0].store_control is False
     usual = evidence.checksum(out / "plan.json")
     # One limit that is another, and all of them are written down.
