@@ -6,13 +6,14 @@ with real field names and example values, the time span of the data, the languag
 page and the ten common mistakes.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from . import langdoc
 from .common import (END, INDEX, LIMITS_NOTE, START, bounded, catalogue, index_name, quote,
                      records)
 from .registry import ToolError, tool
 from .render import clip
+from .tools_partial import edge, is_partial
 
 SURVEY_START = "-30d"
 MAX_INDEXES = 12
@@ -23,34 +24,38 @@ FIELDS_PER_TYPE = 14
 
 def survey(ctx: Any, name: str, start: Any, end: Any, types: int = TYPES_PER_INDEX
            ) -> Dict[str, Any]:
-    """Event count, first and last event and the source types of one index in a range."""
+    """Event count, first and last event and the source types of one index in a range.
+
+    Every source type of the index is asked for, the largest first. The numbers are
+    added up over all of them; `source_types` lists the first `types`, and
+    `source_types_not_listed` says how many more there are, so a list that is cut is
+    never taken for all the index holds. `partial` is true when a read stopped early or
+    the engine cut the list of source types."""
+    listed = max(types, 1)
     result = ctx.query("_index=%s | stats count() as events, earliest() as first_event, "
-                       "latest() as last_event by _type | sort -events | head %d"
-                       % (name, max(types, 1)), start, end, limit=max(types, 1))
+                       "latest() as last_event by _type | sort -events" % name, start, end,
+                       limit=listed)
     rows = records(result)
-    out = {"index": name, "events": 0, "first_event": None, "last_event": None,
-           "source_types": []}  # type: Dict[str, Any]
-    for row in rows:
-        count = int(row.get("events") or 0)
-        out["events"] += count
-        first, last = row.get("first_event"), row.get("last_event")
-        if first and (out["first_event"] is None or str(first) < out["first_event"]):
-            out["first_event"] = str(first)
-        if last and (out["last_event"] is None or str(last) > out["last_event"]):
-            out["last_event"] = str(last)
-        out["source_types"].append({"type": row.get("_type"), "events": count})
-    partial = bool((result.meta or {}).get("partial"))
-    if len(rows) >= max(types, 1):
-        # The list of source types is cut, so its rows do not add up to the index. One
+    out = {"index": name, "events": sum(int(row.get("events") or 0) for row in rows),
+           # The first and the last by the instant, not by the text of the time.
+           "first_event": edge(rows, "first_event", min),
+           "last_event": edge(rows, "last_event", max),
+           "source_types": [{"type": row.get("_type"), "events": int(row.get("events") or 0)}
+                            for row in rows[:listed]]}  # type: Dict[str, Any]
+    if len(rows) > listed:
+        out["source_types_not_listed"] = len(rows) - listed
+    partial = is_partial(result)
+    if partial:
+        # The rows are not every source type, so they do not add up to the index. One
         # more aggregation gives the totals; the engine answers it without a scan.
         whole = ctx.query("_index=%s | stats count() as events, earliest() as first_event, "
                           "latest() as last_event" % name, start, end, limit=1)
         for row in records(whole)[:1]:
-            out["events"] = int(row.get("events") or 0)
-            out["first_event"] = str(row["first_event"]) if row.get("first_event") else None
-            out["last_event"] = str(row["last_event"]) if row.get("last_event") else None
-        partial = partial or bool((whole.meta or {}).get("partial"))
-    if partial:
+            out["events"] = max(int(row.get("events") or 0), out["events"])
+            out["first_event"] = str(row["first_event"]) if row.get("first_event") \
+                else out["first_event"]
+            out["last_event"] = str(row["last_event"]) if row.get("last_event") \
+                else out["last_event"]
         out["partial"] = True
     return out
 
@@ -76,8 +81,10 @@ def _example_fields(events: List[Dict[str, Any]], limit: int = FIELDS_PER_TYPE) 
     in one result: the indexes you may read, the source types in each with real field
     names and example values, the time span of the data, the query language on one page
     and the ten most common mistakes. Field names differ per source type, so take them
-    from here (or from top_fields) instead of guessing. The survey covers the last 30
-    days unless you pass start and end.""",
+    from here (or from top_fields) instead of guessing. Each index lists its six largest
+    source types; `source_types_not_listed` says how many more it has, and the event
+    count is of all of them. The survey covers the last 30 days unless you pass start
+    and end.""",
     permission="query:run",
     input_schema={"properties": {"start": START, "end": END}},
     examples=[{}, {"start": "-7d"}],
@@ -87,8 +94,6 @@ def get_context(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     start, end = ctx.times(args, default_start=SURVEY_START)
     names = ctx.indexes()
     indexes = []  # type: List[Dict[str, Any]]
-    first_event = None  # type: Optional[str]
-    last_event = None  # type: Optional[str]
     sampled = 0
     for name in names[:MAX_INDEXES]:
         entry = survey(ctx, name, start, end)
@@ -99,11 +104,10 @@ def get_context(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             sample = ctx.query("_index=%s _type=%s | head 5" % (name, quote(source["type"])),
                                start, end, limit=5)
             source["fields"] = _example_fields(records(sample))
-        if entry["first_event"] and (first_event is None or entry["first_event"] < first_event):
-            first_event = entry["first_event"]
-        if entry["last_event"] and (last_event is None or entry["last_event"] > last_event):
-            last_event = entry["last_event"]
         indexes.append(entry)
+    # Over the indexes surveyed, by the instant.
+    first_event = edge(indexes, "first_event", min)  # type: Optional[str]
+    last_event = edge(indexes, "last_event", max)  # type: Optional[str]
     out = {
         "now": ctx.now_text(),
         "surveyed": {"start": ctx.stamp(start), "end": ctx.stamp(end)},
@@ -188,8 +192,10 @@ get_docs.more = ("Use top_fields(index=..., source_type=...) "  # type: ignore[a
     title="List readable indexes",
     description="""Lists the indexes your role may read, with the event count, the first
     and last event time and the source types of each in the range (default: the last 30
-    days). Use an index name in a query as `_index=<name>`. An index that is missing
-    here is not readable with your role.""",
+    days). At most eight source types are listed for an index, the largest;
+    `source_types_not_listed` says how many more it has, and count_by(field="_type")
+    lists them. Use an index name in a query as `_index=<name>`. An index that is
+    missing here is not readable with your role.""",
     permission="indexes:read",
     input_schema={"properties": {"start": START, "end": END}},
     examples=[{}, {"start": "-24h"}],
