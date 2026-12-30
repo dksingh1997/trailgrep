@@ -108,6 +108,14 @@ For the case above it proposed the two alerts for the same address:
 
 Link them with `{"alerts": ["alr_...", "alr_..."]}`.
 
+The answer also has `total`, `partial` and `note`. `total` is how many alerts were
+found; `items` holds the best `limit` of them (20 by default, at most 100). Trailgrep
+looks through the alerts that fired on the days of the window and one day before and
+after, newest first, up to 10,000 of them (`TRAILGREP_CASES_SUGGEST_SCAN`, from 100
+to 1,000,000). Alerts of other days do not count against that number, however many
+were opened since. When more alerts fired on those days, `partial` is `true` and
+`note` says how many were looked through; ask for a shorter `window`.
+
 ### Notes
 
 A note is Markdown text. Editing a note keeps the earlier text, so the record shows
