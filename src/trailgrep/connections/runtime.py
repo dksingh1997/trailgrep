@@ -3,16 +3,22 @@
     Claims, ClaimedState   two runners never read the same object at the same time
     RecordingBuffer        a push buffer that reports every object it writes
     PrefixedStreamState    one checkpoint table shared by many stream connections
+    event_id, Answer       which events of a vendor's answer are already indexed
     explain                what went wrong in a run, in words, and what to do
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import gzip
+import hashlib
+import json
 import threading
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from trailgrep.collect.errors import AuthError, CollectorError, RateLimited
-from trailgrep.ingest import DONE, FileRecord, RunAborted
+from trailgrep.ingest import DONE, FileRecord, PushBuffer, RunAborted
 
 from .checks import pull_failure, queue_failure, scrub, storage_failure
 from .errors import ConnectionsError
@@ -197,6 +203,142 @@ class BufferGone(Exception):
         self.fix = fix
 
 
+#: Bytes kept of the SHA-256 that names one polled event (`event_id`). Twelve bytes: two
+#: different events of one connection get the same name once in about 10**19 pairs.
+ID_BYTES = 12
+#: The buffer size of `buffer_payload`: no number of events fills it.
+_NEVER_FULL = 1 << 62
+
+
+def event_id(event: Dict[str, Any]) -> bytes:
+    """What names one polled event among the events of its connection: the first
+    `ID_BYTES` bytes of the SHA-256 of its JSON with the keys sorted. An event the
+    vendor sends a second time has the same name, in whatever order its fields come."""
+    text = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).digest()[:ID_BYTES]
+
+
+def pack_ids(ids: Iterable[bytes]) -> str:
+    """Event ids as the text that is saved with a connection's state."""
+    return base64.b64encode(b"".join(ids)).decode("ascii")
+
+
+def unpack_ids(text: Any) -> List[bytes]:
+    """The ids of `pack_ids`. Nothing for what is not such a text: an id that cannot be
+    read names no event, and an event without a name is indexed like any other."""
+    if not isinstance(text, str) or not text:
+        return []
+    try:
+        raw = base64.b64decode(text.encode("ascii"), validate=True)
+    except (ValueError, binascii.Error):
+        return []
+    if len(raw) % ID_BYTES:
+        return []
+    return [raw[at:at + ID_BYTES] for at in range(0, len(raw), ID_BYTES)]
+
+
+class _Kept(object):
+    """Takes the one object a `PushBuffer` writes, in place of a store."""
+
+    def __init__(self) -> None:
+        self.data = b""
+
+    def put(self, key: str, data: bytes) -> None:
+        self.data = data
+
+
+def buffer_payload(events: Iterable[Dict[str, Any]]) -> bytes:
+    """The bytes of one buffer object that holds these events, exactly as the buffer
+    of a poll writes them (`PushBuffer`)."""
+    kept = _Kept()
+    buffer = PushBuffer(kept, "", "again", max_bytes=_NEVER_FULL,  # type: ignore[arg-type]
+                        max_age=float("inf"))
+    for event in events:
+        buffer.add(event)
+    buffer.flush()
+    return kept.data
+
+
+def buffer_ids(store: Any, key: str) -> Optional[List[bytes]]:
+    """The ids of the events a buffer object holds, in their order. None when the
+    object is not there or is not, to its end, what a buffer writes: a file that was
+    cut short, an empty one, one with other content."""
+    try:
+        with store.open(key) as stream:
+            data = gzip.decompress(stream.read())
+        ids = []
+        for line in data.split(b"\n"):
+            if line:
+                event = json.loads(line.decode("utf-8"))
+                if not isinstance(event, dict):
+                    return None
+                ids.append(event_id(event))
+        return ids or None
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, it is not the buffer
+        return None
+
+
+class Answer(object):
+    """The events of one answer of a vendor, from which some are taken out by their
+    ids (`event_id`). An id that several events of the answer have names each of them
+    once, the earliest first."""
+
+    def __init__(self, events: Iterable[Dict[str, Any]]):
+        self.events = list(events)
+        self.ids = [event_id(event) for event in self.events]
+        self._where: Dict[bytes, List[int]] = {}
+        for position in range(len(self.ids) - 1, -1, -1):
+            self._where.setdefault(self.ids[position], []).append(position)
+        self._taken: Set[int] = set()
+
+    def take(self, ids: List[bytes]) -> Optional[List[Dict[str, Any]]]:
+        """These events, in this order: they are out of the answer. None, with nothing
+        taken out, when the answer does not hold every one of them."""
+        found: List[Tuple[bytes, int]] = []
+        for ident in ids:
+            positions = self._where.get(ident)
+            if not positions:
+                for name, position in reversed(found):
+                    self._where[name].append(position)
+                return None
+            found.append((ident, positions.pop()))
+        self._taken.update(position for _, position in found)
+        return [self.events[position] for _, position in found]
+
+    def drop(self, ids: Iterable[bytes]) -> List[bytes]:
+        """Take the events with these ids out of the answer. Returns the ids that named
+        no event of it."""
+        left = []
+        for ident in ids:
+            positions = self._where.get(ident)
+            if positions:
+                self._taken.add(positions.pop())
+            else:
+                left.append(ident)
+        return left
+
+    def rest(self) -> Tuple[List[Dict[str, Any]], List[bytes]]:
+        """What is still in the answer: `(the events, their ids)`, in their order."""
+        kept = [position for position in range(len(self.events))
+                if position not in self._taken]
+        return [self.events[position] for position in kept], \
+            [self.ids[position] for position in kept]
+
+
+def not_among(wanted: Iterable[bytes], have: Iterable[bytes]) -> List[bytes]:
+    """The ids of `wanted` that `have` does not hold, each id of `have` counting once."""
+    count: Dict[bytes, int] = {}
+    for ident in have:
+        count[ident] = count.get(ident, 0) + 1
+    left = []
+    for ident in wanted:
+        if count.get(ident):
+            count[ident] -= 1
+        else:
+            left.append(ident)
+    return left
+
+
 def explain(err: BaseException, method: str, source_type: str,
             settings: Optional[Mapping[str, Any]] = None, prefix: str = "",
             stage: str = "") -> Dict[str, Any]:
@@ -258,8 +400,9 @@ def explain(err: BaseException, method: str, source_type: str,
                    "connection_id) to see which step fails. Trailgrep keeps retrying."}
 
 
-__all__ = ["BUSY", "BufferGone", "ClaimedState", "Claims", "PrefixedStreamState",
-           "RecordingBuffer", "event_hook", "explain"]
+__all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES",
+           "PrefixedStreamState", "RecordingBuffer", "buffer_ids", "buffer_payload",
+           "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids"]
 
 
 def event_hook(detect: Any, plan: Any) -> Any:

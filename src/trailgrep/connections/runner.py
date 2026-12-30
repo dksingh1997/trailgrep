@@ -12,13 +12,24 @@ through the same ingest pipeline, so a pulled or pushed event is parsed, normali
 metered and matched against detection rules exactly like one that arrived in a bucket.
 
 Cursor safety for pull. The events of a poll and the cursor that follows them are
-saved together as `pending` before anything is indexed. While `pending` exists the
-vendor is not polled again; the same buffer objects are retried, and the ingest file
-state remembers how many events of each the engine already accepted. The cursor moves
-only when every pending object is indexed, so an engine failure neither loses events
-nor reads them from the vendor twice. A pending object that is not in the store any
-more was never indexed: the poll is forgotten, the cursor stays, and the run fails, so
-the next one asks the vendor for the same events again.
+saved together as `pending` before anything is indexed, with the buffer objects they
+went into and, for each object, the ids of its events (`runtime.event_id`). While
+`pending` exists the vendor is not polled again; the same buffer objects are retried,
+and the ingest file state remembers how many events of each the engine already
+accepted. The cursor moves only when every pending object is indexed, so an engine
+failure neither loses events nor reads them from the vendor twice.
+
+A pending object that is not in the store any more, or that cannot be read to its end,
+is asked for again: the cursor stays and the run fails, so the next one asks the vendor
+from the same position. That answer holds the whole poll again, so what is indexed of
+it is not taken a second time (`Worker._ask_again`, `Worker._taken_again`):
+
+    an object indexed to its end    its events are left out of the answer; an object
+                                    that went after that is not missed at all
+    an object indexed in part       written again from the answer with the same events
+                                    in the same order, and read on where it stopped
+    an object nothing was sent of   its events are in the answer and are buffered and
+                                    indexed like those of any poll
 
 Times. Object timestamps come from the storage system, so "is this object new" is
 decided against the real clock. Everything else uses the app's clock.
@@ -31,7 +42,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from trailgrep.ingest import DONE, FAILED, IngestRunner, PushBuffer, RunAborted, Totals
+from trailgrep.ingest import (DONE, FAILED, PARTIAL, FileRecord, IngestRunner, PushBuffer,
+                              RunAborted, Totals)
 from trailgrep.ingest.push import MAX_BYTES
 from trailgrep.objstore import LocalStore
 
@@ -41,8 +53,9 @@ from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
 from .metering import Batch, MeteredEngine, rfc3339
-from .runtime import (BufferGone, ClaimedState, PrefixedStreamState, RecordingBuffer,
-                      event_hook, explain)
+from .runtime import (Answer, BufferGone, ClaimedState, PrefixedStreamState,
+                      RecordingBuffer, buffer_ids, buffer_payload, event_hook, event_id,
+                      explain, not_among, pack_ids, unpack_ids)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -51,12 +64,43 @@ QUEUE_POLLS = 20               # receive calls per run while the queue keeps ans
 QUEUE_DEPTH_SECONDS = 60.0     # how often the depth of a notification queue is asked for
 QUEUE_DELAY_LOOKUPS = 5        # objects per queue poll whose last-modified time is looked up
 PENDING_PER_RUN = 500          # buffer objects indexed per run
-GONE_ATTEMPTS = 3              # runs that look for a missing buffer object before it is given up
+#: Runs in a row that look for a pushed or streamed buffer object that is not in the
+#: store before it is given up as a file that failed. A disk that is not mounted lists
+#: as empty and comes back, so one look is not enough; an object that stays away is
+#: lost, and its sender has to send it again.
+GONE_ATTEMPTS_VARIABLE = "TRAILGREP_CONNECTIONS_GONE_ATTEMPTS"
+DEFAULT_GONE_ATTEMPTS = 3
+GONE_ATTEMPTS_MOST = 1000
 STREAM_STEPS = 20              # stream reads per run while they return events
 MAX_BACKOFF_SECONDS = 900.0
 FIRST_BACKOFF_SECONDS = 10.0
 THROTTLE_SECONDS = 60.0
 NEVER = 365 * 86400.0          # a buffer age that never passes: callers flush themselves
+#: Polls for which a pull keeps what it remembers of a poll it had to ask for again
+#: (`Worker._ask_again`). The first answer holds that poll whole unless the vendor cut
+#: it short; what it left out comes with the next ones.
+REFETCH_POLLS = 5
+#: Where a buffer object of a saved poll stands (`Worker._look`).
+FINISHED, READY, LOST = "finished", "ready", "lost"
+BUFFER_FIX = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
+              "and that no lifecycle rule removes files under collect/.")
+
+
+def _gone_attempts() -> int:
+    """`TRAILGREP_CONNECTIONS_GONE_ATTEMPTS`, read once when the program starts: a
+    whole number from 1 to `GONE_ATTEMPTS_MOST`; the default when it is not set or is
+    no such number."""
+    text = os.environ.get(GONE_ATTEMPTS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_GONE_ATTEMPTS
+    except ValueError:
+        found = DEFAULT_GONE_ATTEMPTS
+    if found < 1:
+        found = DEFAULT_GONE_ATTEMPTS
+    return min(found, GONE_ATTEMPTS_MOST)
+
+
+GONE_ATTEMPTS: int = _gone_attempts()
 
 
 class Live(object):
@@ -531,16 +575,11 @@ class Worker(object):
         return found is not None and (found.status == DONE or (
             found.status == FAILED and found.attempts >= live.runner.max_attempts))
 
-    def _ingest(self, connection_id: str, live: Live, keys: List[str], now: float) -> List[str]:
-        """Index buffer objects. Returns the keys that need no more work, also when the
-        engine stopped the run half way (the exception still propagates).
-
-        A key whose object is not in the store is not one of them: nothing of it was
-        indexed. The objects that are there are indexed first, then the run fails with
-        `BufferGone` (see `_gone`)."""
-        infos = [info for info in (object_info(live.store, key) for key in keys) if info]
-        there = set(info.key for info in infos)
-        gone = [key for key in keys if key not in there]
+    def _index(self, connection_id: str, live: Live, infos: List[Any],
+               now: float) -> List[str]:
+        """Index buffer objects that are in the store. Returns the keys that need no
+        more work, also when the engine stopped the run half way (the exception still
+        propagates)."""
         settled: List[str] = []
         # A buffer object is written when a push request or a stream read arrives, so
         # its time is the receive time. A poll's buffer is measured per event instead.
@@ -553,27 +592,34 @@ class Worker(object):
         finally:
             settled.extend(info.key for info in infos if self._settled(live, info))
             self.svc.state.remove_pending(connection_id, settled)
+        return settled
+
+    def _ingest(self, connection_id: str, live: Live, keys: List[str], now: float) -> List[str]:
+        """Index the buffer objects of a push or a stream. Returns the keys that need
+        no more work, also when the engine stopped the run half way (the exception
+        still propagates).
+
+        A key whose object is not in the store is not one of them: nothing of it was
+        indexed. The objects that are there are indexed first, then the run fails with
+        `BufferGone` (see `_gone`)."""
+        infos = [info for info in (object_info(live.store, key) for key in keys) if info]
+        there = set(info.key for info in infos)
+        gone = [key for key in keys if key not in there]
+        settled = self._index(connection_id, live, infos, now)
         if gone:
             self._gone(connection_id, live, gone)
         return settled
 
     def _gone(self, connection_id: str, live: Live, gone: List[str]) -> None:
-        """Fail the run for buffer objects that are remembered and are not in the store.
-        Their events were not indexed, so they are not taken for work that is done.
+        """Fail the run for pushed or streamed buffer objects that are remembered and
+        are not in the store. Their events were not indexed, so they are not taken for
+        work that is done.
 
-        A poll's buffer is not looked for again: the caller forgets the poll and keeps
-        the cursor, so the vendor is asked for the same events. A pushed or streamed one
-        stays on the list, because a disk that is not mounted lists as empty and comes
-        back. After `GONE_ATTEMPTS` runs in a row it is given up like any file that
-        failed that often, and counted as a failed file."""
+        Such an object stays on the list, because a disk that is not mounted lists as
+        empty and comes back. After `GONE_ATTEMPTS` runs in a row it is given up like
+        any file that failed that often, and counted as a failed file. The buffer of a
+        poll never comes here: its events are asked for again (`_poll_indexed`)."""
         names = gone[0] if len(gone) == 1 else "%s and %d more" % (gone[0], len(gone) - 1)
-        fix = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
-               "and that no lifecycle rule removes files under collect/.")
-        if live.method == "pull":
-            raise BufferGone(
-                "A buffer file of the last poll is not in Trailgrep's store any more "
-                "(%s), so its events were not indexed. They are asked for again from the "
-                "position before that poll." % (names,), fix)
         given_up: List[str] = []
 
         def change(state: Dict[str, Any]) -> None:
@@ -592,7 +638,7 @@ class Worker(object):
             raise BufferGone(
                 "%d buffer file(s) are not in Trailgrep's store (%s), so their events are "
                 "not indexed. Trailgrep looks for a file on %d runs before it gives it up."
-                % (len(gone), names, GONE_ATTEMPTS), fix)
+                % (len(gone), names, GONE_ATTEMPTS), BUFFER_FIX)
         self.svc.state.remove_pending(connection_id, given_up)
         if live.quality is not None:
             live.quality["failed_objects"] += len(given_up)
@@ -602,17 +648,348 @@ class Worker(object):
             "given up, so their events were not indexed: %s%s."
             % (len(given_up), GONE_ATTEMPTS, given_up[0],
                " and %d more" % (len(given_up) - 1,) if len(given_up) > 1 else ""),
-            fix + " The events of a file that was given up have to be sent again.")
+            BUFFER_FIX + " The events of a file that was given up have to be sent again.")
 
-    def _poll_indexed(self, record: Any, live: Live, keys: List[str], now: float) -> bool:
-        """Index the buffer objects of one poll: True when every one needs no more work.
-        When one is gone the poll is forgotten and the cursor stays where it was, so the
-        next run asks the vendor for the same events again, and this run fails."""
-        try:
-            return len(self._ingest(record.id, live, keys, now)) == len(keys)
-        except BufferGone:
-            self.svc.state.update(record.id, pending=None)
-            raise
+    # -- the buffer objects of one poll --------------------------------------------------
+
+    def _buffer_poll(self, record: Any, live: Live,
+                     events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Write the events of a poll to buffer objects. Returns one entry for each
+        object, in the order of the events: `{"key", "etag", "ids"}`. `ids` names the
+        events that went into the object, in their order (`runtime.pack_ids`); it is
+        what tells, when the vendor has to be asked again, which events of its answer
+        are indexed already."""
+        buffer = PushBuffer(live.store, collect_prefix(record.body["collect_rule_id"]),
+                            record.body["source_type"], max_bytes=MAX_BYTES,
+                            max_age=NEVER, clock=self.svc.now)
+        files: List[Dict[str, Any]] = []
+        ids: List[bytes] = []
+        for event in events:
+            ids.append(event_id(event))
+            key = buffer.add(event)
+            if key:
+                files.append(self._written(live, key, ids))
+                ids = []
+        last = buffer.flush()
+        if last:
+            files.append(self._written(live, last, ids))
+        return files
+
+    @staticmethod
+    def _written(live: Live, key: str, ids: List[bytes]) -> Dict[str, Any]:
+        info = object_info(live.store, key)
+        return {"key": key, "etag": info.etag if info is not None else "",
+                "ids": pack_ids(ids)}
+
+    @staticmethod
+    def _poll_files(pending: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The buffer objects of a saved poll as `_buffer_poll` wrote them down. A poll
+        that was saved before that was done names only its keys: the etag is "" and
+        `ids` is None, and both are taken from the object when it is there."""
+        keys = [str(key) for key in pending.get("keys") or []]
+        saved = pending.get("files")
+        if isinstance(saved, list) and keys == [
+                item.get("key") if isinstance(item, dict) else None for item in saved]:
+            return [{"key": item["key"], "etag": str(item.get("etag") or ""),
+                     "ids": item["ids"] if isinstance(item.get("ids"), str) else None}
+                    for item in saved]
+        return [{"key": key, "etag": "", "ids": None} for key in keys]
+
+    def _save_poll(self, connection_id: str, pending: Dict[str, Any],
+                   files: List[Dict[str, Any]]) -> None:
+        """Write down the buffer objects of the saved poll as they are now."""
+        self.svc.state.update(connection_id, pending=dict(pending, files=[
+            {"key": item["key"], "etag": item["etag"], "ids": item["ids"]}
+            for item in files]))
+
+    @staticmethod
+    def _sent(live: Live, key: str, etag: str) -> Optional[FileRecord]:
+        """The record the ingest runner keeps of one buffer object, for the object with
+        this etag. An answer of the engine that is still outstanding for it is asked
+        for first, so that `events` counts what the engine has for certain; RunAborted
+        while the engine cannot tell."""
+        files, rule_id = live.files.inner, live.plan.rule.id
+        seen = files.get(rule_id, key, etag)
+        if seen is not None and seen.pending is not None:
+            live.runner._resume(live.plan, seen)  # settles the receipt, saves the record
+            seen = files.get(rule_id, key, etag)
+        return seen
+
+    @staticmethod
+    def _carry(live: Live, key: str, etag: str, now_etag: str, events: int) -> None:
+        """A buffer object was written again with the same events (`_look`, `_rewrite`).
+        Write down, for the object as it is now, how many of its events the engine has,
+        so that it is read on from there and not from its start. Nothing is written
+        when nothing was sent, or when the object as it is now has a record already."""
+        if not events or not now_etag or now_etag == etag:
+            return
+        files, rule_id = live.files.inner, live.plan.rule.id
+        if files.get(rule_id, key, now_etag) is not None:
+            return
+        before = files.get(rule_id, key, etag) if etag else None
+        files.put(FileRecord(
+            rule_id=rule_id, key=key, etag=now_etag, status=PARTIAL, events=events,
+            raw_bytes=before.raw_bytes if before is not None else 0,
+            bad_records=before.bad_records if before is not None else 0,
+            rejected=before.rejected if before is not None else 0))
+
+    def _look(self, live: Live, item: Dict[str, Any]) -> Any:
+        """Where one buffer object of a saved poll stands. Sets `item["where"]`,
+        `item["events"]` (how many of its events the engine has) and `item["gone"]`,
+        and returns the listing entry of an object that is READY.
+
+            FINISHED  every event of it is indexed. The object is not needed any more,
+                      so it is not missed when it is gone. Also an object that holds
+                      what was written and failed in `max_attempts` runs all the same
+                      (a transform step that fails on one of its events): it is given
+                      up and counted as a failed file, as it was before. The vendor's
+                      answer would hold the same events and end the same.
+            READY     it is in the store and holds the events of the poll: it is
+                      indexed, or read on from where it stopped.
+            LOST      it is gone, or it is not what was written: cut short, empty,
+                      other content.
+        """
+        key, etag = item["key"], item["etag"]
+        seen = self._sent(live, key, etag) if etag else None
+        item["events"] = seen.events if seen is not None else 0
+        item["where"], item["gone"] = LOST, False
+        if seen is not None and seen.status == DONE:
+            item["where"] = FINISHED
+            return None
+        info = object_info(live.store, key)
+        if info is None:
+            item["gone"] = True
+            return None
+        if info.etag != etag:
+            # It is not the object that was written: a store that was restored, a file
+            # that was put back, or a poll that was saved before etags were written
+            # down. Only what holds the events of the poll goes on, and from where the
+            # object stopped, not from its start.
+            if item["ids"] is not None and self._unreadable(live, item):
+                return None
+            self._carry(live, key, etag, info.etag, item["events"])
+            item["etag"] = info.etag
+            seen = self._sent(live, key, info.etag)
+            item["events"] = seen.events if seen is not None else 0
+            if seen is not None and seen.status == DONE:
+                item["where"] = FINISHED
+                return None
+        if self._tried_out(live, seen):
+            item["where"] = LOST if self._unreadable(live, item) else FINISHED
+            return None
+        item["where"] = READY
+        return info
+
+    @staticmethod
+    def _tried_out(live: Live, seen: Optional[FileRecord]) -> bool:
+        """An object that was tried `max_attempts` times and is not tried again."""
+        return seen is not None and seen.status == FAILED \
+            and seen.attempts >= live.runner.max_attempts
+
+    @staticmethod
+    def _unreadable(live: Live, item: Dict[str, Any]) -> bool:
+        """An object that is in the store and is not, to its end, what the poll wrote."""
+        have = buffer_ids(live.store, item["key"])
+        return have is None or (item["ids"] is not None
+                                and have != unpack_ids(item["ids"]))
+
+    def _poll_indexed(self, record: Any, live: Live, pending: Dict[str, Any],
+                      now: float) -> bool:
+        """Index the buffer objects of one poll: True when every event of the poll is
+        indexed, so that the cursor may move past it. False while an object is still
+        being retried.
+
+        When an object of the poll is lost (`_look`) the run fails with `BufferGone`,
+        after the objects that are there were indexed. Once those are indexed to their
+        end the poll is forgotten and the cursor stays where it was, so the next run
+        asks the vendor for the same events again; what is indexed of the poll is
+        remembered, so that it is not taken a second time (`_ask_again`)."""
+        files = self._poll_files(pending)
+        before = [item["etag"] for item in files]
+        ready = [info for info in [self._look(live, item) for item in files]
+                 if info is not None]
+        if [item["etag"] for item in files] != before:
+            self._save_poll(record.id, pending, files)
+        if ready:
+            self._index(record.id, live, ready, now)
+        waiting = False
+        for item in files:
+            if item["where"] != READY:
+                continue
+            seen = live.files.inner.get(live.plan.rule.id, item["key"], item["etag"])
+            item["events"] = seen.events if seen is not None else 0
+            if seen is not None and seen.status == DONE:
+                item["where"] = FINISHED
+            elif self._tried_out(live, seen):
+                item["where"] = LOST if self._unreadable(live, item) else FINISHED
+            else:
+                waiting = True
+        lost = [item for item in files if item["where"] == LOST]
+        if not lost:
+            return not waiting
+        names = lost[0]["key"] if len(lost) == 1 \
+            else "%s and %d more" % (lost[0]["key"], len(lost) - 1)
+        if all(item["gone"] for item in lost):
+            what = "is not in Trailgrep's store any more"
+        elif any(item["gone"] for item in lost):
+            what = "is not in Trailgrep's store any more or cannot be read to its end"
+        else:
+            what = "cannot be read to its end"
+        if waiting:
+            raise BufferGone(
+                "A buffer file of the last poll %s (%s). The other files of that poll "
+                "are indexed first; then its events are asked for again from the "
+                "position before that poll." % (what, names), BUFFER_FIX)
+        said = self._ask_again(record.id, live, pending, files)
+        raise BufferGone(
+            "A buffer file of the last poll %s (%s), so not all events of that poll "
+            "were indexed. They are asked for again from the position before that "
+            "poll.%s" % (what, names, said), BUFFER_FIX)
+
+    def _ask_again(self, connection_id: str, live: Live, pending: Dict[str, Any],
+                   files: List[Dict[str, Any]]) -> str:
+        """Forget a poll of which a buffer object is lost, so that the next run asks the
+        vendor from the same position, and remember what must not be taken from that
+        answer a second time. Returns what the error of the run says about it.
+
+        Saved as `refetch` in the state of the connection:
+
+            skip     ids of the events that are indexed: those of the objects that were
+                     indexed to their end, and those an earlier answer was already
+                     relieved of for this poll. They are left out of the answer.
+            restore  the objects that were indexed in part and are lost, with their
+                     ids and how many of their events the engine has. Each is written
+                     again from the answer and read on from there (`_rewrite`).
+            expect   ids of the events of the lost objects nothing was sent of. They
+                     are indexed with the answer like any event; a vendor that does not
+                     send them again is said so.
+            polls    for how many more polls this is kept (`REFETCH_POLLS`).
+        """
+        skip = unpack_ids(pending.get("skipped"))
+        expect: List[bytes] = []
+        restore: List[Dict[str, Any]] = []
+        kept = unsure = 0
+        for item in files:
+            ids = unpack_ids(item["ids"]) if item["ids"] is not None else None
+            if ids is None and item["where"] == FINISHED:
+                # A poll that was saved before ids were written down: read them from
+                # the object, when it is there.
+                ids = buffer_ids(live.store, item["key"])
+            if item["where"] == FINISHED or item["events"]:
+                if ids is None:
+                    unsure += item["events"]
+                elif item["where"] == FINISHED:
+                    skip.extend(ids)
+                    kept += item["events"]
+                else:
+                    restore.append({"key": item["key"], "etag": item["etag"],
+                                    "ids": pack_ids(ids), "events": item["events"]})
+                    kept += item["events"]
+            elif ids is not None:
+                expect.extend(ids)
+
+        def change(state: Dict[str, Any]) -> None:
+            before = state.get("refetch")
+            before = before if isinstance(before, dict) else {}
+            state["refetch"] = {
+                "skip": pack_ids(unpack_ids(before.get("skip")) + skip),
+                "expect": pack_ids(unpack_ids(before.get("expect")) + expect),
+                "restore": [entry for entry in before.get("restore") or []
+                            if isinstance(entry, dict)] + restore,
+                "polls": REFETCH_POLLS}
+            state.pop("pending", None)
+        self.svc.state.mutate(connection_id, change)
+        said = ""
+        if kept:
+            said += (" The %d events of that poll that are indexed are not taken from the "
+                     "vendor's answer again, so they are not stored twice." % (kept,))
+        if unsure:
+            said += (" %d events of that poll are indexed and cannot be told apart in the "
+                     "vendor's answer (the poll was saved by an earlier version), so "
+                     "they are stored twice." % (unsure,))
+        return said
+
+    def _rewrite(self, live: Live, entry: Dict[str, Any],
+                 events: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Write a buffer object again that was indexed in part and is lost: the same
+        events in the same order, under its key. The engine has the first
+        `entry["events"]` of what the object gives, which is written down for the
+        object as it is now, so that it is read on from there (`_carry`)."""
+        key = str(entry["key"])
+        live.store.put(key, buffer_payload(events))
+        info = object_info(live.store, key)
+        if info is None:
+            raise IOError("the buffer file %s was written again and is not in the store"
+                          % (key,))
+        self._carry(live, key, str(entry.get("etag") or ""), info.etag,
+                    int(entry.get("events") or 0))
+        return {"key": key, "etag": info.etag, "ids": entry["ids"]}
+
+    def _taken_again(self, record: Any, live: Live, again: Dict[str, Any],
+                     events: List[Dict[str, Any]]) -> Any:
+        """Take out of an answer of the vendor what is indexed already of a poll that
+        had to be asked for again (`_ask_again`). Returns `(the events that are left,
+        the buffer objects that were written again, the ids that were left out, what is
+        remembered for the next polls or None, what the run has to say or None)`."""
+        answer = Answer(events)
+        polls = int(again.get("polls") or 0) - 1
+        have = set(answer.ids)
+        entries = [(entry, unpack_ids(entry.get("ids")))
+                   for entry in again.get("restore") or [] if isinstance(entry, dict)]
+        if polls > 0 and any(0 < len([i for i in ids if i in have]) < len(ids)
+                             for _, ids in entries):
+            # A part of the events of a file that was indexed in part came (a poll that
+            # failed half way). Which of them the engine has can only be told from the
+            # whole file, so nothing of this answer is used and the vendor is asked
+            # again, as long as there are polls left to wait for it.
+            self.svc.state.update(record.id, refetch=dict(again, polls=polls))
+            raise BufferGone(
+                "The vendor sent only a part of the events of a buffer file that was "
+                "indexed in part and is lost. Nothing of that answer was indexed; the "
+                "events are asked for again from the same position.", BUFFER_FIX)
+        files: List[Dict[str, Any]] = []
+        later: List[Dict[str, Any]] = []
+        twice = lost = 0
+        for entry, ids in entries:
+            found = answer.take(ids) if ids else None
+            if found is not None:
+                files.append(self._rewrite(live, entry, found))
+            elif polls > 0 and ids and not any(i in have for i in ids):
+                later.append(entry)  # nothing of it came; a later answer may hold it
+            elif any(i in have for i in ids):
+                # Not all of its events came again, so which of them the engine has
+                # cannot be told: what came of them is indexed.
+                twice += int(entry.get("events") or 0)
+            else:
+                lost += max(0, len(ids) - int(entry.get("events") or 0))
+        wanted = unpack_ids(again.get("skip"))
+        left = answer.drop(wanted)
+        skipped = not_among(wanted, left)
+        events, ids = answer.rest()
+        missing = not_among(unpack_ids(again.get("expect")), ids)
+        notes: List[str] = []
+        if twice:
+            notes.append(
+                "A buffer file that was indexed in part is lost, and the vendor did not "
+                "send all of its events again, so it could not be put together again. "
+                "Up to %d of its events are stored twice." % (twice,))
+        keep: Any = None
+        if (left or missing or later) and polls > 0:
+            keep = {"skip": pack_ids(left), "expect": pack_ids(missing),
+                    "restore": later, "polls": polls}
+        elif missing or lost:
+            notes.append(
+                "%d events of buffer files that were lost before they were indexed did "
+                "not come again in the vendor's answers. They are not indexed."
+                % (len(missing) + lost,))
+        said = " ".join(notes) or None
+        self.svc.app.log(
+            "connections: %s (%s) asked the vendor again for a poll whose buffer files "
+            "were lost: %d events of the answer were left out as indexed, %d buffer "
+            "file(s) written again.%s"
+            % (record.body.get("name"), record.id, len(skipped), len(files),
+               " " + said if said else ""))
+        return events, files, skipped, keep, said
 
     def _run_push(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:
@@ -643,8 +1020,7 @@ class Worker(object):
         update = self.svc.state.update
         pending = state.get("pending")
         if pending:
-            keys = list(pending.get("keys") or [])
-            if not self._poll_indexed(record, live, keys, now):
+            if not self._poll_indexed(record, live, pending, now):
                 return  # an object is still being retried; do not poll past it
             state = update(record.id, cursor={"value": pending.get("cursor")}, pending=None)
         if (state.get("next_poll_at") or 0) > now:
@@ -654,22 +1030,34 @@ class Worker(object):
                                              else None)
         update(record.id, next_poll_at=now + live.interval)
         events = [event for event in events if isinstance(event, dict)]
-        if events:
-            buffer = PushBuffer(live.store, collect_prefix(record.body["collect_rule_id"]),
-                                record.body["source_type"], max_bytes=MAX_BYTES,
-                                max_age=NEVER, clock=self.svc.now)
-            keys = buffer.add_many(events)
-            last = buffer.flush()
-            if last:
-                keys.append(last)
-            update(record.id, pending={"cursor": cursor, "keys": keys})
-            if self._poll_indexed(record, live, keys, now):
+        again = state.get("refetch")
+        files: List[Dict[str, Any]] = []
+        skipped: List[bytes] = []
+        keep: Any = None
+        said: Optional[str] = None
+        if isinstance(again, dict):
+            # An earlier poll was asked for again: this answer holds what is indexed
+            # of it, and that is taken out before anything is buffered.
+            events, files, skipped, keep, said = self._taken_again(record, live, again,
+                                                                    events)
+        if events or files:
+            files = files + self._buffer_poll(record, live, events)
+            pending = {"cursor": cursor, "keys": [item["key"] for item in files],
+                       "files": files}
+            if skipped:
+                # Until the cursor is past this poll the vendor may be asked for it
+                # once more, and these events must be left out again.
+                pending["skipped"] = pack_ids(skipped)
+            update(record.id, pending=pending, refetch=keep)
+            if self._poll_indexed(record, live, pending, now):
                 update(record.id, cursor={"value": cursor}, pending=None)
         else:
-            update(record.id, cursor={"value": cursor})
+            update(record.id, cursor={"value": cursor}, refetch=keep)
         problems = list(getattr(live.collector, "errors", None) or [])
         if problems:
             raise problems[0]  # part of the poll failed; what it did return is indexed
+        if said:
+            raise BufferGone(said, BUFFER_FIX)
 
 
 __all__ = ["Live", "Worker", "object_info"]

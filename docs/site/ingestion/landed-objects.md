@@ -217,8 +217,58 @@ carries them in `progress.removed_by_retention` with the sentence in
 }
 ```
 
+## A landed object that is lost before it is indexed
+
+A landed object can go missing before its events are indexed: the disk is not mounted,
+a lifecycle rule of the bucket deletes it, or someone removes it. A file can also be
+cut short. Trailgrep does not take such an object for indexed. The run fails with an
+error that names the object, and the connection is not `healthy` until a run succeeds.
+
+What happens next depends on how the events arrived.
+
+**A pull connection** asks the vendor again. The position is not moved past a poll
+until every file of that poll is indexed, so the vendor is asked from the position
+before the poll. Trailgrep writes down, with each poll, which event went into which
+file, and uses that when the answer comes:
+
+| The file | What Trailgrep does with the vendor's answer |
+|---|---|
+| Was indexed to its end, and then lost | Nothing. It is not missed, and the vendor is not asked because of it |
+| Is still there and readable | Indexes it first. Its events are left out of the answer, so they are stored once |
+| Is lost, and nothing of it was indexed | Indexes its events from the answer |
+| Is lost, and a part of it was indexed | Writes the file again from the answer, under the same key, and goes on after the events the engine already has |
+
+A file that is cut short, is empty or holds something else than was written is treated
+as lost. A file that holds what was written and still fails 3 times, because a
+transform step fails on one of its events, is given up and counted as a failed file as
+before: the vendor's answer would end the same. An answer that holds only a part of a
+partly indexed file is not used; the vendor is asked again.
+
+What the vendor's answer does not hold is waited for over 5 polls. If the vendor has
+not sent the lost events by then, the run says how many events are not indexed. If a
+partly indexed file could not be put together again, the run says how many events may
+be stored twice. In every other case each event of the poll is stored once.
+
+**A push or a stream connection** cannot ask again. Trailgrep looks for the object on 3
+runs in a row, because a disk that is not mounted lists as empty and comes back. After
+that the object is given up, counted as a failed file in
+[Source health](source-health.md), and its events have to be sent again. The
+environment variable `TRAILGREP_CONNECTIONS_GONE_ATTEMPTS` sets the number of runs. It
+is a whole number from 1 to 1000, read when the server starts; the default is 3.
+
 ## Limits
 
+- An object of a push or a stream connection that was indexed and then lost before
+  Trailgrep took it off its list is also counted as a failed file, although its events
+  are indexed.
+- Trailgrep tells the events of a poll apart by their content. An event that the vendor
+  sends with other content when it is asked again is stored a second time.
+- What is written down for a poll is 16 characters for each event, kept with the
+  connection's position until the poll is indexed.
+- A poll that was saved by an earlier version has no record of which event went into
+  which file. What a file of it holds is then read from the file itself. A file of such
+  a poll that is not in the store any more is taken for not indexed, so events of it
+  that were indexed are stored a second time.
 - Retention is one number for the whole server. There is no setting for one connection
   or one source type.
 - Age is counted in whole hours of arrival, not from the time inside the events. A
