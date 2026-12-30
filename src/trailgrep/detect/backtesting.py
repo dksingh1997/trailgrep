@@ -86,7 +86,20 @@ says how many evaluations could not read every matching event. It is no error of
 backtest. A search that reports nothing about further events (no `meta["more"]`) and
 returns as many as `max_events` is asked once for one event more: that many is also
 what a range with exactly `max_events` matching events returns, and such a range is
-not partial.
+not partial. In **query** mode a search that reports nothing is read on for as long as
+a read stops at what it was asked for and gives a place to read on from (`cursor`);
+where it gives none, a read that came back full is asked once for one event more.
+
+**Failed evaluations.** One evaluation can fail by itself: its search fails or times
+out, the stored detections of a correlation rule cannot be read. The live evaluator
+keeps such an error only until a later window is evaluated, and tries the window again
+at the next evaluation time. A backtest evaluates every window once, so it keeps each
+failure with its window (`_Replay.failed`) and goes on with the next one. The report is
+then `partial` and `alerts` a lower bound: `evaluations_failed` says how many
+evaluations failed, `failed_windows` lists them with their error (the first
+`max_returned`), a warning names the first ones and the day of each is marked
+`partial`. Where in the range an evaluation fails makes no difference. Only when not
+one evaluation could be made is there no result: the backtest fails (`BacktestError`).
 """
 
 from __future__ import annotations
@@ -100,6 +113,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from trailgrep.query import run_stages
 from trailgrep.query.expr import compile_expr, truthy
 
+from . import evaluator as live
 from . import newvalue, screen, screenplan
 from .alerting import dedup_key, epoch, group_key, iso, sample_order
 from .evaluator import (LOOK_AHEAD, SAMPLE_FETCH, Evaluator, Outcome, _leading_wheres,
@@ -129,6 +143,9 @@ EXACT_EVALUATIONS = 60
 #: Events read, per group that becomes an alert, for the columns of the rule's `stats`
 #: that are not left to the engine (`values`). They are also the alert's sample events.
 VALUES_ROWS = 1000
+#: Evaluations that failed and are named in the report's warning. `failed_windows` of
+#: the report lists them all, up to `max_returned`.
+NAMED_FAILURES = 3
 
 
 def _takes_after(run: Callable[..., Any]) -> bool:
@@ -202,7 +219,27 @@ class _Replay(Evaluator):
         self._reading_on = False     # inside `_whole`: the reads past the first one
         self.queries = 0
         self.incomplete = 0          # evaluations whose own query was cut short
+        #: (end of the window, error) of every evaluation that failed, in their order
+        self.failed: List[Tuple[int, str]] = []
+        # A window is read as the live rule reads it: so many events at a time, and at
+        # most so many of one window (`MAX_RULE_EVENTS`, `MAX_RULE_SCAN`).
+        options.setdefault("max_events", live.MAX_RULE_EVENTS)
+        options.setdefault("max_scan", live.MAX_RULE_SCAN)
         Evaluator.__init__(self, [rule], store, None, mode="scheduled", catch_up=0, **options)
+
+    def _evaluate(self, rule: Rule, slot: int, now: float, stream: bool,
+                  caught: bool = False) -> List[Dict[str, Any]]:
+        """One window, evaluated as the live rule evaluates it. The live evaluator
+        keeps the error of a window that failed (`errors`) only until a later window is
+        evaluated, and tries the window again at the next evaluation time. A backtest
+        evaluates every window once: the error is kept here with its window, for the
+        report, and the backtest goes on with the next evaluation time. What the window
+        raised before it failed is kept as well."""
+        found = Evaluator._evaluate(self, rule, slot, now, stream, caught)
+        failure = self.errors.pop(rule.id, None)
+        if failure is not None:
+            self.failed.append((int(slot), str(failure.get("error"))))
+        return found
 
     def hold(self, rule: Rule, events: List[Dict[str, Any]]) -> None:
         """Switch to replay: `events` are every event matching the rule's filter."""
@@ -217,6 +254,15 @@ class _Replay(Evaluator):
         self._asked += 1
         result = self._run_query(query, start, end, limit) if after is None \
             else self._run_query(query, start, end, limit, after=after)
+        if not isinstance(getattr(result, "meta", None), dict):
+            result = _Read(result)   # the evaluator reads `meta` of every result
+        if self._reading_on and "more" not in result.meta \
+                and not getattr(result, "is_table", False):
+            # A read that goes on and does not say whether events remain. They may
+            # where it stopped at what it was asked for: it then gives a place to
+            # read on from, or it came back full.
+            result = _Read(result, getattr(result, "cursor", None) is not None
+                           or len(result.records()) >= limit)
         if self._asked == 1 and _cut_short(result):
             self.incomplete += 1     # the rule's query; the read of samples comes after
         return result
@@ -226,19 +272,40 @@ class _Replay(Evaluator):
         """A window that holds more matching events than one read returns is read on to
         its end, as the live rule reads it (`Evaluator._whole`), when `run` can read on.
         A backtest does not stop for a window it could not read to its end, and does
-        not run it again: the evaluation stays counted (`incomplete`, counted when its
-        first read came back) and the report says so. The live rule's error for such a
-        window is no failure of the backtest."""
-        if _meta(result).get("partial") or not getattr(self._run_query, "reads_on", False):
-            return None              # evaluated on what was read, and counted
+        not run it again: the evaluation is counted (`incomplete`: when its first read
+        came back and said that more match, else here) and the report says so. The
+        live rule's error for such a window is no failure of the backtest."""
+        meta = _meta(result)
+        if getattr(result, "is_table", False) or meta.get("partial"):
+            return None              # a table; or cut short, and counted
+        reads_on = getattr(self._run_query, "reads_on", False)
+        counted = bool(meta.get("more"))            # by `_execute`, at its first read
+        if "more" not in meta:
+            # The search does not say whether events remain (see `_more_than`). Where it
+            # stopped at what it was asked for and gives a place to read on from, it is
+            # read on, to the end of the window. Where it cannot be, as many events as
+            # were asked for are no answer: one more is asked for.
+            read = len(result.records())
+            if read and reads_on and getattr(result, "cursor", None) is not None:
+                result = _Read(result, True)
+            else:
+                if read >= self.max_events and _more_than(self._run_query, query, start, slot,
+                                                          read, self.max_events):
+                    self.incomplete += 1
+                return None
+        elif not counted or not reads_on:
+            return None              # whole; or evaluated on what was read, and counted
         self._reading_on = True
         try:
             outcomes = Evaluator._whole(self, rule, query, start, slot, result)
         finally:
             self._reading_on = False
-        if outcomes is not None and self._unread is None:
-            self.incomplete -= 1     # read to its end after all: it is whole
+        whole = outcomes is not None and self._unread is None
         self._unread = None
+        if whole and counted:
+            self.incomplete -= 1     # read to its end after all: it is whole
+        elif not whole and not counted:
+            self.incomplete += 1
         return outcomes
 
     def _cut_short(self, rule: Rule, result: Any) -> Optional[str]:
@@ -274,6 +341,22 @@ class _Replay(Evaluator):
 def _meta(result: Any) -> Dict[str, Any]:
     found = getattr(result, "meta", None)
     return found if isinstance(found, dict) else {}
+
+
+class _Read(object):
+    """A search result as the evaluator reads it, for one that has no `meta` or does
+    not say in it whether events remain. `more`, when given, says it."""
+
+    def __init__(self, result: Any, more: Optional[bool] = None) -> None:
+        self._result = result
+        self.is_table = bool(getattr(result, "is_table", False))
+        self.cursor = getattr(result, "cursor", None)
+        self.meta = dict(_meta(result))
+        if more is not None:
+            self.meta["more"] = bool(more)
+
+    def records(self) -> List[Dict[str, Any]]:
+        return self._result.records()
 
 
 def _cut_short(result: Any) -> bool:
@@ -624,7 +707,8 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
             "rule_id": rule.id, "mode": "waiting", "start": iso(start), "end": iso(end),
             "window": format_span(rule.window), "every": format_span(rule.every),
             "step": format_span(rule.every), "dedup": format_span(rule.dedup),
-            "evaluations": 0, "queries": 0, "engine_queries": 0, "screen": None,
+            "evaluations": 0, "evaluations_failed": 0, "failed_windows": [],
+            "queries": 0, "engine_queries": 0, "screen": None,
             "new_value": None,
             "events_read": None, "events_matched": None,
             "partial": False, "lower_bound": False, "complete_from": None, "alerts": 0,
@@ -857,9 +941,10 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
     raised: List[Dict[str, Any]] = list(first_seen) if mode == "new_value" else []
     for slot in slots:
         raised.extend(evaluator.tick(float(slot)))
-    failure = evaluator.errors.get(rule.id)
-    if failure is not None:
-        raise BacktestError("The rule could not be evaluated: %s" % failure.get("error"))
+    failed = evaluator.failed
+    if failed and len(failed) >= len(slots):
+        # Not one evaluation could be made: there is no result to mark.
+        raise BacktestError("The rule could not be evaluated: %s" % failed[-1][1])
     if on_raised is not None:
         on_raised(raised)
     if mode == "screened":
@@ -888,6 +973,23 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
                         "of the search was reached), so alerts may be missing. Shorten the "
                         "rule's window or narrow its filter."
                         % (evaluator.incomplete, len(slots)))
+    evaluations = evaluator.evaluated if mode == "screened" \
+        else (facts["candidates"] if mode == "new_value" else len(slots))
+    if failed:
+        # An evaluation that failed is a hole in the range: what its window would have
+        # raised is not in the result. It is said, never left out in silence.
+        partial = True
+        several = len(failed) > 1
+        more = len(failed) - NAMED_FAILURES
+        warnings.append(
+            "%d of %d evaluations failed, so alerts may be missing: the window%s ending at "
+            "%s%s (%s%s). The number of alerts is a lower bound. Run the backtest again to "
+            "cover %s."
+            % (len(failed), max(evaluations, len(failed)), "s" if several else "",
+               ", ".join(iso(slot) for slot, _ in failed[:NAMED_FAILURES]),
+               " and %d more" % more if more > 0 else "",
+               "the first: " if several else "", failed[0][1],
+               "them" if several else "it"))
 
     days: Dict[str, Dict[str, Any]] = {}
     moment = start
@@ -902,6 +1004,11 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
         for name, entry in days.items():
             if name <= last_partial:
                 entry["partial"] = True
+    for slot, _ in failed:
+        # What a window raises is counted on the day it ends.
+        days.setdefault(_day(slot), {"day": _day(slot), "alerts": 0,
+                                     "suppressed": 0})["partial"] = True
+    span = (rule.within or rule.window) if rule.is_correlation else rule.window
     groups: Dict[Tuple[Tuple[str, str], ...], Dict[str, Any]] = {}
     alerts = suppressed = 0
     for detection in raised:
@@ -933,8 +1040,10 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
         "every": format_span(own_every),
         "step": format_span(rule.every),
         "dedup": format_span(rule.dedup),
-        "evaluations": evaluator.evaluated if mode == "screened"
-        else (facts["candidates"] if mode == "new_value" else len(slots)),
+        "evaluations": evaluations,
+        "evaluations_failed": len(failed),
+        "failed_windows": [{"window_start": iso(slot - span), "window_end": iso(slot),
+                            "error": error} for slot, error in failed[:max_returned]],
         "new_value": dict(facts, baseline=format_span(rule.baseline),
                           learning=format_span(rule.learning)) if mode == "new_value" else None,
         "queries": run.calls,
