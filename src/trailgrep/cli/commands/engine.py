@@ -165,6 +165,8 @@ def _search_node(node: Dict[str, Any]) -> str:
     if node.get("node") is None:
         return "%s: no host has this name" % node["address"]
     where = "%s (%s)" % (node["address"], node["node"])
+    if node.get("asked") is False:
+        return "%s: was not asked, the look at the other nodes took all its time" % where
     if not node["answers"]:
         return "%s: does not answer" % where
     workers = "%d worker%s" % (node["workers"], "" if node["workers"] == 1 else "s")
@@ -244,6 +246,7 @@ def engine_show(ctx: Context) -> int:
     _local(ctx, "`trailgrep engine show`")
     package = _package()
     from trailgrep.engine import move
+    from trailgrep.health import probe
     provider, url = ctx.engine, ctx.engine_url
     engine = ctx.open_engine()
     shown = {"provider": provider, "url": url, "answers": _answers(engine),
@@ -261,11 +264,19 @@ def engine_show(ctx: Context) -> int:
         pairs.append(("chunk writer", CHUNK_READERS.get(writer, writer)))
     survey = getattr(engine, "survey_search_nodes", None)
     if callable(survey):                # the built-in engine, when search nodes are named
+        # The engine gives the nodes a time of their own, after which one that has not
+        # answered is listed as such. The bound here is for the look as a whole, with
+        # what comes before a node is asked: a name that is slow to look up.
+        nodes, why = None, None
         try:
-            nodes = survey()
-        except package.EngineError as err:
-            nodes = None
-            pairs.append(("search nodes", "could not be asked: %s" % output.one_line(err)))
+            nodes = probe.alone("cli-search-nodes", survey, probe.CHECK_SECONDS)
+        except (package.EngineError, probe.NotAsked) as err:
+            why = output.one_line(err)
+        except probe.Unfinished as err:
+            why = "no answer within %s" % probe.words(err.seconds)
+        if why is not None:             # said with --json too: no node is not the same
+            shown["search_nodes_error"] = why
+            pairs.append(("search nodes", "could not be asked: %s" % why))
         if nodes is not None:
             shown["search_nodes"] = nodes
             pairs.append(("search nodes", "%d of %d answer"
@@ -277,11 +288,15 @@ def engine_show(ctx: Context) -> int:
                        "the settings engine and engine_url (%s and %s)."
                        % (provider, url, PROVIDER_VARIABLE, URL_VARIABLE))
     try:
-        for name in engine.list_indexes():
+        # An engine that says it is there and then hangs in its listing is not waited
+        # for longer than one that hangs in its health check. Counting the events of an
+        # index is a search, and takes the time a search takes.
+        for name in probe.alone("cli-engine-listing", engine.list_indexes,
+                                probe.ENGINE_SECONDS, "the listing"):
             shown["indexes"].append({"index": name,
                                      "documents": move.count_documents(engine, name),
                                      "profile": engine.index_caps(name).profile})
-    except package.EngineError as err:
+    except (package.EngineError, probe.Unfinished, probe.NotAsked) as err:
         raise CliError("The search engine (%s at %s) could not list its indexes: %s"
                        % (provider, url, output.one_line(err)))
     pairs.append(("indexes", len(shown["indexes"])))

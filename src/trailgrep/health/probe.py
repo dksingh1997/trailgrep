@@ -22,8 +22,8 @@ Two bounds, each read from the environment once when the program starts:
 - `TRAILGREP_HEALTH_ENGINE_SECONDS`: how long the engine may take to say that it is
   there (its health call and the listing of its indexes); 5 seconds, 0.05 to 120;
 - `TRAILGREP_HEALTH_CHECK_SECONDS`: how long one whole check may take (the six checks of
-  the health service, and the disk and audit checks of the platform monitor); 30
-  seconds, 0.05 to 600.
+  the health service, the disk and audit checks of the platform monitor, and the look
+  at the search nodes that `trailgrep engine show` prints); 30 seconds, 0.05 to 600.
 """
 
 import os
@@ -32,7 +32,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 __all__ = ["ENGINE_SECONDS", "CHECK_SECONDS", "Probe", "Outcome", "Unfinished", "NotAsked",
-           "probe", "bounded", "engine_answers", "words"]
+           "probe", "bounded", "alone", "engine_answers", "words"]
 
 ENGINE_SECONDS_VARIABLE = "TRAILGREP_HEALTH_ENGINE_SECONDS"
 DEFAULT_ENGINE_SECONDS = 5.0
