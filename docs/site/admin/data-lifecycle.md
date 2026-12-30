@@ -163,6 +163,7 @@ curl -X DELETE http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
 | `PATCH /v1/indexes/{name}` with a new `retention_days` | Saved, not applied: `applied` is `false` and `notes` says why. The new period reaches the engine when the hold is released |
 | A second `POST /v1/indexes/{name}/legal-hold` | Refused with 409 `legal_hold`. Release and place again to change the reason |
 | The daily comparison with the engine | Removes a retention period that someone put back in the engine |
+| An index made again under the same name, by a connection, by `POST /v1/indexes` or, for a built-in index, by the start of the server | Made without a retention period, whatever period was asked for. The hold stays on |
 
 A 409 `legal_hold` answer carries the hold, so the caller sees who placed it and why:
 
@@ -195,6 +196,14 @@ names who placed the hold and since when.
 If the answer to placing a hold has `notes`, read them: the hold is recorded and
 deletions are refused, but the engine could not be told to stop its retention, so it
 still removes old events until the server's next attempt succeeds.
+
+A hold outlives its index. When the search engine loses an index, or is replaced by an
+empty one while the store is kept, the record of the index is still there with its
+hold. Whatever makes an index of that name again reads the record first, with the same
+lock on the index that a hold takes, and makes the index without a retention period:
+the engine is never given a period for a held index, not even until the next
+comparison. A period that was set for the index through the API and is not under hold
+is used in the same way, in place of the period a connection asks for.
 
 ### A hold and another request at the same moment
 
