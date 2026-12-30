@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from trailgrep.core.timeutil import TimeError, parse_rfc3339
 from trailgrep.query.predicate import path_leaves
-from trailgrep.query.provenance import column_sources
+from trailgrep.query.provenance import column_sources, sample_changes
 
 from .rules import NEW_VALUE_COLUMNS, Rule, format_span
 
@@ -254,8 +254,24 @@ def template_names(template: Any) -> List[str]:
     return found
 
 
+def _samples_made(rule: Rule, returned: bool) -> Dict[str, Any]:
+    """How the sample events of a detection of this rule relate to the stored events:
+    the `samples` entry of `provenance`. `returned`: the samples are the events the
+    rule's own query returned, after its stages."""
+    if getattr(rule, "is_correlation", False):
+        # Summaries of other detections, with the titles and group values those were
+        # given: text made from events, at no path of any stored event.
+        return {"stored": False}
+    if not returned:
+        return {"stored": True}
+    changes = sample_changes(getattr(rule, "parsed", None))
+    if changes is None:
+        return {"stored": True}
+    return dict(changes, stored=False)
+
+
 def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
-               indexes: Sequence[str] = ()) -> Dict[str, Any]:
+               indexes: Sequence[str] = (), returned: bool = False) -> Dict[str, Any]:
     """Where a detection of this rule comes from, kept on the detection so that it can be
     judged later against a reader's data scope (see `trailgrep.server.visibility`):
 
@@ -263,6 +279,19 @@ def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
     title, runbook, fields[n], group[name]
               the event fields that text was made from. A column of the rule's result
               table stands for the fields it was computed from.
+    samples   how the sample events relate to the stored events. A reader's masked
+              fields are paths in the stored event and a restriction filter reads its
+              fields, so both can be applied only to what is still as it was stored.
+              `{"stored": True}`: the samples are stored events, as they were read.
+              `{"stored": False, "changed": [...], "made": {...}}`: they are the events
+              the rule's query returned, and its stages changed them: the names they
+              wrote, renamed away or dropped, and what each column that is left was
+              made from (`trailgrep.query.provenance.sample_changes`).
+              `{"stored": False}`: they are not stored events and it cannot be said
+              what they hold (a join, a lookup of every column, a correlation rule).
+
+    `returned`: the samples are the events the rule's own query returned (a rule that
+    returns events and is run as a search), not events read from the index beside it.
     """
     sources = column_sources(getattr(rule, "parsed", None))
     names = [rule.entity] if rule.is_correlation and rule.entity else list(rule.group_by)
@@ -282,6 +311,11 @@ def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
                     out |= sources.of(item)
             elif head not in _TRUSTED:
                 out |= sources.of(name)
+                if name.replace("`", "") not in sources.columns:
+                    # Not a column of the result: the name is looked up in the newest
+                    # sample event too (`template_scope`), and an event that keeps its
+                    # fields as dotted keys has it also when a column lies above it.
+                    out.add(name.replace("`", ""))
         return sorted(out)
 
     seen = [str(sample["_index"]) for sample in samples
@@ -297,7 +331,8 @@ def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
             "runbook": made_from(alert.get("runbook")),
             "fields": [sorted(set(made_from(item.get("label")) + made_from(item.get("value"))))
                        for item in alert.get("fields") or [] if isinstance(item, dict)],
-            "group": {name: sorted(sources.of(name)) for name in names}}
+            "group": {name: sorted(sources.of(name)) for name in names},
+            "samples": _samples_made(rule, returned)}
 
 
 def template_scope(rule: Rule, first: Dict[str, Any], sample: Optional[Dict[str, Any]],
@@ -373,7 +408,9 @@ def build_detection(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, 
                            window_start, window_end)
     alert = rule.alert or {}
     title = render_template(alert.get("title"), scope).strip() if alert.get("title") else ""
-    origin = provenance(rule, samples, indexes)
+    # The events of a table are read from the index beside it; the events a query
+    # returns are its own result, changed by whatever stages it has.
+    origin = provenance(rule, samples, indexes, returned=not is_table)
     fields = []
     field_sources = []
     made = iter(origin.pop("fields"))

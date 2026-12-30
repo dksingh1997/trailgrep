@@ -804,7 +804,8 @@ def test_a_role_with_masks_gets_the_risk_order_from_the_events_it_may_read(tmp_p
         "rule_id": "r1", "rule_name": "Seen", "title": "Seen", "severity": "high",
         "time": stamp(NOW - 400), "group": {"ecs.source.ip": "192.0.2.10"},
         "indexes": ["main"], "samples": [sample],
-        "provenance": {"indexes": ["main"], "group": ["ecs.source.ip"]}})
+        "provenance": {"indexes": ["main"], "group": ["ecs.source.ip"],
+                       "samples": {"stored": True}}})
     for name, masks in (("no-agent", ["ecs.user_agent"]), ("plain", [])):
         app.store.create("roles", {"name": name, "indexes": ["*"], "masked_fields": masks,
                                    "permissions": ["entities:read", "alerts:read"]})

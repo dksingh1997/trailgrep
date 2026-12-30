@@ -47,7 +47,8 @@ from trailgrep.core import UTC, TimeError, parse_time, to_rfc3339
 
 from . import indicators as ind
 from .stix import TaxiiClient, TaxiiError, parse_stix, stix_indicators
-from .tables import LookupTableError, LookupTableStore, TableInfo, default_store
+from .tables import (LookupTableChanged, LookupTableError, LookupTableMissing,
+                     LookupTableStore, Table, TableInfo, default_store)
 
 COLUMNS = ("indicator", "type", "source", "first_seen", "last_seen", "confidence", "tags")
 FORMATS = ("plain", "csv", "feodo", "tor_exits", "cisa_kev", "misp", "stix", "taxii")
@@ -597,44 +598,81 @@ def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
     except TimeError as err:
         raise FeedError("'now' is not a time: %s" % (err,))
     now_text = to_rfc3339(when)
-    existing: Dict[str, Dict[str, str]] = {}
-    previous: Dict[str, Any] = {}
-    if store.exists(feed.table):
-        info = store.info(feed.table)
-        if info.extra.get("feed") != feed.name:
-            raise FeedError("feed %s: the lookup table %s exists and was not written by this "
-                            "feed; choose another table name" % (feed.name, feed.table))
-        previous = info.extra
-        for row in store.get(feed.table).rows():
-            if row.get("indicator"):
-                existing[row["indicator"]] = row
-    fetched, facts = _fetch(feed, transport, now_text, previous)
+    table = _own_table(feed, store)
+    fetched, facts = _fetch(feed, transport, now_text,
+                            table.info.extra if table is not None else {})
     if fetched is _NOT_MODIFIED:
-        return RefreshResult(feed.table, False, True, total=len(existing))
+        return RefreshResult(feed.table, False, True, total=len(_by_indicator(table)))
     if len(fetched) > MAX_INDICATORS:
         raise FeedError("feed %s lists more than %d indicators" % (feed.name, MAX_INDICATORS))
-    rows, counts = merge(existing, fetched, feed.source, now_text, feed.expire_after_seconds,
-                         feed.max_age_seconds)
-    extra = {"feed": feed.name, "source": feed.source, "url": feed.url, "format": feed.format,
-             "licence": feed.licence, "terms_url": feed.terms_url, "fetched_at": now_text,
-             "counts": counts, "by_type": count_types(rows.values())}
-    extra.update(facts)
-    data = table_bytes(rows)
-    changed = not (previous and store.info(feed.table).checksum
-                   == hashlib.sha256(data).hexdigest())
+    while True:
+        rows, counts = merge(_by_indicator(table), fetched, feed.source, now_text,
+                             feed.expire_after_seconds, feed.max_age_seconds)
+        extra = {"feed": feed.name, "source": feed.source, "url": feed.url,
+                 "format": feed.format, "licence": feed.licence, "terms_url": feed.terms_url,
+                 "fetched_at": now_text, "counts": counts,
+                 "by_type": count_types(rows.values())}
+        extra.update(facts)
+        data = table_bytes(rows)
+        changed = not (table is not None
+                       and table.info.checksum == hashlib.sha256(data).hexdigest())
+        try:
+            # Over the table the rows were merged into, and over no other one.
+            info = store.put(feed.table, data, kind="csv", key_column="indicator",
+                             key_type="cidr", description=feed.title, extra=extra, now=when,
+                             replaces=table.info.version if table is not None else None)
+        except LookupTableChanged:
+            # Another writer replaced, deleted or made the table while the feed was
+            # fetched and merged: rows added through the API, another refresh of this
+            # feed. The feed is merged into what is there now and is not fetched again.
+            table = _own_table(feed, store)
+            continue
+        except LookupTableError as err:
+            raise FeedError("feed %s: %s" % (feed.name, err))
+        return RefreshResult(feed.table, changed, False, counts, len(rows), info)
+
+
+def _own_table(feed: Feed, store: LookupTableStore) -> Optional[Table]:
+    """The feed's table as it is now, loaded, so that its metadata and its rows are of
+    one version; None when there is none.
+
+    It is one look, not a question whether the table is there and then a look: the
+    table can be deleted between the two. A table that is there and cannot be read
+    stays an error, and so does a table that this feed did not write.
+    """
     try:
-        info = store.put(feed.table, data, kind="csv", key_column="indicator", key_type="cidr",
-                         description=feed.title, extra=extra, now=when)
-    except LookupTableError as err:
-        raise FeedError("feed %s: %s" % (feed.name, err))
-    return RefreshResult(feed.table, changed, False, counts, len(rows), info)
+        info: Optional[TableInfo] = store.info(feed.table)
+    except LookupTableError:
+        return None
+    table: Optional[Table] = None
+    if info.extra.get("feed") == feed.name:
+        try:
+            table = store.get(feed.table)
+        except LookupTableMissing:
+            return None         # deleted this instant: the feed starts from nothing
+        info = table.info
+    if info.extra.get("feed") != feed.name:
+        raise FeedError("feed %s: the lookup table %s exists and was not written by this "
+                        "feed; choose another table name" % (feed.name, feed.table))
+    return table
+
+
+def _by_indicator(table: Optional[Table]) -> Dict[str, Dict[str, str]]:
+    """The rows of a feed's table by their indicator; none for no table."""
+    found: Dict[str, Dict[str, str]] = {}
+    for row in (table.rows() if table is not None else ()):
+        if row.get("indicator"):
+            found[row["indicator"]] = row
+    return found
 
 
 def is_due(feed: Feed, store: LookupTableStore, now: Any = None) -> bool:
     """True when the feed was never fetched or its interval has passed since the last fetch."""
-    if not store.exists(feed.table):
+    try:
+        info = store.info(feed.table)
+    except LookupTableError:
         return True
-    last = _seconds(store.info(feed.table).extra.get("fetched_at"))
+    last = _seconds(info.extra.get("fetched_at"))
     current = (datetime.now(UTC) if now is None else parse_time(now)).timestamp()
     return last is None or current - last >= feed.interval_seconds
 

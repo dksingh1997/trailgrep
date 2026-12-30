@@ -26,22 +26,49 @@ export function nextLimit(limit, shown) {
   return LIMIT_STEPS.find((step) => step > now) || null;
 }
 
-// How many of the matching events are shown, when not all are; null when all are.
-export function shownOf(result) {
+// How much of an answer's events the page holds, as the answer itself says it (POST
+// /v1/query) and for the query that was run (`text`):
+//   meta.more     true when events that belong to the answer are not in it. False is the
+//                 server saying that this is all of it, whatever `matched` holds.
+//   meta.matched  how many events the filter matched. For a plain filter that is the size
+//                 of the answer. After a stage (`| where`, `| dedup`, `| head 10`) it is
+//                 the count before the stage and says nothing of the size of the result.
+//   meta.exact    the index answered the filter, so `matched` is a count. Without it, or
+//   meta.partial  after a read that stopped early, `matched` is only how many were read.
+// Returns {whole, staged, text}: whether every event of the answer is here, whether a
+// stage stands behind the filter, and the sentence that says how much is shown.
+export function eventsShown(result, text) {
   if (!result || !result.meta || !Array.isArray(result.events)) return null;
   const meta = result.meta;
   const shown = result.events.length;
-  const matched = typeof meta.matched === "number" && Number.isFinite(meta.matched) ? meta.matched : shown;
-  if (shown < matched) return "Showing the newest " + formatNumber(shown) + " of " + formatNumber(matched) + " events";
-  if (meta.more === true) return "Showing the newest " + plural(shown, "event", "events") + "; more match";
-  return null;
+  const staged = stageNames(text || "").length > 0;
+  const matched = isNumber(meta.matched) ? meta.matched : shown;
+  // An answer that does not say `more` (a server older than the field): a plain filter
+  // that matched more than is here is a part, and nothing is known behind a stage.
+  const more = typeof meta.more === "boolean" ? meta.more : !staged && shown < matched;
+  if (!more) return { whole: true, staged, text: plural(shown, "event", "events") };
+  // Not one event, in an answer that is not whole (a read that stopped early): that
+  // nothing matches is not known.
+  if (shown === 0) return { whole: false, staged, text: "No events in what was read; more may match" };
+  // After a stage the order is the stages' (a `| sort` puts anything first), and the
+  // server does not count the rows that the stages leave.
+  if (staged) return { whole: false, staged, text: "Showing the first " + plural(shown, "event", "events") + "; more match" };
+  if (meta.exact === true && !meta.partial && shown < matched) return { whole: false, staged, text: "Showing the newest " + formatNumber(shown) + " of " + formatNumber(matched) + " events" };
+  return { whole: false, staged, text: "Showing the newest " + plural(shown, "event", "events") + "; more match" };
+}
+
+// How many of the matching events are shown, when not all are; null when all are.
+// `text` is the query that gave the result.
+export function shownOf(result, text) {
+  const told = eventsShown(result, text);
+  return told && !told.whole ? told.text : null;
 }
 
 // The line above a result: how much, how long it took, how far to trust it.
-export function factsHeadline(result) {
+export function factsHeadline(result, text) {
   if (!result || !result.meta) return [];
   const meta = result.meta;
-  const out = [factsLine(result)[0]];
+  const out = [factsLine(result, text)[0]];
   if (typeof meta.total_ms === "number" && Number.isFinite(meta.total_ms)) out.push(formatDuration(meta.total_ms));
   out.push(meta.partial ? "Partial" : meta.approximate ? "Approximate" : meta.exact ? "Exact" : "Verified");
   return out;
@@ -49,11 +76,11 @@ export function factsHeadline(result) {
 
 // What stands behind "Details": how the answer was reached, where, and the server's
 // notes on a list of events (on a table or a partial read they stand above the result).
-export function factsDetails(result) {
+export function factsDetails(result, text) {
   if (!result || !result.meta) return [];
   const meta = result.meta;
   const known = (n) => typeof n === "number" && Number.isFinite(n);
-  const out = factsLine(result).slice(1);
+  const out = factsLine(result, text).slice(1);
   if (known(meta.total_ms)) out.pop(); // the time is in the headline
   if (known(meta.engine_ms) && known(meta.total_ms)) out.push("The engine took " + formatDuration(meta.engine_ms) + " of the " + formatDuration(meta.total_ms));
   if (Array.isArray(meta.indexes) && meta.indexes.length) out.push("Searched " + (meta.indexes.length === 1 ? "the index " : "the indexes ") + meta.indexes.join(", "));
@@ -192,22 +219,17 @@ export function eventsOutside(indexes, searched, startMs, endMs, nowMs) {
   return { start, end, names, earliest: low, latest: high };
 }
 
-export function factsLine(result) {
+export function factsLine(result, text) {
   if (!result || !result.meta) return [];
   const meta = result.meta;
   const out = [];
   const kind = resultKind(result);
   const known = (n) => typeof n === "number" && Number.isFinite(n);
   if (kind === "events") {
-    const shown = (result.events || []).length;
-    const matched = known(meta.matched) ? meta.matched : shown;
-    // `matched` is every matching event when the index answered the filter. When the
-    // events were checked after the index it is only how many were read, and `more`
-    // says that others match beyond them: then there is no total to show.
-    if (shown < matched) out.push("Showing the newest " + formatNumber(shown) + " of " + formatNumber(matched) + " events");
-    else if (meta.more === true) out.push("Showing the newest " + plural(shown, "event", "events") + "; more match");
-    else out.push(plural(matched, "event", "events"));
+    // The same sentence as under the list (eventsShown): one reading of the answer.
+    out.push(eventsShown(Object.assign({}, result, { events: result.events || [] }), text).text);
   } else {
+    // A table's rows are groups, not events: `matched` is what they were made from.
     out.push(plural(result.rows.length, "row", "rows") + (known(meta.matched) ? " from " + plural(meta.matched, "event", "events") : ""));
     if (meta.truncated) out.push("The table is longer than this; export it for every row");
   }
@@ -394,9 +416,14 @@ export function exportRows(text, format) {
 // header ("true", "false" or "unknown"), `note` X-Trailgrep-Note, `cap`
 // X-Trailgrep-Row-Cap, and `rows` is what the file holds. "unknown" means the file is
 // whole exactly when it holds fewer rows than the cap. A server that says nothing
-// (the header is missing) is taken at its file.
-export function exportVerdict(more, note, cap, rows) {
+// (the header is missing) is taken at its file. `partial` is X-Trailgrep-Partial:
+// "true" when the search stopped early and the rows are made from a part of the events
+// that match, which the server can say of a file it does not call cut.
+export function exportVerdict(more, note, cap, rows, partial) {
   const advice = note || "Narrow the time range or add a filter.";
+  if (partial === "true") {
+    return { cut: true, message: "Export downloaded, but the file is made from a part of the events that match, so a count in it is short. " + advice };
+  }
   if (more === "true") {
     return { cut: true, message: "Export downloaded, but the file does not hold every matching row. " + advice };
   }

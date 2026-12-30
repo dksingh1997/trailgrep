@@ -77,7 +77,8 @@ def pages(admin, limit, query="action=probe.*", cursor=None):
     cursor: `(ids as shown, answers)`."""
     shown, answers = [], []
     while True:
-        answer = read(admin, "%s&limit=%d" % (query, limit) + ("&cursor=" + cursor if cursor else ""))
+        answer = read(admin, "%s&limit=%d" % (query, limit)
+                      + ("&cursor=" + cursor if cursor else ""))
         answers.append(answer)
         shown.extend(item["id"] for item in answer["items"])
         cursor = answer["next"]
@@ -201,8 +202,8 @@ def test_twelve_thousand_waiting_events_are_paged_each_once_newest_first(log):
 
 @pytest.mark.parametrize("scan", (None, 100), ids=("a look takes all", "a look takes 100"))
 def test_events_of_one_instant_that_wait_are_paged_each_once(log, monkeypatch, scan):
-    # More events in one millisecond than a look takes: the look reads the millisecond
-    # to its end, or the read after it would start in it again and get no further.
+    # More events in one millisecond than a look takes: the look stops inside the
+    # millisecond, and the read after it goes on inside it.
     app, admin, clock = log
     if scan:
         looks_take(monkeypatch, scan)
@@ -307,13 +308,16 @@ def test_waiting_and_indexed_events_of_the_same_times_are_each_shown_once(log, m
     ids = wait(app, clock, 10)
     index(app, [indexed("aud_indexed_%02d" % number, moment(number)) for number in range(10)])
     shown, answers = pages(admin, 3)
-    # At one time the event that still waits is the newer one.
+    # At one time the events stand by their ids, whether they wait or are indexed: here
+    # the indexed one comes first. It is the order they keep once all are indexed.
     wanted = []
     for number in range(9, -1, -1):
-        wanted += [ids[number], "aud_indexed_%02d" % number]
+        wanted += ["aud_indexed_%02d" % number, ids[number]]
     assert shown == wanted
     assert answers[0]["sources"] == ["outbox", "index"]
     assert answers[-1]["truncated"] is False
+    index_the_outbox(app)
+    assert pages(admin, 3)[0] == wanted
 
 
 def test_an_indexed_event_is_not_shown_before_newer_ones_that_wait_unread(log, monkeypatch):
@@ -346,24 +350,28 @@ def test_an_index_that_holds_more_than_a_search_returns_and_a_look_that_stops(lo
     assert answers[-1]["truncated"] is False
 
 
-def test_an_event_that_is_indexed_while_the_outbox_is_read_is_still_shown(log, monkeypatch):
-    # Between the look at where the waiting events are and the reading of them, the
-    # sysindex service moves all of them to the index.
+def test_events_that_are_indexed_while_the_outbox_is_read_are_still_shown_once(log, monkeypatch):
+    # Between two lots of one look at the outbox, the sysindex service moves every
+    # waiting event to the index: the rest of the look finds nothing, the index has all.
     app, admin, clock = log
-    ids = wait(app, clock, 30)
-    events_of = app.store.audit_events
-    moved = []
+    marks = {number: "probe.mark" for number in range(0, 300, 10)}
+    ids = wait(app, clock, 300, actions=marks)
+    lots = app.store.waiting_audit
+    sizes = []
 
-    def after_the_move(wanted):
-        if not moved:
-            moved.append(index_the_outbox(app))
-        return events_of(wanted)
+    def then_the_move(*bounds):
+        lot = lots(*bounds)
+        sizes.append(len(lot))
+        if len(sizes) == 1:
+            assert index_the_outbox(app) >= 300
+        return lot
 
-    monkeypatch.setattr(app.store, "audit_events", after_the_move)
-    answer = read(admin, "action=probe.*&limit=50")
-    assert moved and moved[0] >= 30
-    assert [item["id"] for item in answer["items"]] == ids[::-1]
-    assert answer["truncated"] is False
+    monkeypatch.setattr(app.store, "waiting_audit", then_the_move)
+    answer = read(admin, "action=probe.mark&limit=50")
+    assert sizes[0] > 0 and sizes[1:] == [0]
+    assert [item["id"] for item in answer["items"]] == [ids[number]
+                                                        for number in sorted(marks, reverse=True)]
+    assert answer["truncated"] is False and answer["sources"] == ["outbox", "index"]
 
 
 def test_an_event_that_is_indexed_between_two_looks_that_stop_is_shown_once(log, monkeypatch):
@@ -383,38 +391,48 @@ def test_an_event_that_is_indexed_between_two_looks_that_stop_is_shown_once(log,
 # ------------------------------------------------------------------ the store
 
 
-def test_the_store_names_the_newest_waiting_events_first(log):
+def test_the_store_gives_the_waiting_events_in_the_order_of_the_log(log):
     app, admin, clock = log
     store = app.store
-    setup = store.newest_audit()
+
+    def names(events):
+        return [event["event_id"] for event in events]
+
+    setup = store.waiting_audit(limit=100)
     ids = wait(app, clock, 5, start=NOW + 10)                  # newer than the setup
-    places = store.newest_audit(limit=None)
-    assert len(places) == len(setup) + 5 and places[5:] == setup
-    events = store.audit_events(row for _, row in places[:5])
-    assert [events[row]["event_id"] for _, row in places[:5]] == ids[::-1]
-    assert [events[row]["_time"] for _, row in places[:5]] == [time for time, _ in places[:5]]
-    assert all(events[row]["id"] == row for _, row in places[:5])
-    # Between two times: not before the one, before the other.
-    since, before = (NOW + 11) * 10 ** 6, (NOW + 13) * 10 ** 6
-    between = store.newest_audit(before, since, None)
-    assert [events[row]["event_id"] for _, row in between] == [ids[2], ids[1]]
-    assert store.newest_audit(before, since, 1) == between[:1]
-    assert store.newest_audit(since, before, None) == []
+    events = store.waiting_audit(limit=100)
+    assert names(events[:5]) == ids[::-1] and events[5:] == setup
+    # Each is what `drain_audit` gives, and nothing is taken out by a read.
+    assert sorted(events, key=lambda event: event["id"]) == store.drain_audit(100)
+    assert [event["_time"] for event in events[:5]] == [moment(14 - number, start=NOW)
+                                                        for number in range(5)]
+    # After a place: the events that follow it in the log.
+    place = ((NOW + 12) * 1000, ids[2])
+    assert names(store.waiting_audit(place, limit=2)) == [ids[1], ids[0]]
+    assert names(store.waiting_audit(((NOW + 12) * 1000, ""), limit=2)) == [ids[1], ids[0]]
+    assert names(store.waiting_audit(((NOW + 12) * 1000 + 1, ""), limit=1)) == [ids[2]]
+    assert names(store.waiting_audit(((NOW + 12) * 1000, "~"), limit=1)) == [ids[2]]
+    # From a millisecond on, and between a place and a millisecond.
+    since = (NOW + 13) * 1000
+    assert names(store.waiting_audit(since=since)) == [ids[4], ids[3]]
+    assert names(store.waiting_audit(place, (NOW + 11) * 1000)) == [ids[1]]
+    assert store.waiting_audit(place, since) == []
     # Events of one time: the last written first.
     same = wait(app, clock, 3, step=0.0, start=NOW + 100)
-    top = store.newest_audit(limit=3)
-    assert [store.audit_events([row])[row]["event_id"] for _, row in top] == same[::-1]
-    # An event that was acknowledged since is left out, and nothing is taken out by a read.
-    gone = top[0][1]
-    assert store.ack_audit([gone]) == 1
-    assert sorted(store.audit_events([row for _, row in top])) == sorted(row for _, row in top[1:])
-    assert store.audit_backlog() == len(places) + 2
-    for bad in ({"limit": 0}, {"limit": True}, {"limit": 2.5}, {"before": 1.5},
-                {"since": "2026"}, {"before": True}):
+    top = store.waiting_audit(limit=3)
+    assert names(top) == same[::-1]
+    # An event that was acknowledged is gone.
+    assert store.ack_audit([top[0]["id"]]) == 1
+    assert names(store.waiting_audit(limit=2)) == same[1::-1]
+    assert store.audit_backlog() == len(events) + 2
+    # Bounds outside the times an outbox can hold.
+    assert store.waiting_audit((-5, "")) == [] and store.waiting_audit(since=10 ** 18) == []
+    assert len(store.waiting_audit((10 ** 18, ""), -5, 1000)) == len(events) + 2
+    for bad in ({"limit": 0}, {"limit": True}, {"limit": 2.5}, {"below": 5},
+                {"below": (1.5, "")}, {"below": (5, None)}, {"below": [5, ""]},
+                {"below": (True, "")}, {"since": "2026"}, {"since": True}, {"since": 1.5}):
         with pytest.raises(ValidationError):
-            store.newest_audit(**bad)
-    with pytest.raises(ValidationError):
-        store.audit_events(["7"])
+            store.waiting_audit(**bad)
 
 
 def test_a_time_of_the_outbox_is_made_of_whole_numbers():
@@ -426,5 +444,7 @@ def test_a_time_of_the_outbox_is_made_of_whole_numbers():
     assert outbox_time(whole - 1) == "2026-12-24T09:59:59.999999Z"
     # What the store writes for a time, digit for digit.
     from trailgrep.store import timestamp
-    for part in (0, 250000, 500000, 123456):
+    from trailgrep.store.audit import outbox_micros
+    for part in (0, 250000, 500000, 123456, 999999, 1):
         assert outbox_time(whole + part) == timestamp(NOW + part / 10 ** 6)
+        assert outbox_time(outbox_micros(NOW + part / 10 ** 6)) == timestamp(NOW + part / 10 ** 6)

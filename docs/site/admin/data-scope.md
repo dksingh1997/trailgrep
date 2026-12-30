@@ -129,6 +129,14 @@ An event that lacks the field a filter names does not pass. A role restricted to
 - A bare word searches every field, masked ones included. For a caller with masks,
   Trailgrep checks each hit again after the masked fields are gone and keeps only the
   events that still match. The count it reports is the count of what was kept.
+- A mask is a path in the stored event, so it is applied before a query can move a
+  value to another path. `rename` is the one stage that moves a whole object. A role
+  that masks `user.email` may write `rename user as u`, because the query names only
+  `user`. The object is moved without the masked field, so `u.email` is empty for that
+  caller in every later stage. A subquery hands on its events in the same way: a `join`,
+  a `let`, a set (`in {{ ... }}`) and `toscalar` get the events without the masked
+  fields. Every other stage reads only the fields it names, and naming a masked field
+  is refused.
 
 Casey filters on the masked field:
 
@@ -332,7 +340,40 @@ Trailgrep shows such a value only when it can point at a sample the caller is al
 see that still carries it. This applies only to callers whose role masks something.
 
 A caller whose roles read every index with no filter and no masks sees alerts exactly
-as stored.
+as stored. Whether that is so is read from the roles themselves: one of them must hold
+the index pattern `*`. A narrower pattern, such as `v*` or `*-index`, reads a part of
+the indexes however many names it matches, and its holder is limited in every row of
+the table below.
+
+### Alerts of a rule that changes its events
+
+The rules above read the sample events as they are stored: a mask is a path in the
+stored event, and a restriction filter reads the fields of the stored event. Most alerts
+keep stored events as samples: a rule that only filters, a rule with `stats`, a
+first-seen rule. A rule whose query returns events and changes them on the way keeps
+the changed events. After `rename userIdentity as actor` the masked
+`userIdentity.arn` lies at `actor.arn`, where no mask finds it, and after
+`eval team="a"` every sample passes the filter `team=a`.
+
+Each alert therefore records how its sample events were made, and a caller with a
+limited scope is answered from that record:
+
+| The rule's query | A caller with masks | A caller with a restriction filter |
+|---|---|---|
+| Only filters, sorts or cuts its events (`where`, `sort`, `head`, `tail`, `dedup`), or returns a table (`stats`, `timechart`, `top`, `fields a, b`) | The samples are stored events. Masked fields are removed as described above | The alert is judged on its sample events as described above |
+| Writes, renames or drops fields of its events (`eval`, `rename`, `rex`, `lookup ... output`, `fields - a`) | A field the query wrote is shown only when none of the fields it was made from is masked. A field the query renamed away or dropped is not shown. The rest of the event is masked by path. The `ecs` object of such a sample is not shown at all | The alert is not shown when the query wrote, renamed or dropped a field the filter reads, or when the filter holds a bare word or a field glob. Otherwise it is judged on its sample events |
+| Adds columns from somewhere else to its events: a `join`, a `let`, a subquery in a stage, a `lookup` without `output` | The sample events are withheld | The alert is not shown |
+| A correlation rule. Its samples are summaries of the alerts it is made of, with the title and group value of each | The sample events are withheld | The alert is not shown |
+
+Withheld sample events are reported as `sample_events` in `redacted`. An administrator,
+and anyone whose scope is not limited, sees every alert as stored.
+
+The title, the summary fields and the group values follow the same record. Text made
+from `actor.arn` after `rename userIdentity as actor` counts as made from
+`userIdentity`, however many stages moved it. A rule that joins the whole events of a
+subquery (`join type=left {{ eventName=CreateAccessKey }} on eventName prefix got`) can
+carry any field into its text under a name of its own, so all the text such a rule
+made is withheld from a caller with masks.
 
 | Where | What a caller with a limited scope gets |
 |---|---|
@@ -341,7 +382,11 @@ as stored.
 | Changing alerts | `PATCH` on a hidden alert answers 404 and changes nothing. A bulk change lists hidden alerts under `failed` with "No such alert." |
 | Searching `_detections` | Refused. A detection carries text and sample events from any index, so a caller with a limited scope reads alerts through the alert list |
 | [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
-| Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted |
+| Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted. The alerts of the last 14 days and the top entities are made from the newest 5,000 alerts (`TRAILGREP_HOME_ALERT_SCAN`, 1,000 to 10,000,000); with more, the panel says `truncated` |
+| Numbers beside a rule: the rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` | Alerts in seven days, alerts per day, the last time the rule fired and the false-positive share count only the alerts the caller may see. A rule whose alerts are all hidden reads as one that has not fired |
+| [Audit log](audit.md), `GET /v1/audit` and a search of `_audit` | Needs `audit:read`. The audit event of an alert names it by its rule and its id and says what was done to it. It never holds the title, the group values, the summary fields, the sample events or the notes, for any reader. The audit event of a case leaves out the events pinned to it |
+| Index list, `GET /v1/indexes` | For an index the role reads through a restriction filter, `events`, `earliest_at` and `latest_at` are counted by searches run as the caller, `size_bytes` is null and `pending_deletion_events` is 0. The engine's own figures are for the whole index |
+| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 when the roles hide an event the filter matches. The refusal gives no number of the hidden events, and `already_pending` in a preview is 0 for a caller whose roles hide rows or fields of the index |
 | [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
 | [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
 | [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
@@ -365,6 +410,15 @@ same scope. Every run in the API carries `readable`. When it is `false`, `downlo
 `null`, `not_readable_reason` says whose access the run was made with, and the download
 route answers 403 with the code `run_not_readable`.
 
+A run that is not readable for a caller tells them that it exists, what started it,
+when, as which account and how it ended (`status`). Everything on the record that was
+made from the data is left out, in the list of runs and in a single run alike: how many
+rows a part kept of how many (`cut`), the parts that are incomplete, skipped or failed
+and why (`incomplete`, `skipped`, `error`, `errors`), `complete`, the files with their
+names and sizes (`files`, `bytes`) and what was sent (`delivery`). A count of events
+the caller's filter hides would give them away, and so would the title of a panel of a
+dashboard that is not shared with them. `withheld` lists the fields that were left out.
+
 ## It fails closed
 
 When Trailgrep cannot tell whether a caller may see something, the answer is no.
@@ -376,7 +430,10 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | A restriction filter no longer parses | Searches are refused with the code `restriction_invalid`; alerts from that index are not shown |
 | The filter cannot judge a sample event | The alert is not shown |
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
+| The alert does not say how its sample events were made, or its rule put columns from other rows into them (a join, a `let`) | The sample events are withheld from a caller with masks. The alert is not shown to a caller with a restriction filter |
+| The rule's query changed a field that the caller's restriction filter reads | The alert is not shown |
 | A caller whose scope cannot be read | Reads no index |
+| A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
 | A report run that does not say what scope it was made with | Readable only by callers who are not limited |
 | Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
@@ -634,6 +691,17 @@ code and its tests; the calls were not made for this page.
   runs to fill a page.
 - An alert made before Trailgrep recorded which index its events came from is hidden from
   every caller with a limited scope.
+- An alert made before Trailgrep recorded how its sample events were made is treated as
+  one whose samples may have been changed, unless its rule was evaluated at ingest
+  (such a rule cannot change events). A caller with masks sees it without sample
+  events, and without the text that is shown only when a sample event vouches for it:
+  text made from an `ecs.*` field, or from an object that a masked field can lie
+  below. A caller with a restriction filter does not see it. New alerts carry the
+  record. Old ones are not rewritten.
+- For a caller with a restriction filter, an alert is judged on the few sample events
+  it keeps. The count of an alert, and the title and summary fields of a rule with
+  `stats`, are computed over every event of the group, also over events the filter
+  hides that are not among the samples.
 - There is no explicit deny. To take access away, remove or replace the role that
   grants it. Adding a role never narrows a scope.
 - The access-control code has not had an outside security review.

@@ -111,11 +111,12 @@ Hourly rows are kept for four weeks. They feed the quiet-source rule below.
 
 A source can send events on time and still be broken. The events are indexed, the
 volume looks normal, and no rule matches them because a field is missing or in the
-wrong place. Trailgrep checks every event it reads for a connection and reports four
+wrong place. Trailgrep checks every event it reads for a connection and reports five
 problems. Each one makes the connection `warning` instead of `healthy`.
 
 | `kind` | What is wrong | A warning when |
 |---|---|---|
+| `stream_gap` | Records of a stream were never read or never indexed: the topic's retention removed them before Trailgrep read them, a record could not be decoded, or a file was lost and the topic no longer held its events | Any such case, in the last 24 hours |
 | `failed_objects` | A file could not be read and was given up on after 3 attempts | Any file, in the last 24 hours |
 | `wrapped_json` | The source type reads JSON, and the event carries its JSON document as text inside one field, such as `{"log": "{...}"}`. A log forwarder that was not told to parse the line does this | More than 5% of the events read in the last hour |
 | `empty_ecs` | The source type fills `ecs`, and none of the fields it reads was found in the event, so `ecs` holds nothing but the constants of the source type | More than 5% of the events read in the last hour |
@@ -165,19 +166,27 @@ the field `log`. It ran against the server code with an in-memory search engine:
 | `checked_1h` | Events read and checked in the window of the three shares |
 | `wrapped_json_1h`, `empty_ecs_1h`, `time_fallbacks_1h` | How many of them had each problem |
 | `failed_objects_24h` | Files given up on in the last 24 hours |
-| `problems` | The problems that are above their threshold now. Each has `kind`, `count`, `of` and `share` (both `null` for `failed_objects`), `window` (`1h` or `24h`), `text` and `example` |
+| `problems` | The problems that are above their threshold now. Each has `kind`, `count`, `of` and `share` (both `null` for `stream_gap` and `failed_objects`), `window` (`1h` or `24h`), `text` and `example` |
 | `example` | The newest case: `at` is when it was read, `file` the key of the file, `fields` up to six field names of the event |
 
 The reason and the example never hold a value of an event, and never a whole event.
 An example names the fields of the event, at most six of them, and only names that
 look like field names: a letter or `@` first, then letters, digits, `.`, `_` and `-`,
 at most 24 characters. A name that could itself be data, such as an email address
-used as a key, is left out. A file is named only for a bucket connection and for a
-file that was given up on. To see the events themselves, search for them, or read
+used as a key, is left out. A file is named only for a bucket connection, for a file
+that was given up on, and for a file of Trailgrep's own that was lost (`stream_gap`).
+To see the events themselves, search for them, or read
 [Rejected records](rejected-records.md) for a file that could not be read.
 
 What to do about each:
 
+- `stream_gap`: the `text` names the partition and the offsets, or the file, and says
+  how many records are concerned. `count` adds up the cases of the last 24 hours; it is
+  0 when the stream cannot say how many records it held, as after a topic was deleted
+  and created again. The records are not in the stream any more, so Trailgrep cannot
+  read them: send them again from where they came, if they are kept there. To stop it
+  from happening again, keep records in the topic for longer than a reader can be
+  paused or failing. The warning ends 24 hours after the last case.
 - `failed_objects`: read the rejected records of the connection for the reason. A file
   that was given up on is not read again by itself. Fix the file or the rule, then
   start a [backfill](backfill.md) over its prefix.

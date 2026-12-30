@@ -190,16 +190,23 @@ def _every(seconds: int) -> str:
 
 def _table_facts(svc: Any, feed: Any) -> Dict[str, Any]:
     """What the feed's lookup table says about the last fetch that wrote it."""
+    from trailgrep.enrich.tables import LookupTableError, LookupTableMissing
     intel = _intel()
     files = svc.configured.lookup_store()
-    if not files.exists(feed.table):
+    # One look, not a question whether the table is there and then a look: the table
+    # can be deleted between the two, and a feed that has no table is not an error.
+    try:
+        info = files.info(feed.table)
+    except LookupTableError:
         return {}
-    info = files.info(feed.table)
     extra = dict(info.extra or {})
     if extra.get("feed") != feed.name:
         return {"foreign": True}
     if "by_type" not in extra:  # written before the types were counted
-        extra["by_type"] = intel.count_types(files.get(feed.table).rows())
+        try:
+            extra["by_type"] = intel.count_types(files.get(feed.table).rows())
+        except LookupTableMissing:
+            return {}           # deleted since the look
     extra["total"] = sum(extra["by_type"].values())
     # The fetch wrote the file at `fetched_at`; queries read the table from when the
     # lookups service took it up, which a refresh makes happen before it returns.
