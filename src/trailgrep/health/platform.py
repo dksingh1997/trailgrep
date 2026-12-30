@@ -149,8 +149,15 @@ class PlatformMonitor(object):
         if scheduler is None or not getattr(scheduler, "expected", False):
             return False, "The scheduler is not meant to run in this process.", {}
         if not scheduler.running:
+            refused = getattr(scheduler, "start_refused", 0)
+            if refused:
+                return True, ("The scheduler thread could not be started: the system "
+                              "gave no thread, %d times in a row. Rules are not evaluated "
+                              "and sources are not collected until it gives one; the "
+                              "server keeps asking." % refused), {"Refused starts": refused}
             return True, ("The scheduler thread has stopped. Rules are not evaluated and "
-                          "sources are not collected until the server is restarted."), {}
+                          "sources are not collected until it runs again: the server "
+                          "starts it again within seconds, and a restart does so too."), {}
         looked = getattr(scheduler, "last_loop", None)
         if looked is not None and now - looked >= LOOP_STALL_SECONDS:
             return True, ("The scheduler has not looked for due jobs for %s. Rules are not "
