@@ -273,13 +273,57 @@ What the engine does about it:
   the name; in a bucket they are written only when none are there. A creator that
   finds settings in place takes back the commit record it wrote, leaves every other
   file alone and goes on with the index that is there: its call answers as it does
-  for an index that exists, and what it stores next is stored in that index. A
-  store that cannot write on a condition (none of the built-in ones) is looked at
-  before the write instead, which is a check and not a guarantee.
-- **"No such file" for the lock of an index is checked against its settings.** The
-  lock is a file in the folder of the index, so that answer means that the folder
-  is gone. When the settings are there all the same, the call fails with an error
-  that is not "no such index", and changes nothing.
+  for an index that exists, and what it stores next is stored in that index.
+- **In a bucket the first settings are written on the mark their creator knows.**
+  A deleted index leaves a mark under the name of its settings, and the settings of
+  the next index of that name are written on it. A creator that finds a commit
+  record and no settings takes the record for what an unfinished creation left: it
+  puts a mark of its own there, so that a late request of that creation is refused,
+  and removes the record. A creator keeps the mark it found or wrote when it had
+  cleared the place, and writes its settings on that one and on no other. When its
+  write is refused it looks at what is there, and once more when the write on the
+  mark is refused too. Settings there: it goes on with that index. A mark it does
+  not know, or a look that fails: the creation starts over, as the entry after the
+  next one says.
+- **"No such file" for the lock of an index is asked again before it is believed.**
+  The lock is a file in the folder of the index, and opening it makes it, so that
+  answer says that the folder is gone. It is asked again as the settings are, three
+  times in all, and believed only when the folder that holds all indexes does not
+  list the folder of the index either. An error is asked again in the same way.
+  When the answer stands and the settings are there all the same, the call fails
+  with an error that is not "no such index", and changes nothing.
+- **A creation that is overtaken starts over.** Making an index is a look, a lock,
+  a first commit record and the settings, and the place can change between any two
+  of them: a deletion of an index of that name ends and takes the folder away,
+  another creator gets there first, the lease of this one ends. None of that is an
+  error of the call. It starts again from the look, three times in all, and ends
+  with the index that is there, its own or the one it found. When every start was
+  overtaken, the call fails with status 503 and `was not created`, says what
+  happened the last time, and nothing of it is an index: run it again.
+- **The first commit record of a creator takes no number from the index.** A
+  creator writes its first commit record before its settings. The record has the
+  number of the newest record that is stored, and 1 when there is none. Its name
+  also carries the index of this creator, so it takes the name of no other record.
+  A creator that finds the settings of another one takes its record back.
+- **A store that cannot write on a condition is looked at before and after the
+  first settings.** None of the built-in stores is one: it is a store of your own
+  without a write that is done only when nothing has the name. There the first
+  settings are written as the lease of such a store is taken. The engine looks,
+  writes, waits for the settle time of that lease, 0.3 seconds, and looks again.
+  Each look asks as the settings are asked for, and one that fails ends the call
+  with nothing written over. A creator that finds the settings of another one, at
+  either look, goes on with that index. One that finds its own looks whether its
+  first commit record is still stored, and stores it again when another creator
+  cleared it away as a leftover. One that finds nothing after its write starts
+  over: a deletion took the settings away. This leaves one index that both
+  creators have, as long as neither is held up for longer than those 0.3 seconds
+  between a look and the write that follows it. That is as far as the lease of such
+  a store holds too. A creator that is held up for longer writes last, and its
+  settings stand. The other one has been told that it made the index. From its
+  next call on it works with the index that is there, and events it stored before
+  that are not read any more. A request of a deletion that arrives after the second
+  look takes the settings of the index that was made since. Where two machines can
+  create the same index, use a store that writes on a condition.
 - **A name that is listed twice is one file.** A folder can list a name twice while
   files are added and removed. A segment that was listed twice was read twice: a
   count gave 15 for 12 events and called the number exact. Now it is read once.
@@ -338,7 +382,9 @@ from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PA
 sets how long the engine waits before it asks again after an answer that settled
 nothing, from 0 to 5 seconds; it is 0.05 seconds when the variable is not set.
 Answers that agree follow each other at once, so asking for an index that is not
-there costs a few calls and no wait. Both are read when a process starts.
+there costs a few calls and no wait. Both are read when a process starts. The first
+also says how many times the lock of an index is asked for, and how many times a
+creation that is overtaken starts.
 
 Until 30 December 2026 the writer looked once. It took the answer to mean that its
 publication had been cancelled, asked the engine what had become of it, and that
@@ -397,6 +443,25 @@ moment`, an error for something it could not have avoided. And a merge, a repair
 change of retention and a deletion of events answered "no such index" when only the
 lock file was said not to be there. This was found by tests that put the second
 creator between the steps of the first. It was not seen on a real deployment.
+
+Six more were closed the same day. They were found by tests that put a second
+creator, the end of a deletion or one wrong answer between two steps of a creation,
+and none was seen on a real deployment. A creation that met the end of a deletion
+of the same name failed with `index ... not found`. One whose lease ended, or that
+found the settings of another creator while it cleared the place, failed with `was
+rewritten by another writer`. The first commit record of a creator had the number
+after the newest one: the record of a creator that came too late stood for a moment
+with the next number of the index of the other one, a commit at that moment took
+the number after it, and a reader that asks for the record after the one it has
+would have taken the older one for the newest. In a bucket a creator whose commit
+record had been cleared away by another one wrote its settings on the mark that was
+to keep them out, and the index had settings and no commit record. One whose write
+was refused by a mark it had not seen, or that could not read what had refused it,
+answered as for an index that exists when there was none; an index of that name
+that had been deleted before was all it took. On a store that cannot write on a
+condition the one look before the first settings was taken for "nothing there" when
+it failed, and nothing looked after the write. And one "no such file" for the lock
+of an index was believed as it came.
 
 The last four changes of the list were made after tests that change what a folder
 or a bucket lists: one listing that shows a name twice, does not show a segment or a
@@ -1069,7 +1134,7 @@ events it excluded.
 | none | `TRAILGREP_CHUNK_UNACKED_SECONDS` | `604800` | How long a segment of new events that has neither a receipt nor a void one is kept before the engine removes it, from 3,600 seconds to ten years. `trailgrep engine repair` counts such segments and takes them in or removes them. Read when a process starts |
 | none | `TRAILGREP_INGEST_RESOLVE_SECONDS` | `300` | How long `trailgrep collect`, a connection and an ingest node go on asking the engine what became of a batch whose ingest call could not tell, before they give up and leave the batch to the next run, from 0 to 86,400 seconds. `0` asks once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_CHECK_SECONDS` | `8` | How long an ingest call goes on asking whether the index is still the one it wrote its events for, when the store does not answer, from 0 to 600 seconds. After that the call fails and says that it cannot tell whether the events are stored |
-| none | `TRAILGREP_CHUNK_SETTINGS_LOOKS` | `3` | How many times the engine asks for the settings of an index, for its folder or for the folder of all indexes, before it takes "no such file" for "there is no such index", from 2 to 20. An error on such a look is asked again as often, and then the call fails. "Where the folder can be" on this page says what that guards against. Read when a process starts |
+| none | `TRAILGREP_CHUNK_SETTINGS_LOOKS` | `3` | How many times the engine asks for the settings of an index, for its folder, for its lock or for the folder of all indexes, before it takes "no such file" for "there is no such index", from 2 to 20. An error on such a look is asked again as often, and then the call fails. A creation of an index that is overtaken starts as many times. "Where the folder can be" on this page says what that guards against. Read when a process starts |
 | none | `TRAILGREP_CHUNK_SETTINGS_PAUSE` | `0.05` | How long the engine waits before it asks again after such a look settled nothing: an error, or "no such file" for a file that a listing shows. From 0 to 5 seconds. Answers that agree follow each other at once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_LIST_SECONDS` | `0` | Bucket only. How long a listing of an index is used again. `0` lists for every search. A kept listing is checked before each search with two small requests, so a deletion, a retention run or a merge on another machine, and an index that was deleted and created again, are seen at once and only new events are seen up to this many seconds late |
 | none | `TRAILGREP_CHUNK_GRACE_SECONDS` | `300` | Bucket only. How long a segment that a merge replaced stays in the bucket |

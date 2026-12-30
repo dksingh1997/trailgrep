@@ -250,7 +250,9 @@ RECEIPT_WAIT_SECONDS: float = _receipt_wait_seconds()
 
 #: How many times the file system is asked for the settings of an index, for its
 #: folder or for the folder of the engine before the engine believes that there is none,
-#: or gives up on an error (`asked`).
+#: or gives up on an error (`asked`). The lock of an index is asked for as often
+#: (`IndexFolder._lock_file`), and a creation that is overtaken starts as many times
+#: (`ChunkEngine.create_index`).
 SETTINGS_LOOKS_VARIABLE = "TRAILGREP_CHUNK_SETTINGS_LOOKS"
 DEFAULT_SETTINGS_LOOKS = 3
 #: Seconds before it is asked again after an answer that settled nothing: an error, or
