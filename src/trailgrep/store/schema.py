@@ -12,10 +12,17 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from trailgrep.core.tenancy import TENANT_ID, tenant_id
 
-from .errors import MigrationError
+from .errors import BusyError, MigrationError
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_\-]+\Z")
 _TABLE = re.compile(r"^[a-z][a-z0-9_]*\Z")
+#: What a start is told when another process kept the write lock for as long as this
+#: one waits for it.
+_HELD = ("The metadata database is locked: another process was writing to it for the %s "
+         "seconds this one waits (the busy timeout of the store) and was not done. The "
+         "schema was not checked and nothing was changed. Start again once that process "
+         "has finished its change.")
+_MILLIS_A_SECOND = 1000.0
 
 
 def json_path(field: str) -> str:
@@ -177,18 +184,38 @@ def _bind_tenant(conn: sqlite3.Connection, tenant: Optional[str]) -> None:
     conn.execute("INSERT INTO tenant_binding VALUES (1, ?)", (tenant,))
 
 
+def _write_lock(conn: sqlite3.Connection) -> None:
+    """Begin the transaction of the migrations, with the write lock.
+
+    Another process may be in the middle of a change. SQLite waits for it as long as the
+    connection waits for any writer (its busy timeout) and then answers "database is
+    locked". That answer says nothing a person who starts a server can act on, so it is
+    given on as a `BusyError` that does. Any other answer is raised as it is.
+    """
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as err:
+        text = str(err).lower()
+        if "locked" not in text and "busy" not in text:
+            raise
+        waited = conn.execute("PRAGMA busy_timeout").fetchone()[0] / _MILLIS_A_SECOND
+        raise BusyError(_HELD % ("%g" % waited)) from err
+
+
 def migrate(conn: sqlite3.Connection, now_text: str,
             migrations: Optional[Sequence[Migration]] = None,
             tenant: Optional[str] = None) -> List[int]:
     """Bring the database to the newest version. Returns the versions applied now.
 
     Takes the write lock first, so two processes starting together do not both migrate.
+    A process that is still waiting for that lock when the busy timeout of the
+    connection is over raises `BusyError` and has changed nothing.
     """
     steps = sorted(migrations if migrations is not None else MIGRATIONS,
                    key=lambda step: step.version)
     latest = steps[-1].version if steps else 0
     applied = []  # type: List[int]
-    conn.execute("BEGIN IMMEDIATE")
+    _write_lock(conn)
     try:
         _bind_tenant(conn, tenant)
         conn.execute("CREATE TABLE IF NOT EXISTS schema_version ("
