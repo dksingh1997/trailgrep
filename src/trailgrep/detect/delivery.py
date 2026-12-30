@@ -62,6 +62,13 @@ waiting for its window to close. What is still waiting after that (the time was 
 or the destination's breaker is open) stays in the journal and is given back there, so
 that whoever delivers next takes it up at once.
 
+That holds for the alert the worker has in its hands as well. When the time of the stop
+is over, no further attempt is made and no further sink is begun: a wait for the next
+attempt ends at that moment. The alert stays in the journal, and whoever delivers next
+sends it to the sinks that have no record of it. A send that is under way at that
+moment is not broken off; when the destination accepts it after all, that is recorded,
+and the sink is not sent the alert again.
+
 **A worker that could not be started.** The system can refuse the worker's thread
 ("can't start new thread"). `start` then raises what the system raised, and the
 deliverer is `expected` and not `running`: alerts are accepted and wait. It is asked
@@ -74,7 +81,10 @@ like any other: nothing is waited for, and what waits is kept or recorded as abo
 **Without a journal** (a detection store in memory: tests, backtests) the queue and the
 digests are in memory only. A stop then records what it could not send as failed
 deliveries with the reason `shutdown`, one record per alert, so that it is seen on the
-alert and on the health page; a kill loses what waited.
+alert and on the health page; a kill loses what waited. The alert the worker has in its
+hands gets one such record for every sink it has no outcome for: the sink that was
+being tried, with the attempts that were made, and each sink behind it. So does every
+alert of a digest that was on its way.
 """
 
 from __future__ import annotations
@@ -111,6 +121,9 @@ MAX_QUEUE = 10000
 FLUSH_SECONDS = 5.0
 #: How long `stop` lets the worker go on sending what is queued.
 STOP_SECONDS = 5.0
+#: After the time of a `stop` is over, how long it gives a worker that only has to
+#: notice that: one that was waiting for its next attempt ends in that time.
+HALT_SECONDS = 0.5
 #: How long a worker with nothing to do waits before it looks around again.
 IDLE_SECONDS = 0.5
 #: How often the worker looks into the journal for alerts it does not hold yet: what a
@@ -218,6 +231,102 @@ def _write(store: Any, record: Dict[str, Any], journal: Any = None,
         return record
 
 
+def _moment_of(now: Any) -> Optional[float]:
+    moment = now() if callable(now) else now
+    return moment if isinstance(moment, (int, float)) else None
+
+
+def _fact(result: Any, name: str) -> Any:
+    """One fact of a result of the sinks, which is a `DeliveryResult` or a dict."""
+    return result.get(name) if isinstance(result, dict) else getattr(result, name, None)
+
+
+def _chosen(detection: Dict[str, Any], rule: Optional[Dict[str, Any]], sinks: Sequence[Any],
+            handled: Optional[Tuple[Set[str], Set[str]]] = None) -> List[Dict[str, Any]]:
+    """The sinks a detection goes to now: the ones the rule names (else the detection),
+    without those that have a delivery record of it already (`handled`: their ids, and
+    the names of the ones that do not exist)."""
+    names = (rule or {}).get("sinks") or detection.get("sinks")
+    return [sink for sink in select_sinks(names, sinks)
+            if handled is None or not (sink.get("name") in handled[1] if sink.get("missing")
+                                       else _sink_id(sink) in handled[0])]
+
+
+def _results(sink: Dict[str, Any], detection: Dict[str, Any], rule: Optional[Dict[str, Any]],
+             transport: Any, sleep: Any, now: Any, action: str,
+             options: Dict[str, Any]) -> List[Any]:
+    """What one sink says of one detection, in the order it is recorded: a digest or a
+    summary that went out before it, then its own result. A name with no sink and a
+    sink that raised have a result too."""
+    if sink.get("missing"):
+        return [{"status": "failed", "sink_name": sink.get("name"), "reason": "unknown_sink",
+                 "error": "No sink is named %s." % sink.get("name"), "action": action,
+                 "attempts": []}]
+    from trailgrep import sinks as sink_api
+    try:
+        result = sink_api.deliver(detection, sink, transport, sleep, now, rule=rule,
+                                  action=action, **options)
+    except Exception as err:  # noqa: BLE001 - deliver() should not raise; be sure
+        return [{"status": "failed", "sink_id": sink.get("id"), "sink_name": sink.get("name"),
+                 "sink_type": sink.get("type"), "reason": "internal_error",
+                 "error": type(err).__name__, "action": action, "attempts": []}]
+    return list(getattr(result, "flushed", None) or []) + [result]
+
+
+def _lost_alerts(store: Any, alerts: Sequence[Dict[str, Any]], sink: Dict[str, Any],
+                 reason: str, error: str, moment: Optional[float] = None) -> int:
+    """Record every alert of a digest that will not be sent to its sink as a failed
+    delivery of that alert. `sink`: `sink_id`, `sink_name` and `sink_type` as the
+    records have them. Returns how many were written."""
+    count = 0
+    for detection in alerts:
+        try:
+            store.record_delivery(delivery_record(
+                {"status": "failed", "reason": reason, "action": "trigger",
+                 "sink_id": sink.get("sink_id"), "sink_name": sink.get("sink_name"),
+                 "sink_type": sink.get("sink_type"), "attempts": [], "error": error},
+                detection, detection.get("alert_id"), moment))
+            count += 1
+        except Exception:  # noqa: BLE001 - the others are still recorded
+            pass
+    return count
+
+
+#: What the record of an alert says whose digest was on its way when the server stopped.
+DIGEST_STOPPED = "The server stopped before the digest with this alert was sent."
+
+
+def _keep(result: Any, detection: Dict[str, Any], alert_id: Optional[str],
+          moment: Optional[float], store: Any, journal: Any) -> Optional[Dict[str, Any]]:
+    """Write the delivery record of one result of the sinks and return it. For a digest
+    or summary whose alerts a journal held, the record and the end of those rows are
+    one transaction (`_write`).
+
+    None for a result that gets no record. That is a digest or summary whose send a
+    stop cut short while a journal has its alerts: they stay there as they were, and
+    whoever delivers next sends the same message again. And it is one that the stop
+    gave up while it was on its way (`lost`) and that was not delivered after all: its
+    alerts were recorded then."""
+    batch = getattr(result, "batch", None)
+    alerts = getattr(result, "alerts", None)
+    status, cut = _fact(result, "status"), _fact(result, "reason") == "shutdown"
+    if getattr(result, "lost", False) and status != "delivered":
+        return None
+    if cut and alerts is not None and journal is not None and batch:
+        return None
+    record = delivery_record(result, detection, alert_id, moment)
+    if store is not None:
+        record = _write(store, record, journal, batch)
+        if cut and getattr(result, "kind", None) == DIGEST and alerts:
+            _lost_alerts(store, alerts, record, "shutdown", DIGEST_STOPPED)
+    elif journal is not None and batch:
+        try:
+            journal.settle(batch)
+        except Exception:  # noqa: BLE001 - then a restart sends it again
+            pass
+    return record
+
+
 def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any = None,
             alert_id: Optional[str] = None, transport: Any = None,
             sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
@@ -233,51 +342,17 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
     detection already (`Deliverer` gives them for an alert it takes up after a kill):
     those are left out, so that a sink is not sent the same alert twice.
     """
-    from trailgrep import sinks as sink_api
-
     detection = _as_dict(detection)
     rule_dict = _as_dict(rule) if rule is not None else None
-    names = (rule_dict or {}).get("sinks") or detection.get("sinks")
-    moment = now() if callable(now) else now
-    if not isinstance(moment, (int, float)):
-        moment = None
-    records: List[Dict[str, Any]] = []
-
+    moment = _moment_of(now)
     journal = getattr(options.get("state"), "journal", None)
-
-    def keep(result: Any) -> None:
-        record = delivery_record(result, detection, alert_id, moment)
-        batch = getattr(result, "batch", None)
-        if store is not None:
-            record = _write(store, record, journal, batch)
-        elif journal is not None and batch:
-            try:
-                journal.settle(batch)
-            except Exception:  # noqa: BLE001 - then a restart sends it again
-                pass
-        records.append(record)
-
-    for sink in select_sinks(names, sinks):
-        if handled is not None and (
-                sink.get("name") in handled[1] if sink.get("missing")
-                else _sink_id(sink) in handled[0]):
-            continue
-        if sink.get("missing"):
-            keep({"status": "failed", "sink_name": sink.get("name"), "reason": "unknown_sink",
-                  "error": "No sink is named %s." % sink.get("name"), "action": action,
-                  "attempts": []})
-            continue
-        try:
-            result = sink_api.deliver(detection, sink, transport, sleep, now, rule=rule_dict,
-                                      action=action, **options)
-        except Exception as err:  # noqa: BLE001 - deliver() should not raise; be sure
-            keep({"status": "failed", "sink_id": sink.get("id"), "sink_name": sink.get("name"),
-                  "sink_type": sink.get("type"), "reason": "internal_error",
-                  "error": type(err).__name__, "action": action, "attempts": []})
-            continue
-        for flushed in getattr(result, "flushed", None) or []:
-            keep(flushed)
-        keep(result)
+    records: List[Dict[str, Any]] = []
+    for sink in _chosen(detection, rule_dict, sinks, handled):
+        for result in _results(sink, detection, rule_dict, transport, sleep, now, action,
+                               options):
+            record = _keep(result, detection, alert_id, moment, store, journal)
+            if record is not None:
+                records.append(record)
     return records
 
 
@@ -320,6 +395,33 @@ def raise_alert(deliverer: Any,
         ticket = accept(detection, rule, alert.get("id"))
     deliverer.submit(detection, rule, alert.get("id"), ticket=ticket)
     return alert
+
+
+class _Hand(object):
+    """An alert the worker has taken off the queue, while it goes to its sinks one after
+    another. A `stop` that cannot wait for the worker finds here which sinks the alert
+    has no outcome for, and what was tried at the one it is at."""
+
+    __slots__ = ("lock", "detection", "alert_id", "action", "sinks", "at", "attempts",
+                 "waiting", "given_up", "done")
+
+    def __init__(self, detection: Dict[str, Any], alert_id: Optional[str], action: str):
+        self.lock = threading.Lock()
+        self.detection = detection
+        self.alert_id = alert_id
+        self.action = action
+        self.sinks: Optional[List[Dict[str, Any]]] = None   # not chosen yet
+        self.at = 0                     # the sink that is being tried; the ones before are done
+        self.attempts: List[Dict[str, Any]] = []    # the attempts made at that sink
+        self.waiting = False            # the worker waits for the next attempt
+        self.given_up = False           # a stop took the alert over: it has its records
+        self.done = False               # the worker has finished with it
+
+    def heard(self, record: Dict[str, Any]) -> None:
+        """The log of the sinks: one record per attempt, as it is made."""
+        if record.get("attempt") and \
+                record.get("detection_id") == self.detection.get("detection_id"):
+            self.attempts.append(record)
 
 
 class Deliverer(object):
@@ -383,8 +485,12 @@ class Deliverer(object):
         self._starting = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        self._halt = threading.Event()  # the time of a stop is over: nothing more is tried
         self._wake = threading.Event()  # something was accepted: the worker need not wait
         self._drain_until = 0.0         # the worker sends what is queued until then
+        self._hand: Optional[_Hand] = None  # the alert the worker is sending
+        self._started = 0               # which start the worker that counts is of
+        self._local = threading.local()     # `worker`: this thread is the worker's
         self._looking = threading.Lock()
         self._more = False              # the journal held more than the queue had room for
         self._busy: Optional[int] = None    # the row of the alert that is being sent
@@ -437,7 +543,9 @@ class Deliverer(object):
         return float(moment) if isinstance(moment, (int, float)) \
             and not isinstance(moment, bool) else time.time()
 
-    def _options(self) -> Dict[str, Any]:
+    def _options(self, worker: bool = False) -> Dict[str, Any]:
+        """What every call of the sinks is given. On the worker's thread also `halt`:
+        once the time of a stop is over, no further attempt is made."""
         if self.state is None:
             # One state per deliverer: digests, rate windows and breakers are not shared
             # with whatever else delivers in this process.
@@ -447,6 +555,8 @@ class Deliverer(object):
         options: Dict[str, Any] = {"state": self.state}
         if self.base_url:
             options["base_url"] = self.base_url
+        if worker:
+            options["halt"] = self._halt.is_set
         return options
 
     # -- a sign of life ----------------------------------------------------------
@@ -470,13 +580,34 @@ class Deliverer(object):
         self._beat()
         (self.sleep if callable(self.sleep) else time.sleep)(seconds)
 
-    def _sleeper(self) -> Any:
-        """What the sinks wait with. Without a journal, and with a fixed time (where the
-        sinks move their own clock instead of waiting), what the caller gave."""
-        if self.journal is None:
-            return self.sleep
+    def _wait(self, seconds: float) -> None:
+        """The wait between two attempts on the worker's thread. It ends when the time
+        of a stop is over, and a stop that looks meanwhile sees that the alert in hand
+        waits and is not on its way."""
+        hand = getattr(self._local, "hand", None)
+        self._beat()
+        if hand is not None:
+            hand.waiting = True
+        try:
+            if callable(self.sleep):
+                self.sleep(seconds)
+            else:
+                self._halt.wait(seconds)
+        finally:
+            if hand is not None:
+                hand.waiting = False
+
+    def _sleeper(self, worker: bool = False) -> Any:
+        """What the sinks wait with. With a fixed time (where the sinks move their own
+        clock instead of waiting), what the caller gave. On the worker's thread, a wait
+        that a stop ends (`_wait`). Else what the caller gave without a journal, and
+        with one the wait that gives a sign of life first."""
         if self.sleep is None and self.now is not None and not callable(self.now):
             return None
+        if worker:
+            return self._wait
+        if self.journal is None:
+            return self.sleep
         return self._pause
 
     # -- accepting ---------------------------------------------------------------
@@ -705,17 +836,28 @@ class Deliverer(object):
         return ({str(record["sink_id"]) for record in records if record.get("sink_id")},
                 {str(record["sink_name"]) for record in records if record.get("sink_name")})
 
+    def _working(self) -> bool:
+        """Whether this is the worker's thread, where a stop is heeded: no further
+        attempt once its time is over. A caller that drains or flushes on a thread of
+        its own is not stopped by it."""
+        return bool(getattr(self._local, "worker", False))
+
     def _send(self, item: Any) -> List[Dict[str, Any]]:
+        """Deliver one queued alert to its sinks and write the records. On the worker's
+        thread a `stop` that comes meanwhile is heeded (`_fan_out`)."""
         detection, rule, alert_id, seq, again, action = item
         if seq is not None and self.journal is not None and not self._mine(seq):
             return []                   # another deliverer sends it, or has
+        if alert_id and not detection.get("alert_id"):
+            # The id of the alert goes with its detection, as `raise_alert` has it: what
+            # is held for a digest is the detection, and its records name the alert.
+            detection = dict(detection, alert_id=alert_id)
+            item = (detection, rule, alert_id, seq, again, action)
         self._busy = seq
+        hand = self._local.hand = self._hand = \
+            _Hand(detection, alert_id, action) if self._working() else None
         try:
-            records = deliver(detection, self.sinks(), self.store, rule, alert_id,
-                              self.transport, self._sleeper(), self.now,
-                              handled=self._handled(detection, action, again)
-                              if again or action == "resolve" else None,
-                              action=action, **self._options())
+            records, finished = self._fan_out(item, hand)
         except Exception as err:  # noqa: BLE001 - the worker must survive anything
             self._say("delivery of %s failed: %s: %s" % (
                 detection.get("detection_id"), type(err).__name__, err))
@@ -738,10 +880,130 @@ class Deliverer(object):
                     pass
             self._busy = None
             return []
-        self.sent += 1
-        self._drop(seq)
+        finally:
+            self._local.hand = None
+            if hand is not None and self._hand is hand:
+                self._hand = None
+        if finished:
+            self.sent += 1
+            self._drop(seq)
+        elif seq is not None and self.journal is not None:
+            # A stop came before every sink had its outcome. The alert stays written
+            # down and is given back, for whoever delivers next.
+            try:
+                self.journal.free([seq], self.claimant)
+            except Exception:  # noqa: BLE001 - free when the claim ends
+                pass
         self._busy = None
         return records
+
+    def _fan_out(self, item: Any, hand: Optional[_Hand]
+                 ) -> Tuple[List[Dict[str, Any]], bool]:
+        """One alert to its sinks, one after another. Returns the delivery records and
+        whether the alert is finished with.
+
+        hand: on the worker's thread, what a `stop` reads when it cannot wait. Once
+        the time of the stop is over no further sink is begun, and the alert is not
+        finished with: with a journal it stays there, without one every sink that has
+        no outcome gets a record that says so (`_shutdown`), written by whichever of
+        the worker and the stop comes first."""
+        detection, rule, alert_id, _seq, again, action = item
+        handled = self._handled(detection, action, again) \
+            if again or action == "resolve" else None
+        options = self._options(hand is not None)
+        sleeper = self._sleeper(hand is not None)
+        rule_dict = _as_dict(rule) if rule is not None else None
+        moment = _moment_of(self.now)
+        chosen = _chosen(detection, rule_dict, self.sinks(), handled)
+        records: List[Dict[str, Any]] = []
+
+        def keep(result: Any) -> None:
+            record = _keep(result, detection, alert_id, moment, self.store, self.journal)
+            if record is not None:
+                records.append(record)
+
+        def ask(sink: Dict[str, Any]) -> List[Any]:
+            return _results(sink, detection, rule_dict, self.transport, sleeper, self.now,
+                            action, options)
+
+        if hand is None:
+            for sink in chosen:
+                for result in ask(sink):
+                    keep(result)
+            return records, True
+        options["log"] = hand.heard
+        with hand.lock:
+            if hand.given_up:
+                return records, False
+            hand.sinks = chosen
+        for index, sink in enumerate(chosen):
+            with hand.lock:
+                if hand.given_up:
+                    return records, False
+                if self._halt.is_set():
+                    hand.done = True
+                    if self.journal is None:
+                        self._shutdown(hand, index, False)
+                    return records, False
+                hand.at, hand.attempts = index, []
+            results = ask(sink)
+            with hand.lock:
+                for result in results[:-1]:
+                    keep(result)            # a digest or summary that went out before it
+                if hand.given_up:
+                    # The stop has accounted for this sink and the ones behind it.
+                    # What comes now is recorded when the alert arrived after all.
+                    if _fact(results[-1], "status") == "delivered":
+                        keep(results[-1])
+                    return records, False
+                if _fact(results[-1], "reason") == "shutdown":
+                    # No further attempt was made, because the time of a stop is over.
+                    hand.done = True
+                    if self.journal is None:
+                        keep(results[-1])
+                        self.dropped += 1
+                        self._shutdown(hand, index + 1, False)
+                    return records, False
+                keep(results[-1])
+                hand.at = index + 1
+        with hand.lock:
+            hand.done = True
+        return records, True
+
+    def _shutdown(self, hand: _Hand, start: int, trying: bool) -> int:
+        """Without a journal: record every sink of the alert in hand from `start` on as
+        a delivery that failed because the server stopped. trying: the first of them
+        was being tried, and keeps the attempts that were made. Returns how many."""
+        count = 0
+        # Before its sinks were chosen there is one record, as for an alert that is
+        # still on the queue.
+        for index, sink in enumerate([{}] if hand.sinks is None else hand.sinks[start:]):
+            if sink.get("missing"):
+                result = _results(sink, {}, None, None, None, None, hand.action, {})[0]
+            else:
+                tried = trying and index == 0 and hand.sinks is not None
+                attempts = list(hand.attempts) if tried else []
+                if not tried or (hand.waiting and not attempts):
+                    error = "The server stopped before this alert was sent."
+                elif hand.waiting:
+                    error = "The server stopped while this alert waited for its next attempt."
+                else:
+                    error = ("The server stopped while this alert was being sent; it is "
+                             "not known whether the destination accepted it.")
+                result = {"status": "failed", "reason": "shutdown", "action": hand.action,
+                          "sink_id": _sink_id(sink) or None,
+                          "sink_name": sink.get("name") or sink.get("id"),
+                          "sink_type": sink.get("type"), "attempts": attempts,
+                          "http_status": attempts[-1].get("http_status") if attempts else None,
+                          "error": error}
+            count += 1
+            self.dropped += 1
+            try:
+                self.store.record_delivery(delivery_record(
+                    result, hand.detection, hand.alert_id, None))
+            except Exception:  # noqa: BLE001 - the stop goes on
+                pass
+        return count
 
     def _next(self) -> Any:
         try:
@@ -766,23 +1028,24 @@ class Deliverer(object):
 
     def flush(self, force: bool = False) -> List[Dict[str, Any]]:
         """Send digests whose window closed and rate-limit summaries whose minute is over,
-        and what a deliverer that is gone was sending."""
+        and what a deliverer that is gone was sending. On the worker's thread nothing
+        more is begun once the time of a stop is over."""
         from trailgrep import sinks as sink_api
+        worker = self._working()
         self._look()
         try:
             sinks = self.sinks()
-            results = sink_api.flush_due(sinks, self.transport, self._sleeper(), self.now,
-                                         force=force, **self._options())
+            results = sink_api.flush_due(sinks, self.transport, self._sleeper(worker),
+                                         self.now, force=force, **self._options(worker))
         except Exception as err:  # noqa: BLE001
             self._say("flushing digests failed: %s: %s" % (type(err).__name__, err))
             return []
-        moment = self.now() if callable(self.now) else self.now
+        moment = _moment_of(self.now)
         records = []
         for result in results:
-            record = delivery_record(result, {}, None,
-                                     moment if isinstance(moment, (int, float)) else None)
-            records.append(_write(self.store, record, self.journal,
-                                  getattr(result, "batch", None)))
+            record = _keep(result, {}, None, moment, self.store, self.journal)
+            if record is not None:
+                records.append(record)
         self._orphans(sinks)
         return records
 
@@ -859,7 +1122,12 @@ class Deliverer(object):
         counted, logged and raised."""
         ended, self._thread = self._thread is not None, None
         self._stop.clear()
-        thread = threading.Thread(target=self._work, name="trailgrep-delivery", daemon=True)
+        self._halt.clear()
+        # A worker of an earlier start that a stop could not wait for ends when it
+        # comes back: it sees that it is not the one of this start.
+        self._started += 1
+        thread = threading.Thread(target=self._work, args=(self._started,),
+                                  name="trailgrep-delivery", daemon=True)
         try:
             thread.start()
         except Exception as err:  # noqa: BLE001 - "can't start new thread"
@@ -883,13 +1151,31 @@ class Deliverer(object):
             self._say("delivery: the thread that sends alerts had ended and was started "
                       "again")
 
-    def _work(self) -> None:
+    def _work(self, started: int) -> None:
+        try:
+            self._deliver(started)
+        finally:
+            self._ended()
+
+    def _ended(self) -> None:
+        """The worker's thread ends. When a `stop` could not wait for it, what it kept
+        in the journal for its last send is given back now, so that whoever delivers
+        next need not wait until the claim is over. Not when the deliverer was started
+        again meanwhile: the rows are that worker's then."""
+        with self._starting:
+            if self._thread is None and not self.expected:
+                self._release(False)
+
+    def _deliver(self, started: int) -> None:
+        self._local.worker = True
         # The first look at what is due comes at once: a window may have ended, and a
         # digest may have been on its way, while no process ran.
         flushed = time.monotonic() - FLUSH_SECONDS
         looked: Optional[float] = None  # when the journal was last looked into
         asked = True                    # an alert was accepted since
         while True:
+            if self._started != started:
+                return                       # another worker was started meanwhile
             stopping = self._stop.is_set()
             if stopping and time.monotonic() >= self._drain_until:
                 break                        # `stop` sees to what is left
@@ -916,7 +1202,7 @@ class Deliverer(object):
             if not stopping and time.monotonic() - flushed >= FLUSH_SECONDS:
                 flushed = time.monotonic()
                 self.flush()                 # digests and rate-limit summaries that are due
-        if time.monotonic() < self._drain_until:
+        if time.monotonic() < self._drain_until and not self._halt.is_set():
             # The stop, with time left: an open digest is sent now, before its window
             # closes, so that it does not wait for whoever delivers next.
             self.flush(force=True)
@@ -928,12 +1214,15 @@ class Deliverer(object):
         the journal and is given back there, so that whoever delivers next takes it up
         at once (`waiting` counts it); without a journal it is taken off the queue and
         out of the digests and recorded as failed deliveries (`reason: shutdown`), and
-        counted in `dropped`. That also holds for a worker that was meant to run and
+        counted in `dropped`. The alert the worker has in its hands at that moment is
+        seen to in the same way (`_abandon_hand`): it is kept, or recorded for every
+        sink it has no outcome for. That also holds for a worker that was meant to run and
         that the system gave no thread for: there is nothing to wait for. Without a
         worker (`start` was not called) nothing is sent here: the caller drains, and
         flushes with `flush(force=True)`."""
         timeout = max(0.0, float(timeout))
         self._drain_until = time.monotonic() + timeout
+        dropped = self.dropped
         with self._starting:
             expected, self.expected = self.expected, False
             self._retry_at, self.start_refused = None, 0
@@ -949,9 +1238,17 @@ class Deliverer(object):
             return
         if thread is not None:
             thread.join(timeout)
+        # The time is over. No further attempt is made and no wait goes on; a worker
+        # that only waited ends now, and has seen to the alert it had in hand.
+        self._halt.set()
+        if thread is not None and thread.is_alive():
+            thread.join(HALT_SECONDS)
         self._thread = None
         self.waiting = 0
-        left = self._abandon() + self._abandon_held()
+        self._abandon()
+        self._abandon_hand()
+        self._abandon_held()
+        left = self.dropped - dropped   # with what the worker itself recorded as not sent
         sending = thread is not None and thread.is_alive()
         self._release(sending)
         if left or self.waiting or sending:
@@ -1006,12 +1303,32 @@ class Deliverer(object):
                 break
         return count
 
+    def _abandon_hand(self) -> int:
+        """The alert the worker has in its hands when the time of the stop is over and
+        the worker has not come back. With a journal it stays there (`waiting`).
+        Without one, every sink it has no outcome for is recorded as a delivery that
+        failed because the server stopped. Either way the worker, when it comes back,
+        begins no further sink, and records only what arrived after all. Returns how
+        many records were written."""
+        hand = self._hand
+        if hand is None:
+            return 0
+        with hand.lock:
+            if hand.done or hand.given_up:
+                return 0
+            hand.given_up = True
+            if self.journal is not None:
+                self.waiting += 1
+                return 0
+            return self._shutdown(hand, hand.at, True)
+
     def _abandon_held(self) -> int:
         """Take the alerts that are still held for a digest out of the state. With a
         journal they stay there, and whoever delivers next goes on with the digest
         (`waiting`). Without one each is recorded as a delivery that failed because the
         server stopped: the digest was in memory, and the process that starts next has
-        none. Returns how many were recorded so."""
+        none. That includes a digest that is on its way at this moment and that the
+        stop cannot wait for. Returns how many were recorded so."""
         state = self.state
         if state is None:
             return 0
@@ -1021,6 +1338,9 @@ class Deliverer(object):
                                     for digest in state.digests.values())
                 self.waiting += sum(len(items) for waiting in state.interrupted.values()
                                     for _kind, _batch, items, _total in waiting)
+                self.waiting += sum(len(flying["alerts"]) for waiting in
+                                    state.sending.values() for flying in waiting
+                                    if flying["kind"] == DIGEST)
                 # Memory gives way to the journal: whoever delivers next takes it from
                 # there, and so does this one when it is started again.
                 state.digests.clear()
@@ -1034,6 +1354,8 @@ class Deliverer(object):
             held = [(sink_id, list((digest or {}).get("items") or []))
                     for sink_id, digest in state.digests.items()]
             state.digests.clear()
+            held += [(sink_id, list(flying["alerts"])) for sink_id, flying in state.give_up()
+                     if flying["kind"] == DIGEST]
         if not any(items for _, items in held):
             return 0
         known: Dict[Any, Dict[str, Any]] = {}
@@ -1045,19 +1367,11 @@ class Deliverer(object):
         count = 0
         for sink_id, items in held:
             sink = known.get(sink_id) or {}
-            for detection in items:
-                count += 1
-                self.dropped += 1
-                try:
-                    self.store.record_delivery(delivery_record(
-                        {"status": "failed", "reason": "shutdown", "action": "trigger",
-                         "sink_id": sink_id, "sink_name": sink.get("name"),
-                         "sink_type": sink.get("type"), "attempts": [],
-                         "error": "The server stopped before the digest with this alert "
-                                  "was sent."},
-                        detection, detection.get("alert_id"), None))
-                except Exception:  # noqa: BLE001 - the stop goes on
-                    pass
+            count += len(items)
+            self.dropped += len(items)
+            _lost_alerts(self.store, items, {
+                "sink_id": sink_id, "sink_name": sink.get("name"),
+                "sink_type": sink.get("type")}, "shutdown", DIGEST_STOPPED)
         return count
 
     @property

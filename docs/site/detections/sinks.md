@@ -310,8 +310,16 @@ alert again, finds it in the digest and leaves it there: the digest names the al
 once. The same holds for an alert that a rate limit held back, and for
 [case messages](#case-messages).
 
-A process that is stopped in the normal way still sends its open digests before it ends.
-What it has no time left for stays in the store for the next start.
+A process that is stopped in the normal way still sends what is queued and its open
+digests before it ends, for at most 5 seconds. What it has no time left for stays in the
+store for the next start.
+
+That includes the alert that is being sent when the time is over. Say a destination is
+down and the alert waits for its next attempt. The wait ends, no further attempt is made,
+and no further sink is begun. The alert stays in the store, and the next process sends it
+to every sink that has no delivery record for it. An attempt that is under way at that
+moment is not broken off. When the destination accepts it after all, the delivery record
+says so and that sink is not sent the alert again.
 
 Delivery is at least once. The delivery record of a digest or a summary and the removal
 of its alerts from the store are one transaction, so a message that was recorded as sent
@@ -545,6 +553,13 @@ A failed delivery that was attempted has one of these reasons: `http_<status>`,
 `transport_error` (nothing came back), `transport_refused` (retrying cannot help),
 `url_not_allowed`, `retry_after_too_long` or `internal_error`.
 
+The reason `shutdown` says that the program stopped before the alert was delivered, and
+that no further attempt was made. The server does not write it for an alert: it keeps
+the alert in its store, and the next process sends it. A program that uses these
+functions without the server's store has no such place, so there the record with
+`shutdown` is the last word on that alert for that sink, with the attempts that were
+made.
+
 ## Security
 
 A sink is configured by a user and then makes requests from inside your network, with
@@ -653,6 +668,10 @@ https://events.pagerduty.com/v2/enqueue
 | `check_alert_templates(alert)` | Find template mistakes in a rule's `alert` block. |
 
 `deliver` waits between retries, so call it from a worker and not from rule evaluation.
+A worker that can be stopped passes `halt=` to `deliver` and `flush_due`: a function that
+returns true once the worker's time is over. After that no further attempt is made and
+no further message is begun. A delivery that was waiting for its next attempt ends with
+the status `failed`, the reason `shutdown` and the attempts it made.
 
 ## Limits
 

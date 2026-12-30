@@ -431,17 +431,20 @@ class Journal(object):
                 self._seen(conn, owner, now)
         return [body for body in (_body(text[0]) for text in texts) if body], total
 
-    def free(self, seqs: Sequence[int]) -> int:
-        """Give rows back by number: whoever claims next takes them."""
+    def free(self, seqs: Sequence[int], owner: Optional[Claimant] = None) -> int:
+        """Give rows back by number: whoever claims next takes them. With `owner`, only
+        the ones that are still that claimant's: a row another one took over meanwhile
+        stays with it."""
         wanted = [int(seq) for seq in seqs]
         changed = 0
         if not wanted:
             return 0
+        who, names = (" AND owner = ?", [owner.name]) if owner is not None else ("", [])
         with self._changing() as conn:
             for part in _parts(wanted):
                 changed += conn.execute(
-                    "UPDATE detect_held SET owner = NULL WHERE seq IN (%s)"
-                    % ",".join("?" * len(part)), part).rowcount
+                    "UPDATE detect_held SET owner = NULL WHERE seq IN (%s)%s"
+                    % (",".join("?" * len(part)), who), part + names).rowcount
         return int(changed)
 
     def release(self, owner: Claimant, whole: bool = True, busy: Optional[int] = None) -> int:
