@@ -263,6 +263,20 @@ and it is tried again soon and not a whole interval later. The environment varia
 `TRAILGREP_SCHEDULER_START_RETRY_SECONDS` bounds that wait: 5 seconds, from 0.1 to
 3600. A job with a shorter interval waits its interval.
 
+The scheduler itself runs on one thread, started when the process takes the worker
+lease. When the system has no thread for it at that moment, the process holds the lease
+and runs no job. It does not stay that way until a restart: at every renewal of the
+lease the process asks for the thread again, no sooner than
+`TRAILGREP_SCHEDULER_START_RETRY_SECONDS` after the last refusal, and the scheduler
+runs from the first thread it is given. A scheduler thread that ended is started again
+the same way, at the next renewal. While the scheduler does not run, the log says so at
+every refused start, `trailgrep_scheduler_expected` is 1 and
+`trailgrep_scheduler_running` is 0, `trailgrep_scheduler_start_failures_total` counts
+the refusals, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.scheduler`, and the alert `system.platform.scheduler-stalled` says that the
+thread could not be started. Giving up the lease, stopping the server and a scheduler
+that is turned off end the asking.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
@@ -288,6 +302,16 @@ A deletion request is in the store as well, and the events it names are hidden f
 every query at once in the process that took the request. Another process reads the
 list of pending deletions again every five seconds, so for up to five seconds it can
 still show those events.
+
+The list of deletions is one stored value that every process changes: the one that
+takes a request adds a deletion, and the holder of the worker lease ends a deletion
+when the engine has removed its events. Each change reads the list and writes it in
+one transaction of the store, which lets one writer work at a time among all the
+processes. A request that comes in while another process is ending a deletion waits
+for that change, a fraction of a second, and both are in the list afterwards. The
+limit of 20 pending deletions per index counts what every process took. If two
+processes check the deletions at the same moment, the deletion is ended once and
+`events.delete_applied` is written once.
 
 When more than one process shares the data directory, `GET /v1/health` says so in
 words. From the same two server objects as above:
