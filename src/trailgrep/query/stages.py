@@ -8,7 +8,12 @@ every stage looks at the deadline of the search and at whether its caller has go
 it starts and every `LOOK_EVERY` records, and what an aggregate keeps is charged to the
 memory budget before it is kept. Nothing is built whose size is a product of the leaves of
 one record (`dc(a, b)`, a group by two fields that hold lists): such combinations are
-walked one at a time. Outside a search the looks and the charges do nothing.
+walked one at a time. A text or a list that `eval` or `rex` makes and adds to a record
+is charged as well when it is larger than an ordinary field (`expr.KEPT_FREE_CHARS`), and
+so is a text of that size that `min`, `max`, `first` or `last` of an expression keeps
+for a group: the
+events a search reads are bounded by how many it may read, and what a query makes of
+each of them is not. Outside a search the looks and the charges do nothing.
 
 Records start as events (newest first). `where`, `head`, `tail`, `sort`, `dedup` keep them
 as events; `eval`, `rex`, `lookup`, `join`, `rename` and `fields - x` give modified shallow
@@ -18,6 +23,7 @@ copies, still events. `fields` / `table` and the transforming stages (`stats`, `
 
 import itertools
 import math
+import sys
 from fractions import Fraction
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -27,8 +33,8 @@ from . import ast
 from .errors import QueryError
 from .lexer import _LARGEST
 from .expr import (
-    _compile_col, all_leaves, compile_expr, compile_regex, format_micros, round_half_up,
-    time_micros, to_text, truthy,
+    KEPT_FREE_CHARS, _compile_col, all_leaves, compile_expr, compile_regex, format_micros,
+    round_half_up, time_micros, to_text, truthy,
 )
 from .predicate import (
     NetworkSet, field_leaves, instant_key, parse_network, parse_number, path_leaves,
@@ -251,26 +257,44 @@ class _Avg(_Sum):
                 return None
 
 
+def _hold(text: str, charged: int) -> int:
+    """Charge the memory budget for a long text that an aggregate keeps for its group in
+    the place of the one it kept before: by what it weighs more than the heaviest it has
+    kept. Gives what is charged for the group now. `max(concat(a, b))` keeps one text
+    for every group, and a search may have fifty thousand groups."""
+    weight = sys.getsizeof(text)
+    if weight > charged:
+        searchlimits.charge(weight - charged)
+        return weight
+    return charged
+
+
 class _Extreme:
     """min / max: numeric when every value is a number, by instant when every value is a
     timestamp (`min(_time)`: the answer is spelled as the engine spells a date, see
     `instant_key`), else by string form."""
-    __slots__ = ("pick", "number", "moment", "text", "n", "numeric", "timed")
+    __slots__ = ("pick", "number", "moment", "text", "n", "numeric", "timed", "made", "charged")
 
-    def __init__(self, pick: Callable[[Any, Any], Any]) -> None:
+    def __init__(self, pick: Callable[[Any, Any], Any], made: bool = False) -> None:
         self.pick = pick
+        self.made = made        # the values are those of an expression, not of a field
         self.number = None
         self.moment = None
         self.text = None
         self.n = 0
         self.numeric = True
         self.timed = True
+        self.charged = 0
 
     def add(self, leaves: Any, micros: Any) -> None:
         for leaf in leaves:
             self.n += 1
             text = leaf if leaf.__class__ is str else leaf_to_str(leaf)
-            self.text = text if self.text is None else self.pick(self.text, text)
+            kept = self.text
+            if kept is None or self.pick(kept, text) is text:
+                self.text = text
+                if self.made and len(text) > KEPT_FREE_CHARS:
+                    self.charged = _hold(text, self.charged)
             if self.numeric:
                 number = _number(leaf)
                 if number is None:
@@ -410,25 +434,33 @@ class _Edge:
     """first(f) / last(f): the value of f in the record with the smallest / largest `_time`.
     Records without a usable `_time` (table rows) fall back to input order. Input is newest
     first, so among equal times `first` takes the later record and `last` the earlier one."""
-    __slots__ = ("latest", "micros", "value", "plain", "has_plain")
+    __slots__ = ("latest", "micros", "value", "plain", "has_plain", "made", "charged")
 
-    def __init__(self, latest: bool) -> None:
+    def __init__(self, latest: bool, made: bool = False) -> None:
         self.latest = latest
+        self.made = made        # the values are those of an expression, not of a field
         self.micros = None
         self.value = None
         self.plain = None
         self.has_plain = False
+        self.charged = 0
 
     def add(self, leaves: Any, micros: Any) -> None:
         if not leaves:
             return
+        value = leaves[0]
         if micros is None:
-            if self.latest or not self.has_plain:
-                self.plain = leaves[0]
-                self.has_plain = True
+            if not (self.latest or not self.has_plain):
+                return
+            self.plain = value
+            self.has_plain = True
         elif self.micros is None or (micros > self.micros if self.latest else micros <= self.micros):
             self.micros = micros
-            self.value = leaves[0]
+            self.value = value
+        else:
+            return
+        if self.made and value.__class__ is str and len(value) > KEPT_FREE_CHARS:
+            self.charged = _hold(value, self.charged)
 
     def result(self) -> Any:
         return self.value if self.micros is not None else self.plain
@@ -530,7 +562,7 @@ class _Plan:
             factory = _Avg
         elif func in ("min", "max"):
             pick = min if func == "min" else max
-            factory = lambda: _Extreme(pick)
+            factory = lambda: _Extreme(pick, expr is not None)
         elif func == "percentile":
             try:
                 Fraction(str(arg))
@@ -546,7 +578,8 @@ class _Plan:
         elif func in ("first", "last", "earliest", "latest"):
             self.needs_time = True
             newest = func in ("last", "latest")
-            factory = (lambda: _TimeEdge(newest)) if timed_only else (lambda: _Edge(newest))
+            factory = (lambda: _TimeEdge(newest)) if timed_only else (
+                lambda: _Edge(newest, expr is not None))
         else:
             raise QueryError("unknown aggregate %s()" % agg.func)
         self.aliases.append(agg.alias)
@@ -793,7 +826,8 @@ def _where(stage: ast.Where, records: List[Record], columns: Optional[List[str]]
 
 def _eval(stage: ast.Eval, records: List[Record], columns: Optional[List[str]],
           context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
-    compute, name, now = compile_expr(stage.expr), stage.name, context.now
+    # What the expression makes stays on the record: `kept` has it charged.
+    compute, name, now = compile_expr(stage.expr, kept=True), stage.name, context.now
     if columns is None:
         out = []
         for run in _runs(records):
@@ -940,8 +974,14 @@ def _rex(stage: ast.Rex, records: List[Record], columns: Optional[List[str]],
             if found is None:
                 out.append(record)
                 continue
-            captured = [(name, found.group(name)) for name in names
-                        if found.group(name) is not None]
+            captured = []
+            for name in names:
+                value = found.group(name)
+                if value is not None:
+                    if len(value) > KEPT_FREE_CHARS:
+                        # A part of the text, kept beside the text.
+                        searchlimits.charge(sys.getsizeof(value))
+                    captured.append((name, value))
             if columns is None:
                 record = dict(record)
                 for name, value in captured:

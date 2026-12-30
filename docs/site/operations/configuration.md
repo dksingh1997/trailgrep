@@ -6,7 +6,7 @@ order: 5
 
 # Server configuration
 
-The Trailgrep server has fifty-five settings and three secrets. Each setting has a default
+The Trailgrep server has fifty-six settings and three secrets. Each setting has a default
 that works on one machine, so a first install needs none of them. This page lists all
 of them, where a value can come from, and what the server answers when one is wrong.
 
@@ -48,9 +48,10 @@ From the highest priority to the lowest:
    each setting.
 4. The default.
 
-Two settings are read from the environment only and are refused in the file:
-`metrics_token`, which is a secret, and `engine_index_prefix`, which the ingest worker
-processes and the `trailgrep` command read as well.
+Three settings are read from the environment only and are refused in the file:
+`metrics_token`, which is a secret, `engine_index_prefix`, which the ingest worker
+processes and the `trailgrep` command read as well, and `query_max_value_chars`, which
+every process that runs a query reads for itself.
 
 `trailgrep config show` prints the settings in effect.
 
@@ -82,6 +83,7 @@ processes and the `trailgrep` command read as well.
 | `query_max_scan` | `TRAILGREP_QUERY_MAX_SCAN` | `200000` | Events a query may read when it does not say |
 | `query_max_scan_limit` | `TRAILGREP_QUERY_MAX_SCAN_LIMIT` | `5000000` | Most events any one query may read |
 | `query_max_limit` | `TRAILGREP_QUERY_MAX_LIMIT` | `10000` | Most events one query may return |
+| `query_max_value_chars` | `TRAILGREP_QUERY_MAX_VALUE_CHARS` | `1048576` | Most characters of a text that one function of a query may make. A function that would make a longer one gives `null`. From 1024 to 1073741824, and from the environment only. See [Functions](../query/functions.md) |
 | `scheduler` | `TRAILGREP_SCHEDULER` | `true` | Run the background jobs (ingestion, rule evaluation, housekeeping) in this process |
 | `access_log` | `TRAILGREP_ACCESS_LOG` | `true` | Write one log line for each request |
 | `trust_proxy` | `TRAILGREP_TRUST_PROXY` | `false` | Take the caller's address from `X-Forwarded-For`. Turn on only behind a proxy you run |
@@ -116,8 +118,9 @@ processes and the `trailgrep` command read as well.
 
 Whole numbers must be 1 or more. `true` and `false` may also be written `1`, `0`,
 `yes`, `no`, `on` and `off`. `query_max_scan` cannot be larger than
-`query_max_scan_limit`. The `detect_*_seconds` settings, `backfill_split_mb`,
-`commit_timeout_secs` and `lease_timeout` take fractions, for example `2.5`.
+`query_max_scan_limit`. `query_max_value_chars` is from 1024 to 1073741824. The
+`detect_*_seconds` settings, `backfill_split_mb`, `commit_timeout_secs` and
+`lease_timeout` take fractions, for example `2.5`.
 
 `role` and `log_format` take one of the listed words. With `TRAILGREP_ROLE=boss` and
 `TRAILGREP_LOG_FORMAT=xml` the loader said:
@@ -344,7 +347,7 @@ silently. A file with `listn: x` and a `secret_key` line gave:
 
 ```text
 2 settings need fixing:
-  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_max_limit, query_max_scan, query_max_scan_limit, rate_limit, request_timeout, role, scheduler, search_allow_partial_results, search_max_aggregation_bytes, search_max_buckets, search_max_concurrent, search_max_queue_bytes, search_queue_size, search_queue_timeout_ms, search_timeout_seconds, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
+  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_max_limit, query_max_scan, query_max_scan_limit, query_max_value_chars, rate_limit, request_timeout, role, scheduler, search_allow_partial_results, search_max_aggregation_bytes, search_max_buckets, search_max_concurrent, search_max_queue_bytes, search_queue_size, search_queue_timeout_ms, search_timeout_seconds, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
   - secret_key does not belong in the config file; set TRAILGREP_SECRET_KEY in the environment instead
 ```
 

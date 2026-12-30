@@ -30,6 +30,7 @@ import urllib.parse
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.core.plugins import PluginError, load_plugins
+from trailgrep.searchlimits import DEFAULT_VALUE_CHARS, MIN_VALUE_CHARS, MOST_VALUE_CHARS
 
 from .ratelimit import DEFAULT_RATES, format_rates, parse_rates
 
@@ -53,6 +54,9 @@ SET_MARK = "(set)"
 ENVIRONMENT_ONLY = {
     "engine_index_prefix": "the server, its ingest worker processes and the trailgrep "
                            "command must all run with the same value",
+    # Read by `trailgrep.searchlimits`, wherever the query language runs.
+    "query_max_value_chars": "every process that runs a query reads it for itself: the "
+                             "server, and the trailgrep command when it tests a rule",
 }
 MIN_TOKEN_CHARS = 16
 
@@ -117,6 +121,10 @@ SETTINGS = {
     "query_max_scan": ("int", 200000, "Events a query may read when it does not say"),
     "query_max_scan_limit": ("int", 5000000, "Most events any one query may read"),
     "query_max_limit": ("int", 10000, "Most events one query may return"),
+    "query_max_value_chars": ("int", DEFAULT_VALUE_CHARS,
+                              "Most characters of a text that one function of a query may "
+                              "make; a longer one is null; environment only, from %d to %d"
+                              % (MIN_VALUE_CHARS, MOST_VALUE_CHARS)),
     "scheduler": ("bool", True, "Run service ticks and housekeeping in this process"),
     "access_log": ("bool", True, "Write one log line per request"),
     "trust_proxy": ("bool", False, "Take the caller's address from X-Forwarded-For; turn "
@@ -210,7 +218,8 @@ CHOICES = {"role": ("auto", "api", "worker"), "log_format": ("text", "json")}
 #: Whole-number settings with an upper bound: (smallest, largest).
 _RANGES = {"search_max_concurrent": (1, 1024), "search_queue_size": (0, 10000),
            "search_queue_timeout_ms": (1, 600000), "detect_backtest_workers": (1, 16), "backfill_workers": (1, 32),
-           "landed_retention_days": (0, 36500)}
+           "landed_retention_days": (0, 36500),
+           "query_max_value_chars": (MIN_VALUE_CHARS, MOST_VALUE_CHARS)}
 #: Number settings that 0 does not make sense for.
 _ABOVE_ZERO = ("search_timeout_seconds", "commit_timeout_secs", "lease_timeout")
 #: Settings that are a wait in seconds, and the longest one that is taken. No machine can
