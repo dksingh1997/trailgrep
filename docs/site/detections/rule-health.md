@@ -220,6 +220,15 @@ happened during an outage of the search engine is evaluated when the engine is b
 and a restart begins at the window that failed. What a cut-short search did find is
 raised at once, and the second evaluation records nothing twice.
 
+A rule whose query is a filter reads the matching events of its window 10,000 at a
+time. A window that holds more is read on until none is left, so a group whose events
+are all older than the newest 10,000 is raised like any other, and every count is of
+the whole window. A window that cannot be read on counts as cut short: one with more
+than 200,000 matching events, or a query with a stage after the filter that still
+returns events (`| where ...`, `| eval ...`) and more than 10,000 of them. The rule's
+`error` then says that the window holds more matching events than one read returns.
+Narrow the filter, or end the query in `| stats ... by ...`, which counts every event.
+
 A rule that keeps failing falls behind. It is then treated like a rule that missed
 its windows while the server was down; see "Catch-up after downtime":
 

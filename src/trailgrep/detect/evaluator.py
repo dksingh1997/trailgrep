@@ -116,6 +116,9 @@ __all__ = ["Evaluator", "Outcome", "query_outcomes", "catch_up_slots", "MAX_RULE
 
 MAX_RULE_EVENTS = 10000     # events read for a scheduled rule without a transforming stage
 SAMPLE_FETCH = 1000         # events read to find samples for a rule that returns a table
+#: While a window is read past its first read, a group's newest events are sorted out of
+#: what was kept of it whenever that many are held.
+WHOLE_KEEP = 64
 NEW_VALUE_SAMPLED = 20      # alerts of one evaluation of a first-seen rule that get samples
 MAX_FIRED_CACHE = 100000
 #: Most evaluations one rule runs to catch up: a day of five-minute windows.
@@ -1033,17 +1036,20 @@ class Evaluator(object):
             out.append(Outcome(key, found, samples[:MAX_SAMPLES], True))
         return out
 
-    def _execute(self, query: Any, start: int, end: int, limit: int) -> Any:
+    def _execute(self, query: Any, start: int, end: int, limit: int,
+                 after: Any = None) -> Any:
         """Every search the evaluator makes: a scheduled run, the history of a
-        first-seen rule, the sample events of a detection."""
+        first-seen rule, the sample events of a detection. `after` is the `cursor` of
+        an earlier result of the same search: the events that follow it are read."""
         if self.engine is None:
             raise RuntimeError("a scheduled rule needs a search engine")
+        on = {} if after is None else {"after": after}
         if self.run_query is not None:
             return self.run_query(query, self.engine, start, end, limit,
-                                  max_scan=self.max_scan, lookups=self.lookups, now=end)
+                                  max_scan=self.max_scan, lookups=self.lookups, now=end, **on)
         from trailgrep.query import execute
         return execute(query, self.engine, start, end, limit=limit, max_scan=self.max_scan,
-                       lookups=self.lookups, now=end)
+                       lookups=self.lookups, now=end, **on)
 
     def _cut_short(self, rule: Rule, result: Any) -> Optional[str]:
         """Why the result of a rule's own query does not stand for its whole window, or
@@ -1058,6 +1064,78 @@ class Evaluator(object):
         return ("the search for this window stopped before it had read every matching "
                 "event, so the window is not evaluated and is tried again%s"
                 % (": " + notes if notes else "."))
+
+    def _whole(self, rule: Rule, query: Any, start: int, slot: int,
+               result: Any) -> Optional[List[Outcome]]:
+        """The outcomes of a rule whose query returns events, when its window holds more
+        matching events than one read returns (`meta["more"]`). None when the first
+        read is the whole window, or a table, or was cut short and said so already.
+
+        The events past the first read are as much the window as the ones in it. A
+        group whose events all lie there would never be raised, and the window would
+        still count as evaluated. So the read goes on from where it stopped
+        (`Result.cursor`) until no hit is left. Of every group only the count and the
+        newest events are kept: the memory is that of the groups, not of the window.
+
+        Where the read cannot go on, `_unread` says why: the search gives no place to
+        read on from (a query with stages, an engine without a tie-breaker, a search put
+        together from several), a later read fails or is cut short, or more than
+        `max_scan` events match. What was found is raised, the rule gets an error and
+        the window is tried again, as for a search that the scan limit stopped.
+        """
+        meta = getattr(result, "meta", None)
+        if result.is_table or self._unread is not None \
+                or not isinstance(meta, dict) or not meta.get("more"):
+            return None
+        groups: Dict[Tuple[str, ...], List[Any]] = {}
+
+        def fold(events: List[Dict[str, Any]]) -> None:
+            for event in events:
+                key = group_key(event, rule.group_by) if rule.group_by else ()
+                entry = groups.get(key)
+                if entry is None:
+                    entry = groups[key] = [0, []]
+                entry[0] += 1
+                entry[1].append(event)
+                if len(entry[1]) >= WHOLE_KEEP:
+                    entry[1].sort(key=sample_order)
+                    del entry[1][MAX_SAMPLES:]
+
+        events = result.records()
+        fold(events)
+        read, why = len(events), None
+        while meta.get("more"):
+            cursor = getattr(result, "cursor", None)
+            if cursor is None:
+                why = "the search gives no place to read on from"
+            elif read >= self.max_scan:
+                why = "more than %d events match" % (self.max_scan,)
+            else:
+                try:
+                    result = self._execute(query, start, slot, self.max_events, after=cursor)
+                except Exception as err:  # noqa: BLE001 - said on the rule, tried again
+                    why = "reading on failed with %s: %s" % (type(err).__name__, err)
+                else:
+                    meta = result.meta if isinstance(getattr(result, "meta", None), dict) else {}
+                    events = [] if result.is_table else result.records()
+                    if self._cut_short(rule, result) is not None:
+                        why = "a later read stopped before it had read every matching event"
+                    elif not events and meta.get("more"):
+                        why = "a later read returned nothing and said that more match"
+                    fold(events)
+                    read += len(events)
+            if why is not None:
+                self._unread = (
+                    "the window holds more matching events than one read returns (%d) and "
+                    "the rest could not be read: %s. The window is not evaluated as a whole "
+                    "and is tried again." % (self.max_events, why))
+                break
+        out = []
+        for key in sorted(groups):
+            count, kept = groups[key]
+            kept.sort(key=sample_order)
+            out.append(Outcome(key, kept[:MAX_SAMPLES], kept[:MAX_SAMPLES], False, count))
+        return out
 
     def _scheduled(self, rule: Rule, slot: int) -> List[Outcome]:
         start = slot - rule.window
@@ -1087,8 +1165,10 @@ class Evaluator(object):
             events_query = dataclasses.replace(query, stages=_leading_wheres(query.stages))
             return self._execute(events_query, start, slot, SAMPLE_FETCH).records()
 
-        outcomes = query_outcomes(rule, result.records(), result.is_table, self.exceptions,
-                                  slot, sample_events)
+        outcomes = self._whole(rule, query, start, slot, result)
+        if outcomes is None:
+            outcomes = query_outcomes(rule, result.records(), result.is_table,
+                                      self.exceptions, slot, sample_events)
         if isinstance(read, (list, tuple)):
             for outcome in outcomes:
                 outcome.indexes = tuple(str(name) for name in read)
