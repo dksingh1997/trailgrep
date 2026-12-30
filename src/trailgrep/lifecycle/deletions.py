@@ -100,6 +100,20 @@ are one transaction of the store, so it is written once, whoever writes it. A de
 that failed before anything was hidden or sent owes nothing: its request is answered
 with the error.
 
+A deletion that was pending in a backup is not sent again by a restore of that backup.
+The restored list is as old as the backup: such a deletion may have been `applied`
+since, and then the events that match it now came in afterwards and are new events. Its
+delete request, sent again, would remove them. So `trailgrep restore` says on every
+pending deletion of the list it puts back that it waits (`wait_after_restore`, the key
+`restored` with the time of the restore and the backup), in the store it restores and
+before the server starts. A deletion that waits sends nothing: no check takes it over
+(`_take`). Its events stay hidden, as they were, because showing them would be a guess
+too. A check still ends it on what removes nothing: the index is gone, or a complete
+count finds no matching event; else it says what the deletion would remove now
+(`would_remove`). It goes on when an administrator asks for it again, with the id of
+the deletion in `again` and the count of that moment in `confirm`, or ends without a
+delete request with `again` and `keep` (`_again`); both are audited.
+
 A check cannot see whether the request of a deletion is still at work: it may run in
 another process on the same data directory. An event it wrote for a request that was
 only on its way would say `recovered` for a deletion nothing went wrong with, and
@@ -118,17 +132,18 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set,
 from ..engine import EngineError
 from ..engine.contract import exact_total
 from ..query import QueryError, ast
-from ..queryapi.errors import QueryApiError, bad_request, conflict, forbidden
+from ..queryapi.errors import QueryApiError, bad_request, conflict, forbidden, not_found
 from ..queryapi.timerange import resolve_range, rfc3339
 from ..store.records import actor_dict, new_id
 from . import holds
 from .querytext import TIME_STYLES, Untranslatable, bounded, to_text
 
 __all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts", "waiting",
+           "wait_after_restore", "RESTORED",
            "AUDIT_WAIT_VARIABLE", "DEFAULT_AUDIT_WAIT_SECONDS", "AUDIT_WAIT_SECONDS"]
 
 SETTING = "lifecycle.deletions"
-FIELDS = ("query", "start", "end", "reason", "dry_run", "confirm")
+FIELDS = ("query", "start", "end", "reason", "dry_run", "confirm", "again", "keep")
 SAMPLE = 5
 MAX_REASON = 500
 MAX_QUERY = 4000
@@ -154,6 +169,15 @@ HELD = "The index is under legal hold"
 #: It stays on the deletion, also when the check was stopped before the request left:
 #: the next check sends it.
 TAKEN = "taken_over"
+#: On a pending deletion that was in the list a restore put back: `{"at", "backup"}`.
+#: It waits for an administrator and sends nothing (see the module text).
+RESTORED = "restored"
+WAITS = ("This deletion was pending in the backup the server was restored from%s. It may "
+         "have been applied since, and then what matches it now are new events, so its "
+         "delete request is not sent again by itself.%s The matching events stay hidden "
+         "from queries. To send it, POST /v1/indexes/%s/deletions with `again` (the id of "
+         "this deletion) and `confirm` (the count of a `dry_run` with `again`); to end it "
+         "and show the events again, send `again` and `keep`: true.")
 _UNRESOLVED = (ast.Subquery, ast.InSet, ast.TableVar, ast.Var, ast.ToScalar)
 _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined with and, "
           "or and not, for example user.email=\"alice@example.com\".")
@@ -381,6 +405,38 @@ def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
                      or not isinstance(item["opstamp"], int) or mark < item["opstamp"]
                      for mark in marks)]
     return len(pending), len(behind)
+
+
+def _waits(item: Dict[str, Any], left: Optional[int] = None) -> str:
+    """The note of a deletion that waits since a restore; `left`: what it would
+    remove now, when that was counted."""
+    since = item.get(RESTORED) if isinstance(item.get(RESTORED), dict) else {}
+    return WAITS % (" (%s)" % since["at"] if since.get("at") else "",
+                    "" if left is None else " It would remove %d event%s that %s in the "
+                    "index now." % (left, "" if left == 1 else "s",
+                                    "is" if left == 1 else "are"),
+                    item.get("index"))
+
+
+def wait_after_restore(store: Any, restore: Dict[str, Any]) -> int:
+    """For `trailgrep restore`, on the store it puts back and before that store gets
+    its place: say on every pending deletion of the list that it waits (see the module
+    text). `restore` is the note of the restore (`trailgrep.server.restored`). Returns
+    how many wait. The caller's transaction of the store keeps it or undoes it."""
+    value = store.get_setting(SETTING, None)
+    found = value.get("items") if isinstance(value, dict) else None
+    items = [dict(item) for item in found or [] if isinstance(item, dict)]
+    marked = 0
+    for item in items:
+        if item.get("state") != "pending":
+            continue
+        item[RESTORED] = {"at": restore.get("restored_at"), "backup": restore.get("backup")}
+        item.pop(TAKEN, None)
+        item.update(note=_waits(item), stuck=False)
+        marked += 1
+    if marked:
+        store.set_setting(SETTING, {"items": items})
+    return marked
 
 
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -763,8 +819,10 @@ class Deletions(object):
         if not isinstance(dry, bool):
             raise bad_request("`dry_run` must be true or false.", "dry_run")
         app = self.app
-        record = app.store.find("indexes", engine_name)
-        holds.require_none(record.body if record is not None else None, public,
+        if body.get("again") is not None or "keep" in body:
+            return self._again(request, engine_name, public, body, dry, may_delete)
+        # The hold as the store has it or as the index itself carries it.
+        holds.require_none(holds.seen(app, engine_name), public,
                            "no event in it can be deleted")
         parsed, text, everything = self._filter(body)
         now = app.now()
@@ -806,6 +864,98 @@ class Deletions(object):
             raise conflict("No event matches, so there is nothing to delete.",
                            "nothing_to_delete")
         return self._create(request, engine_name, parsed, start, end, reason.strip(), preview)
+
+    def _again(self, request: Any, engine_name: str, public: str, body: Dict[str, Any],
+               dry: bool, may_delete: bool) -> Dict[str, Any]:
+        """The answer of an administrator to a deletion that waits since a restore
+        (see the module text): `again` is its id. With `dry_run`, what it would remove
+        now. With `confirm` equal to that count it goes on: the next check sends its
+        delete request. With `keep` it ends, no delete request is sent and its events
+        are shown again. `reason` is required for both, for the audit log."""
+        app = self.app
+        again, keep = body.get("again"), body.get("keep", False)
+        if not isinstance(again, str) or not again:
+            raise bad_request("`again` must be the id of a deletion of this index that "
+                              "waits since a restore; `keep` goes with it.", "again")
+        if not isinstance(keep, bool):
+            raise bad_request("`keep` must be true or false.", "keep")
+        for name in ("query", "start", "end"):
+            if body.get(name) not in (None, ""):
+                raise bad_request("`again` names a deletion that exists, with its filter "
+                                  "and its time range: leave out `%s`." % name, name)
+        item = next((found for found in self.items(fresh=True)
+                     if found.get("id") == again and found.get("index") == public), None)
+        if item is None:
+            raise not_found("deletion")
+        if item.get("state") != "pending" or not item.get(RESTORED):
+            raise conflict("The deletion %s does not wait for an answer: it is %s, and no "
+                           "restore holds it back. Nothing was changed."
+                           % (again, item.get("state")), "not_waiting", deletion_id=again)
+        _whole_index(request, public)
+        name = item.get("engine_index") or engine_name
+        left = _whole(app.engine.count_delete_query(
+            name, item["engine_query"], item.get("start_epoch"), item.get("end_epoch")))
+        since = item[RESTORED] if isinstance(item[RESTORED], dict) else {}
+        preview = {"index": public, "deletion_id": again, "query": item.get("query"),
+                   "start": item.get("start"), "end": item.get("end"), "count": left,
+                   "waiting_since": since.get("at"), "backup": since.get("backup")}
+        if dry:
+            return dict(preview, dry_run=True)
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_REASON:
+            raise bad_request("`reason` is required: say in a sentence why this deletion "
+                              "is sent again or ended (at most %d characters). It goes to "
+                              "the audit log." % MAX_REASON, "reason")
+        if not may_delete:
+            raise forbidden("Your role may look at a deletion that waits (`dry_run`: true) "
+                            "but not answer it. It needs the permission events:delete.",
+                            needs=["events:delete"])
+        now = app.now()
+        actor = actor_dict(request.principal)
+        said = {"by": str(actor.get("name") or actor.get("id")), "at": rfc3339(now),
+                "reason": reason.strip(), "restored_at": since.get("at")}
+        if keep:
+            changes = {"state": "failed", "exclusion": None, "audit_owed": False,
+                       "stuck": False, "would_remove": None, "kept": said,
+                       "note": "Ended by %s on %s without a delete request: it was pending "
+                               "in the backup the server was restored from, and was not "
+                               "sent again. The events that match are shown again."
+                               % (said["by"], said["at"])}  # type: Dict[str, Any]
+            action = "events.delete_kept"
+        else:
+            holds.require_none(holds.held(app, name), public,
+                               "no event in it can be deleted")
+            confirm = body.get("confirm")
+            if isinstance(confirm, bool) or not isinstance(confirm, int) or confirm != left:
+                raise conflict("`confirm` must be the number of events the deletion removes "
+                               "now, which is %d. Run it with `again` and `dry_run`: true, "
+                               "and send that count." % left, "confirm_mismatch", count=left)
+            changes = {RESTORED: None, "note": None, "would_remove": None, "stuck": False,
+                       "attempts": 0, "again": said}
+            action = "events.delete_again"
+
+        def edit(items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+            for found in items:
+                if found.get("id") == again and found.get("state") == "pending" \
+                        and found.get(RESTORED):
+                    found.update(changes)
+                    return dict(found)
+            return None
+
+        # One transaction of the store for the change and its audit event.
+        with self._changing():
+            stored = self._edit(edit, actor=request.principal)
+            if stored is None:
+                raise conflict("The deletion %s was answered or ended at the same moment. "
+                               "Nothing was changed by this request." % again,
+                               "not_waiting", deletion_id=again)
+            app.audit(request, action, target=public,
+                      detail={"deletion_id": again, "query": item.get("query"),
+                              "start": item.get("start"), "end": item.get("end"),
+                              "count": left, "reason": said["reason"],
+                              "restored_at": since.get("at"), "backup": since.get("backup")})
+        _mark_audited(request)
+        return dict(_view(stored), dry_run=False)
 
     def _create(self, request: Any, engine_name: str, parsed: Any, start: Optional[int],
                 end: int, reason: str, preview: Dict[str, Any]) -> Dict[str, Any]:
@@ -1026,6 +1176,7 @@ class Deletions(object):
         says why."""
         out = {"applied": 0, "requeued": 0, "pending": 0}
         moment = self.app.now() if now is None else now
+        self._after_restore()
         items = self.items(fresh=True)
         self._late(items, moment)
         for item in items:
@@ -1040,6 +1191,26 @@ class Deletions(object):
                 self.app.log("lifecycle: the deletion %s could not be checked: %s: %s"
                              % (item.get("id"), type(err).__name__, err))
         return out
+
+    def _after_restore(self) -> None:
+        """The part `deletions` of the note a restore left in the store
+        (`trailgrep.server.restored`): the restore itself said on the pending deletions
+        of its list that they wait, so what is left to do here is to say how many
+        do, once. What the store raises stops this check: nothing is sent then."""
+        store = self.app.store
+        if not callable(getattr(store, "get_setting", None)):
+            return
+        from trailgrep.server import restored   # here: that package loads the whole server
+        if not restored.waits(store, "deletions"):
+            return
+        waiting = [item for item in self._read()
+                   if item.get("state") == "pending" and item.get(RESTORED)]
+        if restored.settle(store, "deletions"):
+            self.app.log("lifecycle: after the restore, %d deletion%s that %s pending in "
+                         "the backup %s for an administrator: none is sent again by itself"
+                         % (len(waiting), "" if len(waiting) == 1 else "s",
+                            "was" if len(waiting) == 1 else "were",
+                            "waits" if len(waiting) == 1 else "wait"))
 
     def _advance(self, item: Dict[str, Any], now: float) -> Optional[str]:
         """One step for a pending deletion. It ends here (`applied`) only on what the
@@ -1062,6 +1233,18 @@ class Deletions(object):
                                   "exist" % name)
             done = self._finish(item, now, "The index was deleted, and its events with it.")
             return "applied" if done else None
+        if item.get(RESTORED):
+            # From a list a restore put back: counted, and never sent by itself.
+            left = _whole(engine.count_delete_query(name, item["engine_query"], start, end))
+            if left == 0:
+                done = self._finish(item, now, "This deletion was pending in the backup "
+                                    "the server was restored from, and a count found none "
+                                    "of the matching events in the index.")
+                return "applied" if done else None
+            note = _waits(item, left)
+            if item.get("note") != note or item.get("would_remove") != left:
+                self._change(item["id"], {"note": note, "would_remove": left}, pending=True)
+            return "pending"
         uid = _uid_of(engine, name)
         sent = item.get("opstamp") is not None
         # The index was deleted and made again: the opstamp is of the one that is gone
@@ -1197,8 +1380,17 @@ class Deletions(object):
         change of the store. The request that made the deletion may still be on its
         way, and may be about to give up and say that nothing was sent (`_give_up`).
         `_Unasked` when the store cannot be read or written: then nothing is sent."""
+        def edit(items: List[Dict[str, Any]]) -> bool:
+            for item in items:
+                # A deletion that waits since a restore is nobody's to send.
+                if item.get("id") == deletion_id and item.get("state") == "pending" \
+                        and not item.get(RESTORED):
+                    item[TAKEN] = True
+                    return True
+            return False
+
         try:
-            return self._change(deletion_id, {TAKEN: True}, pending=True)
+            return bool(self._edit(edit))
         except Exception as err:  # noqa: BLE001 - whatever it is, the engine is not asked
             raise _Unasked(err) from err
 

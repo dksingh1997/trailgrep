@@ -13,12 +13,18 @@ What an index record carries for it:
   `retention_days` says;
 - `retention_engine_days`, `retention_applied_at`: what the engine held after the last
   change, and when the engine last agreed with the record;
-- `retention_pending`: the last change did not reach the engine. `reconcile` tries again.
+- `retention_pending`: the last change did not reach the engine. `reconcile` tries again;
+- `retention_restored`: `{"days", "engine_days", "restored_at", "backup"}` on an index
+  whose engine kept events longer than the record asked for when the store was put
+  back from a backup (`keep_longer`). The engine's period stayed in force and is
+  `retention_days` now; `days` is what the backup asked for. It goes with the next
+  change of the period through the API.
 
     apply(app, "main")         push one index now -> {"applied", "engine_days", "note"}
     reconcile(app, now)        every managed or held index whose engine differs
     create_index(app, "main", 30)   have the engine make an index that is missing
     may_expire(app, "main")    may old events of the index be removed now, and why not
+    keep_longer(app, now, note)     after a restore: the engine's longer period stays
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -28,13 +34,16 @@ from ..queryapi.errors import conflict
 from ..queryapi.timerange import rfc3339
 
 __all__ = ["KIND", "apply", "reconcile", "engine_days", "target", "may_expire", "CANNOT",
-           "HELD", "create_index"]
+           "HELD", "create_index", "keep_longer", "RESTORED"]
 
 KIND = "indexes"
 CANNOT = ("The period is saved, but this search engine cannot change the retention of an "
           "existing index, so it is not enforced.")
 HELD = ("The index is under legal hold, so nothing is removed. The period is saved and "
         "takes effect when the hold is released.")
+#: On the record of an index: the period a backup asked for and the restore did not
+#: apply, because the engine kept events longer (`keep_longer`).
+RESTORED = "retention_restored"
 #: For `apply`: the caller did not say which record body it read.
 _UNSEEN = object()  # type: Any
 
@@ -241,6 +250,87 @@ def reconcile(app: Any, now: Optional[float] = None, only_pending: bool = False
         else:
             out["failed"].append(record.id)
     return out
+
+
+def _longer(held: Optional[int], days: Optional[int]) -> bool:
+    """Whether the engine, which holds `held`, keeps events longer than `days` asks."""
+    if days is None:
+        return False            # nothing is longer than for ever
+    return held is None or held > days
+
+
+def keep_longer(app: Any, now: Optional[float] = None,
+                restore: Optional[Dict[str, Any]] = None) -> Dict[str, List[str]]:
+    """The comparison of the store with the engine that comes first after the store
+    was put back from a backup (`restore` is the note of it,
+    `trailgrep.server.restored`). The record of an index is then as old as the backup,
+    and the engine holds what was in force when the server stopped. `reconcile`
+    pushes the store to the engine, which is right for a change that did not reach
+    the engine and wrong here: a period that was made longer since the backup would
+    be cut back, with `confirm` from nobody, and the events between the two removed
+    in the same round.
+
+    So where the engine keeps events longer than the restored record asks for, the
+    engine's period stays in force and becomes the record's: `retention_days` is what
+    the engine holds, and `RESTORED` on the record keeps what the backup asked for,
+    for the index list and the health page. Who wants the shorter period back sets it
+    as any shorter period is set, with `confirm`. A record that asks for longer than
+    the engine holds is left to `reconcile`: a longer period removes nothing. An index
+    under legal hold keeps everything and is left alone.
+
+    Returns `{"kept", "failed"}`, lists of index names. An index is in `failed` when
+    the engine could not say its period or the record could not be written; the
+    caller then pushes no period and removes no old event until a later round has
+    none. Raises what the engine raises when it cannot list its indexes."""
+    out = {"kept": [], "failed": []}  # type: Dict[str, List[str]]
+    if not callable(getattr(app.engine, "retention", None)):
+        return out              # an engine that cannot say a period is pushed none
+    names = set(app.engine.list_indexes())
+    from .holds import gate
+    for record in app.store.list_all(KIND):
+        if record.id not in names:
+            continue
+        try:
+            with gate(app, record.id):
+                kept = _kept(app, record.id, now, restore or {})
+        except Exception as err:  # noqa: BLE001 - the other indexes are still looked at
+            out["failed"].append(record.id)
+            app.log("lifecycle: the retention period of %s could not be compared with "
+                    "the search engine after the restore: %s: %s"
+                    % (record.id, type(err).__name__, err))
+            continue
+        if kept:
+            out["kept"].append(record.id)
+    return out
+
+
+def _kept(app: Any, engine_name: str, now: Optional[float], restore: Dict[str, Any]) -> bool:
+    """`keep_longer` for one index, with its gate held."""
+    record = app.store.find(KIND, engine_name)
+    body = record.body if record is not None else {}
+    managed, days = target(body)
+    if not managed or body.get("legal_hold"):
+        return False
+    known, held = engine_days(app, engine_name)
+    if not known:
+        raise EngineError("the search engine could not say which retention period it holds")
+    if not _longer(held, days):
+        return False
+    stored = dict(body)
+    if held is None:
+        stored.pop("retention_days", None)
+    else:
+        stored["retention_days"] = held
+    stored[RESTORED] = {"days": days, "engine_days": held,
+                        "restored_at": restore.get("restored_at"),
+                        "backup": restore.get("backup")}
+    apply(app, engine_name, now=now, body=stored, base=body,
+          detail={"restored": True, "retention_in_force": held, "backup_asked_for": days})
+    app.log("lifecycle: the index %s keeps its events for %s, as the search engine held it "
+            "when the server was restored. The backup asked for %s: that was not applied, "
+            "because it would remove events. Set it with `confirm` if it is wanted"
+            % (engine_name, _words(held), _words(days)))
+    return True
 
 
 def _keep_trying(app: Any, record: Any) -> None:

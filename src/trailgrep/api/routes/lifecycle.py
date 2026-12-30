@@ -6,6 +6,7 @@ The logic is in `trailgrep.lifecycle`; retention is changed with `PATCH /v1/inde
     DELETE /v1/indexes/{name}/legal-hold   {"reason"}
     POST   /v1/indexes/{name}/deletions    {"query", "start", "end", "reason", "dry_run",
                                             "confirm"}
+                                           {"again", "dry_run", "confirm", "keep", "reason"}
     GET    /v1/indexes/{name}/deletions
     GET    /v1/usage/budget
     PUT    /v1/usage/budget                {"monthly_gb", "warn_at", "on_exceed",
@@ -96,7 +97,12 @@ def delete_events(app: Any, request: Any) -> Any:
     `_time` in `[start, end)`. `dry_run: true` returns the count, five sample events and
     the copies kept in alerts and cases. A real deletion needs `reason` and `confirm`
     equal to that count. The events are hidden from every query at once; the search
-    engine removes them later, and the deletion is `pending` until it has."""
+    engine removes them later, and the deletion is `pending` until it has.
+
+    A deletion that was pending in a backup waits after a restore of that backup and is
+    answered here, with its id as `again` in place of `query`, `start` and `end`:
+    `dry_run: true` returns what it would remove now, `reason` and `confirm` with that
+    count send it, and `reason` and `keep: true` end it without deleting anything."""
     engine_name, public = _index(app, request)
     if public in BUILTIN:
         raise ApiError.conflict(

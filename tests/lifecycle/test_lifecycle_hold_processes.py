@@ -21,7 +21,7 @@ import threading
 import time
 
 import pytest
-from lifecycle_testlib import data, error, make_events
+from lifecycle_testlib import data, error, lose_index, make_events
 
 import trailgrep
 from trailgrep.api import Router
@@ -320,7 +320,7 @@ def test_an_index_made_by_another_process_for_a_held_record_has_no_period(
     """The record is in the store both processes share, so the process that makes the
     index reads the hold there."""
     assert api("POST", HOLD, REASON).status == 200
-    shared.engine.delete_index("main")          # the engine lost it; the record stays
+    lose_index(shared.engine, "main")           # the engine lost it; the record stays
     process = other("connect")                  # a connection there makes it again
     assert process.go_on() == 200
     assert shared.engine.index_exists("main")

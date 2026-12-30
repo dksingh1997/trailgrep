@@ -89,7 +89,9 @@ def test_the_server_loads_the_service_and_its_tick(real):
     assert sorted(entries) == ["lifecycle", "queryapi"]
     assert entries["lifecycle"].tick_seconds == 60
     found = entries["lifecycle"].service.tick(real.now())
-    assert found == {"deletions": {"applied": 0, "requeued": 0, "pending": 0},
+    assert found == {"holds": {"marks": False, "checked": [], "recovered": [], "marked": [],
+                               "failed": []},
+                     "deletions": {"applied": 0, "requeued": 0, "pending": 0},
                      "budget": {"fired": [], "paused": [], "resumed": []},
                      "retention": {"checked": [], "changed": [], "failed": []},
                      "expiry": None}

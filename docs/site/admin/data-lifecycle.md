@@ -92,6 +92,15 @@ Rules:
 - **An index whose period was never set here is left alone.** A connection may have
   created it with its own period. `retention_engine_days` still shows what the engine
   holds.
+- **A restore never cuts a period back.** The databases of a backup hold the period
+  as it was when the backup was written. Where the engine keeps events longer than
+  that when the restored server starts, because the period was made longer or taken
+  off since, the engine's period stays in force and becomes `retention_days`. The
+  index shows what the backup asked for as `retention_restored` (`days`,
+  `engine_days`, `restored_at`, `backup`), the health answer lists it as
+  `retention_restored`, and the audit event `index.update` records it. To get the
+  shorter period, set it, with `confirm` as for any shorter period; that also ends
+  the notice. Until the server has made this comparison, it removes no old event.
 - The audit event `index.update` records the old and the new period.
 
 Retention counts from the time of the event (`_time`). With the built-in engine, the
@@ -187,6 +196,31 @@ A 409 `legal_hold` answer carries the hold, so the caller sees who placed it and
 
 Everyone who can see the index sees the hold: `GET /v1/indexes` shows `legal_hold` as
 `{"on", "reason", "reference", "by", "at", "until"}` for each index.
+
+A hold is kept in two places: in the record of the index, in `trailgrep.db`, and as
+a mark with the index itself, in its settings, where the events are. The built-in
+engine writes the mark when the hold is placed and takes it off when the hold is
+released, for an index in a folder and in a bucket alike, and while an index carries
+it the engine removes nothing from that index, whoever asks: no old event, no
+matching event and not the index. So a hold outlives the databases. When they are
+restored from a backup that was written before the hold, or replaced, the server
+finds the mark before it removes anything, puts the hold back into the record with
+the reason, the reference, the person and the time it was placed with, and writes
+the audit event `index.hold` with `recovered: true`. A request that reaches the
+index before that (its deletion, a deletion of its events, a second hold, a release)
+meets the hold as well. If the engine cannot say whether an index carries a mark,
+such a request answers 503 `hold_unknown` and nothing is removed. If the mark cannot
+be written when a hold is placed, the hold is recorded, the answer says so in
+`notes`, and the mark is written within a minute. A release needs the engine: when
+the mark cannot be taken off, the release answers 503 `hold_unknown` and the hold
+stays.
+
+Quickwit keeps no such mark. There a hold is known to the databases alone, and one
+that was placed after a backup is not known after a restore of that backup:
+`trailgrep restore` says so, and the hold has to be placed again. The events are
+still there at that point, because a restore never cuts a retention period back
+(see "Retention" above), and a hold removes the period of its index. A hold that was
+released after the backup is back after a restore, and is released again.
 
 The built-in indexes can be held too, under their names `_audit`, `_usage` and
 `_detections`. Placing a hold writes the audit event `index.hold`, releasing one
@@ -438,6 +472,42 @@ request but with an event time before `end`, are covered too: when the first pas
 done and such events remain, the server sends a further request (`rounds` goes up) and
 keeps hiding them meanwhile.
 
+### A deletion that was pending in a backup
+
+The databases of a backup hold every deletion as it was when the backup was written.
+A deletion that was `pending` then may have been `applied` since, and then the events
+that match it now came in afterwards and are new events. So a restore never sends
+such a deletion again by itself. `trailgrep restore` marks every pending deletion of
+the backup as waiting, in the databases it restores, and says how many there are:
+
+```json
+{
+  "id": "del_01JG4Z0V7M8K2Q5R9T3W6X1Y4B",
+  "state": "pending",
+  "restored": {"at": "2026-12-24T11:00:00.000000Z", "backup": "trailgrep-backup.tar.gz"},
+  "would_remove": 7,
+  "note": "This deletion was pending in the backup the server was restored from ..."
+}
+```
+
+- The matching events stay hidden from every query, as they were: showing them would
+  be a guess too. No delete request is sent.
+- Once a minute the server counts what the deletion would remove now and shows it as
+  `would_remove`. When a complete count is zero, or the index is gone, the deletion
+  becomes `applied`: that removes nothing.
+- The health answer and Home list it as `deletion_waiting` until someone answers it.
+- To see what it would remove, send its id as `again` with `dry_run`:
+  `{"again": "del_...", "dry_run": true}` to `POST /v1/indexes/{name}/deletions`.
+- To send it, send `again`, a `reason` and `confirm` with that count. It is then a
+  pending deletion like any other, and its delete request leaves within a minute. A
+  legal hold refuses this with 409 `legal_hold`.
+- To end it without deleting anything, send `again`, a `reason` and `keep: true`. The
+  deletion becomes `failed` with a note, and the events that match are shown again.
+
+Both answers need `events:delete` and are audited (`events.delete_again`,
+`events.delete_kept`). A deletion that is made on the restored server is not held
+back.
+
 ### Filters that can be used
 
 A deletion must remove exactly the events its preview counted. So the filter has to be
@@ -616,11 +686,13 @@ as the caller, `size_bytes` is null and `pending_deletion_events` is 0.
 | Action | When | Detail |
 |---|---|---|
 | `index.update` | Retention or description changed | `changed`, `before` and `after` with the old and the new `retention_days`; `detail`: `retention_in_force`, `applied`, `legal_hold` |
-| `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days` |
+| `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days`; `mark: false` when the engine could not keep the mark of the hold with the index. For a hold that the index carried the mark of and the databases did not know (after a restore): `recovered: true`, `held_since`, `held_by`, `why`, written by the system |
 | `index.hold_release` | Hold released | `reason`, `held_since`, `held_by`, `hold_reason`, `reference` |
 | `events.delete_preview` | Preview | `query`, `start`, `end`, `count` |
 | `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies`; `recovered` and `asked_at` when it was written late; `sent_by_check` when the once-a-minute check sent the delete request while the request was waiting for its turn |
 | `events.delete_applied` | The engine has removed the events | `deletion_id`, `query`, `count`, `rounds` |
+| `events.delete_again` | A deletion that waited since a restore was sent again | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `restored_at`, `backup` |
+| `events.delete_kept` | A deletion that waited since a restore was ended without a delete request | The same |
 | `budget.update` | Budget changed | `from`, `to` |
 | `budget.threshold` | A threshold was crossed | `threshold`, `month`, `month_to_date_gb`, `monthly_gb`, `projected_gb` |
 | `budget.pause`, `budget.resume`, `budget.cap` | Connections paused or resumed | The connection ids |
@@ -699,6 +771,13 @@ sensitive value, for example a leaked key, restrict who holds `audit:read`.
   only; a backfill of the same objects brings them back.
 - **A legal hold covers the index, not the copies listed above** and not the source
   files. `until` is a reminder; nothing ends a hold but a release.
+- **On Quickwit a hold is known to the databases alone.** A hold that was placed
+  after a backup is not known after a restore of that backup and has to be placed
+  again; see "Legal hold". The built-in engine keeps the hold with the index.
+- **A data directory that was restored with an older release has no note of the
+  restore**, and nothing waits on it: its pending deletions are sent and its periods
+  are pushed as the backup has them. A hold that the built-in engine carries the mark
+  of is still found. See [Backup and restore](../operations/backup-and-restore.md).
 - **Retention is per index.** There is no retention per source type or per field.
 - **Deleting is for the occasional request, not for housekeeping.** The search engine
   rewrites index files to remove events and is built for a few deletions a day. At

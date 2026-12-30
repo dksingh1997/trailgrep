@@ -41,7 +41,7 @@ from ...core.scrub import scrub
 from ..contract import exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
-from . import fanout, maintain, remote, search
+from . import fanout, holdmark, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
 from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
@@ -798,6 +798,9 @@ class ChunkEngine(object):
             uid = folder.uid()
             with folder.locked():
                 if self._still(folder, uid):
+                    # The hold as the index itself says it: a caller that goes by a
+                    # store which does not know the hold is stopped here.
+                    holdmark.refuse(folder.meta(), name, "it cannot be deleted")
                     folder.destroy(uid)
         except EngineError as err:
             if err.status != 404:
@@ -1246,6 +1249,30 @@ class ChunkEngine(object):
             folder.write_meta(meta)
         return self.retention(name)
 
+    def legal_hold(self, name: str) -> Optional[Dict[str, Any]]:
+        """The mark of a legal hold the index carries in its settings, or None
+        (`holdmark`). A 404 `EngineError` when the index does not exist."""
+        return holdmark.of(self._meta(name))
+
+    def set_legal_hold(self, name: str, mark: Optional[Dict[str, Any]]
+                       ) -> Optional[Dict[str, Any]]:
+        """Write the mark of a legal hold into the settings of the index, or take it
+        out with None, and return what the settings carry afterwards. While they carry
+        one, this engine removes nothing from the index: it expires no old event,
+        deletes no matching event and does not delete the index."""
+        kept = None if mark is None else holdmark.clean(mark)
+        folder = self._folder(name)
+        uid = folder.uid()
+        with folder.locked():
+            self._held(folder, name, uid)
+            meta = folder.meta()
+            if kept is None:
+                meta.pop(holdmark.KEY, None)
+            else:
+                meta[holdmark.KEY] = kept
+            folder.write_meta(meta)
+        return self.legal_hold(name)
+
     def apply_retention(self, name: str, now: Optional[float] = None) -> int:
         """Remove the events older than the index's retention period. A chunk that is
         old as a whole goes without being read."""
@@ -1259,8 +1286,11 @@ class ChunkEngine(object):
             # The period as it is now, read with the lock held: it may have been made
             # longer or switched off since this call began, and events are removed by
             # the settings of the moment they go, not by older ones.
-            days = _days_of(folder.meta())
-            if days is None:
+            meta = folder.meta()
+            days = _days_of(meta)
+            if days is None or holdmark.of(meta) is not None:
+                # Under legal hold nothing is too old, whatever period the settings
+                # carry: the mark is with the index, and the caller may not know it.
                 return 0
             cutoff = int((time.time() if now is None else now) - days * 86400) * 1000000000
 
@@ -1318,6 +1348,7 @@ class ChunkEngine(object):
 
         with folder.locked():
             self._held(folder, name, uid)
+            holdmark.refuse(folder.meta(), name, "no event in it can be deleted")
             folder.sweep()
             # The task is written down before the first event goes, as `started`: a
             # deletion that stops before it is done (an error, the machine) has then

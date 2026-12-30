@@ -228,6 +228,10 @@ class IndexManager(object):
                 "legal_hold": holds.view(stored),
                 "description": stored.get("description"),
                 "created_at": record.created_at if record is not None else None}
+        if stored.get(retention.RESTORED):
+            # The period a backup asked for and the restore did not apply, because the
+            # engine kept events longer (`lifecycle.retention.keep_longer`).
+            view["retention_restored"] = stored[retention.RESTORED]
         view.update(self._stats(request, engine_name, public))
         # The engine counts an event until it has applied its deletion: this many of
         # `events` are being removed and are in no query result any more. A count that
@@ -478,6 +482,8 @@ class IndexManager(object):
                 else:
                     stored["retention_days"] = days
                 stored["retention_managed"] = True
+                # Someone has decided the period since the restore that left this.
+                stored.pop(retention.RESTORED, None)
             if "description" in body:
                 if body["description"]:
                     stored["description"] = body["description"]
@@ -529,7 +535,9 @@ class IndexManager(object):
         # written is waited for here and then refuses this deletion.
         with holds.gate(self.app, engine_name):
             record = self.app.store.find(KIND, engine_name)
-            holds.require_none(record.body if record is not None else None, public,
+            # The hold as the store has it or as the index itself carries it: a store
+            # that was restored from a backup may not know a hold placed since.
+            holds.require_none(holds.held(self.app, engine_name), public,
                                "it cannot be deleted")
             try:
                 self.app.engine.delete_index(engine_name, missing_ok=False)

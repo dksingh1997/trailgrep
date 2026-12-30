@@ -54,6 +54,30 @@ forked child does not hold it. Where the system has no such lock (Windows) the g
 this process's alone, and another process is kept apart only by the look at the record
 right before the request leaves. Whoever cannot get the gate in `GATE_WAIT_SECONDS`
 gives up with 503 `index_busy` and has changed nothing.
+
+A hold outlives the store. The record of the index is in the store, and the store can
+be put back from a backup that was written before the hold: the record it then holds
+knows of no hold, and whatever goes by it removes the events the hold was placed for.
+So a hold is written down a second time, with the index itself, where the events are:
+the engine keeps a mark in the settings of the index (`set_legal_hold`, an optional
+method of the engine contract; the built-in engine has it for a folder and a bucket
+alike). The mark is written when the hold is placed, before the record is, and taken
+off when the hold is released, before the record is written, and by nothing else.
+While an index carries it, the built-in engine removes nothing from it for anyone.
+
+So there are two looks, and either says "held":
+
+- `held` answers for the record and, when the record knows no hold, for the mark;
+- `reconcile`, which the lifecycle service runs before anything that removes events,
+  brings the two in line. A hold the index knows and the store does not is put back
+  into the record with what the mark says, and audited as `index.hold` with
+  `recovered`; a hold of the record whose index carries no mark (it was placed by an
+  older release, which kept none, or the mark could not be written) gets its mark. `place`
+  and `release` do the first themselves when they meet such an index.
+
+An engine that keeps no mark (Quickwit) cannot say any of this: there a hold that
+was placed after the backup is not known after a restore, and `trailgrep restore`
+says so.
 """
 
 import contextlib
@@ -63,8 +87,9 @@ import os
 import re
 import threading
 import time
-from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from ..engine import EngineError
 from ..queryapi.errors import QueryApiError, bad_request, conflict, not_found
 from ..queryapi.timerange import resolve_time, rfc3339
 from ..store.records import actor_dict
@@ -75,8 +100,8 @@ try:
 except ImportError:  # pragma: no cover - a system without POSIX file locks
     fcntl = None  # type: ignore
 
-__all__ = ["view", "place", "release", "require_none", "held", "gate", "gates", "busy",
-           "exists", "OFF",
+__all__ = ["view", "place", "release", "require_none", "held", "seen", "gate", "gates",
+           "busy", "exists", "OFF", "reconcile", "unknown", "MARK_FIELDS",
            "GATE_WAIT_VARIABLE", "DEFAULT_GATE_WAIT_SECONDS", "GATE_WAIT_SECONDS",
            "GATE_FOLDER"]
 
@@ -116,6 +141,8 @@ MAX_REASON = 500
 MAX_REFERENCE = 200
 OFF = {"on": False, "reason": None, "reference": None, "by": None, "at": None, "until": None}
 _PLACE = ("reason", "reference", "until")
+#: What the mark that is kept with the index says of a hold, besides `retention_days`.
+MARK_FIELDS = ("reason", "reference", "by", "at", "until")
 _RELEASE = ("reason",)
 
 
@@ -267,12 +294,198 @@ def exists(app: Any, engine_name: str) -> bool:
     return engine_name in engine.list_indexes()
 
 
+def unknown(engine_name: str, err: BaseException) -> QueryApiError:
+    """503 `hold_unknown`: the engine could not say whether the index carries the
+    mark of a legal hold. Whoever asked removes nothing and changes nothing."""
+    return QueryApiError(
+        503, "hold_unknown",
+        "The search engine could not say whether the index %s is under legal hold (%s), "
+        "so nothing was removed and nothing was changed. Try again." % (engine_name, err),
+        index=engine_name)
+
+
+def _mark_of(app: Any, engine_name: str) -> Optional[Dict[str, Any]]:
+    """The mark of a legal hold the engine keeps with the index, or None: the index
+    carries none, there is no such index, or the engine keeps no marks. 503
+    `hold_unknown` when the engine could not say."""
+    read = getattr(app.engine, "legal_hold", None)
+    if not callable(read):
+        return None
+    try:
+        mark = read(engine_name)
+    except EngineError as err:
+        if err.status == 404:
+            return None
+        raise unknown(engine_name, err)
+    return dict(mark) if isinstance(mark, dict) and mark else None
+
+
+def _as_held(body: Optional[Dict[str, Any]], engine_name: str, mark: Dict[str, Any]
+             ) -> Dict[str, Any]:
+    """The record body `body` with the hold that `mark` says."""
+    stored = dict(body) if body else {"name": engine_name}
+    stored["legal_hold"] = True
+    stored["hold"] = {name: mark.get(name) for name in MARK_FIELDS}
+    return stored
+
+
+def _mark(body: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """The mark for the hold of the record body `body`."""
+    hold = body.get("hold") if isinstance(body.get("hold"), dict) else {}
+    mark = {name: hold.get(name) for name in MARK_FIELDS}  # type: Dict[str, Any]
+    if not mark.get("at"):
+        mark["at"] = rfc3339(now)
+    mark["retention_days"] = body.get("retention_days")
+    return mark
+
+
 def held(app: Any, engine_name: str) -> Optional[Dict[str, Any]]:
-    """The record body of the index when it is under legal hold, as the store has it
-    now, else None. For the second look, taken with the gate of the index held."""
+    """The record body of the index when it is under legal hold, else None. For the
+    second look, taken with the gate of the index held.
+
+    Under hold is what the store says, or what the index itself says: a record that
+    knows no hold, of an index that carries the mark of one, is answered with the
+    hold of the mark in it (see the module text). 503 `hold_unknown` when the record
+    knows no hold and the engine could not say: then nothing may be removed."""
     record = app.store.find(KIND, engine_name)
     body = record.body if record is not None else None
-    return body if (body or {}).get("legal_hold") else None
+    if (body or {}).get("legal_hold"):
+        return body
+    mark = _mark_of(app, engine_name)
+    return _as_held(body, engine_name, mark) if mark is not None else None
+
+
+def seen(app: Any, engine_name: str) -> Optional[Dict[str, Any]]:
+    """What `held` answers, for the first look: the one a request takes when it comes
+    in, before it has the gate. `held` is the look that counts."""
+    record = app.store.find(KIND, engine_name)
+    body = record.body if record is not None else None
+    if (body or {}).get("legal_hold"):
+        return body
+    mark = _mark_of(app, engine_name)
+    return _as_held(body, engine_name, mark) if mark is not None else None
+
+
+def _log(app: Any, text: str) -> None:
+    log = getattr(app, "log", None)
+    if callable(log):
+        log(text)
+
+
+def _recover(app: Any, engine_name: str, mark: Dict[str, Any], record: Any,
+             now: float) -> None:
+    """Put the hold that the index carries the mark of back into its record, with the
+    gate of the index held: the store did not know it. One write of the record, and
+    the audit event `index.hold` with `recovered`."""
+    body = record.body if record is not None else None
+    stored = _as_held(body, engine_name, mark)
+    stored["hold"]["recovered_at"] = rfc3339(now)
+    if not stored.get("retention_managed"):
+        # The period the record asked for when the hold was placed, for the release.
+        if mark.get("retention_days") is not None:
+            stored["retention_days"] = mark["retention_days"]
+        stored["retention_managed"] = True
+    hold = stored["hold"]
+    applied = retention.apply(app, engine_name, now=now, body=stored, base=body,
+                              detail=lambda result: {
+                                  "legal_hold": "recovered", "reason": hold.get("reason"),
+                                  "reference": hold.get("reference"),
+                                  "engine_keeps_everything": result["applied"]})
+    from ..auth import Principal
+    from ..queryapi.indexes import public_name
+    public = public_name(engine_name)
+    _log(app, "lifecycle: the index %s is under a legal hold that the store did not know "
+              "(placed %s by %s). The hold is recorded again, and nothing is removed from "
+              "the index" % (public, hold.get("at"), hold.get("by")))
+    app.audit(Principal.system(), "index.hold", target=public,
+              detail={"recovered": True, "reason": hold.get("reason"),
+                      "reference": hold.get("reference"), "until": hold.get("until"),
+                      "held_since": hold.get("at"), "held_by": hold.get("by"),
+                      "retention_days": stored.get("retention_days"),
+                      "engine_keeps_everything": applied["applied"],
+                      "why": "The index carries the mark of this hold and the store had "
+                             "no record of it: the store was restored from a backup that "
+                             "was written before the hold, or replaced."})
+
+
+def _known(app: Any, engine_name: str, record: Any, now: float) -> Any:
+    """The record of the index, with the gate held, after a hold that only the index
+    knew was put back into it (`_recover`)."""
+    if record is not None and record.body.get("legal_hold"):
+        return record
+    mark = _mark_of(app, engine_name)
+    if mark is None:
+        return record
+    _recover(app, engine_name, mark, record, now)
+    return app.store.find(KIND, engine_name)
+
+
+def reconcile(app: Any, now: Optional[float] = None, whole: bool = True
+              ) -> Dict[str, Any]:
+    """Bring the holds of the store and the marks of the indexes in line (see the
+    module text): a hold only the index knows is put back into the store, and a hold
+    of the store gets its mark. Each index with its gate held.
+
+    whole: look at every index of the engine, which is what finds a hold the store
+    does not know. Else only at the indexes the store holds, which is one look each
+    and finds a mark that could not be written.
+
+    Returns `{"marks", "checked", "recovered", "marked", "failed"}`: whether the
+    engine keeps marks at all, and lists of index names. An index is in `failed`
+    when it could not be looked at or brought in line; the log says why. Raises
+    what the engine raises when it cannot list its indexes: then nothing is known,
+    and the caller removes nothing."""
+    out = {"marks": True, "checked": [], "recovered": [], "marked": [],
+           "failed": []}  # type: Dict[str, Any]
+    engine = app.engine
+    if not callable(getattr(engine, "legal_hold", None)) \
+            or not callable(getattr(engine, "set_legal_hold", None)):
+        out["marks"] = False
+        return out
+    moment = app.now() if now is None else now
+    names = set(engine.list_indexes())
+    if whole:
+        wanted = sorted(names)  # type: List[str]
+    else:
+        wanted = sorted(record.id for record in app.store.list_all(KIND)
+                        if record.body.get("legal_hold") and record.id in names)
+    for name in wanted:
+        out["checked"].append(name)
+        try:
+            with gate(app, name):
+                step = _in_line(app, name, moment)
+        except Exception as err:  # noqa: BLE001 - the other indexes are still looked at
+            out["failed"].append(name)
+            _log(app, "lifecycle: the legal hold of %s could not be checked against the "
+                      "mark the search engine keeps: %s: %s" % (name, type(err).__name__, err))
+            continue
+        if step is not None:
+            out[step].append(name)
+    return out
+
+
+def _in_line(app: Any, engine_name: str, now: float) -> Optional[str]:
+    """`reconcile` for one index, with its gate held: `recovered`, `marked` or None."""
+    engine = app.engine
+    try:
+        mark = engine.legal_hold(engine_name)
+    except EngineError as err:
+        if err.status == 404:
+            return None         # deleted since the engine listed it
+        raise
+    record = app.store.find(KIND, engine_name)
+    body = record.body if record is not None else {}
+    if body.get("legal_hold"):
+        if mark:
+            return None
+        engine.set_legal_hold(engine_name, _mark(body, now))
+        _log(app, "lifecycle: the index %s is under legal hold and carried no mark of it. "
+                  "The search engine keeps the mark with the index now" % engine_name)
+        return "marked"
+    if not mark:
+        return None
+    _recover(app, engine_name, dict(mark), record, now)
+    return "recovered"
 
 
 def require_none(body: Optional[Dict[str, Any]], public: str, what: str) -> None:
@@ -334,7 +547,9 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
     with gate(app, engine_name):
         if not exists(app, engine_name):
             raise not_found("index")
-        record = store.find(KIND, engine_name)
+        # A hold that the index itself carries and the store does not know is put
+        # back first: it is the hold in force, and this one would be a second.
+        record = _known(app, engine_name, store.find(KIND, engine_name), now)
         stored = dict(record.body) if record is not None else {"name": engine_name}
         require_none(stored, public, "it cannot be held twice")
         if not stored.get("retention_managed"):
@@ -347,14 +562,22 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
                 "at": rfc3339(now), "until": until}
         stored["legal_hold"] = True
         stored["hold"] = hold
-        # One write of the record: the hold and what the engine answered.
-        applied = retention.apply(app, engine_name, actor=request.principal, now=now,
-                                  body=stored,
-                                  base=record.body if record is not None else None,
-                                  detail=lambda result: {
-                                      "legal_hold": "placed", "reason": reason,
-                                      "reference": reference,
-                                      "engine_keeps_everything": result["applied"]})
+        # The mark first, with the index itself: a hold that answers 200 is one the
+        # index knows, whatever happens to the store afterwards.
+        marked, unmarked = _write_mark(app, engine_name, _mark(stored, now))
+        try:
+            # One write of the record: the hold and what the engine answered.
+            applied = retention.apply(app, engine_name, actor=request.principal, now=now,
+                                      body=stored,
+                                      base=record.body if record is not None else None,
+                                      detail=lambda result: {
+                                          "legal_hold": "placed", "reason": reason,
+                                          "reference": reference,
+                                          "engine_keeps_everything": result["applied"]})
+        except BaseException:
+            if marked:
+                _take_mark(app, engine_name, "the hold was not recorded")
+            raise
     detail = {"reason": reason, "reference": reference, "until": until,
               "retention_days": stored.get("retention_days"),
               "engine_keeps_everything": applied["applied"]}
@@ -363,6 +586,9 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
         notes.append("The hold is recorded, and the index and its events cannot be deleted "
                      "here. But the search engine still removes events older than its "
                      "retention period: %s" % (applied["note"] or retention.CANNOT))
+    if unmarked:
+        detail["mark"] = False
+        notes.append(unmarked)
     waiting, with_engine = _waiting(app, engine_name, public)
     if waiting:
         detail.update(pending_deletions=waiting, engine_may_still_remove=with_engine)
@@ -375,6 +601,37 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
     if notes:
         out["notes"] = notes
     return out
+
+
+def _write_mark(app: Any, engine_name: str, mark: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Have the engine keep `mark` with the index: `(written, note)`. An engine that
+    keeps no marks is not asked. One that fails does not stop the hold, which the
+    store still records: the note says so, and `reconcile` writes the mark later."""
+    write = getattr(app.engine, "set_legal_hold", None)
+    if not callable(write):
+        return False, None
+    try:
+        write(engine_name, mark)
+        return True, None
+    except EngineError as err:
+        _log(app, "lifecycle: the mark of the legal hold of %s could not be written with "
+                  "the index: %s. It is tried again" % (engine_name, err))
+        return False, ("The hold is recorded here. The search engine could not keep its "
+                       "mark with the index (%s); it is written when the holds are next "
+                       "checked. Until then a restore of an older backup would not know "
+                       "of this hold." % (err,))
+
+
+def _take_mark(app: Any, engine_name: str, why: str) -> None:
+    """Take a mark off again that was written for a hold that did not come about.
+    Never raises: a mark that stays is a hold `reconcile` records, which keeps
+    events and removes none."""
+    try:
+        app.engine.set_legal_hold(engine_name, None)
+    except Exception as err:  # noqa: BLE001 - said, and found again by `reconcile`
+        _log(app, "lifecycle: %s, and its mark could not be taken off the index %s "
+                  "again (%s: %s). The index stays under hold: release it if the hold "
+                  "is not wanted" % (why, engine_name, type(err).__name__, err))
 
 
 def _waiting(app: Any, engine_name: str, public: str) -> Any:
@@ -419,7 +676,9 @@ def release(app: Any, request: Any, engine_name: str, public: str, body: Any) ->
     # not put the hold back. A retention period saved while the hold was on is in the
     # record that is read here, and is the one the engine gets.
     with gate(app, engine_name):
-        record = store.find(KIND, engine_name)
+        # A hold only the index knows is the one that is released: it is put back
+        # into the record first, so that the release is of a hold the log knows.
+        record = _known(app, engine_name, store.find(KIND, engine_name), now)
         stored = dict(record.body) if record is not None else {}
         if not stored.get("legal_hold"):
             raise conflict("The index %s is not under legal hold." % public, "no_legal_hold",
@@ -428,13 +687,21 @@ def release(app: Any, request: Any, engine_name: str, public: str, body: Any) ->
         stored["legal_hold"] = False
         stored["last_hold"] = dict(held, released_by=who,
                                    released_at=rfc3339(now), release_reason=reason)
-        applied = retention.apply(app, engine_name, actor=request.principal, now=now,
-                                  body=stored,
-                                  base=record.body if record is not None else None,
-                                  detail=lambda result: {
-                                      "legal_hold": "released", "reason": reason,
-                                      "reference": held.get("reference"),
-                                      "retention_applied": result["applied"]})
+        # The mark goes first. A mark that stays behind a release would be taken for
+        # a hold the store does not know, and put back.
+        mark = _unmark(app, engine_name, public)
+        try:
+            applied = retention.apply(app, engine_name, actor=request.principal, now=now,
+                                      body=stored,
+                                      base=record.body if record is not None else None,
+                                      detail=lambda result: {
+                                          "legal_hold": "released", "reason": reason,
+                                          "reference": held.get("reference"),
+                                          "retention_applied": result["applied"]})
+        except BaseException:
+            if mark is not None:
+                _remark(app, engine_name, mark)
+            raise
     app.audit(request, "index.hold_release", target=public,
               detail={"reason": reason, "held_since": held.get("at"),
                       "held_by": held.get("by"), "hold_reason": held.get("reason"),
@@ -448,3 +715,37 @@ def release(app: Any, request: Any, engine_name: str, public: str, body: Any) ->
     if applied["note"]:
         out["notes"] = [applied["note"]]
     return out
+
+
+def _unmark(app: Any, engine_name: str, public: str) -> Optional[Dict[str, Any]]:
+    """Take the mark of the hold off the index for its release, and return it; None
+    when the index carried none or the engine keeps no marks. 503 `hold_unknown`
+    when the engine could not do it: then the hold is not released."""
+    engine = app.engine
+    if not callable(getattr(engine, "legal_hold", None)) \
+            or not callable(getattr(engine, "set_legal_hold", None)):
+        return None
+    try:
+        mark = engine.legal_hold(engine_name)
+        if mark:
+            engine.set_legal_hold(engine_name, None)
+    except EngineError as err:
+        if err.status == 404:
+            return None
+        raise QueryApiError(
+            503, "hold_unknown",
+            "The hold of the index %s was not released: the search engine could not take "
+            "its mark off the index (%s). Nothing was changed. Try again." % (public, err),
+            index=public)
+    return dict(mark) if mark else None
+
+
+def _remark(app: Any, engine_name: str, mark: Dict[str, Any]) -> None:
+    """Put back the mark of a hold whose release was not recorded. Never raises: the
+    record still holds the index, and `reconcile` writes the mark it lacks."""
+    try:
+        app.engine.set_legal_hold(engine_name, mark)
+    except Exception as err:  # noqa: BLE001 - `reconcile` writes it
+        _log(app, "lifecycle: the release of the hold of %s was not recorded, and its "
+                  "mark could not be put back on the index (%s: %s). It is written when "
+                  "the holds are next checked" % (engine_name, type(err).__name__, err))

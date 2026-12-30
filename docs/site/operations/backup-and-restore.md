@@ -286,9 +286,9 @@ since the backup:
 
 | Part | What it compares the store with |
 |---|---|
-| `holds` | Legal holds placed or released since the backup |
-| `retention` | Retention periods changed since the backup |
-| `deletions` | Deletions the backup lists as pending |
+| `holds` | Legal holds placed or released since the backup. Settled when every index was asked for the mark of a hold |
+| `retention` | Retention periods changed since the backup. Settled when every period was compared with the engine's |
+| `deletions` | Deletions the backup lists as pending. Settled when the server has counted them |
 | `audit` | Audit events the backup still had to write to the audit log |
 | `credentials` | Keys, sessions and users revoked, ended or deleted since the backup |
 | `buffers` | Accepted events in push buffers that the restored databases do not name |
@@ -376,6 +376,24 @@ backup is the only copy.
 What to expect afterwards:
 
 - Alerts, cases and edits made after the backup are gone.
+- **No event is removed on the word of the backup.** The events stayed in the search
+  engine, and the restored databases are older than they are. In its first minute,
+  and before it removes anything, the server compares the two. `trailgrep restore`
+  and `trailgrep restore --check` say the same in short:
+  - A legal hold that was placed after the backup is put back from the mark the
+    built-in engine keeps with the index, and audited as recovered. Quickwit keeps no
+    such mark: place those holds again. A hold that was released after the backup is
+    on again; release it again.
+  - A retention period that was made longer or taken off after the backup stays as
+    the engine holds it. The index shows what the backup asked for; the shorter
+    period needs `confirm`, as always.
+  - A deletion the backup holds as pending is not sent again. It waits, with its
+    events hidden, until an administrator sends it again or ends it.
+
+  Until these comparisons have run, no old event is removed and no deletion is
+  sent, and `GET /v1/health` names what is open (`restore_unsettled`) and what
+  waits for a decision (`retention_restored`, `deletion_waiting`). The details are
+  in [Data lifecycle](../admin/data-lifecycle.md).
 - Files that were ingested after the backup are ingested **again**, because the
   restored `connections.db` does not know them. The index then holds those events
   twice. To avoid it, back up often, or accept duplicates for that span.

@@ -28,7 +28,7 @@ import threading
 import types
 
 import pytest
-from lifecycle_testlib import NOW, error, make_events
+from lifecycle_testlib import NOW, error, lose_index, make_events
 
 from trailgrep.api.testing import FakeApp
 from trailgrep.connections.errors import ConnectionsError
@@ -145,7 +145,7 @@ def hold_and_lose(api, app):
     """Put `main` under legal hold, and then have the engine lose the index: its record,
     with the hold, is still in the store."""
     assert api("POST", HOLD, REASON).status == 200
-    app.engine.delete_index("main")
+    lose_index(app.engine, "main")
     assert held(app) and not app.engine.index_exists("main")
 
 

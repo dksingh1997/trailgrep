@@ -21,6 +21,7 @@ if PATH not in sys.path:
 from connections_conftest import (  # noqa: E402
     Clients, ConnectionsService, FakeTransport, collect_routes, connection_routes)
 
+from lifecycle_testlib import lose_index  # noqa: E402
 from trailgrep import lifecycle  # noqa: E402
 from trailgrep.api import Router  # noqa: E402
 from trailgrep.api.testing import FakeApp, call  # noqa: E402
@@ -72,7 +73,7 @@ def world(tmp_path, monkeypatch):
     assert status == 200 and held["retention"]["engine_days"] is None
     life = lifecycle.get(app)
     life.tick()                         # the daily comparison of this day is done
-    engine.delete_index("evidence")     # removed in the search engine itself
+    lose_index(engine, "evidence")      # removed in the search engine itself
     assert app.store.find("indexes", "evidence").body["legal_hold"] is True
     yield app, engine, api, life, clock
     service = app.services.get("queryapi")
