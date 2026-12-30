@@ -26,14 +26,20 @@ raised a second time.
 The watchdog is a thread of its own, not a scheduler job: a job cannot report that the
 scheduler has stopped.
 
-Nothing the watchdog asks can stop it. The engine is asked through
+Nothing the watchdog asks about the four conditions can stop it. The engine is asked through
 `trailgrep.health.probe` and waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`:
-an engine whose health call does not come back is unreachable, like one that refuses.
+an engine whose health call, or whose listing of its indexes, does not come back is
+unreachable, like one that refuses.
 The disk and the audit outbox are waited for no longer than
 `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check did not finish stays as it
 was, says so (`checked` is false) and does not hold up the others. `status()` never
 waits for a check: it answers from what the last one found, and `checking_since` says
 when a check that is still under way began.
+
+Handing an alert over is not such a question. The detect service writes it to the
+store, queues its delivery and gives the detection to the writer of the system indexes;
+none of the three waits for the engine. The watchdog waits for the store there, as
+every request of the server does, and `checking_since` shows since when.
 
 The watchdog's own thread can be refused ("can't start new thread"). `start` then
 raises, and the watchdog is `wanted` and not `watching`: nothing but the scheduler's

@@ -389,9 +389,12 @@ A watchdog thread checks every 30 seconds. It is not a scheduler job, so it stil
 when the scheduler has stopped. One alert is raised for each episode, however long it
 lasts, and a restart of the server during an episode does not raise a second one.
 
-Nothing the watchdog asks can stop it. An engine whose health call has not come back
-after `TRAILGREP_HEALTH_ENGINE_SECONDS` has failed that check, so an engine that hangs
-raises the alert after two checks, like one that refuses. The disk and the audit
+Nothing the watchdog asks about the four conditions can stop it. It asks the engine
+what the engine check asks, its health call and then the list of its indexes, and an
+engine that has not come back from either after `TRAILGREP_HEALTH_ENGINE_SECONDS` has
+failed that check. So an engine that hangs raises the alert after two checks, like one
+that refuses, and so does one that says it is healthy and then does not list its
+indexes; the alert says which of the two has not answered. The disk and the audit
 checks are waited for up to `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check
 did not finish stays as it was, has `checked: false` and says so in its `summary`, and
 the other conditions are still checked. The same holds for a check that could not be
@@ -400,6 +403,12 @@ engine or the disk, so no alert is raised for it. `GET /v1/health` never waits f
 watchdog:
 `platform.checking_since` is the time a check that is still under way began, and null
 between checks.
+
+An alert that is raised is written to the database of the data directory, and from
+there it goes to the alert destinations and to the `_detections` index. None of that
+waits for the engine, so the alert about an engine that answers nothing is raised all
+the same. The watchdog does wait for the database, as every request of the server
+does: `platform.checking_since` then shows since when.
 
 The watchdog's own thread is started when the process takes the worker lease. When the
 system has no thread for it at that moment, the process does not stay without a

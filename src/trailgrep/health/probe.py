@@ -100,6 +100,9 @@ class Probe(object):
 
     def __init__(self, name: str):
         self.name = name
+        #: What the call that is out is asking, in words, when the call says so itself:
+        #: whoever waits for it can then say what has not answered.
+        self.doing = "it"
         self._lock = threading.Lock()
         self._thread = None  # type: Optional[threading.Thread]
         self._box = []  # type: List[Outcome]
@@ -195,22 +198,35 @@ def alone(name: str, call: Callable[[], Any], seconds: float, what: str = "it") 
 
 
 def engine_answers(app: Any) -> Optional[str]:
-    """Ask the engine whether it is there: its health call, or a listing of its indexes
-    when it has none, waited for no longer than `ENGINE_SECONDS`. None when it answered;
-    otherwise why it did not, in words. Raises `NotAsked` when it could not be asked.
-    The platform monitor and the metrics page ask through here, so a hung engine holds
-    one thread for both."""
+    """Ask the engine whether it is there: its health call, when it has one, and then a
+    listing of its indexes, the two together waited for no longer than `ENGINE_SECONDS`.
+    An engine that says it is healthy and then does not list its indexes cannot be
+    searched or written, so it has not answered. None when it answered; otherwise why it
+    did not, in words. Raises `NotAsked` when it could not be asked. The platform
+    monitor and the metrics page ask through here, so a hung engine holds one thread
+    for both."""
     engine = getattr(app, "engine", None)
     alive = getattr(engine, "health", None)
+    asked = probe(app, "engine")
 
     def ask() -> bool:
         if callable(alive):
-            return bool(alive())
+            asked.doing = "its health check"
+            if not alive():
+                return False
+            if not callable(getattr(engine, "list_indexes", None)):
+                return True
+        asked.doing = "the listing of its indexes"
         engine.list_indexes()
         return True
 
     try:
-        if not bounded(app, "engine", ask, ENGINE_SECONDS, "its health check"):
+        outcome = asked.ask(ask, ENGINE_SECONDS)
+        if not outcome.done:
+            return "%s has not answered for %s" % (asked.doing, words(outcome.seconds))
+        if outcome.error is not None:
+            raise outcome.error
+        if not outcome.value:
             return "it does not answer its health check"
     except NotAsked:
         raise
