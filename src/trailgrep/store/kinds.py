@@ -4,6 +4,15 @@ Each kind is one SQLite table with the same columns. What differs per kind is li
 its `KindSpec`: the id prefix, which body field must be unique, which fields are secrets,
 which are private (hashes that no read call returns), which are volatile bookkeeping, and
 the validation hooks.
+
+A kind whose records are made from events says which of its fields an audit event may
+carry (`audit_fields`). An alert holds sample events and text the rule made from them,
+from whatever index they were in. The audit log is read with its own permission and by
+people whose data scope hides some of those indexes, so the audit event of an alert
+names it by its rule and its id, and carries what people did to it: never its title, its
+group values, its summary fields or its sample events. A kind that people write and that
+keeps copies of events in one place names that place (`audit_omit`): a case and the
+events pinned to it.
 """
 
 import re
@@ -55,7 +64,9 @@ class KindSpec:
                  private: Sequence[str] = (), volatile: Sequence[str] = (),
                  indexed: Sequence[str] = (), audit: bool = True,
                  label: Optional[str] = None,
-                 id_fn: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None):
+                 id_fn: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None,
+                 audit_fields: Optional[Sequence[str]] = None,
+                 audit_omit: Sequence[str] = ()):
         self.name = name
         self.table = name
         self.prefix = prefix
@@ -72,8 +83,25 @@ class KindSpec:
         self.indexed = tuple(indexed)
         self.audit = audit
         self.label = label or unique or id_from  # field shown as the name in audit events
+        # The body fields an audit event carries in `before` and `after`; None: the body.
+        self.audit_fields = None if audit_fields is None else tuple(audit_fields)
+        self.audit_omit = tuple(audit_omit)  # body fields that hold copies of events
         self.validators = []  # type: List[Validator]
         self.guards = []  # type: List[Validator]
+
+    def audit_body(self, body: Any) -> Any:
+        """A record's body as an audit event carries it: all of it, or for a kind with
+        `audit_fields` only those fields, or without the fields of `audit_omit`. A field
+        that `audit_fields` does not list is left out, so a field added to such a kind
+        later stays out of the audit log until it is listed."""
+        if not isinstance(body, dict):
+            return body
+        if self.audit_fields is not None:
+            return {name: body[name] for name in self.audit_fields if name in body}
+        if self.audit_omit:
+            return {name: value for name, value in body.items()
+                    if name not in self.audit_omit}
+        return body
 
     def private_paths(self) -> List[Tuple[str, ...]]:
         return [tuple(path.split(".")) for path in self.private]
@@ -134,8 +162,16 @@ register(KindSpec("connections", "con", "connection", unique="name",
 # --- Detections ----------------------------------------------------------------------
 register(KindSpec("rules", "rule", "rule", id_from="id", label="name",
                   indexed=("status",)))
+# What an audit event says of an alert: which rule raised it and what people did to it.
+# Everything else in an alert is made from events (title, group, summary fields, sample
+# events, where they came from, how many there were) or is free text about them (notes).
+ALERT_AUDIT_FIELDS = (
+    "rule_id", "rule_name", "severity", "status", "assignee", "resolution", "case_id",
+    "detection_id", "created_at", "updated_at", "acknowledged_at", "acknowledged_by",
+    "closed_at", "closed_by", "resolved_at", "resolved_by", "reopened_at", "reopened_by",
+    "reopened_count")
 register(KindSpec("alerts", "alr", "alert", indexed=("status", "rule_id", "severity"),
-                  label="title"))
+                  label="rule_name", audit_fields=ALERT_AUDIT_FIELDS))
 register(KindSpec(
     "sinks", "snk", "sink", unique="name",
     secrets=("config.webhook_url", "config.routing_key", "config.hmac_secret",
@@ -159,7 +195,10 @@ def _entity_id(body: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-register(KindSpec("cases", "case", "case", indexed=("status", "owner"), label="title"))
+# A case is written by people; its pins keep whole events. The audit log says that a
+# pin was added or removed (`changed`), not what the event holds.
+register(KindSpec("cases", "case", "case", indexed=("status", "owner"), label="title",
+                  audit_omit=("pins",)))
 register(KindSpec("entities", "ent", "entity", id_fn=_entity_id, indexed=("kind",),
                   label="value"))
 register(KindSpec("playbooks", "pb", "playbook", unique="name", secret_scan=("steps",)))

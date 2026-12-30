@@ -168,8 +168,9 @@ class AuditMixin:
         label = shown.get(spec.label) if spec.label and isinstance(shown, dict) else None
         if isinstance(label, str) and spec.label not in spec.private:
             resource["name"] = label[:200]
-        before = summarize(self._public(spec, old)) if old is not None else None  # type: ignore[attr-defined]
-        after = summarize(self._public(spec, new)) if new is not None else None  # type: ignore[attr-defined]
+        # A kind made from events carries only the fields it lists (`KindSpec.audit_body`).
+        before = summarize(spec.audit_body(self._public(spec, old))) if old is not None else None  # type: ignore[attr-defined]
+        after = summarize(spec.audit_body(self._public(spec, new))) if new is not None else None  # type: ignore[attr-defined]
         changed = changed_paths(old, new) if old is not None and new is not None else None
         self._audit_event(conn, who, "%s.%s" % (spec.singular, op), resource, "success",
                           detail, before, after, changed)

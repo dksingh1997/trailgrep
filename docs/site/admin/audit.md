@@ -104,7 +104,7 @@ This is the event for the role created on the
 | `action` | What was done |
 | `outcome` | `success`, `failure` or `denied` |
 | `resource` | What it was done to: `kind`, `id` and `name`. In the `_audit` index this object is named `target` |
-| `before`, `after` | The record before and after a change |
+| `before`, `after` | The record before and after a change. For an alert and a case, see below |
 | `changed` | The paths of the fields that changed, for updates |
 | `detail` | Anything else, such as the reason for a failure or the permission that was missing |
 
@@ -120,6 +120,29 @@ An update shows both sides and names what changed. A refusal looks like this:
   }
 }
 ```
+
+### Alerts and cases: no copy of an event
+
+An alert is made from events: it holds sample events and text the rule wrote from them.
+The audit log is read with `audit:read`, also by people whose
+[data scope](data-scope.md) hides the index those events are in. So the audit event of
+an alert carries only what people and the rule say about it:
+
+- `resource.name` is the name of the rule, not the title of the alert.
+- `before` and `after` hold `rule_id`, `rule_name`, `severity`, `status`, `assignee`,
+  `resolution`, `case_id`, `detection_id` and the times and names of who acknowledged,
+  closed, resolved or reopened it. The title, the group values, the summary fields, the
+  sample events, the runbook link and the notes are left out.
+- `changed` still lists every path that changed, `notes` and `samples` included.
+
+The audit event of a case leaves out `pins`, which hold whole events. `changed` says
+that a pin was added or removed.
+
+Audit events written by an earlier version still hold the title and the sample events
+of alerts. They are not rewritten: the ones that were moved stay in `_audit` until its
+retention removes them, and the ones that still wait in the outbox are moved there as
+they are. If a role with `audit:read` has a limited data scope, take `audit:read` from
+it until then.
 
 ### Secrets never appear
 
