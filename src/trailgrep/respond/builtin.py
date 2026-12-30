@@ -4,16 +4,23 @@ create_case, add_alert_note and close_alert.
 `webhook` is the only one that is high risk: it can call anything, so it waits for
 approval like the identity and cloud actions do. The others change Trailgrep's own data or
 send a message through a sink an administrator already set up.
+
+A step that looks at the alert before it acts (`create_case` at the case the alert is
+in, `close_alert` at whether it is closed) looks and writes in one store transaction.
+What it saw is then still so when it writes, whoever else changes the alert at that
+moment: an analyst, another run, another server process on the same data directory.
 """
 
+import contextlib
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from trailgrep.sinks import DeliveryState, deliver, get_sink_type
 from trailgrep.sinks.base import check_headers
 from trailgrep.sinks.errors import SinkError
 from trailgrep.sinks.model import SEVERITIES, Request, Response, compact_json
 from trailgrep.sinks.types_webhook import SIGNATURE_HEADER, TIMESTAMP_HEADER, sign_body
+from trailgrep.store.errors import BusyError
 from trailgrep.store.kinds import is_secret_key
 from trailgrep.store.records import timestamp
 
@@ -252,16 +259,22 @@ class CreateCase(Action):
         linking = bool(alert) and env.params.get("link_alert") is not False
         if linking:
             body["alerts"] = [alert["id"]]
-            existing = self._case_of(env, cases, alert["id"])
-            if existing is not None:
-                return self._note_existing(env, cases, existing, body)
-        env.summary = "Open a case titled %s" % body["title"]
-        if env.dry:
-            return {"case": env.mask.value(body)}
-        try:
-            record = cases.create(body, actor=env.actor)
-        except Exception as err:  # noqa: BLE001 - the cases service has its own errors
-            raise ActionError("The case was not opened: %s" % _failure(err))
+        # From the look at the alert's case to the case that is opened or noted, one
+        # transaction. An alert that somebody links to a case at this moment is found
+        # in that case, or is linked after this step opened its own; without it the
+        # cases service refuses the alert the step saw free, and the step fails.
+        with _looking(env, "The case was not opened", linking):
+            if linking:
+                existing = self._case_of(env, cases, alert["id"])
+                if existing is not None:
+                    return self._note_existing(env, cases, existing, body)
+            env.summary = "Open a case titled %s" % body["title"]
+            if env.dry:
+                return {"case": env.mask.value(body)}
+            try:
+                record = cases.create(body, actor=env.actor)
+            except Exception as err:  # noqa: BLE001 - the cases service has its own errors
+                raise ActionError("The case was not opened: %s" % _failure(err))
         return {"case_id": getattr(record, "id", None), "title": body["title"]}
 
     @staticmethod
@@ -298,6 +311,22 @@ class CreateCase(Action):
         except Exception as err:  # noqa: BLE001 - the cases service has its own errors
             raise ActionError("The note was not added to case %s: %s" % (case.id, _failure(err)))
         return {"case_id": case.id, "existing_case": True, "title": title}
+
+
+@contextlib.contextmanager
+def _looking(env: Env, failed: str, needed: bool = True) -> Iterator[None]:
+    """One store transaction for a step that looks at a record and acts on what it saw:
+    the write lock is held from the look to the write, as `Store.mutate` holds it for
+    one record. A dry run writes nothing, and takes no lock. `failed` begins the error
+    of a step that waited for the lock in vain: nothing was written then."""
+    if env.dry or not needed:
+        yield
+        return
+    try:
+        with env.app.store.transaction():
+            yield
+    except BusyError as err:
+        raise ActionError("%s: %s" % (failed, _failure(err)))
 
 
 def find_alert(app: Any, alert_id: Any) -> Optional[Dict[str, Any]]:
@@ -374,10 +403,14 @@ class CloseAlert(Action):
         env.summary = "Close the alert"
         if env.dry:
             return {"changes": env.mask.value(changes)}
-        current = find_alert(env.app, env.alert["id"])
-        if current is not None and current.get("status") == "closed":
-            return {"already_closed": True}
-        _change_alert(env, changes)
+        # The look and the close are one transaction. An alert that somebody closes at
+        # this moment is found closed and left alone; without it this step would write
+        # its verdict and its note over theirs, and say that it closed the alert.
+        with _looking(env, "The alert was not changed"):
+            current = find_alert(env.app, env.alert["id"])
+            if current is not None and current.get("status") == "closed":
+                return {"already_closed": True}
+            _change_alert(env, changes)
         return {"closed": True}
 
 

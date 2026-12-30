@@ -175,12 +175,23 @@ it the answer is 403. The other answers when `case_id` is in a change of an aler
 | Answer | When |
 |---|---|
 | 400 `invalid_alert_change`, `field` `case_id` | There is no case with that id, or none that you may see |
-| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases |
-| 403 `forbidden` | Your role does not allow changing cases; or, with a limited data scope, the alert is in a case that holds more than you may see, so you cannot take it out |
+| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases. Or the case was merged into another: the message names that one, link the alert there |
+| 403 `forbidden` | Your role does not allow changing cases. With a limited data scope also: the alert is in a case that holds more than you may see, so you cannot take it out; or your role hides a part of the alert, so you cannot link it. A case is shown only to those who may see all of its alerts, so it would be gone for you. Somebody who sees all of the alert can link it |
 
 Nothing of the change is kept then: a status or a note sent in the same request is
 not written either. In `PATCH /v1/alerts`, an alert that is in another case is listed
-in `failed` and the others are linked.
+in `failed` and the others are linked; for a case that was merged into another, every
+alert is listed in `failed`.
+
+With a limited data scope (see "Alerts and data scope" below), a case that you may not
+see is answered as an id that names no case, in the same words. In `PATCH /v1/alerts`
+that 400 and the 403 answers refuse the whole request, and no alert is changed. An
+alert that you may not see is listed in `failed` as "No such alert.", whether or not
+it is in a case.
+
+An earlier release wrote `case_id` on the alert and left the case as it was. What it
+stored that way is put right after a start of the server; "Alerts and cases from an
+earlier release" in [Cases](cases.md) says how.
 
 ## What does not open an alert
 

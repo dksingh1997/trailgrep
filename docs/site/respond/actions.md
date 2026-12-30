@@ -141,6 +141,12 @@ repeated.
 | `resolution` | no | `true_positive`, `false_positive`, `benign` or `duplicate` |
 | `note` | no | A note added when the alert is closed. A template |
 
+The step's `detail` holds `"closed": true` when it closed the alert and
+`"already_closed": true` when it found it closed. It looks and closes in one write, so
+this also holds when an analyst or another run closes the alert at the same moment: of
+the two, one closes it, and the step never puts its verdict and its note on an alert
+that somebody else has just closed.
+
 ### create_case
 
 Opens a case. When the run is for an alert, the alert is linked to the case.
@@ -165,6 +171,11 @@ Alert alr_01makgjs23qe21zfbgknc2ezyn is already in case case_01makgjs35zh275e4w6
 The step's `detail` holds the `case_id`, the case's `title` and `"existing_case": true`,
 so a script can tell the two outcomes apart. A dry run shows the note without adding
 it. With `"link_alert": false` the step always opens a new case.
+
+The step looks for the alert's case and opens its own in one write. When somebody links
+the alert to a case at the same moment, either they are first and the step adds its
+note to their case, or the step is first and their request is answered with 409, which
+names the case the step opened. The step does not fail over it.
 
 ### add_to_lookup
 
