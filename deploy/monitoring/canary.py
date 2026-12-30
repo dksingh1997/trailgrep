@@ -29,7 +29,15 @@ REASONS = {"ok", "config", "upload", "query", "unavailable", "incomplete", "dupl
 
 
 class ProbeFailure(ValueError):
-    """A bounded metric value. Never include an exception or request in this label."""
+    """A bounded metric value. Never include an exception or request in this label.
+
+    seconds: what was measured before the failure. Only a failed cleanup has it: the
+    event was found, so its timing is still reported.
+    """
+
+    def __init__(self, reason, seconds=None):
+        super().__init__(reason)
+        self.seconds = seconds
 
 
 class ProbeTimeout(TimeoutError):
@@ -65,6 +73,12 @@ def client(url, token):
             raw = response.read(MAX_REPLY + 1)
             if len(raw) > MAX_REPLY:
                 raise ValueError("unexpected response length")
+            declared = (response.getheader("Content-Length") or "").strip()
+            if declared.isdigit() and len(raw) < int(declared):
+                # The connection ended inside the body. A read with a size returns
+                # what arrived and raises nothing, so this is told from the header:
+                # the API went away, it did not give a wrong answer.
+                return None
             return json.loads(raw)
         finally:
             conn.close()
@@ -92,9 +106,10 @@ def measure(source, query, timeout, clock=time.monotonic, sleep=time.sleep):
         try:
             source.delete(key)
         except Exception:
-            # Cleanup is a warning. Never let it replace a failed investigation.
+            # Cleanup is a warning. Never let it replace a failed investigation,
+            # and never let it hide how long the search took.
             if elapsed is not None:
-                raise ProbeFailure("cleanup") from None
+                raise ProbeFailure("cleanup", elapsed) from None
 
 
 def _wait(query, body, started, deadline, clock, sleep):
@@ -136,7 +151,12 @@ def _wait(query, body, started, deadline, clock, sleep):
 
 
 def write_metrics(path, seconds, reason=None):
-    """An atomic replacement for the node_exporter textfile collector."""
+    """An atomic replacement for the node_exporter textfile collector.
+
+    seconds: the time to the first exact match, or None when there was none. With
+    `cleanup` the match was found and only the source object stayed behind, so
+    `trailgrep_canary_ok` is 1 and the timing is written.
+    """
     if reason not in REASONS:
         reason = "ok" if seconds is not None else "config"
     lines = ["# TYPE trailgrep_canary_ok gauge", "trailgrep_canary_ok %d" % (seconds is not None),
@@ -178,13 +198,15 @@ def main(argv=None):
         reason = "ok"
     except (ProbeFailure, ProbeTimeout) as error:
         reason = str(error)
+        seconds = getattr(error, "seconds", None)
     except Exception:  # noqa: BLE001 - other errors may identify the source or contain credentials
         pass
     try:
         write_metrics(args.output, seconds, reason)
     except OSError:
         return 2
-    return 0 if seconds is not None else 1
+    # A run that left its object behind is not a clean run, whatever it measured.
+    return 0 if reason == "ok" else 1
 
 
 if __name__ == "__main__":

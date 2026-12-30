@@ -320,8 +320,9 @@ monitor and the writer must see the same files.
      --timeout 120
    ```
 
-4. Exit 0 requires one exact result. Exit 1 means the probe failed or timed
-   out. Exit 2 means invalid arguments or output failure. Schedule every five
+4. Exit 0 requires one exact result and a removed source object. Exit 1 means
+   the probe failed, timed out or could not remove its object. Exit 2 means
+   invalid arguments or output failure. Schedule every five
    minutes with a supervisor's hard timeout of three minutes to bound even
    a blocked upload. Do not overlap attempts. Start node_exporter with
    `--collector.textfile.directory=/var/lib/node_exporter/textfile_collector`
@@ -331,7 +332,10 @@ monitor and the writer must see the same files.
    `trailgrep_canary_last_attempt_timestamp_seconds` advances. Then add
    `canary.rules.yml` to `rule_files`, check the configuration and reload.
    A failed source deletion after a successful check raises a cleanup warning.
+   That run still writes `trailgrep_canary_ok 1` and the measured time, so the
+   slow-search warning keeps working.
    Transport failures, including DNS and TLS errors, retry until the deadline.
+   So does a 200 answer that ends before its declared length.
    Investigate an unavailable API separately from a successful query with zero matches.
    The result label distinguishes configuration, upload, API, availability,
    timeout, incomplete answers, duplicates and cleanup failures.

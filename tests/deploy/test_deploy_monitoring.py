@@ -1,12 +1,16 @@
 """Every operational formula must have a matching series from a real scrape."""
 
+import importlib.util
 import json
 import re
 import runpy
 import shutil
+import socket
 import subprocess
+import threading
 from pathlib import Path
 
+import pytest
 import yaml
 
 from trailgrep import measurements
@@ -125,9 +129,145 @@ def test_all_alerts_have_positive_signals_and_a_healthy_fleet_is_exercised():
 def test_rules_with_promtool_when_installed():
     tool = shutil.which("promtool")
     if not tool:
-        import pytest
         pytest.skip("promtool runs in the dedicated CI job")
     for args in (["check", "config", "--syntax-only", "prometheus.yml"],
                  ["check", "rules", "trailgrep.rules.yml", "canary.rules.yml"],
                  ["test", "rules", "alerts.test.yml"]):
         subprocess.run([tool, *args], cwd=MONITORING, check=True, timeout=45)
+
+
+def load_canary():
+    spec = importlib.util.spec_from_file_location("canary_under_test", MONITORING / "canary.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Api(threading.Thread):
+    """A loopback API that answers every query with 200, says its body has `declared`
+    bytes, sends `body` and closes the connection."""
+
+    def __init__(self, declared, body):
+        super().__init__(daemon=True)
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(16)
+        self.origin = "http://127.0.0.1:%d" % self.listener.getsockname()[1]
+        self.reply = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                      b"Content-Length: %d\r\nConnection: close\r\n\r\n" % declared) + body
+        self.asked = 0
+
+    def run(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection:
+                connection.settimeout(5)
+                try:
+                    # The whole request is read first: closing with unread bytes
+                    # resets the connection, and that is another failure.
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        request += connection.recv(65536) or b"\r\n\r\n"
+                    head, _, sent = request.partition(b"\r\n\r\n")
+                    size = int(re.search(br"(?i)content-length: *(\d+)", head).group(1))
+                    while len(sent) < size:
+                        sent += connection.recv(65536) or b" " * size
+                    connection.sendall(self.reply)
+                    self.asked += 1
+                except OSError:
+                    pass
+
+    def close(self):
+        self.listener.close()
+
+
+EXACT = {"meta": {"exact": True}, "columns": ["n"], "rows": [[1]]}
+
+
+def test_a_200_answer_cut_inside_its_body_is_an_unavailable_api_not_a_wrong_answer(tmp_path):
+    canary = load_canary()
+    whole = json.dumps(EXACT).encode()
+    cut, complete, page = Api(len(whole), whole[:20]), Api(len(whole), whole), Api(5, b"login")
+    for api in (cut, complete, page):
+        api.start()
+    try:
+        ask = canary.query_body("marker")
+        assert canary.client(cut.origin, "token")(ask, 5) is None
+        # What tells the two apart is the declared length alone.
+        assert canary.client(complete.origin, "token")(ask, 5) == EXACT
+        with pytest.raises(ValueError):
+            canary.client(page.origin, "token")(ask, 5)
+        assert (cut.asked, complete.asked, page.asked) == (1, 1, 1)
+
+        token, output, source = tmp_path / "token", tmp_path / "canary.prom", tmp_path / "in"
+        token.write_text("token")
+        source.mkdir()
+        code = canary.main(["--api", cut.origin, "--token-file", str(token), "--timeout", "1",
+                            "--source", source.as_uri(), "--output", str(output)])
+        written = output.read_text()
+        assert code == 1 and 'trailgrep_canary_result{reason="unavailable"} 1' in written
+        assert "trailgrep_canary_ok 0" in written and "time_to_search" not in written
+        assert cut.asked >= 2 and not list(source.glob("probe-*.json"))
+    finally:
+        for api in (cut, complete, page):
+            api.close()
+
+
+class KeepsObjects(object):
+    """A source the monitor may write to and may not delete from."""
+
+    def __init__(self):
+        self.left = []
+
+    def put(self, key, data):
+        self.left.append(key)
+
+    def delete(self, key):
+        raise PermissionError("sensitive-auth-string")
+
+
+def run_canary(canary, tmp_path, monkeypatch, store, answer):
+    monkeypatch.setattr(canary, "open_store", lambda *_: store)
+    monkeypatch.setattr(canary, "client", lambda *_: (lambda body, remaining: answer))
+    token, output = tmp_path / "token", tmp_path / "canary.prom"
+    token.write_text("private")
+    code = canary.main(["--api", "https://example.org", "--token-file", str(token),
+                        "--source", str(tmp_path), "--output", str(output), "--timeout", "10"])
+    return code, output.read_text()
+
+
+def test_a_failed_cleanup_after_a_good_search_keeps_the_measured_seconds(tmp_path, monkeypatch):
+    canary = load_canary()
+    now = [0.0]
+
+    def query(*_):
+        now[0] += 0.25
+        return EXACT
+
+    store = KeepsObjects()
+    with pytest.raises(canary.ProbeFailure, match="cleanup") as caught:
+        canary.measure(store, query, 10, clock=lambda: now[0],
+                       sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    assert caught.value.seconds == 0.25 and len(store.left) == 1
+
+    store = KeepsObjects()
+    code, written = run_canary(canary, tmp_path, monkeypatch, store, EXACT)
+    # The run is not a clean one, and the search it made was a good one.
+    assert code == 1 and len(store.left) == 1
+    assert 'trailgrep_canary_result{reason="cleanup"} 1' in written
+    assert "trailgrep_canary_ok 1\n" in written
+    seconds = re.search(r"(?m)^trailgrep_canary_time_to_search_seconds (\S+)$", written)
+    assert seconds and 0 <= float(seconds.group(1)) < 10
+    assert "sensitive-auth-string" not in written
+
+
+def test_a_failed_cleanup_after_a_failed_search_reports_the_search(tmp_path, monkeypatch):
+    canary = load_canary()
+    twice = dict(EXACT, rows=[[2]])
+    code, written = run_canary(canary, tmp_path, monkeypatch, KeepsObjects(), twice)
+    assert code == 1 and 'trailgrep_canary_result{reason="duplicate"} 1' in written
+    assert "trailgrep_canary_ok 0\n" in written and "time_to_search" not in written
