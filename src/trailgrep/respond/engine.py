@@ -19,6 +19,10 @@ Rules the engine keeps:
   is one that can pass (a timeout, 408, 429, 5xx). At most three attempts.
 - A step found `running` with nobody running it (the server stopped in the middle) is
   repeated only when its action is idempotent. Otherwise the step fails and says so.
+- A repeat is the same request. The moment a step was first started is kept on the run
+  (`first_started_at` of the step) and given to every attempt as `Env.started`: the
+  retries of one start and the repeat after a restart. An action whose request holds a
+  time takes it from there, not from the clock.
 - Every change of state is written to the run record and to the audit trail.
 
 The run record never holds a secret: requests are stored as `Mask.request` shows them.
@@ -220,12 +224,15 @@ class Engine(object):
     # -- one step ----------------------------------------------------------------
 
     def attempt(self, step: Dict[str, Any], scope: Dict[str, Any], key: str, dry: bool,
-                actor: Any) -> Tuple[Dict[str, Any], Optional[ActionError]]:
-        """Run or preview one step once. Returns what is kept (masked) and the error."""
+                actor: Any, started: Optional[float] = None
+                ) -> Tuple[Dict[str, Any], Optional[ActionError]]:
+        """Run or preview one step once. Returns what is kept (masked) and the error.
+        `started` is the moment the step was first started in its run (`Env.started`);
+        without it, as in a preview, it is the clock now."""
         params = step.get("params") or {}
         env = Env(self.app, params, scope, None if dry else self.transport(), dry,
                   step.get("timeout_seconds") or DEFAULT_TIMEOUT, key, actor, self.app.now(),
-                  secrets_of(params), self.sleep)
+                  secrets_of(params), self.sleep, started)
         error = None  # type: Optional[ActionError]
         detail = {}  # type: Any
         try:
@@ -340,11 +347,20 @@ class Engine(object):
             body["touched_at"] = moment
             if not body.get("started_at"):
                 body["started_at"] = moment
-            body["results"][index].update({"status": "running", "started_at": moment,
-                                           "finished_at": None, "error": None})
+            result = body["results"][index]
+            if not result.get("first_started_at"):
+                # Written once and never again. A step that an earlier release left
+                # interrupted has only `started_at`, the start of that attempt.
+                result["first_started_at"] = result.get("started_at") or moment
+            result.update({"status": "running", "started_at": moment,
+                           "finished_at": None, "error": None})
 
         run = store.mutate("playbook_runs", run_id, start, actor=principal).body
         planned = run["results"][index]
+        try:
+            first = parse_timestamp(str(planned.get("first_started_at")))
+        except (StoreError, ValueError, TypeError):  # not a time: a record changed by hand
+            first = parse_timestamp(moment)
         self.audit(principal, "playbook_run.step", run_id, run, {
             "step": planned.get("step"), "action": planned.get("action"),
             "step_status": "running", "idempotency_key": planned.get("idempotency_key")})
@@ -368,7 +384,8 @@ class Engine(object):
             actor = actor_of(run.get("requester"))
             while True:
                 attempts += 1
-                kept, error = self.attempt(step, scope, planned["idempotency_key"], False, actor)
+                kept, error = self.attempt(step, scope, planned["idempotency_key"], False,
+                                           actor, first)
                 if error is None or not (error.retryable and idempotent
                                          and attempts < MAX_ATTEMPTS):
                     break

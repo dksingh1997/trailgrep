@@ -14,7 +14,10 @@ that does the background work binds the sockets: it starts them when it starts, 
 `reconcile` (every tick) brings what runs in line with what is stored, which is how a
 change made through another process arrives. A listener that cannot bind is `failed`
 with the reason and is tried again every `RETRY_SECONDS`; it never stops the server. A
-listener whose connection was deleted is `failed` too, and its port is closed.
+listener whose connection was deleted is `failed` too, and its port is closed. So is
+one whose thread could not be started: nothing would read its port. A listener whose
+thread ended although nobody stopped it gets another thread at the next tick.
+`RETRY_SECONDS` is `TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS`.
 
 What a read shows beside the stored fields: `status` (`listening`, `failed`,
 `disabled`, `stopped`), `status_reason`, `last_error`, `counters` and how much is
@@ -35,13 +38,35 @@ from trailgrep.store import new_id, timestamp
 
 from . import door, syslog
 from .errors import DoorRejected, IntakeError, bad, conflict, not_found
-from .listener import FAILED, STOPPED, Counters, Listener, SocketLayer, explain_bind
+from .listener import (FAILED, LISTENING, STOPPED, Counters, Listener, SocketLayer,
+                       explain_bind)
 
 SETTING = "intake_listeners"
 STATE_FILE = "intake-listeners.json"
 MAX_LISTENERS = 64
 MAX_ALLOW = 256
-RETRY_SECONDS = 30.0
+#: How long a listener that is `failed` waits before it is tried again: its port could
+#: not be opened, its thread could not be started, or its connection was deleted.
+#: `TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS`, from one second to an hour.
+RETRY_VARIABLE = "TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS"
+DEFAULT_RETRY_SECONDS = 30.0
+RETRY_LEAST, RETRY_MOST = 1.0, 3600.0
+
+
+def _retry_seconds() -> float:
+    """`TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS`, read once when the program starts:
+    the default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(RETRY_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_RETRY_SECONDS
+    except ValueError:
+        found = DEFAULT_RETRY_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_RETRY_SECONDS
+    return max(RETRY_LEAST, min(found, RETRY_MOST))
+
+
+RETRY_SECONDS = _retry_seconds()  # type: float
 STATE_FRESH_SECONDS = 60.0
 FLUSH_ROUNDS = 8
 
@@ -385,6 +410,15 @@ class Listeners(object):
                     # Its connection was deleted: close the port, so senders see it.
                     self._stop_one(ident)
                     self._start_one(record, moment)
+                elif running.status == LISTENING and not running.serving:
+                    # The thread that reads its port ended and nobody stopped it.
+                    if running.ensure():
+                        self.app.log("intake: the thread of listener %s had ended and "
+                                     "was started again" % (ident,))
+                    else:
+                        self._retry_at[ident] = moment + RETRY_SECONDS
+                        self.app.log("intake: listener %s stopped listening: %s"
+                                     % (ident, running.reason))
 
     @staticmethod
     def _networks(record: Mapping[str, Any]) -> List[Any]:
@@ -516,4 +550,4 @@ class Listeners(object):
 
 
 __all__ = ["DEFAULT_TCP_BYTES", "DEFAULT_UDP_BYTES", "DISABLED", "FIELDS", "Listeners",
-           "MAX_LISTENERS", "RETRY_SECONDS", "SETTING"]
+           "MAX_LISTENERS", "RETRY_SECONDS", "RETRY_VARIABLE", "SETTING"]

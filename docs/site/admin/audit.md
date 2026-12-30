@@ -193,6 +193,12 @@ store.ack_audit([event["id"] for event in events])
 - Delivery is at least once. If indexing fails, or the process stops between the two
   calls, the events stay in the outbox and are drained again. The `event_id` lets the
   indexer drop a repeat.
+- The server's own background task does drop it. Before the built-in search engine
+  makes a batch part of `_audit`, the task writes the request down in the metadata
+  store, and it asks the engine about every such request before it sends anything. So
+  an event is in `_audit` once, also after a stop, a kill, or when a second server
+  takes the work over. [System indexes](../system-indexes/index.md#limits) says what
+  holds with another engine.
 - `store.audit_backlog()` returns the number of events waiting. A number that keeps
   growing means the background task is not running.
 - Until an event is indexed, it exists only in `trailgrep.db`.

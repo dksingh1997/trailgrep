@@ -96,6 +96,15 @@ Nothing new: the 1 matching files under logs were ingested before.
 The command remembers what it ingested in the data directory. Run it again after new
 files arrive, or after a failure, and it reads only what is new.
 
+What it remembers is true of one index. When the index was deleted since, with
+`trailgrep index delete` or in any other way, the files are not in the index of the
+same name that takes its place. The command then ingests every file again and says
+so; with `--json` the result has `"index_replaced": true`. With `--watch`, an index
+that is deleted while the command runs stops it with status 1, and one that was
+deleted and created again gets every file again. A search engine that cannot tell an
+index from an earlier one of the same name is trusted for as long as the index
+exists: delete the index and let the command create it, and every file is read again.
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |

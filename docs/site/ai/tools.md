@@ -249,6 +249,10 @@ page give the same figures for the same key.
 - Any `status` in the YAML is replaced by `staging`. The result says so.
 - If a rule with the same id exists and is `active` or `paused`, the call fails and tells
   the agent to choose a new id.
+- The rule's tests run before anything is saved. If a person creates, changes, promotes,
+  pauses or deletes the rule of that id while they run, the call fails with the code
+  `conflict` and changes nothing: the agent only ever replaces the staging rule it
+  looked at. It can read the rule again and propose again.
 - A rule with no tests is refused. A rule whose tests fail is refused, with the failing
   tests in the error.
 
