@@ -50,7 +50,9 @@ A legal hold stops a deletion where it stands. The request looks at the hold whe
 comes in, and whatever sends a delete request looks again at that moment, with the
 gate of the index held (`_send`, `holds.gate`): the request of a deletion that was on
 its way when the hold was written, the next round of a pending one, and the request
-the engine did not confirm. Under a hold none of them is sent. The deletion stays
+the engine did not confirm. Under a hold none of them is sent. The gate holds between
+the processes that share a data directory, so a hold placed in an API process keeps
+back the requests of the worker too. The deletion stays
 `pending` and says why,
 its events stay hidden and stay in the index, and it goes on when the hold is released.
 A count that finds nothing left still ends it: that removes nothing. What a hold cannot
@@ -636,6 +638,17 @@ class Deletions(object):
                          actor=request.principal)
             holds.require_none(stopped.body, public, "no event in it can be deleted")
             raise
+        except QueryApiError:
+            # The gate of the index was not free in time (`holds.busy`): the index is
+            # being deleted, held or changed. Nothing was sent, so nothing is hidden.
+            self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "note": "Another request was deciding about the "
+                                              "index while this deletion was being made, "
+                                              "and it did not finish in time. No delete "
+                                              "request was sent, and no event was hidden "
+                                              "or deleted."},
+                         actor=request.principal)
+            raise
         except Exception as err:  # noqa: BLE001 - told apart below
             if _refused(err):
                 # The engine turned the request down before it did anything.
@@ -782,7 +795,7 @@ class Deletions(object):
         events leaves from. The hold is looked at here, with the gate held, whatever
         was checked when the deletion was asked for: `_Held` when the index is under
         legal hold now, and then nothing was sent."""
-        with holds.gate(name):
+        with holds.gate(self.app, name):
             body = holds.held(self.app, name)
             if body is not None:
                 raise _Held(body)
