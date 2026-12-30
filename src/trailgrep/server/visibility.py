@@ -250,7 +250,11 @@ class Visibility(object):
         alone covers every index. The roles that hold one must together leave no
         filter and no mask, by the rules of `trailgrep.auth.scope`: one of them without
         a filter, one of them without masks. A scope that does not say what its grants
-        are is limited."""
+        are is limited.
+
+        Every index means every index a pattern can name. The built-in indexes
+        (`_audit`, `_usage`, `_detections`) are matched by no pattern, not by `*`
+        either, so this says nothing about them: see `_built_in`."""
         try:
             whole = [grant for grant in scope.grants
                      if any(isinstance(pattern, str) and pattern and not pattern.strip("*")
@@ -260,13 +264,48 @@ class Visibility(object):
         except Exception:  # noqa: BLE001 - a scope that cannot be read is limited
             return False
 
+    def _built_in(self) -> Optional[Dict[str, bool]]:
+        """The built-in indexes this caller may read, each with whether they read it
+        whole: with no restriction filter and no masks. None when the scope cannot be
+        read.
+
+        A built-in index is granted by a permission of a role (`audit:read` for `_audit`,
+        `usage:read` for `_usage`, `alerts:read` for `_detections`), and the filter and
+        the masks of the roles that grant it apply to it. The system principal reads
+        all of them whole."""
+        from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+        if self.scope is None:
+            return dict((name, True) for name in SYSTEM_INDEX_PERMISSIONS)
+        try:
+            found = {}  # type: Dict[str, bool]
+            for name in SYSTEM_INDEX_PERMISSIONS:
+                scope = self.scope.for_index(name)
+                if scope.allowed:
+                    found[name] = not scope.restriction_filters and not scope.mask_sets
+            return found
+        except Exception:  # noqa: BLE001 - a scope that cannot be read reads none of them
+            return None
+
     def fingerprint(self) -> Optional[str]:
-        """A name for what this caller's data scope lets through: `"open"` for a caller
-        who is not limited, else a hash of the scope's rules (indexes, filters, masks,
-        without role names), or None when the scope cannot be read. Output made under one
-        scope is shown to a limited caller only when their fingerprint is the same."""
-        if self.unrestricted:
-            return OPEN
+        """A name for what this caller's data scope lets through, to keep with output
+        that is made under it and handed out later: a report run, the result of a check
+        of past data. None when the scope cannot be read. The name has two parts,
+        `<scope>+<built-in indexes>`:
+
+        - `open` for a caller who is not limited (`_open`) and reads whole every built-in
+          index they may read at all; else `scope:` and a hash of the scope's rules
+          (indexes, built-in indexes, filters, masks, without role names);
+        - the built-in indexes the caller may read, sorted, with commas between them.
+
+        An administrator is `open+_audit,_detections,_usage`, the built-in role `reader`
+        is `open+_detections`, and a role that holds `*` and no permission that grants a
+        built-in index is `open+`. `may_read_output` says who may read output that
+        carries such a name."""
+        built_in = self._built_in()
+        if built_in is None:
+            return None
+        if self.unrestricted and all(built_in.values()):
+            return "%s+%s" % (OPEN, ",".join(sorted(built_in)))
         try:
             rules = []
             for grant in self.scope.grants:
@@ -281,15 +320,45 @@ class Visibility(object):
         if not rules:
             return None
         text = "\n".join(sorted(set(rules)))
-        return "scope:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return "scope:%s+%s" % (hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                                ",".join(sorted(built_in)))
 
     def may_read_output(self, made_under: Any) -> bool:
         """True when output made under the scope named `made_under` (a `fingerprint`) may
-        be shown to this caller: they are not limited, or their scope is that same one."""
-        if self.unrestricted:
-            return True
+        be shown to this caller. One of two things must hold:
+
+        - their scope is that same one: the same hash, which covers the built-in indexes;
+        - they could have read everything the output may hold: they are not limited
+          (`_open`), and they read whole every built-in index that the account it was
+          made as could read. `*` reaches no built-in index, so a caller with `*` and
+          without `audit:read` does not read what an administrator made, whatever index
+          it was made from.
+
+        A name that does not say which built-in indexes its account could read stands
+        for all of them. That is `open` or a hash with nothing behind it, which is every
+        name kept before names said this, and no name at all. Such output is for the
+        caller with that same hash, and for a caller who is not limited and reads all
+        three built-in indexes whole: who holds `audit:read`, `usage:read` and
+        `alerts:read`. Nothing is rewritten in what is kept: a name cannot say afterwards
+        what it did not say when it was written."""
+        if self.scope is None:
+            return True                 # the server itself
+        built_in = self._built_in()
+        if built_in is None:
+            return False
+        scope, said, names = made_under.partition("+") if isinstance(made_under, str) \
+            else ("", "", "")
         mine = self.fingerprint()
-        return bool(mine) and mine != OPEN and isinstance(made_under, str) and made_under == mine
+        if scope and scope != OPEN and mine and scope == mine.partition("+")[0]:
+            return True
+        if not self.unrestricted:
+            return False
+        if scope and said:
+            needed = names.split(",") if names else []
+        else:
+            from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+            needed = list(SYSTEM_INDEX_PERMISSIONS)
+        return all(built_in.get(name) is True for name in needed)
 
     # -- per index ----------------------------------------------------------------------
 
