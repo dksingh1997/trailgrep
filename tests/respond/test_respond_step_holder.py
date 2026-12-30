@@ -463,8 +463,12 @@ def test_a_step_on_its_way_in_a_server_is_kept_alive_by_the_thread(tmp_path):
         real = getattr(service.engine, "beat", None)
 
         def beat(*args, **kwargs):
+            began = clock.now
             answer = real(*args, **kwargs)
-            heard.set()
+            if began == NOW + 100:
+                # A heartbeat that began after the clock moved. One that was on its
+                # way when it moved carries the time before, and does not count.
+                heard.set()
             return answer
 
         service.engine.beat = beat
@@ -472,8 +476,7 @@ def test_a_step_on_its_way_in_a_server_is_kept_alive_by_the_thread(tmp_path):
 
         def slow(request):
             clock.now += 100
-            heard.clear()
-            seen.append(heard.wait(10))         # a heartbeat written after the clock moved
+            seen.append(heard.wait(60))         # an event, with a bound for a thread that died
             seen.append(stored(app, run_id)["touched_at"])
 
         wire.hook = slow
