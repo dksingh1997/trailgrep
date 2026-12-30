@@ -2,24 +2,264 @@
 title: Use cases
 description: How security teams can use Trailgrep, from incident response and threat hunting to detection engineering and audit. Each use case links to a guide.
 path: /use-cases/
+main_class: page-use-cases
 ---
 <section class="page-hero">
-<div class="wrap illustrated-intro">
-<img class="intro-cover" src="@/assets/dune.jpg" width="1024" height="576" alt="">
+<div class="wrap uc-hero">
+<div>
 <p class="eyebrow">Use cases</p>
 <h1>What you can investigate with Trailgrep</h1>
-<p class="lead">Each use case has a guide in the documentation with the queries and rules to start from.</p>
+<p class="lead">Five questions a security team asks, each with the query that answers it and the result it returns on the demo data. Every one has a guide in the documentation that walks through the whole investigation.</p>
+<nav class="jump-nav" aria-label="Use cases on this page">
+<ul>
+<li><a href="#takeover">account takeover</a></li>
+<li><a href="#secrets">secrets</a></li>
+<li><a href="#hunting">threat hunting</a></li>
+<li><a href="#detections">detections</a></li>
+<li><a href="#evidence">audit evidence</a></li>
+</ul>
+</nav>
+</div>
+<figure class="uc-figure" aria-hidden="true">
+<svg class="uc-trace" viewBox="0 0 440 228" aria-hidden="true" focusable="false">
+<text class="uc-label" x="0" y="34">okta:system</text>
+<text class="uc-label" x="0" y="90">aws:cloudtrail</text>
+<text class="uc-label" x="0" y="146">1password:events</text>
+<text class="uc-label" x="0" y="202">zeek:dns</text>
+<path class="uc-lane" d="M146 30H436M146 86H436M146 142H436M146 198H436"/>
+<g class="uc-dot" transform="translate(16 0)">
+<circle cx="146" cy="30" r="3"/><circle cx="238" cy="30" r="3"/><circle cx="301" cy="30" r="3"/><circle cx="372" cy="30" r="3"/><circle cx="402" cy="30" r="3"/>
+<circle cx="150" cy="86" r="3"/><circle cx="181" cy="86" r="3"/><circle cx="219" cy="86" r="3"/><circle cx="386" cy="86" r="3"/>
+<circle cx="163" cy="142" r="3"/><circle cx="204" cy="142" r="3"/><circle cx="262" cy="142" r="3"/><circle cx="310" cy="142" r="3"/><circle cx="398" cy="142" r="3"/>
+<circle cx="140" cy="198" r="3"/><circle cx="174" cy="198" r="3"/><circle cx="231" cy="198" r="3"/><circle cx="288" cy="198" r="3"/><circle cx="330" cy="198" r="3"/>
+</g>
+<path class="uc-path" transform="translate(16 0)" d="M168 30H196L252 86H284L340 86L364 142"/>
+<g class="uc-hit" transform="translate(16 0)">
+<circle cx="168" cy="30" r="4.5"/><circle cx="196" cy="30" r="4.5"/><circle cx="252" cy="86" r="4.5"/><circle cx="284" cy="86" r="4.5"/><circle cx="340" cy="86" r="4.5"/><circle cx="364" cy="142" r="4.5"/>
+</g>
+</svg>
+<figcaption>One address, followed across the sources it touched.</figcaption>
+</figure>
 </div>
 </section>
 
-<section class="band" aria-labelledby="cases-title">
+<section class="band uc-case" id="takeover" aria-labelledby="takeover-title">
 <div class="wrap">
-<h2 id="cases-title" class="visually-hidden">Use cases</h2>
+<div class="split">
+<div data-reveal>
+<p class="eyebrow">Incident response</p>
+<h2 id="takeover-title">An account was taken over. Where did the attacker go next?</h2>
+<p>The alert names one address. Type it as a bare word and Trailgrep looks for it in every field of every source, so the first answer is where to look at all.</p>
+<p>In the demo data that is three sources and a clear order: repeated Okta push prompts, one of them accepted, then an administrator session in AWS that creates an access key for a service user, stops a trail and reads 48 objects from the database backup bucket.</p>
+<dl class="uc-meta">
+<div><dt>Sources</dt><dd><ul class="uc-chips"><li>Okta System Log</li><li>AWS CloudTrail</li><li>VPC Flow Logs</li></ul></dd></div>
+<div><dt>Written for</dt><dd>Incident responders</dd></div>
+</dl>
+<p class="uc-more"><a href="@doc:use-cases/incident-response.md">Read the incident response guide</a></p>
+</div>
+<div data-reveal data-reveal-delay="1">
+<div class="window">
+{{ code query "Everything one address did, by source" }}
+203.0.113.66
+| stats count() as events, earliest() as first_seen,
+    latest() as last_seen by _type
+{{ endcode }}
+<div class="window-result" role="region" aria-label="Result: events by source for one address" tabindex="0">
+<table>
+<thead><tr><th scope="col">_type</th><th scope="col">events</th><th scope="col">first_seen</th><th scope="col">last_seen</th></tr></thead>
+<tbody>
+<tr><td>aws:cloudtrail</td><td>56</td><td>2026-12-10T04:11:56Z</td><td>2026-12-10T04:33:36Z</td></tr>
+<tr><td>aws:vpcflow</td><td>53</td><td>2026-12-06T16:41:00Z</td><td>2026-12-20T06:17:00Z</td></tr>
+<tr><td class="hit">okta:system</td><td>21</td><td class="hit">2026-12-10T04:00:00Z</td><td>2026-12-10T04:10:56Z</td></tr>
+</tbody>
+</table>
+</div>
+<p class="window-caption">Output as printed in the guide, on the demo data. Okta saw the address first.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken uc-case" id="secrets" aria-labelledby="secrets-title">
+<div class="wrap">
+<div class="split split-reverse">
+<div data-reveal>
+<p class="eyebrow">Insider and agent activity</p>
+<h2 id="secrets-title">Who opened far more secrets than anyone else?</h2>
+<p>An account that reveals many vault items in a short time deserves a look, whether the cause is a person who is about to leave, a stolen session or an AI agent holding a token that is too broad.</p>
+<p>Count the distinct items each account opened and sort. In the demo data one account opened 46 items where the next opened 17, and it did so from three addresses. The guide then compares that account with its own past and with its peers across workspace, chat and identity logs.</p>
+<dl class="uc-meta">
+<div><dt>Sources</dt><dd><ul class="uc-chips"><li>1Password events</li><li>Google Workspace</li><li>Slack audit log</li><li>Okta System Log</li></ul></dd></div>
+<div><dt>Written for</dt><dd>Security analysts</dd></div>
+</dl>
+<p class="uc-more"><a href="@doc:use-cases/insider-and-saas-activity.md">Read the account review guide</a> <span class="uc-also">and <a href="@doc:use-cases/ai-agent-investigations.md">how an AI agent can triage an alert</a></span></p>
+</div>
+<div data-reveal data-reveal-delay="1">
+<div class="window">
+{{ code query "Vault items revealed or copied, by account" }}
+_type=1password:events action=(reveal secure-copy)
+| stats dc(item_uuid) as items, count() as uses,
+    dc(client.ip_address) as addresses by user.email
+| sort -items
+| head 5
+{{ endcode }}
+<div class="window-result" role="region" aria-label="Result: vault items opened by account" tabindex="0">
+<table>
+<thead><tr><th scope="col">user.email</th><th scope="col">items</th><th scope="col">uses</th><th scope="col">addresses</th></tr></thead>
+<tbody>
+<tr><td class="hit">olivia.brown@example.com</td><td class="hit">46</td><td>50</td><td>3</td></tr>
+<tr><td>tomas.novak@example.com</td><td>17</td><td>22</td><td>2</td></tr>
+<tr><td>leo.bianchi@example.com</td><td>15</td><td>16</td><td>2</td></tr>
+<tr><td>yuki.sato@example.com</td><td>15</td><td>20</td><td>2</td></tr>
+<tr><td>emma.larsen@example.com</td><td>14</td><td>17</td><td>2</td></tr>
+</tbody>
+</table>
+</div>
+<p class="window-caption">Output as printed in the guide, on the demo data. The names are invented.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band uc-case" id="hunting" aria-labelledby="hunting-title">
+<div class="wrap">
+<div class="split">
+<div data-reveal>
+<p class="eyebrow">Threat hunting</p>
+<h2 id="hunting-title">Which domain does only one machine talk to?</h2>
+<p>A hunt starts from a hypothesis, not from an alert. Here it is that data may be leaving through DNS. Stack the lookups by registered domain and keep the domains that a single client asks for.</p>
+<p>In the demo data one domain is left: 260 lookups from one host, each for a different name. That is what a tunnel looks like. The search runs over everything that is indexed, so the same hunt can cover the whole retention period, not the last few days.</p>
+<dl class="uc-meta">
+<div><dt>Sources</dt><dd><ul class="uc-chips"><li>Zeek DNS</li><li>osquery results</li><li>Flow logs</li></ul></dd></div>
+<div><dt>Written for</dt><dd>Threat hunters</dd></div>
+</dl>
+<p class="uc-more"><a href="@doc:use-cases/threat-hunting.md">Read the threat hunting guide</a></p>
+</div>
+<div data-reveal data-reveal-delay="1">
+<div class="window">
+{{ code query "Domains that a single client looks up" }}
+_type=zeek:dns
+| eval domain = lower(extract(query, /([^.]+\.[^.]+)$/))
+| stats count() as lookups, dc(id.orig_h) as clients by domain
+| where clients == 1
+| sort -lookups
+| head 5
+{{ endcode }}
+<div class="window-result" role="region" aria-label="Result: domains looked up by one client" tabindex="0">
+<table>
+<thead><tr><th scope="col">domain</th><th scope="col">lookups</th><th scope="col">clients</th></tr></thead>
+<tbody>
+<tr><td class="hit">cdn-telemetry.example</td><td>260</td><td class="hit">1</td></tr>
+</tbody>
+</table>
+</div>
+<p class="window-caption">Output as printed in the guide, on the demo data. One row is the whole answer.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken uc-case" id="detections" aria-labelledby="detections-title">
+<div class="wrap">
+<div class="split split-reverse">
+<div data-reveal>
+<p class="eyebrow">Detection engineering</p>
+<h2 id="detections-title">Turn what you found into a rule that is tested before it alerts</h2>
+<p>The backup bucket in the demo data has one reader where every other bucket has hundreds. That is a hypothesis for a rule: any read of that bucket from outside the company ranges.</p>
+<p>The rule is one YAML file with its tests inside it. <code>validate</code> and <code>test</code> need no server, a backtest shows what the rule would have matched in the past, and a rule in <code>staging</code> records detections without sending them anywhere until you promote it.</p>
+<dl class="uc-meta">
+<div><dt>Sources</dt><dd><ul class="uc-chips"><li>AWS CloudTrail</li><li>S3 data events</li></ul></dd></div>
+<div><dt>Written for</dt><dd>Detection engineers</dd></div>
+</dl>
+<p class="uc-more"><a href="@doc:use-cases/detection-engineering.md">Read the detection engineering guide</a></p>
+</div>
+<div data-reveal data-reveal-delay="1">
+<div class="window">
+{{ code query "Objects read and distinct readers, by bucket" }}
+_type=aws:cloudtrail eventName=GetObject
+| stats count() as objects, dc(userIdentity.arn) as principals
+    by requestParameters.bucketName
+| sort -objects
+{{ endcode }}
+<div class="window-result" role="region" aria-label="Result: objects read and readers by bucket" tabindex="0">
+<table>
+<thead><tr><th scope="col">requestParameters.bucketName</th><th scope="col">objects</th><th scope="col">principals</th></tr></thead>
+<tbody>
+<tr><td>example-corp-app-assets</td><td>1256</td><td>881</td></tr>
+<tr><td>example-corp-reports</td><td>1215</td><td>880</td></tr>
+<tr><td>example-corp-data-lake</td><td>1196</td><td>844</td></tr>
+<tr><td>example-corp-uploads</td><td>1187</td><td>869</td></tr>
+<tr><td>example-corp-build-artifacts</td><td>1173</td><td>860</td></tr>
+<tr><td class="hit">example-corp-db-backups</td><td>48</td><td class="hit">1</td></tr>
+</tbody>
+</table>
+</div>
+<p class="window-caption">Output as printed in the guide, on the demo data. The last row is the hypothesis.</p>
+</div>
+{{ code bash "Check the rule file and run its tests, without a server" }}
+trailgrep rules validate my-rules/
+trailgrep rules test my-rules/
+{{ endcode }}
+</div>
+</div>
+</div>
+</section>
+
+<section class="band uc-case" id="evidence" aria-labelledby="evidence-title">
+<div class="wrap">
+<div class="split">
+<div data-reveal>
+<p class="eyebrow">Audit and compliance</p>
+<h2 id="evidence-title">Show the auditor that logging never stopped, and who looked at the logs</h2>
+<p>An evidence request is a question about a period. Were the audit logs collected on every day of it? Who changed something with administrator rights? Each is one query, and a scheduled report can write the answers to your own bucket every month, with the query behind every table printed next to it.</p>
+<p>Searches are recorded too. The <code>_audit</code> index holds who ran which query and how much it scanned, so the record of who looked at the logs sits beside the logs. Evidence packs ship for SOC 2, ISO 27001, PCI DSS, HIPAA, NIST and CIS. No auditor has reviewed them yet, and the guide says plainly what a log search cannot prove.</p>
+<dl class="uc-meta">
+<div><dt>Sources</dt><dd><ul class="uc-chips"><li>AWS CloudTrail</li><li>Identity provider logs</li><li>Trailgrep audit index</li></ul></dd></div>
+<div><dt>Written for</dt><dd>Compliance analysts</dd></div>
+</dl>
+<p class="uc-more"><a href="@doc:use-cases/compliance-and-audit.md">Read the audit and compliance guide</a></p>
+</div>
+<div data-reveal data-reveal-delay="1">
+<div class="window">
+{{ code query "Was CloudTrail collected on every day of the period?" }}
+_type=aws:cloudtrail
+| timechart span=1d count() as events
+{{ endcode }}
+<div class="uc-chart">
+<svg viewBox="0 0 450 146" role="img" aria-label="Bar chart of CloudTrail events per day from 6 to 20 December 2026. Every day has events; the lowest full day has 1,546.">
+<g class="uc-bar"><rect x="4" y="93.9" width="22" height="26.1" rx="2"/><rect x="34" y="15.7" width="22" height="104.3" rx="2"/><rect x="64" y="12" width="22" height="108" rx="2"/><rect x="94" y="12.1" width="22" height="107.9" rx="2"/><rect x="124" y="10" width="22" height="110" rx="2"/><rect x="154" y="12.1" width="22" height="107.9" rx="2"/><rect x="184" y="60.4" width="22" height="59.6" rx="2"/><rect x="214" y="63.9" width="22" height="56.1" rx="2"/><rect x="244" y="15.7" width="22" height="104.3" rx="2"/><rect x="274" y="12.1" width="22" height="107.9" rx="2"/><rect x="304" y="12" width="22" height="108" rx="2"/><rect x="334" y="12.1" width="22" height="107.9" rx="2"/><rect x="364" y="12.1" width="22" height="107.9" rx="2"/><rect x="394" y="60.4" width="22" height="59.6" rx="2"/><rect x="424" y="90.1" width="22" height="29.9" rx="2"/></g>
+<path class="uc-axis" d="M0 120.5H450"/>
+<g class="uc-day"><text x="15" y="138">6</text><text x="45" y="138">7</text><text x="75" y="138">8</text><text x="105" y="138">9</text><text x="135" y="138">10</text><text x="165" y="138">11</text><text x="195" y="138">12</text><text x="225" y="138">13</text><text x="255" y="138">14</text><text x="285" y="138">15</text><text x="315" y="138">16</text><text x="345" y="138">17</text><text x="375" y="138">18</text><text x="405" y="138">19</text><text x="435" y="138">20</text></g>
+</svg>
+</div>
+<p class="window-caption">Drawn from the output printed in the guide: events per day in the demo data, 6 to 20 December 2026. The first and last days are partial.</p>
+</div>
+{{ code query "Who searched the logs, and how much they scanned" }}
+_index=_audit action=query.run
+| stats count() as queries, sum(query.bytes_scanned) as bytes
+    by actor.name
+| sort -bytes
+{{ endcode }}
+</div>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="cases-title">
+<div class="wrap">
+<div class="band-head">
+<p class="eyebrow">Guides</p>
+<h2 id="cases-title">Every use case has a guide you can follow</h2>
+<p>Each guide starts from <code>trailgrep demo</code>, which generates sample logs on your own machine, and gives the queries to run at each step with the output to expect.</p>
+</div>
 {{ use_case_cards }}
 </div>
 </section>
 
-<section class="band band-sunken" aria-labelledby="start-title">
+<section class="band" aria-labelledby="start-title">
 <div class="wrap cta-band">
 <div>
 <h2 id="start-title">Start from your own logs</h2>

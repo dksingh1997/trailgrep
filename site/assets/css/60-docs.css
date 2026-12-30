@@ -58,6 +58,15 @@
   font-weight: 620;
 }
 
+/* The first link, to the documentation home, starts on the same edge as the section
+   titles below it: its marker for the current page takes 2px of the padding. */
+
+.docs-nav > ul > li > a {
+  padding-left: calc(var(--s-3) - 2px);
+  color: var(--ink);
+  font-weight: 620;
+}
+
 .docs-nav summary {
   display: flex;
   align-items: center;

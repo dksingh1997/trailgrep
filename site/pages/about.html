@@ -2,6 +2,7 @@
 title: About and contact
 description: What Trailgrep is, where the project stands, and how to get in touch.
 path: /about/
+main_class: page-about
 ---
 <section class="page-hero">
 <div class="wrap">
@@ -11,7 +12,22 @@ path: /about/
 </div>
 </section>
 
-<section class="band" aria-labelledby="status-title">
+<section class="band" aria-labelledby="ideas-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="ideas-title">The ideas behind it</h2>
+<p>Four decisions shape the product. The documentation describes each of them and what follows from it.</p>
+</div>
+<ul class="feature-grid">
+<li class="feature" data-reveal><span class="feature-key">storage</span><h3>Your logs stay yours</h3><p>Logs stay as files in object storage you own. Trailgrep builds a search index beside them, and the index can be kept in your own bucket too.</p></li>
+<li class="feature" data-reveal data-reveal-delay="1"><span class="feature-key">language</span><h3>One query language</h3><p>The same language serves a person in the web app or on the command line, an AI agent through the MCP server, and the detection rules that run as data arrives.</p></li>
+<li class="feature" data-reveal><span class="feature-key">answers</span><h3>Answers that are checked</h3><p>The search engine underneath is a candidate generator. A query the compiler marks approximate is re-checked row by row with the same matcher the detection engine uses.</p></li>
+<li class="feature" data-reveal data-reveal-delay="1"><span class="feature-key">numbers</span><h3>Plain about what is measured</h3><p>Every figure on this site is tagged as measured or as a target, and a measured figure says where it was measured. The <a href="@/benchmarks/">benchmarks page</a> lists what was run.</p></li>
+</ul>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="status-title">
 <div class="wrap split">
 <div>
 <h2 id="status-title">Where the project stands</h2>
@@ -27,10 +43,11 @@ path: /about/
 </div>
 <div>
 <h2 id="contact">Contact</h2>
-<p>This section is a placeholder. Contact details will be added when the public repository opens.</p>
-<p>Until then, the documentation is the best place to start.</p>
+<p>There is no public contact address yet. One will be listed here when the public repository opens.</p>
+<p>Until then, the documentation is the best place to start, and the quick start runs the whole product on your own machine.</p>
 <div class="hero-actions">
-<a class="btn btn-secondary" href="@/docs/">Open the documentation</a>
+<a class="btn btn-primary" href="@/docs/">Open the documentation</a>
+<a class="btn btn-secondary" href="@doc:getting-started/index.md">Read the quick start</a>
 </div>
 </div>
 </div>
