@@ -572,6 +572,11 @@
           "refId": "B",
           "expr": "rate(trailgrep_writer_segments_created_total[5m])",
           "legendFormat": "segments {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(trailgrep_writer_merges_deferred_total[5m])",
+          "legendFormat": "merges held back {{instance}}"
         }
       ]
     },

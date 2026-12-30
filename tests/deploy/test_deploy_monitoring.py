@@ -64,6 +64,7 @@ def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypat
     measurements.gauge("search_queued", 1)
     telemetry.inc("writer_segments_created_total")
     telemetry.inc("writer_chunks_created_total")
+    telemetry.inc("writer_merges_deferred_total")
     reader = {"pool": dict.fromkeys(node_samples._POOL, 1),
               "scan_cache": {"hits": 1, "misses": 2, "evictions": 3}, "worker_restarts_total": 1}
     writer = dict.fromkeys(node_samples._WRITER, 1)

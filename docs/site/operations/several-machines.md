@@ -282,7 +282,11 @@ Under sustained memory pressure or CPU throttling the node stops claiming more
 work. Two successive high memory samples trigger pressure. Memory must fall
 five percentage points below the configured threshold before the high memory
 state clears. Two clear samples allow normal admission to resume. Automatic compaction checks pressure and estimated disk requirements between
-merge groups. Explicit compaction still runs when requested. A one-shot writer
+merge groups. Each merge it holds back adds one to
+`trailgrep_writer_merges_deferred_total`, which the writer dashboard charts beside
+the chunks and segments made. A count that keeps rising means the node is short of
+memory or disk: segments gather until it has room, and searches open more of them.
+Explicit compaction still runs when requested. A one-shot writer
 waits up to its configured pressure budget before returning a capacity error. A watched writer polls
 for recovery without claiming more partitions. Volumes can still fill during an
 operation, so monitor free space separately.
