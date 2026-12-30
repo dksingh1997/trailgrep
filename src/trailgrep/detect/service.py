@@ -165,14 +165,29 @@ class DetectService(object):
                                base_url)
         self.deliverer = Deliverer(self.detections, self.sinks.revealed, transport, sleep,
                                    self.now, state, base_url, log=self.log)
+        #: Why the service runs without something it needs, in a sentence, or None.
+        #: `GET /v1/status` is not `ok` while it is set (`trailgrep.api.services`).
+        self.impaired: Optional[str] = None
         if kept is None:
             try:
                 kept = open_state(app)
             except Exception as err:  # noqa: BLE001 - run without: nothing survives a restart
-                from .state import DetectState
+                from .state import FILE_NAME, DetectState
                 self._say("the detect state file could not be opened, so run state, rule "
                           "versions and tuning are kept in memory only: %s" % err)
                 kept = DetectState()
+                self.impaired = (
+                    "its state file %s in the data directory could not be opened (%s). "
+                    "Rules are evaluated, but when each rule last ran, rule versions and "
+                    "the counts of streaming rules are kept in memory only and are lost "
+                    "at the next restart, and the overrides and maintenance windows saved "
+                    "in the file are not in force. Restore the file from a backup, or "
+                    "move it out of the data directory to start with an empty one, and "
+                    "restart the server." % (FILE_NAME, " ".join(str(err).split())[:300]))
+                # What a person changes and expects to be kept is refused, not taken
+                # into memory and lost at the next restart.
+                for name in ("set_override", "add_window", "end_window", "delete_window"):
+                    setattr(kept, name, self._not_kept)
         self.state = kept
         self.rulebook = RuleBook(app.store, self.now, on_change=self._rules_changed,
                                  lookups=self._lookups(), state=kept)
@@ -249,6 +264,14 @@ class DetectService(object):
                 self.log("detect: " + message)
             except Exception:  # noqa: BLE001
                 pass
+
+    def _not_kept(self, *args: Any, **kwargs: Any) -> Any:
+        """In place of a change to the overrides or the maintenance windows while the
+        state file cannot be opened: the change would be gone at the next restart."""
+        from trailgrep.api import ApiError
+        raise ApiError.unavailable(
+            "This change was not made: the detect service cannot keep it, because %s"
+            % self.impaired, "detect_state_unavailable")
 
     def _lookups(self) -> Any:
         services = getattr(self.app, "services", None) or {}
