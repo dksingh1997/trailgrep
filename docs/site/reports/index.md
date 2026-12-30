@@ -459,10 +459,10 @@ with one account's data scope, so who may download it depends on the reader:
 A reader for whom `readable` is `false` is told that the run exists, what started it,
 when, as which account and how it ended. Nothing that was made from its data is on the
 record they get, in the list of runs or in a single run: no `cut`, `incomplete`,
-`skipped`, `error`, `errors`, `complete`, `files`, `bytes` or `delivery`. `withheld`
-lists the fields that were left out. The report says no more of that run either: for
-this reader it comes without `last_complete`, `last_cut`, `last_incomplete` and
-`last_skipped`, in the list of reports and on the report itself.
+`skipped`, `error`, `errors`, `complete`, `next_try`, `files`, `bytes` or `delivery`.
+`withheld` lists the fields that were left out. The report says no more of that run
+either: for this reader it comes without `last_complete`, `last_cut`, `last_incomplete`
+and `last_skipped`, in the list of reports and on the report itself.
 
 Give a report an owner whose data scope fits everyone who should read it, and put only
 dashboards in it that those readers may see. The rules for data scope are in
@@ -479,6 +479,22 @@ failed section, so you can see what went wrong. A failed report is not delivered
 
 A section that is left out because its dashboard is not shared with the account the
 run is made as does not fail the run. See "Dashboards in a report" above.
+
+A scheduled run is made once for its due time, and a report that went out is not sent
+again for it. The run takes its due time in the run log before the report is sent, with
+a record that says that what happened is not recorded yet, and what happened is then
+written over that record. If the server stops in between, the record keeps saying so:
+the run is `failed`, its `error` says that it is not known whether the report was
+delivered, and the report is not sent again for that due time: when it did not arrive,
+send it with "Run now". When only the last step fails, the writing of what happened,
+the server keeps the outcome and writes it a minute later, or when it stops; the report
+is not sent again. A second server process on the same data folder finds the due time
+taken and sends nothing; while the first one is sending, it lists the run with that
+same `error`. When the due time cannot be taken at all, as on a full disk, nothing is
+sent and no run is listed: the server tries again every minute and says why in its log.
+
+A run that failed is not made again every minute either. It is listed once for its due
+time, and `next_try` on the run is the next due time, when the report is made again.
 
 ### Results that are not complete
 

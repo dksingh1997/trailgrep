@@ -29,7 +29,7 @@ TOLD = {"id", "run_id", "report_id", "report_name", "trigger", "scheduled_for",
         "started_at", "finished_at", "status", "ran_as", "format", "period", "range",
         "readable", "download", "not_readable_reason", "withheld"}
 WITHHELD = ["bytes", "complete", "cut", "delivery", "error", "errors", "files",
-            "incomplete", "skipped"]
+            "incomplete", "next_try", "skipped"]
 
 
 @pytest.fixture
@@ -284,3 +284,23 @@ def test_the_last_run_of_a_private_dashboard_is_not_summed_up_for_others(site):
                   principal=people["pat"]).json_body()["items"]
     assert (his["last_run_id"], his["last_status"]) == (run["id"], "succeeded")
     assert not [key for key in LAST_RUN_HOLDS if key in his]
+
+
+def test_when_a_failed_run_is_made_again_is_told_to_who_may_read_the_run(site):
+    """A scheduled run that failed names the next due time (`next_try`). It is a field
+    of the record like the reason of the failure, and goes where that goes."""
+    app, service, router, people = site
+    record = service.create(_report([
+        {"title": "Team b broken", "query": "team=b | stats count() by nothing | "
+                                            "lookup no_such_table user.name"}]),
+        actor=people["olga"])
+    (run,) = service.tick(NOW + 2 * DAY)        # Wednesday 12:00: the 08:00 run is due
+    assert (run["trigger"], run["status"]) == ("schedule", "failed")
+    assert run["next_try"] == "2026-12-24T08:00:00Z"
+    for name in ("olga", "pat"):
+        seen = _both(app, router, record, run, people[name])
+        assert seen["readable"] is True and seen["next_try"] == run["next_try"]
+    seen = _both(app, router, record, run, people["ann"])
+    assert seen["readable"] is False and set(seen) == TOLD
+    assert "next_try" in seen["withheld"] and seen["withheld"] == WITHHELD
+    assert "2026-12-24" not in str(seen)

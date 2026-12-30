@@ -212,7 +212,7 @@ report in between, the call answers 409 and changes nothing.
 | `trigger` | `schedule` or `manual` |
 | `scheduled_for` | The scheduled time this run stands for; null for a manual run |
 | `status` | `succeeded` (kept for download), `delivered` (also sent) or `failed` |
-| `error` | Why the run failed, in a sentence |
+| `error` | Why the run failed, in a sentence. A scheduled run takes its due time before the report is sent. When what happened after that was never written, the run stays `failed` and `error` says that it is not known whether the report was delivered: the server stopped during or after the send. Another server process on the same data folder reads the same words while the report is being sent |
 | `ran_as` | The account whose access the queries ran with |
 | `readable` | `true` when you may download the output. `false` when your data scope is limited and the run was made under another scope, or when the run holds a dashboard that is not shared with you; `download` is then null and `not_readable_reason` says why |
 | `period` | The times the run covered |
@@ -220,6 +220,7 @@ report in between, the call answers 409 and changes nothing.
 | `errors` | How many parts failed, counting the parts that are incomplete. A part is a query section, a panel of a dashboard, or an item of a compliance pack under one control |
 | `incomplete` | The parts whose query did not read every matching event: `id`, `title`, `code` (`partial_result`, `unverified_publication` or `lower_bound`) and `message` for each. A run with one is `failed` and is not delivered; its output is kept and marked. See "Results that are not complete" in [Scheduled reports](index.md) |
 | `cut` | The parts that keep fewer rows than their query returned: `id`, `title`, `kept`, `of`, `at_least` (true when `of` is a lower bound) and `limit` for each. Such a run is not a failure |
+| `next_try` | For a scheduled run that failed, or whose outcome is not recorded: the next due time, when the report is made again. A failed run is made once for its due time, not again every minute. Null for every other run |
 | `complete` | `true` only when no part failed, none is incomplete, none is cut and none was left out. A `succeeded` or `delivered` run with `complete: false` holds less than the report asks for, and `cut` or `skipped` says what. Null on a run recorded before runs said this: not known |
 | `skipped` | The parts that were left out of this run: a section whose dashboard is not shared with the account the run was made as, and an item of a compliance pack that was not collected because that account may not read what it needs. `id`, `title` and `note` for each. Empty when nothing was left out. A part that was left out is not an error |
 | `run_id` | The same value as `id` |

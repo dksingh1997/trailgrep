@@ -229,6 +229,9 @@ def _run_view(app: Any, request: Any, run: Dict[str, Any]) -> Dict[str, Any]:
     out["complete"] = run["complete"] if isinstance(run.get("complete"), bool) else None
     out["cut"] = list(run.get("cut") or [])
     out["incomplete"] = list(run.get("incomplete") or [])
+    # When a scheduled run that failed is made again; a run recorded before runs said
+    # this has no such time.
+    out.setdefault("next_try", None)
     out["run_id"] = run["id"]
     out["readable"] = True
     out["download"] = "/v1/reports/%s/runs/%s/download" % (run["report_id"], run["id"]) \
