@@ -23,11 +23,13 @@ Rules the writer keeps:
   to it until the engine can tell of one.
 - No caller waits for the engine without a limit. The requests of an index are made on a
   thread of their own, one sending at a time. `flush` and `send` wait for one request
-  `REQUEST_SECONDS` at most, and `add`, which runs on a thread that serves a request,
+  `REQUEST_SECONDS` at most and `FLUSH_SECONDS` in all, over every request and every
+  index of the call, and `add`, which runs on a thread that serves a request,
   `INLINE_SECONDS` at most. A request the engine has not answered by then goes on. Its
   events are neither lost nor sent a second time: they are out of the buffer, or with
   the caller of `send`, until it ends. Nothing else is sent to that index and no second
-  request is started meanwhile, and a later caller does not wait for it again.
+  request is started meanwhile, and a later caller does not wait for it again. A
+  sending whose caller's time is up goes on as well, with the same care.
 - Events that wait in the store (the audit outbox, `send(..., waiting=...)`) are stored
   once across a restart, a kill and a second process as well. A request for them is
   written down in the store before the engine makes its events part of the index
@@ -78,6 +80,13 @@ DEFAULT_INLINE_SECONDS = 2.0
 UNSURE_VARIABLE = "TRAILGREP_SYSINDEX_UNSURE_SECONDS"
 DEFAULT_UNSURE_SECONDS = 60.0
 UNSURE_SECONDS_MOST = 30 * 86400.0
+#: Seconds one `flush` or one `send` waits in all: for every request it makes, one
+#: after the other, and for every index. The limit of one request does not bound a
+#: sending of many batches to an engine that answers each of them just in time. What
+#: is not sent by then goes on being sent, and the caller is told that it waits.
+FLUSH_VARIABLE = "TRAILGREP_SYSINDEX_FLUSH_SECONDS"
+DEFAULT_FLUSH_SECONDS = 60.0
+FLUSH_SECONDS_LEAST, FLUSH_SECONDS_MOST = 1.0, 86400.0
 
 
 def seconds_setting(variable: str, default: float, least: float, most: float) -> float:
@@ -99,6 +108,8 @@ INLINE_SECONDS: float = seconds_setting(INLINE_VARIABLE, DEFAULT_INLINE_SECONDS,
                                         0.0, REQUEST_SECONDS_MOST)
 UNSURE_SECONDS: float = seconds_setting(UNSURE_VARIABLE, DEFAULT_UNSURE_SECONDS,
                                         0.0, UNSURE_SECONDS_MOST)
+FLUSH_SECONDS: float = seconds_setting(FLUSH_VARIABLE, DEFAULT_FLUSH_SECONDS,
+                                       FLUSH_SECONDS_LEAST, FLUSH_SECONDS_MOST)
 
 Item = Tuple[Dict[str, Any], int]
 
@@ -132,10 +143,11 @@ class _Sending(object):
     large `add`, made on a thread of their own.
 
     asked: when the engine request that is out now began (`time.monotonic`), None
-    between two requests. given_up: a caller stopped waiting for it. events: what a
-    `send` handed over, None for the buffer."""
+    between two requests. given_up: a caller stopped waiting for it because the engine
+    did not answer a request. left: the caller that started it stopped waiting because
+    its own time was up. events: what a `send` handed over, None for the buffer."""
 
-    __slots__ = ("done", "result", "ended", "asked", "given_up", "events", "thread")
+    __slots__ = ("done", "result", "ended", "asked", "given_up", "left", "events", "thread")
 
     def __init__(self, events: Optional[List[Dict[str, Any]]] = None) -> None:
         self.done = threading.Event()
@@ -143,6 +155,7 @@ class _Sending(object):
         self.ended = False
         self.asked = None  # type: Optional[float]
         self.given_up = False
+        self.left = False
         self.events = events
         self.thread = None  # type: Optional[threading.Thread]
 
@@ -172,8 +185,10 @@ class _Buffer(object):
         self.sending = None  # type: Optional[_Sending]
         self.flying = 0
         self.failing = False
+        self.late = False       # the last `flush` or `send` did not end within its time
         self.counters = {"accepted": 0, "written": 0, "duplicates": 0, "dropped": 0,
-                         "rejected": 0, "failures": 0, "flushes": 0, "stalls": 0}
+                         "rejected": 0, "failures": 0, "flushes": 0, "stalls": 0,
+                         "timeouts": 0}
         self.unreported = {"dropped": 0, "rejected": 0}  # type: Dict[str, Any]
         self.last_error = None  # type: Optional[str]
         self.last_success = None  # type: Optional[float]
@@ -185,8 +200,9 @@ class Writer(object):
 
     engine: anything with `ingest(name, events) -> {"ingested": n, "rejected": m}`.
     now: a clock returning epoch seconds. log: called with one line when writes start to
-    fail and when they recover. request_seconds, inline_seconds, unsure_seconds: the
-    limits of the module docstring, when they are not the ones of the environment.
+    fail and when they recover. request_seconds, inline_seconds, unsure_seconds,
+    flush_seconds: the limits of the module docstring, when they are not the ones of
+    the environment.
     journal: `trailgrep.sysindex.journal.Journal`, where the requests for events that
     wait in the store are written down; without one they are known in memory only.
     """
@@ -199,7 +215,8 @@ class Writer(object):
                  recent_ids: int = RECENT_IDS, request_seconds: Optional[float] = None,
                  inline_seconds: Optional[float] = None,
                  unsure_seconds: Optional[float] = None,
-                 held_requests: int = HELD_REQUESTS, journal: Any = None) -> None:
+                 held_requests: int = HELD_REQUESTS, journal: Any = None,
+                 flush_seconds: Optional[float] = None) -> None:
         self.engine = engine
         self.journal = journal
         self.now = now or time.time
@@ -218,6 +235,8 @@ class Writer(object):
         self.unsure_seconds = max(0.0, float(
             UNSURE_SECONDS if unsure_seconds is None else unsure_seconds))
         self.held_requests = max(1, int(held_requests))
+        self.flush_seconds = max(LOOK_SECONDS, float(
+            FLUSH_SECONDS if flush_seconds is None else flush_seconds))
         self._lock = threading.Lock()
         self._buffers = {}  # type: Dict[str, _Buffer]
 
@@ -304,7 +323,8 @@ class Writer(object):
     def _run(self, buffer: _Buffer, work: Callable[[], bool],
              patience: Optional[float] = None, behind: bool = True,
              events: Optional[List[Dict[str, Any]]] = None,
-             needed: Optional[Callable[[], bool]] = None) -> Optional[bool]:
+             needed: Optional[Callable[[], bool]] = None,
+             counted: bool = False) -> Optional[bool]:
         """Have `work`, a sending of one index, done on a thread of its own, and wait
         for it. Returns what it returned, or None when the wait ended first: the
         sending goes on, and what it sends is neither lost nor sent a second time.
@@ -314,7 +334,8 @@ class Writer(object):
         runs at a time. A caller that finds one waits for it first, within the same
         limits, and then starts its own; with `behind` false it returns True at once
         instead, as another thread is already sending. `needed`, asked with the lock
-        held when the index is free: False when there is nothing to send after all."""
+        held when the index is free: False when there is nothing to send after all.
+        `counted`: a wait that `patience` ended is counted and said in the log."""
         until = None if patience is None else time.monotonic() + patience
         while True:
             gone = False
@@ -342,7 +363,7 @@ class Writer(object):
             if not behind:
                 return True
             if not self._wait(buffer, other, until):
-                return None
+                return self._leave(buffer, other, False, counted)
         if mine is None:
             return True
         try:
@@ -358,8 +379,34 @@ class Writer(object):
             return False
         mine.thread = thread
         if not self._wait(buffer, mine, until):
-            return None
+            return self._leave(buffer, mine, True, counted)
+        if counted:
+            buffer.late = False
         return mine.result
+
+    def _leave(self, buffer: _Buffer, sending: _Sending, own: bool,
+               counted: bool) -> Optional[bool]:
+        """A caller stops waiting for a sending. Returns None, or what the sending
+        returned when it is the caller's own and ended at that very moment.
+
+        The caller's own sending is marked as left: whatever it writes from now on,
+        its caller was not told, so the ids of a `send` are kept for the repeat. When
+        the time of the caller was up, and not the patience with one request, that is
+        counted, and the log says so when it begins."""
+        with self._lock:
+            if own:
+                if sending.ended:
+                    return sending.result
+                sending.left = True
+            timed = counted and not sending.given_up
+            if timed:
+                buffer.counters["timeouts"] += 1
+            began, buffer.late = timed and not buffer.late, buffer.late or timed
+        if began:
+            self._say("sysindex: the %s index was not written within %g seconds; the "
+                      "sending goes on, and its events are kept until it ends"
+                      % (buffer.name, self.flush_seconds))
+        return None
 
     def _sending(self, buffer: _Buffer, sending: _Sending, work: Callable[[], bool]) -> None:
         """The thread of one sending. It always says that it ended, whatever happened
@@ -375,7 +422,8 @@ class Writer(object):
                 sending.result = result
                 sending.ended = True
                 if sending.events is not None:
-                    self._told(buffer, sending.events, result and not sending.given_up)
+                    self._told(buffer, sending.events,
+                               result and not sending.given_up and not sending.left)
                 if sending.given_up and result and buffer.failing and not buffer.held:
                     # A caller had stopped waiting just as the last request ended.
                     buffer.failing, recovered = False, True
@@ -838,23 +886,29 @@ class Writer(object):
     def flush(self, index: Optional[str] = None) -> bool:
         """Send what is buffered, for one index or for all. Returns True when nothing is
         left waiting because of a failure. It waits for no engine request longer than
-        `request_seconds`; what is not sent by then is still waiting, so False."""
+        `request_seconds`, and no longer than `flush_seconds` in all, for every index
+        together; what is not sent by then is still waiting, so False. The sending of
+        every index is started even so, and goes on behind the caller's back."""
         with self._lock:
             buffers = [self._buffers[index]] if index in self._buffers else (
                 [] if index is not None else list(self._buffers.values()))
+        until = time.monotonic() + self.flush_seconds
         done = True
         for buffer in buffers:
             sent = self._run(buffer, lambda buffer=buffer: self._send_buffer(buffer),
+                             patience=max(0.0, until - time.monotonic()), counted=True,
                              needed=lambda buffer=buffer: self._has_work(buffer))
             done = sent is True and done
         return done
 
     def send(self, index: str, events: List[Dict[str, Any]],
-             waiting: Optional[Callable[[], bool]] = None) -> bool:
+             waiting: Optional[Callable[[], bool]] = None,
+             within: Optional[float] = None) -> bool:
         """Write events that are kept safe somewhere else (the store's audit outbox),
         without buffering them. Returns True when every event was written or was a repeat
         of one already written; on False the caller keeps them and tries again later.
-        False also when the engine did not answer within `request_seconds`: the request
+        False also when the engine did not answer within `request_seconds`, or the call
+        took `flush_seconds` in all (`within` seconds, when that is less): the sending
         goes on, and what it writes is not written again when the caller repeats it.
 
         waiting: for events that wait in the store. It is asked in a transaction of the
@@ -864,8 +918,10 @@ class Writer(object):
         transaction that takes them out of the store."""
         buffer = self._buffer(index)
         events = list(events)
+        patience = self.flush_seconds if within is None else max(
+            0.0, min(float(within), self.flush_seconds))
         return self._run(buffer, lambda: self._send_direct(buffer, events, waiting),
-                         events=events) is True
+                         patience=patience, events=events, counted=True) is True
 
     def _send_direct(self, buffer: _Buffer, events: List[Dict[str, Any]],
                      waiting: Optional[Callable[[], bool]] = None) -> bool:
@@ -952,7 +1008,8 @@ class Writer(object):
         direct). duplicates: skipped because the `_id` was already accepted. dropped: lost
         because the buffer was full. rejected: refused by the engine. failures: engine
         requests that failed. buffered, buffered_bytes: waiting now. stalls: times a
-        caller stopped waiting for a request the engine did not answer.
+        caller stopped waiting for a request the engine did not answer. timeouts: times
+        a `flush` or a `send` stopped waiting because it had taken `flush_seconds`.
         waiting_seconds: how long the request that is out now has been out, None when
         none is; stalled: longer than `request_seconds`. held, held_requests: events
         and requests the engine cannot tell of; held_seconds: for how long, the oldest.
@@ -978,7 +1035,8 @@ class Writer(object):
                 indexes[name] = entry
         totals = {}  # type: Dict[str, Any]
         for name in ("accepted", "written", "duplicates", "dropped", "rejected", "failures",
-                     "buffered", "buffered_bytes", "stalls", "held", "held_requests"):
+                     "buffered", "buffered_bytes", "stalls", "timeouts", "held",
+                     "held_requests"):
             totals[name] = sum(entry[name] for entry in indexes.values())
         totals["failing"] = any(entry["failing"] for entry in indexes.values())
         totals["stalled"] = any(entry["stalled"] for entry in indexes.values())

@@ -9,13 +9,15 @@
 Other features never write to these indexes themselves (docs/spec/server.md section 5).
 Nothing here waits for the engine without a limit: the writer's requests and the
 creation of an index are waited for `REQUEST_SECONDS` at most (`trailgrep.sysindex.writer`),
-and `stop` gives its last round `STOP_SECONDS`.
+the flush and the drain of the outbox of one round `FLUSH_SECONDS` each in all, and
+`stop` gives its last round `STOP_SECONDS`.
 The event shapes are in `trailgrep.sysindex.events`; buffering and retry in
 `trailgrep.sysindex.writer`; roll-ups and the cost estimate in `trailgrep.sysindex.usage`.
 """
 
 import os
 import threading
+import time
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from trailgrep.store.usage import USAGE_METRICS
@@ -64,7 +66,6 @@ class SysIndexService(object):
     def __init__(self, store: Any, engine: Any, now: Optional[Callable[[], float]] = None,
                  log: Optional[Callable[[str], None]] = None,
                  config: Optional[Mapping] = None, **writer_options: Any) -> None:
-        import time
         self.store = store
         self.engine = engine
         self.now = now or time.time
@@ -261,10 +262,16 @@ class SysIndexService(object):
         engine's answer and the acknowledgement, and when a second process holds the
         same events: the writer writes each request down in the store before the
         engine publishes it (`trailgrep.sysindex.journal`), asks about what is written
-        down before it sends, and the record goes with the acknowledgement."""
+        down before it sends, and the record goes with the acknowledgement.
+
+        One call waits for the engine no longer than the writer's `flush_seconds` in
+        all, however many batches the outbox holds; the rest is the next tick's."""
         moment = self.now() if now is None else float(now)
+        until = time.monotonic() + self.writer.flush_seconds
         moved = 0
         for _ in range(OUTBOX_ROUNDS):
+            if time.monotonic() >= until:
+                break
             waiting = self.store.drain_audit(OUTBOX_BATCH)
             if not waiting:
                 break
@@ -276,7 +283,8 @@ class SysIndexService(object):
                     self._problem("an audit outbox event could not be indexed and was "
                                   "skipped: %s" % (err,))
             ids = [event["id"] for event in waiting]
-            if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids)):
+            if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
+                                    within=until - time.monotonic()):
                 break
             with self.store.transaction():
                 moved += self.store.ack_audit(ids)
