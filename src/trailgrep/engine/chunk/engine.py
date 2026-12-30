@@ -971,7 +971,9 @@ class ChunkEngine(object):
                 gone, what = folder.uid() != uid, "deleted and created again"
             except EngineError as err:
                 if err.status == 404:
-                    gone, what = True, "deleted"
+                    # What this call wrote is removed on that answer, and a store can
+                    # give it once of settings that are there: it is asked again first.
+                    gone, what = self._gone(folder, uid)
                 last = err
             except Exception as err:  # noqa: BLE001 - whatever kept the store from answering
                 last = err
@@ -993,13 +995,39 @@ class ChunkEngine(object):
             raise error
         if not gone:
             return
-        folder.discard(written)
+        left = folder.discard(written)
         self._folders.pop(name, None)
+        if left:
+            # A commit record names what this call wrote, or it could not be removed:
+            # the index took the events, or may have. That is no "send them again".
+            error = EngineError(
+                "chunk engine: the index %r looked %s after events were written to it, "
+                "and what this call wrote was not taken back: a commit record names it, "
+                "or the store did not answer. Whether the events are stored cannot be "
+                "told now. Sending them again stores them a second time if they are."
+                % (name, what), status=503)
+            error.unknown = True
+            error.pending = {"kind": "index", "segments": list(written)}
+            _settled(error, 0, 0)
+            raise error
         error = EngineError("chunk engine: the index %r was %s while events were written "
                             "to it: the events of this call are not in it. Send them again."
                             % (name, what), status=409)
         _settled(error, 0, 0)
         raise error
+
+    @staticmethod
+    def _gone(folder: IndexFolder, uid: Optional[str]) -> Tuple[Optional[bool], str]:
+        """After a look that found no settings for an index: the same look again, at
+        once. `(True, how)` when it finds none either, or another index of the name;
+        `(False, "")` when the index is there after all; `(None, "")` when it could
+        not be looked at, and `_same_index` asks again."""
+        try:
+            return (True, "deleted and created again") if folder.uid() != uid else (False, "")
+        except EngineError as err:
+            return (True, "deleted") if err.status == 404 else (None, "")
+        except Exception:  # noqa: BLE001 - whatever kept the store from answering
+            return None, ""
 
     def _tidy(self, folder: IndexFolder) -> bool:
         """Merge small segments when enough have gathered and nobody else is at it,
