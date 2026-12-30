@@ -1187,6 +1187,7 @@ class IndexFolder(object):
         meta = self.meta()
         uid, strict, gated = uid_of(meta), by_record(meta), by_receipt(meta)
         suspect: Any = None
+        behind: Optional[List[str]] = None
         patience: Optional[Iterator[bool]] = None
         left = LOOKS
         while left:
@@ -1198,8 +1199,7 @@ class IndexFolder(object):
                 continue          # rewritten since it was listed: look again
             found = self._sorted(every, sizes, record, unread, records, uid, strict,
                                  receipts, gated)
-            if found.record is not None:
-                self._record_read = (found.record.number, found.record.index)
+            self._read(found)
             if found.lost or found.resized or found.unread:
                 # Once more before the index is called damaged: the listing may be
                 # from before the record, or the segment from before a newer record
@@ -1239,20 +1239,85 @@ class IndexFolder(object):
                     suspect = mark
                     self._look_again()
                     continue
+            newer: Optional[List[str]] = None
             if found.unacked:
                 gaps = self._gaps(found)
                 if gaps is not None:
                     found.unacked = gaps
-                elif left:
-                    # Read across a commit: the folder never was as this look has
-                    # it, and its segment without a receipt may be a published one.
+                newer = self._newer(found, gaps is None)
+            elif found.record is not None:
+                # No look goes by a commit record that is not the newest, whatever
+                # it shows: the record after it is asked for by its name (`_newer`).
+                newer = self._newer(found)
+            if newer is not None:
+                # Read across a commit: the folder never was as this look has it.
+                # Or the folder does not list its newest record: the look that
+                # follows goes by the same one, and then the folder is listed again
+                # for as long as a writer looks for its reservation, which is not
+                # one of the LOOKS.
+                if newer and newer == behind:
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if not next(patience, False):
+                        raise self._listed_late(newer)
+                    left += 1
+                behind = newer
+                if left or not found.unacked:
                     self._look_again()
                     continue
-                else:
-                    found.doubted = True
+                # Its segment without a receipt may be a published one.
+                found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
+
+    def _read(self, found: Survey) -> None:
+        """Keep which commit record a look read (`_record_read`): the one with the
+        highest number this object has read for the index. A look that is shown a
+        lower one does not take its place here; `_newer` decides."""
+        record, read = found.record, self._record_read
+        if record is not None and (read is None or read[1] != record.index
+                                   or read[0] <= record.number):
+            self._record_read = (record.number, record.index)
+
+    def _newer(self, found: Survey, crossed: Optional[bool] = None) -> Optional[List[str]]:
+        """None when the commit record a look went by is the newest of the index.
+        Else the names of the newer records that are stored when they are asked for
+        by their names, which is none when the record of the look is itself gone.
+        `crossed`: what `_crossed` said of this look, where it was asked already.
+
+        A look goes by the newest record its listing shows. A commit writes its
+        record and then removes the one before it, and that removal can fail, or
+        its writer can be stopped before it: two records are stored then, until the
+        next commit or sweep. A listing that left the newer one out gave a look by
+        the older one, and nothing in that look was odd: the segment of a merge is
+        by the older record a rewrite nobody committed, what it replaced is gone
+        with its receipts, nothing is lost and nothing is without a receipt. A
+        search answered with no event of an index that held them all and called
+        that exact, and `verify` counted none and reported nothing. So every look
+        asks (`_crossed`), not only one that misses something.
+
+        And no look goes back below a record this object has read: when it is
+        shown a lower number for the same index, the record it read and the
+        `RECORDS_AHEAD` after it are asked for by their names. One that is stored
+        was left out of the listing. When none is, the records this object read are
+        gone and none took their place: the index was put back from a copy, or
+        repaired after it lost its record. The look is taken at its word then, and
+        the record it went by is the one this object has read from here on."""
+        record = found.record
+        if record is None:
+            return None
+        if self._crossed(found) if crossed is None else crossed:
+            after = name_of(record.number + 1, record.index)
+            return [after] if self._has(after) else []
+        read = self._record_read
+        if read is not None and read[1] == record.index and read[0] > record.number:
+            for ahead in range(RECORDS_AHEAD + 1):
+                name = name_of(read[0] + ahead, read[1])
+                if self._has(name):
+                    return [name]
+            self._record_read = (record.number, record.index)
+        return None
 
     def _gaps(self, found: Survey) -> Optional[List[Segment]]:
         """Of the segments of new events a look found without a receipt
@@ -1267,8 +1332,15 @@ class IndexFolder(object):
         leaves its events out, and nothing that is stored afterwards tells the two
         apart.
 
-        So the files are asked. A segment that has a receipt now was being written
-        while the folder was listed: it is not part of this look, and no gap. For the
+        So the files are asked. A segment that has a receipt now, which neither the
+        listing nor the first question for it by its name (`_asked`) found, makes the
+        look be taken again: the next one reads the receipt and goes by what it
+        says. Such a segment was once taken for one that was being written while
+        the folder was listed, and left out of the look without a word. A receipt
+        is reserved before its segment is in place, so that is not what it was: a
+        shared folder had answered "no such file" for a receipt that was there, a
+        search answered without events it had acknowledged and called that exact,
+        and a sweep removed the segment and its receipt for good. For the
         others: the record after the one the look went by is not stored, and that one
         still is, so it is the newest, because the records that are stored have no
         gap (`_drop_records`). Then no record spoke for these segments up to that
@@ -1293,9 +1365,7 @@ class IndexFolder(object):
                 gaps.append(segment)
             else:
                 late = True
-        if not gaps and not late:
-            return gaps
-        if self._crossed(found):
+        if late or self._crossed(found):
             return None
         return [segment for segment in gaps if self._there(segment)]
 
@@ -2960,7 +3030,24 @@ class IndexFolder(object):
         # Nor is a rewrite nobody's that says the record is behind (`_ahead`): the
         # record that named it is not stored, and it may hold the only copy of events.
         kept = set(segment.id for segment in self._ahead(looked)) if old else ()
-        return [segment for segment in old if segment.id not in kept]
+        # And none goes whose receipt is there when it is asked for by its name now,
+        # published or reserved: the look that called the segment abandoned was told
+        # otherwise, by a listing and by one question, and what is removed here is
+        # removed with its receipt, for good.
+        return [segment for segment in old
+                if segment.id not in kept and not self._receipted(segment)]
+
+    def _receipted(self, segment: Segment) -> bool:
+        """Whether a segment of new events has a receipt that is no cancellation,
+        asked for by its name."""
+        if segment.replaces:
+            return False
+        try:
+            length = self._receipt_at(receipt_name(segment.id, segment.size,
+                                                   segment.index_uid))
+        except ValueError:
+            return False              # an id no receipt can be named for
+        return length is not None and length != len(VOID)
 
     def _void_age(self) -> float:
         """How old a void receipt is when it is put away (`VOID_SECONDS`)."""

@@ -788,10 +788,14 @@ def test_a_sweep_keeps_a_rewrite_when_the_record_that_names_it_is_not_listed(
     other = open_at(tmp_path, kind, "other")
     asked = lists(monkeypatch, other,
                   lambda names, number: [name for name in names if name != newest])
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
     folder = other._folder("t")
-    with folder.locked():
-        folder.sweep()
-    assert asked
+    # The look of the sweep asks for the record after the one it is shown, as every
+    # look does now: the sweep ends there, names the record, and removes nothing.
+    with pytest.raises(EngineError, match="does not (list|name) 1 of the") as failed:
+        with folder.locked():
+            folder.sweep()
+    assert asked and newest in str(failed.value)
     monkeypatch.undo()
     assert os.path.exists(path)
     whole(tmp_path, kind, 12)
@@ -801,7 +805,9 @@ def test_a_rewrite_read_from_a_listing_of_the_index_as_it_was_is_not_committed(
         tmp_path, monkeypatch, kind):
     """One step earlier than the commit: the listing a second round of a forced merge
     reads its segments from is the one from before the first round. It shows the
-    segments the first round merged, and neither the merged segment nor its record."""
+    segments the first round merged, and neither the merged segment nor its record.
+    The look asks for the record after the one it is shown, finds it, and is taken
+    again: nothing is read from the listing of the index as it was."""
     writer = open_at(tmp_path, kind, "writer")
     writer.create_index("t")
     fill(writer, 4)
@@ -817,9 +823,8 @@ def test_a_rewrite_read_from_a_listing_of_the_index_as_it_was_is_not_committed(
     # The record before could not be removed: the stale listing still finds it.
     monkeypatch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
     lists(monkeypatch, writer, as_it_was)
-    with pytest.raises(EngineError, match="not part of it any more") as failed:
-        writer.compact("t")
-    assert stale and failed.value.status == 409
+    writer.compact("t")
+    assert stale
     monkeypatch.undo()
     whole(tmp_path, kind, 12)
     writer.compact("t")                          # run again, it goes through
@@ -873,9 +878,9 @@ def test_a_look_that_stays_behind_ends_the_rewrite_and_changes_nothing(
 
     monkeypatch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
     lists(monkeypatch, writer, behind)
-    with pytest.raises(EngineError, match="does not show what this rewrite knows") as failed:
+    # The look itself says it: the record after the one it is shown is stored.
+    with pytest.raises(EngineError, match="does not (list|name) 1 of the") as failed:
         writer.compact("t")
-    assert failed.value.status == 503
     assert store.RECEIPT_WAIT_VARIABLE in str(failed.value)
     # Not looked at for ever. In a bucket the segments the merge replaced stay for a
     # while, and by the record before the merge they are segments without a receipt:

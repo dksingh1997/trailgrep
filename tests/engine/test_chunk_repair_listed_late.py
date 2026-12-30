@@ -459,14 +459,16 @@ def test_verify_does_not_pass_an_index_it_read_by_a_record_that_is_not_the_newes
     before = stored(writer)
     checker = opened(tmp_path)
     late(monkeypatch, checker, None, [newest])
-    verified = checker.verify_index("t")
-    assert verified["events"] == 1, "the look is by the record from before the merge"
-    assert verified["unresolved"] == 1, "and the verification says so"
-    assert "not read by its newest commit record" in verified["undecided"][0]
+    # A look asks for the record after the one it went by, by its name. It is stored
+    # and the folder does not list it: the look is not by the newest record, and no
+    # call answers by it. Verify and repair say which record, and change nothing.
+    with pytest.raises(EngineError, match="does not list") as refused:
+        checker.verify_index("t")
+    assert newest in str(refused.value)
     for options in OPTIONS:
-        with pytest.raises(EngineError, match="not read by its newest commit record") as stopped:
+        with pytest.raises(EngineError, match="does not list") as stopped:
             checker.repair("t", **options)
-        assert stopped.value.status == 409 and "Nothing was changed" in str(stopped.value)
+        assert newest in str(stopped.value)
     monkeypatch.undo()
     assert stored(writer) == before
     verified = opened(tmp_path).verify_index("t")

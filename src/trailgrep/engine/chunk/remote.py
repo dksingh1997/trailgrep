@@ -834,6 +834,7 @@ class Bucket(object):
         self._settle = settle
         self._leases: Optional[_LeaseStore] = None
         self._counts = {"gets": 0, "lists": 0, "puts": 0, "deletes": 0, "bytes_read": 0,
+                        "newest_asked": 0,
                         "bytes_written": 0, "cache_hits": 0}
         self._count_lock = threading.Lock()
         self._fill_lock = threading.Lock()
@@ -918,7 +919,9 @@ class Bucket(object):
     def stats(self) -> Dict[str, int]:
         """What this object asked of the store since it was made: `gets`, `lists`,
         `puts`, `deletes`, their sum as `requests`, `bytes_read`, `bytes_written`, and
-        the parts the cache answered (`cache_hits`)."""
+        the parts the cache answered (`cache_hits`). `newest_asked`: how many of the
+        `gets` were the requests by key that a look sends after its listing, for the
+        commit record it went by and for the one after it (`IndexBucket._crossed`)."""
         with self._count_lock:
             out = dict(self._counts)
         out["requests"] = out["gets"] + out["lists"] + out["puts"] + out["deletes"]
@@ -1757,6 +1760,10 @@ class IndexBucket(IndexFolder):
         #: The listing the last look read a commit record for, and the name of that
         #: record (None: the listing shows none for this index).
         self._went_by: Optional[Tuple[Any, Optional[str]]] = None
+        #: The listing that was kept because its commit record was still the newest
+        #: when that was asked a moment ago (`_unchanged`): the look that is taken
+        #: from it does not ask the same two questions once more (`survey`).
+        self._vouched: Any = None
         #: The tag the settings had when `meta` read them under the lease: what
         #: `write_meta` writes them back on.
         self._read_tag = ""
@@ -1820,6 +1827,7 @@ class IndexBucket(IndexFolder):
                     and not any(parts[3] == len(PENDING) for parts in seen[6].values()) \
                     and self._unchanged(seen):
                 self._checked = time.monotonic()
+                self._vouched = seen
                 kept = True
             if kept:
                 if view is not None:
@@ -2532,6 +2540,7 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
+        behind: Optional[List[str]] = None
         patience: Optional[Iterator[bool]] = None
         left = LOOKS
         while left:
@@ -2583,8 +2592,7 @@ class IndexBucket(IndexFolder):
                                              for name, size in sizes.items()),
                                  record, unread, [(entry[0], entry[1]) for entry in seen[4]],
                                  uid, strict, receipts, gated)
-            if found.record is not None:
-                self._record_read = (found.record.number, found.record.index)
+            self._read(found)
             if found.lost or found.resized or found.unread:
                 # Once more before the index is called damaged, and before `repair`
                 # goes on without a segment (`IndexFolder.survey`).
@@ -2619,6 +2627,7 @@ class IndexBucket(IndexFolder):
                         continue
                     if unlisted:
                         raise self._listed_late(unlisted)
+            newer: Optional[List[str]] = None
             if found.unacked:
                 # What a folder does with such a look (`IndexFolder.survey`), with the
                 # objects asked for by their keys. Without it, a look that a commit
@@ -2629,11 +2638,27 @@ class IndexBucket(IndexFolder):
                 gaps = self._gaps(found)
                 if gaps is not None:
                     found.unacked = gaps
-                elif left:
+                newer = self._newer(found, gaps is None)
+            elif found.record is not None:
+                asked = self._vouched is seen and self._went_by == (seen, name_of(
+                    found.record.number, found.record.index))
+                newer = self._newer(found, False if asked else None)
+            self._vouched = None
+            if newer is not None:
+                # `IndexFolder.survey`: a look that is not by the newest commit record
+                # is taken again, and one that is shown the same record twice with the
+                # next one stored is listed again for the time of a reservation.
+                if newer and newer == behind:
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if not next(patience, False):
+                        raise self._listed_late(newer)
+                    left += 1
+                behind = newer
+                if left or not found.unacked:
                     self._forget()
                     continue
-                else:
-                    found.doubted = True
+                found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
@@ -2668,6 +2693,30 @@ class IndexBucket(IndexFolder):
     def _there(self, segment: Segment) -> bool:
         """`IndexFolder._there`: the object is asked for by its key."""
         return self.bucket.exists(segment.remote.key)
+
+    def _crossed(self, found: Survey) -> bool:
+        """`IndexFolder._crossed`, with the keys asked for side by side: every look
+        asks, and it is one wait for it and not two."""
+        record = found.record
+        if record is None:
+            return False
+        own = ("", tag_of(found.uid))
+        names = [name_of(record.number + 1, record.index)] + [
+            name for number, name in found.records
+            if number == record.number and (parts_of(name) or (0, None))[1] in own]
+        said: Dict[str, bool] = {}
+
+        def ask(name: str) -> Callable[[], None]:
+            def call() -> None:
+                said[name] = self.bucket.exists(self.prefix + name)
+            return call
+
+        self.bucket.run_all([ask(name) for name in names])
+        self.bucket._count("newest_asked", len(names))
+        if len(said) != len(names):
+            raise EngineError("chunk engine: the commit records of the index %s could "
+                              "not be asked for" % (self.name,), status=503)
+        return said[names[0]] or not any(said[name] for name in names[1:])
 
     def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
         """`IndexFolder._listed_late`, in the words of a store."""
