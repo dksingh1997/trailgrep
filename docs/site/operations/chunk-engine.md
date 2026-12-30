@@ -404,6 +404,43 @@ What the engine does about it:
   and a sweep removes no segment as abandoned. And before a sweep removes a
   segment of new events as abandoned it asks for the receipt once more, by its
   name: a segment whose receipt is published or reserved stays.
+- **Nor does a receipt that is found afterwards say when it was written.** A
+  search asks once more, after it has run, for the receipt of every segment its
+  look had without one. A receipt that was there by then was taken for one that a
+  writer published during the search, and the segment was left out of an answer
+  that was called exact. A folder that had said "no such file" two, three or four
+  times for a receipt that was there, and a bucket that had said so twice, were
+  answered that way until 31 December 2026: a search, a count and an aggregation
+  were short of events that had been acknowledged before they began and said
+  nothing, and `trailgrep engine verify` counted the index without them and said
+  ok. Now a receipt that says "published" at that question has the look taken
+  again and the search run again, four looks at most (`RECEIPT_LOOKS`, fixed in
+  the code). The answer of a look that has the segment is whole. When the last
+  look is still without it, the answer has `"partial": true` and a total that is
+  not exact. `trailgrep engine verify` takes its look again in the same way and
+  reports what the last look is still without as unresolved; the figures of an
+  index name such segments in `num_unacknowledged_splits` beside the figures of
+  the rest. A deletion that every look leaves such a segment out of fails with
+  status 503, deletes nothing and says to run it again: it would have passed over
+  the events and said that it was done. `trailgrep engine move` does not copy
+  from an answer that says it is not whole, and reports the index as failed.
+  Three things stay as they were. An index
+  whose segments all have a receipt is not asked anything more. A segment that
+  still has no receipt, or whose look was not sure, gives `"partial": true` after
+  one search. And a segment whose receipt is a cancellation by then is left out
+  of an answer that is exact.
+- **A segment is removed as abandoned only after the name of its receipt is
+  taken.** The question a sweep asks before it removes a segment of new events
+  that is an hour old, and `trailgrep engine repair --unacknowledged drop` before
+  it removes one, can be answered "no such file" like those before it. Until
+  31 December 2026 a published segment was then removed, and its events were gone
+  for good. Now both write a void receipt under the name of the receipt, with a
+  write that succeeds only when nothing has that name. A segment whose receipt
+  is stored, published or reserved, stays, whatever the store answers about it;
+  one that has none is cancelled first and removed after, so a writer that
+  publishes late is told that its batch was cancelled. A store that cannot write
+  on that condition (none of the built-in ones) is asked for the receipt as
+  before.
 - **A sweep removes nothing as abandoned while a newer commit record is stored.**
   A segment that was written in the place of others and that no commit record names
   is removed once it is an hour old. A sweep whose listing left out the newest
@@ -496,9 +533,10 @@ in a folder does, with the objects asked for by their keys:
   over, and what only it named was part of nothing. Now the name of the record is
   asked for by itself as well, which is still a check and not a guarantee.
 
-`trailgrep engine verify` does not look again in a bucket for a segment that got
-its receipt while the index was listed: that segment was published after the
-command began.
+`trailgrep engine verify` looks again in a bucket, as it does in a folder, for a
+segment whose receipt is there when it is asked for after the look, four looks
+at most. Until 31 December 2026 it took such a segment for one that was published
+after the command began, and said ok without it.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, for the
 folder of an index that is listed again, for the two commands, for the look a
