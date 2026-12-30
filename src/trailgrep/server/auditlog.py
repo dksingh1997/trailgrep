@@ -76,6 +76,10 @@ OUTBOX_SCAN_LEAST, OUTBOX_SCAN_MOST = 100, 1000000
 #: How many waiting events are taken out of the outbox at a time, at least and at most:
 #: the first lot is the size of the page, each one after it twice the one before.
 READ_LEAST, READ_MOST = 64, 2000
+#: How far the events that wait are counted for the note of a read that stopped at
+#: `OUTBOX_SCAN`: this many times that number, 100,000 as a rule. Where more wait, the
+#: note says "more than". Counting an event takes a hundredth of looking at it.
+BACKLOG_COUNT_TIMES = 5
 #: A search of the index that could not fill the page is made again for this many times
 #: the events (see the top of this file), up to the most the server lets one search
 #: return; that many where its setting cannot be read.
@@ -391,9 +395,13 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
     for event in waiting:
         found[_event_key(event)] = event
     if cut is not None:
-        note = ("%d audit events wait to be indexed, more than one read looks at (%d). "
+        # Counted up to a number: a count of every one would take longer the more wait,
+        # which nothing else of a read does.
+        most = OUTBOX_SCAN * BACKLOG_COUNT_TIMES
+        waits = app.store.audit_backlog(most + 1)
+        note = ("%s audit events wait to be indexed, more than one read looks at (%d). "
                 "They are indexed once the sysindex service runs."
-                % (app.store.audit_backlog(), OUTBOX_SCAN))
+                % (waits if waits <= most else "More than %d" % most, OUTBOX_SCAN))
 
     def placed(events: List[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
         """The events that have their place in the log for certain: nothing that was

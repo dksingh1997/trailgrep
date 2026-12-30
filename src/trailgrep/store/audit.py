@@ -21,6 +21,10 @@ the place, `(millisecond, event id)`, of the last event of the read before it:
     last = events[-1]
     more = store.waiting_audit(below=(1798106400123, last["event_id"]), limit=500)
 
+The table has an index on that order (`audit_outbox_place`), so a read costs what it
+returns: the newest 50 of a million waiting events are read as fast as the newest 50 of
+a hundred.
+
 Why the millisecond and the id. The index keeps the time of an audit event to the
 millisecond and its id, and nothing else that says where it stood among its neighbours.
 An event must keep its place when it moves from the outbox to the index, or a reader that
@@ -55,6 +59,15 @@ _LAST_MILLI = 253402300800 * 1000 - 1
 #: the ones after it.
 _MILLI_BITS, _MICRO_BITS, _CHANCE_BITS = 48, 10, 70
 _CHANCE_BYTES = 9
+#: The statements of `waiting_audit`. Each one follows the index `audit_outbox_place`
+#: (migration 6 of `schema.py`), which is on `MILLI_SQL` and the event id: a read starts
+#: at its place in the index and takes what it returns, however many events the outbox
+#: holds and however many share a millisecond. A statement that names the order in
+#: other words would be answered by reading and sorting the whole table.
+_WAITING = "SELECT id, event FROM audit_outbox"
+_NEWEST_FIRST = " ORDER BY %s DESC, event_id DESC LIMIT ?" % MILLI_SQL
+_REST_OF_MILLI = ("%s WHERE %s = ? AND event_id < ? ORDER BY event_id DESC LIMIT ?"
+                  % (_WAITING, MILLI_SQL))
 
 
 def outbox_time(micros: int) -> str:
@@ -210,7 +223,9 @@ class AuditMixin:
         since: a millisecond since 1970: only events at it or later.
         limit: how many at most.
 
-        Each event is what `drain_audit` gives: the document to index, plus `id`.
+        Each event is what `drain_audit` gives: the document to index, plus `id`. The
+        read follows the index of the outbox on this order: it costs what it returns,
+        whatever the outbox holds.
         """
         if below is not None and not (
                 isinstance(below, tuple) and len(below) == 2 and type(below[0]) is int
@@ -221,25 +236,35 @@ class AuditMixin:
                                   field="since")
         if type(limit) is not int or limit < 1:
             raise ValidationError("limit must be a positive integer", field="limit")
-        where, values = [], []  # type: List[str], List[Any]
+        top = floor = None      # the milliseconds of the two bounds, as the table has them
+        after = ""              # the id of the place, where it names an event
         if below is not None and below[0] <= _LAST_MILLI:
             if below[0] < 0:
                 return []
-            # The first term is the one an index on the millisecond can start from.
-            where.append("%s <= ? AND (%s < ? OR event_id < ?)" % (MILLI_SQL, MILLI_SQL))
-            values.extend([_milli_text(below[0])] * 2 + [below[1]])
+            top, after = _milli_text(below[0]), below[1]
         if since is not None and since > 0:
             if since > _LAST_MILLI:
                 return []
-            where.append("%s >= ?" % MILLI_SQL)
-            values.append(_milli_text(since))
-        text = "SELECT id, event FROM audit_outbox"
-        if where:
-            text += " WHERE " + " AND ".join(where)
-        text += " ORDER BY %s DESC, event_id DESC LIMIT ?" % MILLI_SQL
-        values.append(limit)
+            floor = _milli_text(since)
+        if top is not None and floor is not None and floor > top:
+            return []
+        rows = []  # type: List[Tuple[int, str]]
         with self._reading() as conn:  # type: ignore[attr-defined]
-            rows = conn.execute(text, values).fetchall()
+            if after:
+                # What is left of the millisecond of the place: the events after the id.
+                rows = conn.execute(_REST_OF_MILLI, (top, after, limit)).fetchall()
+            if len(rows) < limit:
+                # Then the milliseconds before it, or every one where there is no place.
+                where, values = [], []  # type: List[str], List[Any]
+                if top is not None:
+                    where.append("%s < ?" % MILLI_SQL)
+                    values.append(top)
+                if floor is not None:
+                    where.append("%s >= ?" % MILLI_SQL)
+                    values.append(floor)
+                text = _WAITING + (" WHERE " + " AND ".join(where) if where else "")
+                rows += conn.execute(text + _NEWEST_FIRST,
+                                     values + [limit - len(rows)]).fetchall()
         events = []
         for outbox_id, body in rows:
             event = json.loads(body)
@@ -263,8 +288,18 @@ class AuditMixin:
                 removed += cursor.rowcount
         return removed
 
-    def audit_backlog(self) -> int:
+    def audit_backlog(self, most: Optional[int] = None) -> int:
         """How many events wait in the outbox. A number that keeps growing means the
-        drainer is not running."""
+        drainer is not running.
+
+        most: count no further than this. The answer is `most` when that many wait or
+        more, and the count costs what it counted, not what the outbox holds: for a
+        caller that answers a request and must not take longer the more events wait.
+        """
+        if most is not None and (type(most) is not int or most < 1):
+            raise ValidationError("most must be a positive integer", field="most")
         with self._reading() as conn:  # type: ignore[attr-defined]
-            return conn.execute("SELECT COUNT(*) FROM audit_outbox").fetchone()[0]
+            if most is None:
+                return conn.execute("SELECT COUNT(*) FROM audit_outbox").fetchone()[0]
+            return conn.execute("SELECT COUNT(*) FROM (SELECT 1 FROM audit_outbox LIMIT ?)",
+                                (most,)).fetchone()[0]
