@@ -207,10 +207,12 @@ next time it looks, within 10 seconds. A case notification waits in the store un
 the holder sends it. A test message to a destination is sent at once, by the process
 that answered.
 
-One kind of work waits in the memory of the process that answered: alert deliveries
-that a request asks for, which today means the alerts opened from a backtest with
-`notify`. They are sent only once that process holds the lease, and they are lost if
-it stops first. Send such a request to the process that holds the lease;
+One kind of work is not taken up by the holder at once: alert deliveries that a request
+asks for, which today means the alerts opened from a backtest with `notify`. They are
+written to the store and wait in the process that answered. They are sent once that
+process holds the lease. If it stops or is killed first they are not lost: the process
+that next takes the lease, or the holder the next time it starts, sends them. To have
+them sent without that wait, send such a request to the process that holds the lease;
 `process.lease.holder` in the status names it.
 
 ## A job runs once for each interval

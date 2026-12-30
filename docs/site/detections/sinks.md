@@ -227,7 +227,9 @@ For three alerts below `critical`, the digest of this sink reads:
 A sink that sends records to a machine, such as the webhook sink, sends the full records
 of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.digest`.
 
-> **Warning** Held alerts are kept in the memory of the Trailgrep process. If the process stops before the window ends, the held alerts are not sent. They stay recorded as detections in Trailgrep.
+A held alert does not depend on the process staying alive. It is written to the metadata
+store before its delivery status becomes `queued`, and a process that starts after a
+restart or a kill goes on with the same window. See [After a restart](#after-a-restart).
 
 ## Rate limits
 
@@ -262,6 +264,44 @@ This sink allows a limited number of messages per minute. These alerts were reco
 
 Alerts that were held back are still recorded as detections. The limit changes what is
 sent, not what is detected.
+
+## After a restart
+
+Alerts that wait to be sent are written to the metadata store. They are not only in the
+memory of the process. That covers three places: the queue between rule evaluation and
+delivery, the open digest of a sink, and the alerts a rate limit held back for its
+summary.
+
+When the process is stopped, restarted or killed (`kill -9`, a crash, a container that is
+replaced), the process that next does the delivery work takes up what waited:
+
+| What waited | What the next process does |
+|---|---|
+| An alert in the queue | Delivers it. A sink that already has a delivery record for the alert is skipped |
+| An open digest | Goes on with the window the digest had. The digest is sent when that window ends, or at once when the window ended while no process ran. Alerts that arrive before then join it |
+| A digest or a summary that was being sent | Sends it again at once, with the same alerts in the same order |
+| Alerts held back by a rate limit | Sends the summary when the minute is over, or at once when it ended while no process ran |
+
+A process that is stopped in the normal way still sends its open digests before it ends.
+What it has no time left for stays in the store for the next start.
+
+Delivery is at least once. The delivery record of a digest or a summary and the removal
+of its alerts from the store are one transaction, so a message that was recorded as sent
+is not sent again. One case can repeat a message: the process is killed after the
+destination accepted the message and before the record was written. The repeat has the
+same content and the same idempotency key as the first message. The webhook, Tines and
+Torq sinks send that key in the `Idempotency-Key` header, so a receiver can drop the
+repeat. A destination that does not look at such a key can get the message twice.
+
+After the restart a destination that fails is handled as before: the retries of
+[Delivery and retries](#delivery-and-retries) run, and a message that still fails gets a
+`failed` delivery record and is not sent later.
+
+Alerts that waited for a sink that was deleted in the meantime are not sent. Each gets a
+delivery record with the status `failed` and the reason `unknown_sink`.
+
+What is written survives the kill of the process. It is a row of the metadata store like
+an alert or a delivery record, and is in every backup of that store.
 
 ## Resolve notifications
 
@@ -458,8 +498,12 @@ https://events.pagerduty.com/v2/enqueue
 
 - No sink was tested against its live service. The tests check the exact request each sink
   builds, and the delivery engine with a fake transport and a fake clock.
-- Circuit breaker, rate limit, digest and duplicate state are kept in memory, per process.
-  They start empty after a restart and are not shared between several Trailgrep processes.
+- Circuit breaker state, the count of a rate limit and duplicate state are kept in memory,
+  per process. They start empty after a restart and are not shared between several
+  Trailgrep processes. Alerts that wait to be sent are in the metadata store. See
+  [After a restart](#after-a-restart).
+- The functions of `trailgrep.sinks`, called without the server, hold alerts in the memory
+  of the `DeliveryState` they are given. Only the server writes them to its store.
 - A sink connects directly. HTTP proxies are not supported.
 - An alert that fails for a sink after its retries is not retried later by the sink. It
   stays recorded in Trailgrep with its delivery records.
