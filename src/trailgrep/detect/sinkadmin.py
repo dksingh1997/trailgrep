@@ -13,9 +13,12 @@ from typing import Any, Callable, Dict, List, Optional
 from .alerting import epoch, iso
 from .delivery import delivery_record
 
-__all__ = ["SinkAdmin", "SinkProblem", "sink_view", "SEVERITIES"]
+__all__ = ["SinkAdmin", "SinkProblem", "sink_view", "SEVERITIES", "ROUTING"]
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+#: What decides which alerts a sink gets. A change that leaves one of them out, and
+#: gives no `routes` either, keeps what is stored (`SinkAdmin.update`).
+ROUTING = ("min_severity", "include_tags", "exclude_tags", "rule_ids", "exclude_rule_ids")
 _VIEW_KEYS = ("id", "kind", "status", "routes", "last_delivery_at", "failures_24h", "last_error",
               "last_error_at", "created_at", "updated_at", "created_by", "updated_by",
               "deliveries", "breaker")
@@ -208,15 +211,36 @@ class SinkAdmin(object):
         except SinkError as err:
             raise SinkProblem(str(err), getattr(err, "field", None))
 
+    @staticmethod
+    def _routing(body: Dict[str, Any], raw: Dict[str, Any],
+                 stored: Optional[Dict[str, Any]] = None) -> None:
+        """A change that says nothing about where alerts go changes nothing about it.
+
+        The rest of a sink is replaced by what is sent. A routing restriction is kept
+        when the request names neither it nor `routes`: a form that shows two of the
+        five must not remove the other three, and so send a destination alerts it was
+        told to leave out. `routes`, when it is sent, is the whole routing. A
+        restriction named with null is removed, and so is one that is an empty list."""
+        whole = isinstance(raw.get("routes"), list)
+        for key in ROUTING:
+            if key in body:
+                if body[key] is None:
+                    del body[key]
+            elif not whole and (stored or {}).get(key):
+                body[key] = stored[key]
+
     def create(self, raw: Any, actor: Any = None) -> Dict[str, Any]:
         body = self._body(raw)
+        self._routing(body, raw)
         self._check(body)
         return self._view(self.store.create("sinks", body, actor=actor))
 
     def update(self, sink_id: str, raw: Any, actor: Any = None) -> Optional[Dict[str, Any]]:
-        if not self.store.exists("sinks", sink_id):
+        record = self.store.find("sinks", sink_id)
+        if record is None:
             return None
         body = self._body(raw)
+        self._routing(body, raw, dict(record.body))
         self._check(body, self._reveal(sink_id))
         return self._view(self.store.update("sinks", sink_id, body, actor=actor))
 
