@@ -7,8 +7,9 @@
 `source` and `target` are two engine objects (`trailgrep.engine.open_engine`). Only the
 methods every engine has are used, so a move works between any two providers. On the
 source only reading methods are called (`list_indexes`, `search`, `index_caps`,
-`retention`, `commit_timeout`): nothing on it is deleted or changed, and going back is a
-matter of pointing the server at it again.
+`retention`, `commit_timeout`, and `index_uid` and `index_origins` where it has them):
+nothing on it is deleted or changed, and going back is a matter of pointing the server
+at it again.
 
 How one index is moved (`move_index`):
 
@@ -59,6 +60,18 @@ without making duplicates or leaving foreign events in: the index is reported as
 `differs`, the days are named, and nothing is written and nothing is deleted. What to
 do with it is for the person who runs the move; `force` deletes the index on the
 target and copies it whole.
+
+What the copy is told. An index on the target is another index than the one on the
+source: the engines give them different identities (`Engine.index_uid`), and whoever
+wrote down how far it had got with the source (`trailgrep ingest` does, for each file)
+would take the copy for an index that has none of it and send everything again. So an
+index that verified is told where it came from (`_hand_on`): the identity of the source
+index, and the moment the move started to read it, which is what the copy holds. A
+source that makes events searchable only after its commit timeout is taken to hold, at
+that moment, what it was given up to one commit timeout earlier. What the source was
+told about its own origins is handed on behind that. An index that did not verify is
+told nothing. A target with no place for it (`set_index_origins`) leaves it to the
+caller: the report carries `origins`, `origins_kept` and `target_uid`.
 
 The same engine under two addresses. Deleting on the target would then delete on the
 source. Before anything is copied, and before `force` deletes anything, a small empty
@@ -511,6 +524,8 @@ def _move_index(source: Any, target: Any, name: str, force: bool,
                 sleep: Callable[[float], Any]) -> Dict[str, Any]:
     """`move_index` once the two engines are known to be two."""
     size = max(1, min(int(page), MAX_PAGE))
+    began = time.time()                 # what the source holds now is what is copied
+    origins = _origins(source, name, began)
     total, days = _census(source, name)
     settings = _settings(source, name)
     report = {"index": name, "status": "moved", "ok": False, "source_documents": total,
@@ -614,8 +629,55 @@ def _move_index(source: Any, target: Any, name: str, force: bool,
         report["notes"].append("the commit timeout is %d seconds on the source and %d on "
                                "the target" % (settings["commit_timeout_secs"],
                                                now["commit_timeout_secs"]))
+    if not report["differences"]:
+        _hand_on(target, name, origins, report)
     report["ok"] = not report["differences"]
     return report
+
+
+def _origins(source: Any, name: str, began: float) -> List[Dict[str, Any]]:
+    """What a copy of the index that is read from `began` on is a copy of, nearest
+    first (`Engine.index_origins`): the index itself, and behind it what it was copied
+    from. Empty when the source cannot say what its index is.
+
+    A source that does not make an event searchable at once may have accepted, in the
+    seconds before `began`, events that the copy does not find. The copy is then said
+    to hold what the source was given up to one commit timeout before `began`: what
+    is written down as sent later than that is sent again, where it may be there
+    twice, and never taken to be there when it is not."""
+    asked = getattr(source, "index_uid", None)
+    uid = asked(name) if callable(asked) else None
+    if uid is None:
+        return []
+    at = began
+    if not getattr(source, "commits_immediately", False):
+        at -= float(source.commit_timeout(name))
+    older = getattr(source, "index_origins", None)
+    return [{"uid": str(uid), "at": at}] + (list(older(name)) if callable(older) else [])
+
+
+def _hand_on(target: Any, name: str, origins: List[Dict[str, Any]],
+             report: Dict[str, Any]) -> None:
+    """The index verified: tell the copy on the target what it is a copy of. A target
+    that cannot be told leaves `origins_kept` false in the report, for the caller to
+    keep `origins` somewhere else. One that can and fails makes the index one that did
+    not verify: the next move finds it there, compares it again and tells it then."""
+    if not origins:
+        return      # a source that cannot say what its index is: there is nothing to tell
+    asked = getattr(target, "index_uid", None)
+    report.update(origins=origins, origins_kept=False,
+                  target_uid=asked(name) if callable(asked) else None)
+    keep = getattr(target, "set_index_origins", None)
+    if not callable(keep):
+        return
+    try:
+        keep(name, origins)
+    except EngineError as err:
+        report["differences"].append(
+            "the events are all there, and the index could not be told where they came "
+            "from (%s). Run the move again: it compares the index and tells it then" % (err,))
+        return
+    report["origins_kept"] = True
 
 
 def move_all(source: Any, target: Any, names: Optional[Sequence[str]] = None,

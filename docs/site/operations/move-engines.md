@@ -127,6 +127,8 @@ detections included:
    standard error says how far each index is.
 4. It waits until the new engine has made the events searchable, then compares the
    counts and, when they are equal, the events themselves.
+5. It tells each index that verified which index it is a copy of, and as of when: the
+   moment the command started to read it. See "Ingest after the move".
 
 An event is copied as the engine in use stores it: every field with its value, its
 time, its type, its id, the file it came from and the time it was ingested. The text
@@ -220,6 +222,49 @@ trailgrep doctor
 
 Keep the old engine and its data until you are sure. It costs disk space and nothing
 else.
+
+## Ingest after the move
+
+`trailgrep ingest` remembers in the data directory which files it ingested, for each
+index apart. The index on the new engine is another index than the one the files went
+into, so the command would take it for one that holds none of them and ingest every
+file again: the copy would hold every event twice.
+
+The move prevents that. An index that verified is told which index it is a copy of
+and the moment the command started to read that index. `trailgrep ingest` asks the
+engine, and gives the copy what it remembered for the index it was copied from, up
+to that moment. The first run for the new engine therefore reads only the files that
+arrived since, and says "were ingested before" of the others. From then on the two
+indexes have lists of their own. A file that you ingest into the new engine is not
+taken to be in the old one: when you go back, the command reads it for the old
+engine, once. An index that did not verify is told nothing.
+
+Three things to know:
+
+- **Where it is kept.** The built-in engine keeps it in the settings of the index, so
+  it travels with the index and any data directory finds it. Quickwit has no place for
+  it. For such an engine the command writes it into the data directory it runs with
+  (`ingest.db`), where `trailgrep ingest` looks. Run the move with the data directory
+  that `trailgrep ingest` uses. An ingest that runs with another data directory, on
+  another machine for example, does not find it and reads every file again for the
+  new engine.
+- **Files ingested just before the move, from Quickwit.** Quickwit makes an event
+  searchable up to one commit timeout after it accepted it (10 seconds unless the
+  index says otherwise), and the move copies what a search finds. So a copy from
+  Quickwit is taken to hold what was ingested up to one commit timeout before the
+  move started. A file that was ingested later than that is read again for the new
+  engine, where its events may then be twice. Wait one commit timeout after the last
+  ingest before you start the move, and there is no such file. The built-in engine
+  makes an event searchable at once and needs no wait.
+- **Run the move again and it tells the index again.** After a move that copied the
+  missing days, the copy is told the later moment, and the command does not send it
+  what the move brought.
+
+A copy of the folder of the built-in engine that you make with the file system (to
+another disk, or back from a backup) is the same index for the command: it has the
+same identity, which is in its settings, and nothing is read again. The command
+cannot tell two such copies apart. If you ingest into both of them, use
+`trailgrep engine move` to make the second one.
 
 ## Go back
 

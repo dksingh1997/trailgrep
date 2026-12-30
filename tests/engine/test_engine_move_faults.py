@@ -18,7 +18,8 @@ from trailgrep.engine.move import (_identity, _tally, move_all, move_index, plan
                                    target_document)
 
 READS = ("search", "list_indexes", "health", "index_exists", "index_caps", "field_types",
-         "retention", "commit_timeout", "describe", "calls")
+         "retention", "commit_timeout", "describe", "calls", "index_uid", "index_origins",
+         "commits_immediately")
 DAYS = ("2026-12-20", "2026-12-21", "2026-12-22")
 
 
