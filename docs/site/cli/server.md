@@ -86,6 +86,12 @@ FAIL  engine            /dev/null/chunks cannot be read and written  Fix: Check 
 `doctor` makes nothing: a folder it had to make to find out whether it can be written
 is taken away again.
 
+`doctor` waits for the engine no longer than the health checks do, 5 seconds unless
+the engine bound of [Health](../operations/health.md) is set. An engine that takes the
+connection and never answers fails the `engine` line with `no answer from` its address
+and `its health check has not answered for 5 seconds`. `engine show` and `engine move`
+wait no longer either, and say that the engine does not answer.
+
 When the settings are not usable, the checks that depend on them are skipped, so fix the
 `settings` line first. `--json` prints `{"ok": ..., "checks": [...]}` where each check has
 `name`, `ok`, `detail` and `fix`.
