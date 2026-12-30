@@ -24,6 +24,11 @@ query over the same range again updates the newest entry instead of adding one. 
 caller keeps the newest `history_per_user` entries. The owner of saved queries and of
 history is the user, however they signed in.
 
+A run is remembered in one store transaction, from the look at the newest entry to the
+write: two runs of one query at the same moment (two tabs, a dashboard and a script,
+two server processes on one data directory) are counted one after the other, and both
+are counted.
+
 `matched` of an entry is the number of events that matched, and only that. A run that
 stopped before it had counted them all (its `limit`, or the scan limit) knows how many
 it had found by then, not how many there are: the entry then has `matched` null,
@@ -233,19 +238,25 @@ class History(object):
         store = self.app.store
         mine = {"record": "history", "owner": owner}
         try:
-            newest = store.list(JOBS, mine, 1, order="desc").items
-            same = newest and all(newest[0].body.get(name) == entry[name]
-                                  for name in ("query", "start", "end"))
-            if same:
-                entry["runs"] = int(newest[0].body.get("runs") or 1) + 1
-                store.update(JOBS, newest[0].id, entry)
-                return
-            store.create(JOBS, entry, actor=principal)
-            keep = settings.load(self.app)["history_per_user"]
-            extra = store.count(JOBS, mine) - keep
-            if extra > 0:
-                for old in store.list(JOBS, mine, extra).items:
-                    store.delete(JOBS, old.id)
+            # One transaction, which holds the store's write lock from the look at the
+            # newest entry to the write. Outside one, two runs of the same query at the
+            # same moment both read the same count and one of them was lost; two first
+            # runs both added an entry; and the entries over the limit were counted and
+            # removed with new ones arriving in between.
+            with store.transaction():
+                newest = store.list(JOBS, mine, 1, order="desc").items
+                same = newest and all(newest[0].body.get(name) == entry[name]
+                                      for name in ("query", "start", "end"))
+                if same:
+                    entry["runs"] = int(newest[0].body.get("runs") or 1) + 1
+                    store.update(JOBS, newest[0].id, entry)
+                    return
+                store.create(JOBS, entry, actor=principal)
+                keep = settings.load(self.app)["history_per_user"]
+                extra = store.count(JOBS, mine) - keep
+                if extra > 0:
+                    for old in store.list(JOBS, mine, extra).items:
+                        store.delete(JOBS, old.id)
         except Exception as err:  # noqa: BLE001 - history is a convenience, the query ran
             self.app.log("query history was not written: %s: %s" % (type(err).__name__, err))
 
