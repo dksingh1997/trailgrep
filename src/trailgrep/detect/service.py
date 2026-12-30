@@ -559,8 +559,11 @@ class DetectService(object):
         return {"supported": not stream, "pending": False, "windows_missed": 0,
                 "note": STREAM_NOTE if stream else None}
 
-    def alert_stats(self, now: Optional[float] = None, days: int = 7) -> Dict[str, Dict[str, Any]]:
-        """Per rule: alerts in the last `days`, when it last fired, false-positive share."""
+    def alert_stats(self, now: Optional[float] = None, days: int = 7,
+                    visible: Any = None) -> Dict[str, Dict[str, Any]]:
+        """Per rule: alerts in the last `days`, when it last fired, false-positive share.
+        `visible` is `Visibility.alert` of a caller whose data scope is limited: only the
+        alerts and detections it gives are counted (None: every one)."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
         alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000)
@@ -569,6 +572,8 @@ class DetectService(object):
             page, cursor = alerts
             for alert in page:
                 seen += 1
+                if visible is not None and visible(alert) is None:
+                    continue            # outside the caller's data scope: not counted
                 row = out.setdefault(str(alert.get("rule_id")), {
                     "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
                 row["hits_7d"] += 1
@@ -593,6 +598,8 @@ class DetectService(object):
                     rule_ids=staging, start=now - days * 86400, time_field="_time",
                     suppressed=False, limit=1000):
                 if found.get("status") != "staging":
+                    continue
+                if visible is not None and visible(found) is None:
                     continue
                 row = out.setdefault(str(found.get("rule_id")), {
                     "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
@@ -681,15 +688,15 @@ class DetectService(object):
                                          % (type(err).__name__, err)]}
         return out
 
-    def rule_health(self) -> List[Dict[str, Any]]:
+    def rule_health(self, visible: Any = None) -> List[Dict[str, Any]]:
         """One row per rule that is evaluated, for the health page. Besides run state, a
         row says how noisy the rule is (`alerts_per_day` and `false_positive_share` over
         the last 7 days, `closed_false_positive_share` of the alerts that were closed, and
         `noisy`, by the thresholds of the noise report), whether it is muted and what
-        its last catch-up did."""
+        its last catch-up did. `visible`: as for `alert_stats`."""
         now = self.now()
-        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS)
-        week = self.alert_stats(now, days=7)
+        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS, visible=visible)
+        week = self.alert_stats(now, days=7, visible=visible)
         rows = []
         loaded, problems = self.rulebook.load()
         for rule, record in loaded:
@@ -780,10 +787,11 @@ class DetectService(object):
         return coverage(self.rulebook.rules(), self.connected_source_types())
 
     def noise(self, start: Optional[float] = None, end: Optional[float] = None,
-              limit: int = 100) -> Dict[str, Any]:
+              limit: int = 100, visible: Any = None) -> Dict[str, Any]:
         end = self.now() if end is None else end
         start = end - 7 * 86400 if start is None else start
-        return noise_report(self.detections, self.rulebook.rules(), start, end, limit)
+        return noise_report(self.detections, self.rulebook.rules(), start, end, limit,
+                            visible)
 
     def backtest(self, rule: Rule, start: float, end: float,
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,
