@@ -349,7 +349,7 @@ identity provider returned during the run.
 | Retries | A request that failed in a way that may be temporary is tried up to 3 times, and only when the action is safe to repeat. An action that is not, such as `okta.user.suspend`, is tried once |
 | Idempotency key | Every step of every run has its own key, recorded on the run. `webhook` sends it as the `Idempotency-Key` header |
 | Address checks | Requests go to `https` addresses only, and never to private, loopback or link-local addresses, unless a `webhook` step says otherwise |
-| Interrupted steps | If the server stops while a step is running, the step is tried again only when the action is safe to repeat. Otherwise the run fails and says that the outcome is unknown |
+| Interrupted steps | If the server stops while a step is running, the step is tried again only when the action is safe to repeat and the run may still go on. Otherwise the run fails and says that the outcome is unknown |
 | One process per step | A step is carried out by the server process that started it, and that process alone records how it ended. See "A step that takes long, and a server that stops" below |
 
 ### A step that takes long, and a server that stops
@@ -361,6 +361,12 @@ started or ended, and no process said that it is still working on one. Then anot
 server process, the one that runs the timer, takes the run over. It tries the step
 again when the action is safe to repeat. Otherwise it ends the run as failed and says
 that the outcome is unknown.
+
+It also ends the run as failed when the step may not be sent any more: response actions
+were switched off in the meantime, or the playbook was changed. A step that was on its
+way is then `failed` with its outcome unknown and the reason it was not repeated. It is
+never `skipped`, because its request may have arrived. Steps that had not started are
+`skipped`.
 
 So a step that is slow in a server that is alive is neither sent a second time nor
 written off. The timer also looks again at the moment it takes a run over: a run that

@@ -113,8 +113,9 @@ use and how to give a default.
 all, only for an action that is safe to repeat and only when the failure may be
 temporary: a timeout, a dropped connection, or an answer of 408, 429 or 500 and above.
 And a step that was interrupted by a server restart is picked up again only when the
-action is safe to repeat. A step that is merely slow is not interrupted: see "A step
-that takes long, and a server that stops" in [Response playbooks](index.md).
+action is safe to repeat and the run may still go on. A step that is merely slow is not
+interrupted: see "A step that takes long, and a server that stops" in
+[Response playbooks](index.md).
 
 > **Note** Every action that calls a vendor was written from that vendor's public API documentation and tested against a stand-in for the network that checks the method, the address, the headers and the body. None of them has been sent to the real service. Try each one against a test account first. "What each action changes and how to undo it" below lists them.
 

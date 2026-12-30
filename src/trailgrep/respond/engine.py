@@ -20,7 +20,9 @@ Rules the engine keeps:
 - A failed request is tried again only when the action is idempotent and the failure
   is one that can pass (a timeout, 408, 429, 5xx). At most three attempts.
 - A step found `running` with nobody running it (the server stopped in the middle) is
-  repeated only when its action is idempotent. Otherwise the step fails and says so.
+  repeated only when its action is idempotent and the run may still go on (see the
+  checks before every step). Otherwise the step fails, with its run, and says that its
+  outcome is unknown. It is never recorded as skipped: its request may have arrived.
 - A repeat is the same request. The moment a step was first started is kept on the run
   (`first_started_at` of the step) and given to every attempt as `Env.started`: the
   retries of one start and the repeat after a restart. An action whose request holds a
@@ -79,6 +81,15 @@ DEFAULT_EXPIRY_HOURS, MIN_EXPIRY_HOURS, MAX_EXPIRY_HOURS = 168, 1, 720
 INTERRUPTED = ("The server stopped while this step was running, so its outcome is unknown. "
                "It is not repeated because the action is not idempotent. Check the target, "
                "then request a new run if it is still needed.")
+#: The same for a step whose action is idempotent, in a run that may not go on
+#: (`Engine.stopper`): the step is not sent again, and what it did is as unknown.
+NOT_REPEATED = ("The server stopped while this step was running, so its outcome is unknown. "
+                "It is not repeated because %s. Check the target, then request a new run if "
+                "it is still needed.")
+WHY_NOT_REPEATED = {
+    "respond_disabled": "response actions are switched off",
+    "playbook_changed": "the playbook was changed or deleted after this run was requested",
+    "playbook_disabled": "the playbook is disabled"}
 
 #: A run in progress that nobody has touched for this long was left behind by a server
 #: that stopped, and the timer hands it on (`Engine.recover`). `touched_at` of a run is
@@ -734,8 +745,10 @@ class Engine(object):
         """Take a run that is in progress over from whoever had it, and carry it on.
         Returns the run record, or None when the run was not taken over.
 
-        A step found `running` loses its holder: it is started again when its action is
-        idempotent, and written off with the run otherwise. With `now`, as the timer
+        A step found `running` loses its holder. It is started again when its action is
+        idempotent and the run may go on (`stopper`), and written off with the run
+        otherwise: a step that was on its way is never left as one that was not
+        started, because its request may have arrived. With `now`, as the timer
         calls it, the run is taken over only if nobody touched it for `STALE_SECONDS`
         before `now`, and that is asked inside this write, of the run as it is stored
         at that moment. What the timer read a moment before does not count: a holder
@@ -753,16 +766,20 @@ class Engine(object):
             moment = self.stamp()
             body["touched_at"] = moment
             steps = body.get("results") or []
+            stop = self.stopper(body)
             for index, step in enumerate(steps):
                 if step.get("status") != "running":
                     continue
                 step.pop("holder", None)    # whoever had the step has lost it
-                if step.get("idempotent") is True:
+                if step.get("idempotent") is True and stop is None:
                     step["status"] = "pending"
-                else:
-                    step.update({"status": "failed", "error": INTERRUPTED,
-                                 "finished_at": moment})
-                    interrupted.append(index)
+                    continue
+                # To hand this step to `advance` as pending would end the run there as
+                # cancelled and show the step as skipped, as if nothing had been sent.
+                why = INTERRUPTED if step.get("idempotent") is not True \
+                    else NOT_REPEATED % WHY_NOT_REPEATED.get(stop[0], stop[1])
+                step.update({"status": "failed", "error": why, "finished_at": moment})
+                interrupted.append(index)
             if interrupted:
                 # The step is written off and the run ends, in this one write.
                 _close(body, "failed", _failed_at(steps[interrupted[0]]), moment)
