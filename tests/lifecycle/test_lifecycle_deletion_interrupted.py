@@ -11,6 +11,11 @@ deletion.
 The deletion owes its audit event from the moment it is stored, and the periodic check
 writes the event a deletion still owes. The event is written once, by the request or
 by the check, in whichever process.
+
+A check leaves a deletion to its request for a while before it writes the event
+(`deletions.AUDIT_WAIT_SECONDS`): it cannot see whether a request of another process
+is still at work. In this file the request is over when the check runs, so the wait
+is set to nothing here, and test_lifecycle_deletion_audit_wait.py is about the wait.
 """
 
 import pytest
@@ -32,6 +37,17 @@ REASON = "Erasure request 7"
 
 class Killed(BaseException):
     """The process dies here: no `except Exception` may clean up."""
+
+
+@pytest.fixture(autouse=True)
+def the_request_is_over(monkeypatch):
+    """Every check in this file runs after the request of the deletion died or was
+    answered, and the tests say what "the next check" does then. A server cannot know
+    that the request is over, so its check waits three minutes before it writes the
+    audit event of a deletion. That wait is not what these tests are about, and with
+    it each of their checks would have to come three minutes later: it is set to
+    nothing."""
+    monkeypatch.setattr(deletions, "AUDIT_WAIT_SECONDS", 0.0)
 
 
 def failing_audit(app, failure, action="events.delete"):
@@ -390,9 +406,10 @@ def test_the_check_of_another_process_writes_the_event_of_a_request_that_died(pa
 
 
 def test_a_check_in_another_process_during_the_request_leaves_one_event(pair, monkeypatch):
-    """The other process checks the deletions while the request is still at work: it
-    finds a deletion that owes its event and writes it. The request finds that done,
-    writes none, and tells whoever serves it that the event is taken care of."""
+    """The other process checks the deletions while the request is still at work, and
+    the request has taken longer than the check waits for one (nothing, in this file):
+    it finds a deletion that owes its event and writes it. The request finds that
+    done, writes none, and tells whoever serves it that the event is taken care of."""
     taking, checking = pair
     real = FakeEngine.delete_matching
     ran = []
