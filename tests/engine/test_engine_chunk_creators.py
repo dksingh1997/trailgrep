@@ -151,6 +151,98 @@ def test_a_creator_that_was_too_late_is_told_so_only_when_it_asked(spot, monkeyp
     assert ids(spot.open()) == ["1"] and first.index_uid("t") == second.index_uid("t")
 
 
+def newest(spot, uid):
+    """The number of the newest commit record of the index with this identity."""
+    return max(commit.number_of(name) for name in spot.records() if name.endswith(uid))
+
+
+@pytest.mark.parametrize("moments", ["stands", "listed", "listed and stands"])
+@pytest.mark.parametrize("kind", ["folder", "bucket", "lake"])
+def test_a_creator_that_is_too_late_takes_no_number_from_the_index(tmp_path, monkeypatch, kind,
+                                                                   moments):
+    """The first commit record of a creator stands until its settings are refused. It
+    had the number after the newest record there was, which is a number of the index
+    of the other creator: a commit of that index at that moment took the number after
+    it, and the numbers of the index had a gap. A reader takes a record for the newest
+    when the next number is not stored, so a gap hides the commits after it.
+
+    The index is committed while the record of the late creator stands (`stands`),
+    after the late creator has listed the records and before it writes its own
+    (`listed`), or both."""
+    spot = Spot(tmp_path, kind)
+    late, winner = spot.open(), spot.open()
+    numbers, stood = [], []
+
+    def first():
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            winner.create_index("t")
+
+    def commits():
+        uid = winner.index_uid("t")
+        stood.append(bool([name for name in spot.records() if not name.endswith(uid)]))
+        assert winner.ingest("t", [event(len(numbers) + 1)]) == {"ingested": 1, "rejected": 0}
+        before = newest(spot, uid)
+        folder = winner._folder("t")
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            with folder.locked():
+                assert folder.seal(force=True)
+        numbers.append((before, newest(spot, uid)))
+
+    folder = late._folder("t", must_exist=False)
+    publish, published = folder._publish, []
+
+    def then_publish(*args, **kwargs):
+        if not published:
+            published.append(True)
+            commits()
+        return publish(*args, **kwargs)
+
+    inside(monkeypatch, late, "look", first)
+    if "listed" in moments:
+        monkeypatch.setattr(folder, "_publish", then_publish)
+    if "stands" in moments:
+        inside(monkeypatch, late, "record", commits)
+    late.create_index("t")
+    assert stood == [word == "stands" for word in moments.split(" and ")], \
+        "the index was not committed at the moments this test is about"
+    for before, after in numbers:
+        assert after == before + 1, \
+            "the commit after record %d of the index is record %d" % (before, after)
+    uid = winner.index_uid("t")
+    stored = sorted(str(number + 1) for number in range(len(numbers)))
+    assert late.index_uid("t") == uid and ids(spot.open()) == stored
+    assert all(name.endswith(uid) for name in spot.records())
+    assert late.ingest("t", [event(9)]) == {"ingested": 1, "rejected": 0}
+    assert spot.open().compact("t") >= 0 and ids(spot.open()) == stored + ["9"]
+
+
+def test_an_index_made_where_a_record_was_left_is_whole(tmp_path):
+    """A deletion that did not get as far as the commit record of its index leaves
+    it in the folder. The first record of the index made next has its number, under
+    its own name, and the one that was left goes."""
+    spot = Spot(tmp_path, "folder")
+    old = spot.open()
+    old.create_index("t")
+    for number in (1, 2, 3):
+        assert old.ingest("t", [event(number)]) == {"ingested": 1, "rejected": 0}
+    left = spot.records()
+    assert len(left) == 1 and commit.number_of(left[0]) > 1
+    for item in (tmp_path / "chunks" / "trailgrep-t").iterdir():
+        if not item.name.startswith(commit.PREFIX):
+            item.unlink()
+    creator = spot.open()
+    creator.create_index("t")
+    uid = creator.index_uid("t")
+    assert [name for name in spot.records() if not name.endswith(uid)] == []
+    assert ids(spot.open()) == []
+    for number in (4, 5):
+        assert creator.ingest("t", [event(number)]) == {"ingested": 1, "rejected": 0}
+    assert spot.open().compact("t") >= 0 and ids(spot.open()) == ["4", "5"]
+    assert len(spot.records()) == 1 and spot.records()[0].endswith(uid)
+
+
 # ------------------------------------------------- a creation that is overtaken
 
 

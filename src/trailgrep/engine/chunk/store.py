@@ -2360,9 +2360,18 @@ class IndexFolder(object):
         Those are what an index of the name that is gone left, or the records of
         another creator that is at work at the same moment: which, the first settings
         decide (`write_meta`). They were once removed here, and a creator that then
-        found the settings of the other one in place had taken its record away."""
+        found the settings of the other one in place had taken its record away.
+
+        The record has the number of the newest one that is stored, and 1 when there
+        is none: its name carries the identity of this creation, so it takes no name
+        from another record. It once had the number after the newest. Where that was
+        a record of the index another creator had made, this one stood for a moment
+        with the next number of that index: a commit of the index at that moment took
+        the number after it, and the numbers of the index had a gap (`commit`,
+        `_crossed` and `IndexBucket._unchanged` take a record for the newest when
+        the next number is not stored)."""
         records = self._records()
-        record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
+        record = Commit(records[-1][0] if records else 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
