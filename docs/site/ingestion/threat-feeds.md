@@ -133,6 +133,19 @@ The settings store keeps them encrypted. A feed is shown like this:
 | `headers` | Each header name with `***` as its value. `Accept`, `User-Agent` and `Content-Type` are shown |
 | `has_password`, `has_bearer_token` | `true` when one is saved |
 
+A password or a token can also be a [secret reference](../admin/secrets.md),
+`env:NAME` or `file:/path`. The reference is read each time the feed is fetched, also
+for a test and for the first fetch of a create, and it stays a reference when the feed
+or another feed is changed.
+
+- A create or a change with a reference that cannot be read at that moment answers 400
+  `secret_error`, and nothing is saved.
+- When the secret of a saved feed can no longer be read (the variable is gone, its name
+  is no longer allowed, the file is missing, or the value is under another key), that
+  feed is `invalid`: `last_error` names the reference, the feed is not fetched, and a
+  refresh or a test of it answers 400. Every other feed goes on. Make the secret
+  readable again, send the feed again with `PUT` and a new secret, or delete it.
+
 To change a feed, send `PUT /v1/threat-feeds/{id}` with the fields to change. A field
 that is left out stays as it is. So does a header sent back as `***`, and the saved
 query string when `url` is sent back as it was shown. Send a new value to replace one.

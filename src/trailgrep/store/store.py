@@ -31,7 +31,7 @@ from trailgrep.core.tenancy import tenant_id
 
 from . import validators as _validators  # noqa: F401  (registers the built-in hooks)
 from .audit import AuditMixin
-from .errors import (BusyError, DuplicateError, NotFoundError, StoreError,
+from .errors import (BusyError, DuplicateError, NotFoundError, SecretError, StoreError,
                      ValidationError,
                      VersionConflictError)
 from .kinds import KINDS, KindSpec, ValidationContext, is_secret_key, kind_spec
@@ -527,12 +527,18 @@ class Store(AuditMixin, UsageMixin):
 
     get_by_name = get_by_unique
 
-    def reveal(self, kind: str, id: str) -> Record:
+    def reveal(self, kind: str, id: str,
+               unread: Optional[Dict[Tuple[Any, ...], SecretError]] = None) -> Record:
         """Read one record with its secrets decrypted or resolved, and private fields.
 
         This is the only call that returns secret values. Use it right before the
         secret is needed (sending to a sink, calling a vendor API) and do not log or
         return the result. Raises SecretError when a secret cannot be read.
+
+        unread: a dict to collect the secrets that cannot be read, for a record that
+        keeps several things with a secret each. With it nothing is raised: such a
+        secret stays in the body as it is stored (the reference, or the encrypted
+        text, never a value) and its path maps to the error.
         """
         spec = self._spec(kind)
         with self._reading() as conn:
@@ -540,11 +546,16 @@ class Store(AuditMixin, UsageMixin):
         body = json.loads(row[2])
         for path in self._secret_paths(spec, body):
             value = get_path(body, path)
-            if is_encrypted(value):
-                plain = self.box.decrypt(value, self._aad(spec, row[1], path))
-                set_path(body, path, decode_plain(plain))
-            elif is_reference(value):
-                set_path(body, path, self.policy.resolve(value, self.env))
+            try:
+                if is_encrypted(value):
+                    plain = self.box.decrypt(value, self._aad(spec, row[1], path))
+                    set_path(body, path, decode_plain(plain))
+                elif is_reference(value):
+                    set_path(body, path, self.policy.resolve(value, self.env))
+            except SecretError as err:
+                if unread is None:
+                    raise
+                unread[path] = err
         return Record(row[1], spec.name, body, row[3], row[4], row[5], row[6])
 
     # --- change hooks ------------------------------------------------------------------
