@@ -921,6 +921,20 @@ class IngestRunner(object):
         fails: whoever sets this decides how long to wait between two tries
         (`cluster.ingestnode` does). Reads that failed for what the object holds are
         counted as before.
+    claim_files: set it to True and `run_once` and `backfill` claim each object in
+        the state before they read it (`SqliteFileState.claim`). An object that
+        another run holds is left to that run: nothing of it is read or sent here,
+        and `on_held` is told. The claim is given back when the object is recorded
+        and when the run ends; one left by a run that died is taken over once it is
+        `TRAILGREP_INGEST_CLAIM_SECONDS` old. `watch` claims nothing: it reads what
+        its source announces, and an object it left out would be acknowledged.
+    retry_given_up: set it to True and an object that failed `max_attempts` times is
+        read again, as if it had one attempt left.
+    on_held: set it to a callable to be told `(key, (holder, since))` for each object
+        that was left to another run.
+    on_given_up: set it to a callable to be told `(key, error)` for each object that
+        is not read because it failed `max_attempts` times, and for each one that
+        reaches that number in this run. Such an object is not in the index.
     """
 
     def __init__(self, store: ObjectStore, engine: Any, rules: Iterable[IndexRule],
@@ -938,6 +952,15 @@ class IngestRunner(object):
         self.batch_bytes = batch_bytes
         self.max_attempts = max_attempts
         self.retry_store_failures = retry_store_failures
+        self.claim_files = False
+        self.retry_given_up = False
+        self.on_held: Optional[Callable[[str, Tuple[str, float]], Any]] = None
+        self.on_given_up: Optional[Callable[[str, Optional[str]], Any]] = None
+        #: Who claims: the host, the process and a part no other runner has, so that
+        #: two runners in one process are two claimers.
+        self.claimer = "%s:%d:%s" % (
+            os.uname().nodename if hasattr(os, "uname") else os.environ.get(
+                "COMPUTERNAME", "host"), os.getpid(), os.urandom(6).hex())
         self.on_object: Optional[Callable[[ObjectResult], Any]] = None
         self.on_changed: Optional[Callable[[ObjectResult], Any]] = None
         #: Set it to a callable to be told, in `run_once`, how far the objects that
@@ -1011,6 +1034,7 @@ class IngestRunner(object):
                 rejected=rejected, attempts=before.attempts if before else 0,
                 pending=result.pending))
         self._save(records)
+        self._still_here()
         for result in affected:
             result.checkpointed_rejected = result.rejected
 
@@ -1038,17 +1062,73 @@ class IngestRunner(object):
         self._save([progress])
         return progress.events
 
-    def _todo(self, plan: CompiledRule, info: ObjectInfo) -> Optional[int]:
-        """How many events of an object were already sent, or None when it needs no work."""
-        seen = self.state.get(self._kept(plan), info.key, info.etag)
+    def _wanted(self, seen: Optional[FileRecord], key: str) -> bool:
+        """Whether an object with this record still has to be read. One that was
+        given up is said to `on_given_up`: it is not read, and it is not ingested."""
+        if seen is None or seen.pending is not None or seen.status == PARTIAL:
+            return True
+        if seen.status == FAILED:
+            if seen.attempts < self.max_attempts or self.retry_given_up:
+                return True
+            if self.on_given_up is not None:
+                self.on_given_up(key, seen.error)
+        return False
+
+    def _claims(self, name: str) -> Optional[Callable[..., Any]]:
+        """The state's `claim`, `release`, `release_all` or `renew`, when this runner
+        claims and the state can."""
+        found = getattr(self.state, name, None) if self.claim_files else None
+        return found if callable(found) else None
+
+    def _still_here(self) -> None:
+        """Renew what this runner holds: it is alive and working."""
+        renew = self._claims("renew")
+        if renew is not None:
+            renew(self.claimer)
+
+    def _let_go(self, plan: Optional[CompiledRule] = None, key: str = "",
+                etag: str = "") -> None:
+        """Give back the claim on one object, or with no plan every claim: the run
+        is over."""
+        if plan is None:
+            release = self._claims("release_all")
+            if release is not None:
+                release(self.claimer)
+            return
+        release = self._claims("release")
+        if release is not None:
+            release(self._kept(plan), key, etag, self.claimer)
+
+    def _todo(self, plan: CompiledRule, info: ObjectInfo,
+              claim: bool = True) -> Optional[int]:
+        """How many events of an object were already sent, or None when it needs no
+        work from this runner: it is done, it was given up, or another run holds it.
+
+        With `claim_files` the object is claimed before anything of it is read, and
+        its record is read again under the claim: what another run wrote down between
+        the first look and the claim counts.
+        """
+        kept = self._kept(plan)
+        seen = self.state.get(kept, info.key, info.etag)
+        if not self._wanted(seen, info.key):
+            return None
+        take = self._claims("claim") if claim else None
+        if take is not None:
+            holder = take(kept, info.key, info.etag, self.claimer)
+            if holder is not None:
+                log.info("%s is left to the run that holds it (%s)", info.key, holder[0])
+                if self.on_held is not None:
+                    self.on_held(info.key, holder)
+                return None
+            seen = self.state.get(kept, info.key, info.etag)
+            if not self._wanted(seen, info.key):
+                self._let_go(plan, info.key, info.etag)
+                return None
         if seen is None:
             return 0
         if seen.pending is not None:
             return self._resume(plan, seen)
-        if seen.status == PARTIAL or (seen.status == FAILED
-                                      and seen.attempts < self.max_attempts):
-            return seen.events
-        return None
+        return seen.events
 
     def pending(self, plan: CompiledRule) -> Iterator[Tuple[ObjectInfo, int]]:
         """Yield `(object, events already sent)` for each object the rule still has to read."""
@@ -1073,6 +1153,7 @@ class IngestRunner(object):
                         "as what it is now.", result.error or result.key,
                         " (%d of its events had been sent)" % (result.new_events,)
                         if result.new_events else "")
+            self._let_go(plan, result.key, result.etag)
             if self.on_changed is not None:
                 self.on_changed(result)
             return 0
@@ -1089,6 +1170,13 @@ class IngestRunner(object):
             rejected=result.rejected + (before.rejected if before else 0)
             - result.checkpointed_rejected, error=result.error, attempts=attempts,
             pending=result.pending))
+        # The record is there before the claim is given back: a run that claims the
+        # object after this reads the record under its claim.
+        self._let_go(plan, result.key, result.etag)
+        self._still_here()
+        if result.status == FAILED and attempts >= self.max_attempts \
+                and self.on_given_up is not None:
+            self.on_given_up(result.key, result.error)
         totals.events += result.new_events
         totals.raw_bytes += result.raw_bytes
         totals.bad_records += result.bad_records
@@ -1114,6 +1202,12 @@ class IngestRunner(object):
                            lambda result: self._record(plan, result, totals), self.on_event,
                            self.batch_events, self.batch_bytes, self.now, self.max_rejects)
         batcher.on_progress = self.on_progress
+        if self._claims("renew") is not None:
+            def progress(rows: List[Tuple[str, str, int]]) -> None:
+                self._still_here()
+                if self.on_progress is not None:
+                    self.on_progress(rows)
+            batcher.on_progress = progress
         batcher.on_uncertain = lambda affected: self._checkpoint(plan, affected)
         for info, skip in tasks:
             if not batcher.add(info, skip):
@@ -1130,8 +1224,11 @@ class IngestRunner(object):
         """
         started = time.monotonic()
         totals = Totals()
-        for plan in self.plans:
-            self._run_here(plan, self.pending(plan), totals, started)
+        try:
+            for plan in self.plans:
+                self._run_here(plan, self.pending(plan), totals, started)
+        finally:
+            self._let_go()
         totals.seconds = time.monotonic() - started
         return totals
 
@@ -1206,7 +1303,7 @@ class IngestRunner(object):
                         notice.open += 1
                         waiting[slot].append(notice)
                         continue
-                    skip = self._todo(plan, info)
+                    skip = self._todo(plan, info, claim=False)
                     if skip is None:
                         continue
                     batcher = batchers.get(plan.rule.id)
@@ -1253,6 +1350,12 @@ class IngestRunner(object):
         Returns the totals: objects, events, raw bytes and seconds. Raises RunAborted
         when the engine fails or a worker process dies; run it again to continue.
         """
+        try:
+            return self._backfill(rule, workers)
+        finally:
+            self._let_go()
+
+    def _backfill(self, rule: Union[IndexRule, CompiledRule], workers: int) -> Totals:
         started = time.monotonic()
         totals = Totals()
         plan = compile_rule(rule)

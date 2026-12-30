@@ -3,7 +3,7 @@
 import hashlib
 import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .. import output
 from ..context import Context, engine_index_prefix, interactive
@@ -50,6 +50,9 @@ def register(commands: Any, common: Any) -> None:
     ingest.add_argument("--all-files", action="store_true",
                         help="ingest every file under the path, also files whose names do "
                              "not look like this source type")
+    ingest.add_argument("--retry-failed", action="store_true",
+                        help="read again the files that were given up after they failed "
+                             "several times")
 
     backfill = group(commands, common, "backfill", "Index older objects for an index rule")
     start = leaf(backfill, common, "start", backfill_start,
@@ -257,7 +260,20 @@ def run_ingest(ctx: Context) -> None:
     except OSError as err:
         raise CliError("The data directory %s cannot be written: %s. Choose another with "
                        "--data-dir." % (ctx.data_dir, err.strerror or err))
-    runner = IngestRunner(store, engine, [rule], state)
+    # A file that could not be opened is tried again by every run, however often it
+    # failed: only what a file holds can use its attempts up.
+    runner = IngestRunner(store, engine, [rule], state, retry_store_failures=True)
+    # Two runs for the same files that overlap: a file is claimed before it is read,
+    # and the run that comes second leaves it to the first.
+    runner.claim_files = True
+    runner.retry_given_up = bool(args.retry_failed)
+    held = {}  # type: Dict[str, Any]       # file -> (who holds it, since when)
+    given = {}  # type: Dict[str, Any]      # file -> why it was given up
+    failed = set()  # type: Set[str]        # the files this round could not read
+    runner.on_held = held.__setitem__
+    runner.on_given_up = given.__setitem__
+    runner.on_object = lambda result: failed.add(result.key) \
+        if result.status == "failed" else None
     plan = runner.plans[0]
     try:
         created, replaced = _prepare_index(ctx, engine, runner, rule, args.profile)
@@ -270,6 +286,9 @@ def run_ingest(ctx: Context) -> None:
         summary["index_replaced"] = True
 
     def once() -> Dict[str, Any]:
+        held.clear()
+        given.clear()
+        failed.clear()
         if args.workers > 1:
             return _totals_view(runner.backfill(rule, workers=args.workers))
         return _totals_view(runner.run_once())
@@ -313,7 +332,13 @@ def run_ingest(ctx: Context) -> None:
     finally:
         state.close()
 
-    if not summary.get("objects") and not summary.get("failed"):
+    if held:
+        summary["held"], summary["held_files"] = len(held), sorted(held)[:FILES_SHOWN]
+        summary["held_by"] = sorted(set(_claimer(holder[0]) for holder in held.values()))
+    if given:
+        summary["given_up"] = len(given)
+        summary["given_up_files"] = sorted(given)[:FILES_SHOWN]
+    if not summary.get("objects"):
         listed = matched = 0
         try:
             for info in store.list(prefix):
@@ -328,10 +353,37 @@ def run_ingest(ctx: Context) -> None:
         ctx.write(output.to_json(summary))
     else:
         ctx.write(_ingest_text(summary))
-    if summary.get("failed"):
-        raise CliError("%d file%s could not be read to the end. Run the command again to "
-                       "retry; --debug shows why."
-                       % (summary["failed"], "" if summary["failed"] == 1 else "s"))
+    problems = []  # type: List[str]
+    if given:
+        # Never ingested, and not tried by the next run: said every time, by name.
+        problems.append(
+            "%d file%s given up after %d failed attempts and %s not in the index: %s. A "
+            "file is read again when it changes, or with --retry-failed; --debug shows "
+            "why it failed."
+            % (len(given), " was" if len(given) == 1 else "s were", runner.max_attempts,
+               "is" if len(given) == 1 else "are", _names(sorted(given))))
+    again = len(failed - set(given)) if failed or given else summary.get("failed", 0)
+    if again:
+        problems.append("%d file%s could not be read to the end. Run the command again to "
+                        "retry; --debug shows why." % (again, "" if again == 1 else "s"))
+    if problems:
+        raise CliError(" ".join(problems))
+
+
+#: How many file names a sentence or a `--json` answer lists.
+FILES_SHOWN = 20
+
+
+def _names(names: List[str]) -> str:
+    shown = ", ".join(names[:FILES_SHOWN])
+    more = len(names) - FILES_SHOWN
+    return shown + (" and %d more" % more if more > 0 else "")
+
+
+def _claimer(owner: str) -> str:
+    """`process 4711 on host` for the owner text of a claim."""
+    parts = str(owner).rsplit(":", 2)
+    return "process %s on %s" % (parts[1], parts[0]) if len(parts) == 3 else str(owner)
 
 
 def _index_uid(engine: Any, name: str) -> Optional[str]:
@@ -389,11 +441,33 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
         lines.append("Nothing was ingested: none of the %d files under %s has a name this "
                      "source type expects. Pass --all-files to ingest them anyway."
                      % (summary["files_seen"], summary["path"]))
-    elif summary.get("files_seen"):
+    elif summary.get("files_seen") and not (summary.get("held") or summary.get("given_up")
+                                            or summary.get("failed")):
         lines.append("Nothing new: the %d matching files under %s were ingested before."
+                     % (summary["files_matching"], summary["path"]))
+    elif summary.get("files_seen"):
+        # Some of them were not: none is said to have been ingested.
+        lines.append("Nothing was ingested from the %d matching files under %s."
                      % (summary["files_matching"], summary["path"]))
     else:
         lines.append("Nothing was ingested: no file was found under %s." % summary["path"])
+    if summary.get("held"):
+        count = summary["held"]
+        lines.append("%d file%s left to another `trailgrep ingest` that is reading %s now "
+                     "(%s): %s. If that run has died, a later run reads %s once the "
+                     "claim is TRAILGREP_INGEST_CLAIM_SECONDS old (15 minutes unless set)."
+                     % (count, " was" if count == 1 else "s were",
+                        "it" if count == 1 else "them", ", ".join(summary["held_by"]),
+                        _names(summary["held_files"]) if count <= FILES_SHOWN else
+                        _names(summary["held_files"] + [""] * (count - FILES_SHOWN)),
+                        "it" if count == 1 else "them"))
+    if summary.get("given_up"):
+        count = summary["given_up"]
+        lines.append("%d file%s given up and %s not in the index: %s."
+                     % (count, " was" if count == 1 else "s were",
+                        "is" if count == 1 else "are",
+                        _names(summary["given_up_files"]) if count <= FILES_SHOWN else
+                        _names(summary["given_up_files"] + [""] * (count - FILES_SHOWN))))
     for name, label in (("bad_records", "records could not be parsed and were skipped"),
                         ("rejected", "events were refused by the search engine")):
         if summary.get(name):
