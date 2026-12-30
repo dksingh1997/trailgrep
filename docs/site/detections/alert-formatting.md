@@ -162,7 +162,7 @@ and its example shows the alert as the changed rule raises it.
 | `rule` | `id`, `name`, `severity`, `description`, `tags`, `query`, `window`, `author` and `references` of the rule. | `{{ rule.name }}` | `IAM access key created for another user` |
 | `severity` | The severity of the alert. | `{{ severity }}` | `high` |
 | `status` | The status of the rule that raised the alert. | `{{ status }}` | `active` |
-| `count` | How many events matched. | `{{ count }}` | `1` |
+| `count` | How many events matched. For an alert that was raised from a part of its window this is a lower bound, and `detection.partial` is `true`. See [Rule health](rule-health.md). | `{{ count }}` | `1` |
 | `window` | The window of the rule. | `{{ window }}` | `5m` |
 | `window_start`, `window_end` | The time range the rule looked at. | `{{ window_start }}` | `2026-12-20T10:00:00.000Z` |
 | `time` | The time of the alert. | `{{ time }}` | `2026-12-20T10:05:00.000Z` |
@@ -484,6 +484,10 @@ A principal created an access key for a different IAM user, a common persistence
 
 1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.
 ```
+
+When the alert was raised from a part of its window, the sentence begins with
+`At least`. A `body` of your own can say it with
+`{% if detection.partial %}at least {% endif %}{{ count }}`.
 
 Trailgrep puts `Resolved: ` in front of the title of a resolve notification and `[TEST] ` in
 front of the title of a test alert. Digests and rate-limit summaries have their own text.

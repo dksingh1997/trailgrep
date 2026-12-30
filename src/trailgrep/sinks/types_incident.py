@@ -37,6 +37,8 @@ def detail_map(detection: Dict[str, Any], rendered: Any) -> Dict[str, Any]:
         "severity": rendered.severity,
         "detection_id": detection.get("detection_id"),
         "count": detection.get("count"),
+        # Made from a part of its window: `count` is a lower bound. Absent otherwise.
+        "partial": True if detection.get("partial") is True else None,
         "window_start": detection.get("window_start"),
         "window_end": detection.get("window_end"),
         "tags": detection.get("tags") or None,

@@ -400,6 +400,9 @@ class Evaluator(object):
         self._stats: Dict[str, StatsPlan] = {}
         self._state: Dict[str, _RuleState] = {}
         self._fired: Dict[Tuple[str, str, str], List[float]] = {}
+        #: Ids of detections whose record is known to count its whole window: they are
+        #: not looked at again when their window is evaluated again (`_recount`).
+        self._counted: set = set()
         #: rule id -> {"error", "time"} for rules whose last evaluation failed.
         self.errors: Dict[str, Dict[str, Any]] = {}
         #: rule id -> {"time", "slot", "mode", "detections"} of the last evaluation.
@@ -1002,11 +1005,12 @@ class Evaluator(object):
                 self.seen.take_back(rule)
             return []
         unread = self._unread
+        part = self._in_part()
         self.errors.pop(rule.id, None)
         out = []
         for outcome in outcomes:
             try:
-                detection = self._emit(rule, outcome, slot, now, mode, caught)
+                detection = self._emit(rule, outcome, slot, now, mode, caught, part)
             except Exception as err:  # noqa: BLE001 - a store that refuses one record
                 self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                         "time": iso(now)}
@@ -1022,6 +1026,11 @@ class Evaluator(object):
         self.last_run[rule.id] = {"time": iso(now), "slot": iso(slot), "mode": mode,
                                   "detections": len(out)}
         return out
+
+    def _in_part(self) -> bool:
+        """Whether the window that was just read was not read whole (`_unread`). What it
+        raises says so: the count of such a detection is the count of a part."""
+        return self._unread is not None
 
     # -- first-seen rules ----------------------------------------------------------
 
@@ -1309,14 +1318,40 @@ class Evaluator(object):
                 self.store.fired_times(rule.id, key, status=rule.status))
         return found
 
+    def _recount(self, detection: Detection) -> None:
+        """`detection` is recorded already: its window was evaluated before and this
+        group fired then. When that evaluation read a part of the window only, the
+        record holds the count of the part and says so (`partial`), and so does its
+        alert. This evaluation writes what it counted: the whole window, and the mark
+        goes; or a larger part, and it stays. A record that was made from a whole window
+        stands as it is, and is not read a second time."""
+        identity = detection["detection_id"]
+        if identity in self._counted:
+            return
+        recount = getattr(self.store, "recount_detection", None)
+        if callable(recount):
+            recount(detection)
+        if not detection.get("partial"):
+            self._whole_now(identity)
+
+    def _whole_now(self, identity: str) -> None:
+        if len(self._counted) >= MAX_FIRED_CACHE:
+            self._counted.clear()
+        self._counted.add(identity)
+
     def _emit(self, rule: Rule, outcome: Outcome, slot: int, now: float,
-              mode: str, caught: bool = False) -> Optional[Detection]:
+              mode: str, caught: bool = False, part: bool = False) -> Optional[Detection]:
         window = (rule.within or rule.window) if rule.is_correlation else rule.window
         detection = build_detection(rule, outcome.key, outcome.records, outcome.samples, slot,
                                     now, mode, outcome.is_table, outcome.count, window,
                                     indexes=outcome.indexes)
         if caught:
             detection["catch_up"] = True      # raised late, for a window that was missed
+        if part:
+            # Made from the part of its window that could be read. The record, the alert
+            # and what the destinations get say so; the evaluation that reads the window
+            # whole writes its count (`_recount`).
+            detection["partial"] = True
         fired = self._fired_times(rule, detection["dedup_key"])
         detection["suppressed"] = any(moment != slot and abs(slot - moment) < rule.dedup
                                       for moment in fired)
@@ -1345,12 +1380,17 @@ class Evaluator(object):
             # process that is killed here leaves no alert that is never sent.
             if raise_alert(self.deliverer, self.store.add_alerted, detection,
                            rule.to_dict) is None:
+                self._recount(detection)
                 return None
         else:
             if not self.store.add_detection(detection):
-                return None     # this window was evaluated before and this group fired then
+                # This window was evaluated before and this group fired then.
+                self._recount(detection)
+                return None
             if alerting:
                 alert = self.store.open_alert(detection)
+        if not part:
+            self._whole_now(detection["detection_id"])
         if not detection["suppressed"]:
             bisect.insort(fired, float(slot))
         if alert is not None:

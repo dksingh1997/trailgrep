@@ -219,6 +219,7 @@ class _Replay(Evaluator):
         self._reading_on = False     # inside `_whole`: the reads past the first one
         self.queries = 0
         self.incomplete = 0          # evaluations whose own query was cut short
+        self._incomplete_before = 0  # `incomplete` when the evaluation under way began
         #: (end of the window, error) of every evaluation that failed, in their order
         self.failed: List[Tuple[int, str]] = []
         # A window is read as the live rule reads it: so many events at a time, and at
@@ -235,11 +236,18 @@ class _Replay(Evaluator):
         evaluates every window once: the error is kept here with its window, for the
         report, and the backtest goes on with the next evaluation time. What the window
         raised before it failed is kept as well."""
+        self._incomplete_before = self.incomplete
         found = Evaluator._evaluate(self, rule, slot, now, stream, caught)
         failure = self.errors.pop(rule.id, None)
         if failure is not None:
             self.failed.append((int(slot), str(failure.get("error"))))
         return found
+
+    def _in_part(self) -> bool:
+        # An evaluation that could not read every matching event is counted
+        # (`incomplete`) instead of being stopped: what it raises says that it was made
+        # from a part of its window, as the live rule's detection does.
+        return self.incomplete > self._incomplete_before
 
     def hold(self, rule: Rule, events: List[Dict[str, Any]]) -> None:
         """Switch to replay: `events` are every event matching the rule's filter."""

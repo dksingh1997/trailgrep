@@ -171,6 +171,16 @@ class _Recorder(object):
             self._opened(alert, detection, raised)
         return alert
 
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """The count of a detection that is recorded already, written as the store
+        behind writes it and dated as the detection is. Nothing while this does not
+        record."""
+        recount = getattr(self.inner, "recount_detection", None)
+        if not self.recording or not callable(recount):
+            return False
+        with self._at(self._stamp(detection)):
+            return bool(recount(detection))
+
     def _opened(self, alert: Dict[str, Any], detection: Dict[str, Any],
                 raised: Optional[float]) -> None:
         self.alerts.append({"id": alert.get("id"), "rule_id": detection.get("rule_id"),

@@ -259,6 +259,16 @@ report names the windows that were left out, with the error. A failed window is 
 dropped without one of the two. Until 26 Dec 2026 a window whose evaluation failed
 while the server ran was not evaluated again.
 
+**A count of a part.** A detection that is raised from a window that was not read whole
+carries `partial: true`, and so does its alert: `count` is the number of matching events
+in the part that was read. When a later evaluation of the window raises the same group
+again, the store writes what that one counted into the record and its alert
+(`recount_detection`): the count, the title, the summary fields, the sample events and
+the time of the newest event. `partial` goes when the window was read whole and stays
+when a larger part was read. A record made from a whole window is never changed. The
+copy in the `trailgrep-detections` index is written once and keeps what it was written
+with. Until 30 Dec 2026 the record kept the count of the part and nothing said so.
+
 ## 3. Detection and alert records
 
 A detection is written to the `trailgrep-detections` index and to the metadata store:
@@ -281,6 +291,9 @@ feeds benchmark B6.
 
 Dedup key: `(rule_id, group value)`. A detection inside the `dedup` period of an earlier
 one with the same key is recorded with `suppressed: true` and not delivered.
+
+`partial: true` is on a detection that was made from a part of its window (section 2,
+"A count of a part"). The field is absent otherwise.
 
 Alert state in the metadata store: `open`, `acknowledged`, `closed`, with assignee and notes.
 

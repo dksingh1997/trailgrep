@@ -63,10 +63,20 @@ def _limit(ctx: Context) -> int:
 
 # -- alerts ------------------------------------------------------------------------------
 
+
+def _events(alert: Dict[str, Any]) -> Any:
+    """How many events an alert counts. One that was made from a part of its window
+    (`partial`) counted a lower bound, and says so."""
+    count = alert.get("count")
+    if alert.get("partial") is True and count is not None:
+        return "at least %s" % count
+    return count
+
+
 ALERT_COLUMNS = [
     ("id", "id"), ("raised", lambda row: output.short_time(row.get("created_at"))),
     ("severity", "severity"), ("status", "status"), ("rule", "rule_id"),
-    ("title", "title"), ("events", "count"),
+    ("title", "title"), ("events", _events),
 ]
 
 
@@ -92,7 +102,7 @@ def alerts_show(ctx: Context) -> None:
         ("severity", alert.get("severity")), ("status", alert.get("status")),
         ("rule", "%s (%s)" % (alert.get("rule_id"), alert.get("rule_name"))),
         ("raised", output.short_time(alert.get("created_at"))),
-        ("events", alert.get("count")),
+        ("events", _events(alert)),
         ("first event", output.short_time(alert.get("first_event_at"))),
         ("last event", output.short_time(alert.get("last_event_at"))),
         ("group", alert.get("group_value") or alert.get("group")),

@@ -27,7 +27,10 @@ RESOLUTIONS = ("true_positive", "false_positive", "benign", "duplicate")
 _ALERT_CHANGES = ("status", "assignee", "note", "resolution", "verdict", "case_id")
 _COPIED = ("rule_id", "rule_name", "severity", "title", "group", "dedup_key", "count", "tags",
            "fields", "samples", "window_start", "window_end", "mode", "runbook", "event_time",
-           "provenance", "origin", "opened_at", "opened_by", "backtest_id")
+           "provenance", "origin", "opened_at", "opened_by", "backtest_id", "partial")
+#: What an evaluation that counted more of a window writes into the detection that an
+#: earlier one made from a part of it, and into its alert (`recount_detection`).
+_RECOUNTED = ("count", "title", "fields", "samples", "event_time", "mode")
 MAX_NOTE_CHARS = 10000
 #: `keep(alert)` of `list_alerts` and `count_alerts`: the alert as it is to be shown, or
 #: None to leave it out.
@@ -75,6 +78,44 @@ def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
         if key in detection:
             alert[key] = copy.deepcopy(detection[key])
     return alert
+
+
+def _counts_more(stored: Dict[str, Any], detection: Dict[str, Any]) -> bool:
+    """Whether `detection`, the same group and window as the recorded `stored`, is to
+    be written over its count. Only a record that was made from a part of its window
+    (`partial`) is: by a detection of the whole window, or of a larger part."""
+    if stored.get("partial") is not True:
+        return False
+    if detection.get("partial") is not True:
+        return True
+    try:
+        return int(detection.get("count") or 0) > int(stored.get("count") or 0)
+    except (TypeError, ValueError):
+        return False
+
+
+def _recount(body: Dict[str, Any], detection: Dict[str, Any], alert: bool = False) -> None:
+    """Write what `detection` counted into `body`, a recorded detection or its alert, in
+    place. The mark of a part (`partial`) goes when `detection` does not carry it. Where
+    the record came from (`provenance.origin`) stays. An alert says when it was changed."""
+    for key in _RECOUNTED:
+        if key in detection:
+            body[key] = copy.deepcopy(detection[key])
+    made = detection.get("provenance")
+    if isinstance(made, dict):
+        before = body.get("provenance")
+        origin = before.get("origin") if isinstance(before, dict) else None
+        body["provenance"] = copy.deepcopy(made)
+        if origin is not None:
+            body["provenance"]["origin"] = origin
+    if detection.get("partial") is True:
+        body["partial"] = True
+    else:
+        body.pop("partial", None)
+    if alert:
+        moment = detection.get("_time")
+        if isinstance(moment, str) and moment > str(body.get("updated_at") or ""):
+            body["updated_at"] = moment
 
 
 def apply_alert_changes(alert: Dict[str, Any], changes: Dict[str, Any], actor: Any = None,
@@ -196,6 +237,26 @@ class DetectionStore(object):
             if identity in self._detections:
                 return False
             self._detections[identity] = copy.deepcopy(dict(detection))
+            return True
+
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """Write the count of a detection that is recorded already. Something is written
+        only when the record was made from a part of its window (`partial`) and
+        `detection`, the same group and window evaluated again, counted the whole
+        window or a larger part of it: then the count, the title, the summary fields,
+        the sample events and the time of the newest event are written into the record
+        and into its alert, and `partial` is taken away when `detection` does not carry
+        it. What people did to the alert (status, assignee, notes) stays. A record
+        made from a whole window is never changed. True when something was written."""
+        with self._lock:
+            identity = detection["detection_id"]
+            stored = self._detections.get(identity)
+            if stored is None or not _counts_more(stored, detection):
+                return False
+            _recount(stored, detection)
+            for alert in self._alerts.values():
+                if alert.get("detection_id") == identity:
+                    _recount(alert, detection, alert=True)
             return True
 
     def has_detection(self, detection_id: str) -> bool:
@@ -474,6 +535,24 @@ class StoreDetectionStore(DetectionStore):
         except DuplicateError:
             return False
         return True
+
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """See `DetectionStore.recount_detection`. The detection and its alert are
+        written in one transaction of the metadata store: both say the new count, or
+        neither does."""
+        identity = detection["detection_id"]
+        with self.store.transaction():
+            found = self.store.find("detections", identity)
+            if found is None or not _counts_more(found.body, detection):
+                return False
+            self.store.mutate("detections", identity,
+                              lambda body: _recount(body, detection))
+            page = self.store.list("alerts", {"rule_id": found.body.get("rule_id"),
+                                              "detection_id": identity}, limit=1)
+            for record in page.items:
+                self.store.mutate("alerts", record.id,
+                                  lambda body: _recount(body, detection, alert=True))
+            return True
 
     def has_detection(self, detection_id: str) -> bool:
         return self.store.exists("detections", detection_id)

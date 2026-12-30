@@ -222,6 +222,22 @@ raised at once, and the second evaluation records nothing twice. A first-seen ru
 counts a value as seen only once its detection is recorded, so the second evaluation
 raises the alert that the first could not record, also after a restart.
 
+An alert that is raised from a window that was not read whole says so. The detection
+and the alert carry `partial: true`, and their `count` is a lower bound: the number of
+matching events in the part that was read. The alert page and `trailgrep alerts show`
+read "At least 4 matching events", and the default text for a sink begins the same
+way. The evaluation that reads the window whole writes the count, the title, the
+summary fields and the sample events into the detection and its alert, and takes
+`partial` away. What people did to the alert in between stays, and no sink is told a
+second time. The mark stays in three cases:
+
+- The window is never read whole, for example because it holds more events than the
+  scan limit allows.
+- The whole window does not raise the group again. A first-seen rule is one case: the
+  value is known by then.
+- The copy in the detections index. It is written once, when the detection is
+  recorded, with the count and the mark of that moment.
+
 A rule whose query is a filter reads the matching events of its window 10,000 at a
 time. A window that holds more is read on until none is left, so a group whose events
 are all older than the newest 10,000 is raised like any other, and every count is of
