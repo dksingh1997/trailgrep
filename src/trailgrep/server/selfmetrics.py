@@ -99,6 +99,10 @@ def sysindex_samples(app: Any) -> List[Sample]:
         Sample("trailgrep_sysindex_stalls_total", "counter",
                "Times the writer stopped waiting for a request the engine did not "
                "answer in time.", per_index("stalls")),
+        Sample("trailgrep_sysindex_timeouts_total", "counter",
+               "Times a pass ran out of its total time before everything of a "
+               "built-in index was written; the writing goes on behind it.",
+               per_index("timeouts")),
         Sample("trailgrep_sysindex_dropped_events_total", "counter",
                "Events dropped because the buffer of a built-in index was full.",
                per_index("dropped")),
@@ -227,6 +231,11 @@ def register_collectors(app: Any) -> None:
         ]
 
     metrics.add_collector(query_jobs, "query_jobs")
+
+    # The case events that wait in the store to be sent (`trailgrep.server.casenotify`).
+    from . import casenotify
+    case_events = _Cached(app, lambda: casenotify.figures(app))
+    metrics.add_collector(lambda: casenotify.samples(case_events()), "case_events")
 
     def delivery() -> List[Sample]:
         # The worker that sends alerts to the sinks (`trailgrep.detect.delivery`).

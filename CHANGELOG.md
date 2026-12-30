@@ -1416,9 +1416,9 @@ the default, and the code or the field an answer has now.
   its own publication, and an ingest whose events were stored failed with "cancelled
   during recovery". The writer now looks again for up to
   `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` (1; `0` looks once, as before), in a folder
-  and in a bucket; how long the proof of a cancelled publication is kept is
-  `TRAILGREP_CHUNK_VOID_SECONDS` (as long as a segment without a receipt is kept, which
-  is seven days, and never shorter).
+  and in a bucket. The proof of a cancelled publication is kept for as long as the
+  index is, in one record per index (`voided.<identity of the index>`), so a late
+  writer is told that its publication was cancelled at any age.
 - The listing of such a folder can leave out files that are there while others are
   added and removed, and a segment that was not listed twice in a row meant "the index
   is damaged": two searches of 17,240 beside four writers failed that way with every
