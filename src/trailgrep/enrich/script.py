@@ -42,7 +42,8 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .exprs import FAILED, ExpressionError, compile_tree, parse as parse_expression, truthy
+from .exprs import (FAILED, ExpressionError, compile_tree, parse as parse_expression,
+                    text_limit, truthy)
 from .fields import Event, TransformError
 from .timestamps import TIME_FIELD, parse_timestamp
 
@@ -379,6 +380,21 @@ class Script(object):
         self.errors = 0
         self.last_error: Optional[str] = None
         self._clock = clock
+        self._unmade, self._most = text_limit()
+
+    def _too_long(self, target: Tuple[str, ...]) -> str:
+        """Why the script stops at a text a function did not make for its length. Such a
+        text is longer than the functions' limit in characters, so where that limit is
+        not below the script's own in bytes, the value is over the script's limit."""
+        try:
+            most = self._most()
+        except ValueError:
+            most = self.max_value_bytes
+        if most >= self.max_value_bytes:
+            return ("a value written to %s is larger than %d bytes"
+                    % (".".join(target), self.max_value_bytes))
+        return ("a text made for %s is longer than %d characters, the most a function makes"
+                % (".".join(target), most))
 
     def run(self, event: Event) -> Tuple[Optional[Event], Optional[str]]:
         """Run the script over one event.
@@ -415,8 +431,13 @@ class Script(object):
                 raise _Abort("the script ran longer than its budget of %g ms" % (self.max_ms,))
             kind = statement[0]
             if kind == "set":
+                unmade = self._unmade()
                 value = statement[2](event)
                 if value is None or value is FAILED:
+                    if self._unmade() != unmade:
+                        # A function gave null for a text too long to make. To go on
+                        # without the value would be to do less than the script says.
+                        raise _Abort(self._too_long(statement[1]))
                     continue
                 target = statement[1]
                 if target[0] == TIME_FIELD:

@@ -36,6 +36,7 @@ import math
 import operator
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from datetime import timedelta
@@ -168,7 +169,19 @@ def _too_long(size: int, given: Any) -> bool:
             for leaf in value:
                 if leaf.__class__ is str and len(leaf) >= size:
                     return False
+    _unmade.count = getattr(_unmade, "count", 0) + 1
     return True
+
+
+#: How many texts the functions of this thread did not make for their length. A search
+#: reads the null it gets instead. A transform script asks (`unmade`), because a script
+#: that would go on with a null in place of the text has not done what it says.
+_unmade = threading.local()
+
+
+def unmade() -> int:
+    """The number of texts a function of this thread gave null for, being too long."""
+    return getattr(_unmade, "count", 0)
 
 
 #: A text of up to this many characters that the caller of an expression keeps is not
