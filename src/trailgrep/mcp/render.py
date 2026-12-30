@@ -221,4 +221,9 @@ def fit(payload: Dict[str, Any], limit: int = DEFAULT_LIMIT,
     for key in ("result_id", "rows_total", "error"):
         if key in payload and size(dict(small, **{key: payload[key]})) <= limit:
             small[key] = payload[key]
+    # That the answer was made from part of the data outlives every cut made to fit.
+    for key, mark in (("complete", False), ("partial", True)):
+        said = payload.get(key) is False if key == "complete" else bool(payload.get(key))
+        if said and size(dict(small, **{key: mark})) <= limit:
+            small[key] = mark
     return small
