@@ -471,6 +471,11 @@ is killed while an alert is being closed leaves the alert closed with its notifi
 waiting, or leaves the alert as it was. It never leaves a closed alert that no sink will
 be told about.
 
+A notification that waits is kept apart from the alerts that wait. During an upgrade a
+server of an earlier version can share the data directory for a while. It does not know
+such an entry and does not send it as an alert. A server of the new version sends the
+notification once the older server has stopped.
+
 A destination is told once for one alert. Closing an alert that is closed sends nothing.
 When two requests close the same alert at the same moment, one notification is queued.
 When an alert is reopened and closed again, a sink that was told the first time is not

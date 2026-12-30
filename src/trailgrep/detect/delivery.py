@@ -87,7 +87,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .alerting import iso
-from .held import BEATS, DIGEST, QUEUED, SUMMARY, Claimant, Full, journal_of
+from .held import BEATS, DIGEST, QUEUED, RESOLVE, SUMMARY, WORK, Claimant, Full, journal_of
 
 __all__ = ["Deliverer", "deliver", "raise_alert", "select_sinks", "delivery_record",
            "LOOK_VARIABLE", "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS",
@@ -411,12 +411,12 @@ class Deliverer(object):
 
     @property
     def pending(self) -> int:
-        """How many alerts wait for a worker: with a journal, the ones written there,
-        whichever process accepted them."""
+        """How many alerts wait for a worker, and resolves of closed ones: with a
+        journal, the ones written there, whichever process accepted them."""
         waiting = self._queue.qsize()
         if self.journal is not None:
             try:
-                return max(waiting, self.journal.count(QUEUED))
+                return max(waiting, sum(self.journal.count(kind) for kind in WORK))
             except Exception:  # noqa: BLE001 - then what this process holds
                 pass
         return waiting
@@ -498,11 +498,16 @@ class Deliverer(object):
 
         None when there is no journal, or it could not be written: `submit` then queues
         the alert in memory. 0 when as many alerts wait as the queue allows: that is
-        recorded as a failed delivery, and `submit` returns False for it."""
+        recorded as a failed delivery, and `submit` returns False for it.
+
+        A resolve is a row of its own kind (`held.RESOLVE`), not a queued alert with
+        a mark in it: a process that does not know the kind leaves the row alone, where
+        it would send a queued alert as an alert that was opened."""
         if self.journal is None:
             return None
+        kind = RESOLVE if action == "resolve" else QUEUED
         try:
-            return self.journal.hold(QUEUED, "", self._moment(), {
+            return self.journal.hold(kind, "", self._moment(), {
                 "detection": dict(detection), "alert_id": alert_id,
                 "rule": _as_dict(rule) if rule is not None else None, "action": action},
                 most=self._queue.maxsize if self._queue.maxsize > 0 else None)
@@ -587,9 +592,9 @@ class Deliverer(object):
                           "journal: %s: %s" % (type(err).__name__, err), once="look")
                 return 0
             self._beaten = time.monotonic()
-            queued = [row for row in rows if row["kind"] == QUEUED]
+            queued = [row for row in rows if row["kind"] in WORK]
             self._more = room is not None and len(queued) >= room
-            self._hold([row for row in rows if row["kind"] != QUEUED])
+            self._hold([row for row in rows if row["kind"] not in WORK])
             return self._enqueue(queued)
 
     def _hold(self, rows: List[Dict[str, Any]]) -> None:
@@ -646,10 +651,12 @@ class Deliverer(object):
                 back.append(row["seq"])
                 continue
             try:
+                # A resolve by its kind; by the mark in a queued row for one that the
+                # version before this kind wrote.
                 self._queue.put_nowait((detection, body.get("rule"), body.get("alert_id"),
                                         row["seq"], bool(row.get("again")),
-                                        "resolve" if body.get("action") == "resolve"
-                                        else "trigger"))
+                                        "resolve" if row["kind"] == RESOLVE
+                                        or body.get("action") == "resolve" else "trigger"))
                 count += 1
             except queue.Full:
                 back.append(row["seq"])

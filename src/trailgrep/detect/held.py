@@ -18,8 +18,14 @@ process that was killed took them with it, and the alerts in them were never sen
 of them is a row here from the moment it is accepted until its outcome is recorded:
 
     queued    an alert `Deliverer.submit` accepted and no worker has finished with
+    resolve   the same for an alert that was closed: the message that says so
     digest    an alert held for the digest of one sink
     summary   an alert held back by the rate limit of one sink, for the summary
+
+A closed alert has a kind of its own, so that nothing takes it for an alert that was
+opened: a process that knows only the other kinds does not send it as one. It waits for
+a worker like a queued alert, and wherever this text says so of a queued alert (`claim`,
+the limit of `hold`) it holds for both.
 
 A row of a digest or a summary has no `batch` while its window is open. `take` gives
 the open rows of one sink a batch when they are sent, and `settle` removes the batch
@@ -62,10 +68,13 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 
 from trailgrep.store.lease import pid_gone, place_of
 
-__all__ = ["Journal", "Claimant", "Full", "journal_of", "gone", "QUEUED", "DIGEST", "SUMMARY"]
+__all__ = ["Journal", "Claimant", "Full", "journal_of", "gone", "QUEUED", "RESOLVE", "DIGEST",
+           "SUMMARY", "WORK"]
 
-QUEUED, DIGEST, SUMMARY = "queued", "digest", "summary"
-KINDS = (QUEUED, DIGEST, SUMMARY)
+QUEUED, RESOLVE, DIGEST, SUMMARY = "queued", "resolve", "digest", "summary"
+KINDS = (QUEUED, RESOLVE, DIGEST, SUMMARY)
+#: The kinds that wait for a worker. The others wait for a window of one sink.
+WORK = (QUEUED, RESOLVE)
 #: Rows changed by one statement (SQLite limits the variables of a statement).
 _PART = 500
 #: A claimant writes that it is still here this many times in the time its claims last.
@@ -177,7 +186,7 @@ def _parts(numbers: Sequence[int]) -> Iterator[List[int]]:
 
 def _ident(kind: str, body: Dict[str, Any]) -> Optional[str]:
     """Which alert a row of a digest or a summary holds: the id of its detection."""
-    found = body.get("detection_id") if kind != QUEUED else None
+    found = body.get("detection_id") if kind not in WORK else None
     return found if isinstance(found, str) and found else None
 
 
@@ -265,13 +274,16 @@ class Journal(object):
         that claimant's from the start (an alert held for a digest of its own); without,
         it is free for whoever claims it. Raises when it cannot be written, for a body
         that is not a JSON object, and `Full` when `most` rows of this kind wait
-        already: the caller then knows that this alert is in memory only."""
+        already: the caller then knows that this alert is in memory only. What waits
+        for a worker is counted together (`WORK`): an alert and a resolve share the
+        room of one queue."""
         text = self._text(kind, body)
         moment = self._now(now)
+        kinds = WORK if kind in WORK else (kind,)
         with self._changing() as conn:
             if most is not None and most > 0 and int(conn.execute(
-                    "SELECT COUNT(*) FROM detect_held WHERE kind = ?",
-                    (kind,)).fetchone()[0]) >= most:
+                    "SELECT COUNT(*) FROM detect_held WHERE kind IN (%s)"
+                    % ",".join("?" * len(kinds)), kinds).fetchone()[0]) >= most:
                 raise Full("%d alerts wait already" % most)
             return self._insert(conn, kind, sink_id, opened_at, body, text, moment, owner)
 
@@ -333,10 +345,11 @@ class Journal(object):
               limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Take every row that nobody holds, and return them oldest first: the rows of a
         claimant that gave them back, that has not been seen for `period` seconds or
-        that certainly no longer runs (`gone`), and the rows nobody ever held. Of the
-        queued alerts at most `limit` are taken (all of them without one); what is held
-        for a digest or a summary is taken whole. Each row says under `again` whether
-        somebody held it before, and so may have begun to send it."""
+        that certainly no longer runs (`gone`), and the rows nobody ever held. Of what
+        waits for a worker (queued alerts and resolves, oldest first) at most `limit`
+        rows are taken (all of them without one); what is held for a digest or a
+        summary is taken whole. Each row says under `again` whether somebody held it
+        before, and so may have begun to send it."""
         period = owner.period if period is None else float(period)
         now = self._now()
         with self._changing() as conn:
@@ -347,17 +360,18 @@ class Journal(object):
                 if now - float(seen) >= period or gone(name, place, pid):
                     conn.execute("UPDATE detect_held SET owner = NULL WHERE owner = ?", (name,))
                     conn.execute("DELETE FROM detect_claimants WHERE owner = ?", (name,))
+            work = ",".join("?" * len(WORK))
             found = conn.execute(
-                "SELECT %s FROM detect_held WHERE owner IS NULL AND kind != ? ORDER BY seq"
-                % _COLUMNS, (QUEUED,)).fetchall()
+                "SELECT %s FROM detect_held WHERE owner IS NULL AND kind NOT IN (%s) "
+                "ORDER BY seq" % (_COLUMNS, work), WORK).fetchall()
             if limit is None:
                 found += conn.execute(
-                    "SELECT %s FROM detect_held WHERE owner IS NULL AND kind = ? ORDER BY seq"
-                    % _COLUMNS, (QUEUED,)).fetchall()
+                    "SELECT %s FROM detect_held WHERE owner IS NULL AND kind IN (%s) "
+                    "ORDER BY seq" % (_COLUMNS, work), WORK).fetchall()
             elif limit > 0:
                 found += conn.execute(
-                    "SELECT %s FROM detect_held WHERE owner IS NULL AND kind = ? ORDER BY seq "
-                    "LIMIT ?" % _COLUMNS, (QUEUED, int(limit))).fetchall()
+                    "SELECT %s FROM detect_held WHERE owner IS NULL AND kind IN (%s) "
+                    "ORDER BY seq LIMIT ?" % (_COLUMNS, work), WORK + (int(limit),)).fetchall()
             for part in _parts([int(row[0]) for row in found]):
                 conn.execute(
                     "UPDATE detect_held SET owner = ?, claims = claims + 1 WHERE seq IN (%s)"
@@ -471,7 +485,8 @@ class Journal(object):
                                     (str(batch),)).rowcount)
 
     def drop(self, seqs: Sequence[int]) -> int:
-        """Remove rows by number (a queued alert a worker has finished with)."""
+        """Remove rows by number (a queued alert or a resolve a worker has finished
+        with)."""
         wanted = [int(seq) for seq in seqs]
         removed = 0
         if not wanted:
@@ -485,14 +500,16 @@ class Journal(object):
 
     def forget(self, sink_id: Optional[str] = None) -> int:
         """Remove what is held for the digest and the summary of one sink (of every sink
-        without a name): the sink is gone, or its state was reset."""
+        without a name): the sink is gone, or its state was reset. What waits for a
+        worker stays."""
         with self._changing() as conn:
             if sink_id is None:
-                found = conn.execute("DELETE FROM detect_held WHERE kind != ?", (QUEUED,))
+                found = conn.execute("DELETE FROM detect_held WHERE kind IN (?, ?)",
+                                     (DIGEST, SUMMARY))
             else:
                 found = conn.execute(
-                    "DELETE FROM detect_held WHERE kind != ? AND sink_id = ?",
-                    (QUEUED, str(sink_id)))
+                    "DELETE FROM detect_held WHERE kind IN (?, ?) AND sink_id = ?",
+                    (DIGEST, SUMMARY, str(sink_id)))
             return int(found.rowcount)
 
     # -- looking -------------------------------------------------------------------
