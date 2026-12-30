@@ -223,6 +223,7 @@ def test_notes_tags_and_watchlist_routes():
     assert set(listed) == {"items", "total", "next"} and listed["total"] == 1
     assert [(item["kind"], item["value"]) for item in listed["items"]] == [("ip", "198.51.100.7")]
     assert set(listed["items"][0]) == ITEM_KEYS and listed["items"][0]["tags"] == ["vpn"]
+    assert listed["items"][0]["events"] is None and listed["items"][0]["events_7d"] is None
     assert call(app, router, "POST", "/v1/entities/ip/198.51.100.7/notes", {}).status == 400
     assert call(app, router, "PATCH", "/v1/entities/ip/198.51.100.7", {"x": 1}).status == 400
     gone = call(app, router, "DELETE", "/v1/entities/ip/198.51.100.7/notes/" + note["id"])

@@ -198,7 +198,9 @@ def search_entities(app: Any, request: Any) -> Any:
     one or more words: a value is listed when it holds them one after the other, and the
     last word may be the beginning of a word (`ali` finds `alice`; `lic` does not).
     `sort` is `events`, `alerts` or `risk`, and `min_risk` (0 to 100) keeps the rows
-    with at least that risk score; both risk options need `alerts:read`.
+    with at least that risk score; both risk options need `alerts:read`. The watchlist
+    (`watched=true`) reads no event: its rows have `events` and `events_7d` null, no
+    sources and no first or last seen time, and the page of an entity gives them.
 
     One call leaves one `entity.list` audit event, whatever number of queries it ran.
     """

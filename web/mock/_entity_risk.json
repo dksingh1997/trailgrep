@@ -4137,8 +4137,8 @@
     "last_seen_at": null,
     "sources": [],
     "alerts_7d": 12,
-    "events_7d": 0,
-    "events": 0,
+    "events_7d": null,
+    "events": null,
     "watched": true,
     "tags": [],
     "notes": 0,
@@ -4426,8 +4426,8 @@
     "last_seen_at": null,
     "sources": [],
     "alerts_7d": 1,
-    "events_7d": 0,
-    "events": 0,
+    "events_7d": null,
+    "events": null,
     "watched": true,
     "tags": [
      "demo"
@@ -4480,8 +4480,8 @@
     "last_seen_at": null,
     "sources": [],
     "alerts_7d": 8,
-    "events_7d": 0,
-    "events": 0,
+    "events_7d": null,
+    "events": null,
     "watched": true,
     "tags": [
      "demo"
@@ -4685,8 +4685,8 @@
     "last_seen_at": null,
     "sources": [],
     "alerts_7d": 14,
-    "events_7d": 0,
-    "events": 0,
+    "events_7d": null,
+    "events": null,
     "watched": true,
     "tags": [
      "demo"

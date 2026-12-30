@@ -420,8 +420,10 @@ class EntityService(object):
                   view: Any = None) -> List[Dict[str, Any]]:
         """Watched entities, newest change first, in the shape of a search result. With
         `with_alerts` each has its `risk` and `alerts_7d`, from the alerts `view` lets
-        the caller see; no event is read."""
-        items = [dict(_blank(item["kind"], item["value"]), **item)
+        the caller see; no event is read. So `events` and `events_7d` are None, not
+        known, and not 0: the list said of an entity with a hundred events that it
+        had none. The page of the entity counts them."""
+        items = [dict(_blank(item["kind"], item["value"]), events=None, events_7d=None, **item)
                  for item in self._stored(kind, "") if item["watched"]]
         if with_alerts and items:
             seen = self.alert_pass(view)

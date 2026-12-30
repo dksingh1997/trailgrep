@@ -26,7 +26,7 @@ What these endpoints are for is explained in [Entities and timelines](../../tria
 
 ## GET /v1/entities
 
-List the entities of a time range, most active first, or the watchlist. `q` is one or more words: a value is listed when it holds them one after the other, and the last word may be the beginning of a word (`ali` finds `alice`; `lic` does not). `sort` is `events`, `alerts` or `risk`, and `min_risk` (0 to 100) keeps the rows with at least that risk score; both risk options need `alerts:read`.
+List the entities of a time range, most active first, or the watchlist. `q` is one or more words: a value is listed when it holds them one after the other, and the last word may be the beginning of a word (`ali` finds `alice`; `lic` does not). `sort` is `events`, `alerts` or `risk`, and `min_risk` (0 to 100) keeps the rows with at least that risk score; both risk options need `alerts:read`. The watchlist (`watched=true`) reads no event: its rows have `events` and `events_7d` null, no sources and no first or last seen time, and the page of an entity gives them.
 
 - Permission: `entities:read`.
 - Audit action: `entity.list`.
