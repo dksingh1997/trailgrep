@@ -173,6 +173,22 @@ delivered from that window are remembered in the saved position and dropped, so 
 overlap does not show up as duplicates. Delivery from the vendor is at-least-once: after
 a crash at the wrong moment, a page can be indexed twice.
 
+### One id, one event
+
+Within one connection the id that the vendor gives an event names it, where the vendor
+gives one: `uuid` for Okta, `_document_id` for GitHub. An event that comes again under
+an id that was already delivered is the same event, and the copy that was stored first
+stays. That is how the overlap above is dropped: by the id, whatever the event holds
+the second time.
+
+One case does not follow this rule. When a saved file was lost and the vendor is asked
+again for its poll, Trailgrep tells the events of the answer apart by all of their
+content, not by the vendor's id; see [Landed objects](landed-objects.md). An event that
+the vendor sends again under the same id with other content, such as a field it filled
+in later, is then not recognised as the one that is already indexed. It is stored a
+second time, and both copies stay searchable. The run does not count such events. To
+find them, search the index for ids that occur twice.
+
 ### The first poll
 
 The first poll looks back. For most collectors the field `lookback_hours` sets how far,
@@ -217,3 +233,5 @@ one read call before it replaces the old one; a failing test changes nothing.
   connection, so the server cannot pin the address it checked. It still checks the name
   as written and what the name resolves to on the server.
 - There is no backfill for pull connections beyond the first poll's lookback.
+- After a saved file was lost, an event that the vendor sends again under the same id
+  with other content is stored a second time; see "One id, one event".
