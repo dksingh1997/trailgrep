@@ -407,6 +407,37 @@ Rights are read again on every request. Nothing is cached in a session or a key.
 Every refusal is written to the [audit log](audit.md) as `access.denied`, with the
 permission that was missing.
 
+## The last administrator
+
+The workspace always keeps an administrator, and it keeps a person who is one. A
+request that would remove the last administrator, or the last person who is an
+administrator, answers 409 `last_admin` and changes nothing: deleting them, disabling
+them, taking the `admin` role from them, or revoking the last API key of a service
+account that is the only administrator. A service account with the `admin` role does
+not stand in for the last person. The one exception is a server that is started with
+`TRAILGREP_ADMIN_API_KEY`: the holder of that key may remove the last person, and the
+setup page, which then asks for the key, creates the next one.
+
+An account counts as an administrator while it holds the `admin` role and somebody can
+act as it:
+
+| Account | Counts while |
+|---|---|
+| A person | The account is not disabled, and it has a password or can sign in through an enabled single sign-on connection |
+| A service account | The account is not disabled and has an API key that has not expired |
+
+An account that keeps the role and that nobody can use does not count. The account that
+`TRAILGREP_ADMIN_API_KEY` made stops counting when its key is revoked, and a user who was
+created with the role and never got a password does not count either. So after you
+revoke the bootstrap key, the named administrators you created are the ones the rule
+protects, also from a caller who may only manage users.
+
+First-run setup asks the same rule whether anybody can get in, so the two always agree:
+while the workspace has an administrator, setup stays closed. In an install that never
+had a person (its owner has only an API key), the administrator is a service account:
+use its key to create a user with a password (`POST /v1/users`); the setup page does
+not open for the first caller on the machine. A server that is started with
+`TRAILGREP_ADMIN_API_KEY` asks for that key on the setup page, as before.
 ## Deleting a role
 
 `DELETE /v1/roles/{id}` deletes a custom role that nothing gives any more. While
@@ -459,6 +490,7 @@ Two things name a role without holding it:
   used before.
 - **A dashboard or saved query** that was shared with the role keeps the name in its
   lists. See the limits of [sharing](../dashboards/sharing.md).
+
 
 ## Two changes at the same moment
 
