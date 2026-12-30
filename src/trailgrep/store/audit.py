@@ -13,28 +13,48 @@ repeat. Events never contain secret values: bodies are the redacted form, and pr
 fields (password and key hashes) are left out.
 
 Whoever shows the log reads the events that still wait as well, newest first and without
-taking any out:
+taking any out. The order is the one the log has everywhere: by the millisecond of the
+time and, inside a millisecond, by the event id, the greater first. A read goes on after
+the place, `(millisecond, event id)`, of the last event of the read before it:
 
-    places = store.newest_audit(limit=500)              # (time, outbox id), newest first
-    events = store.audit_events(id for _, id in places)   # the events, by outbox id
+    events = store.waiting_audit(limit=500)                         # the newest 500
+    last = events[-1]
+    more = store.waiting_audit(below=(1798106400123, last["event_id"]), limit=500)
+
+Why the millisecond and the id. The index keeps the time of an audit event to the
+millisecond and its id, and nothing else that says where it stood among its neighbours.
+An event must keep its place when it moves from the outbox to the index, or a reader that
+is between two pages would see it twice or not at all. So the ids are made to carry the
+rest of the order (`audit_id`): inside a millisecond they sort as the times do, and at
+one time as the events were written.
 """
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .errors import ValidationError
 from .kinds import KindSpec, is_secret_key
-from .records import actor_dict, changed_paths, new_id, summarize, timestamp
+from .records import actor_dict, changed_paths, id_text, summarize
 from .secrets import REDACTED
 
 AUDIT_TYPE = "trailgrep:audit"
 MAX_DRAIN = 5000
-#: How many outbox ids one statement names (`audit_events`): fewer than the 999 values
-#: an older SQLite takes in one statement.
-ID_BATCH = 500
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+#: The millisecond of an outbox row, as SQL: the first 23 characters of its time,
+#: `2026-12-24T10:00:00.123`. Their order as text is the order in time.
+MILLI_SQL = "substr(time, 1, 23)"
+_MILLI_TEXT = 23
+_MICROS_A_MILLI = 1000
+#: The last millisecond a time of the outbox can name: the end of the year 9999.
+_LAST_MILLI = 253402300800 * 1000 - 1
+#: An audit id is a number of 128 bits: 48 of the millisecond, 10 of the microsecond
+#: inside it, 70 that are random for the first event of a microsecond and count up for
+#: the ones after it.
+_MILLI_BITS, _MICRO_BITS, _CHANCE_BITS = 48, 10, 70
+_CHANCE_BYTES = 9
 
 
 def outbox_time(micros: int) -> str:
@@ -42,6 +62,37 @@ def outbox_time(micros: int) -> str:
     1970. Whole numbers all the way: a float of today's seconds cannot hold a microsecond
     exactly, and a bound that is off by one would leave an event out of a read."""
     return (_EPOCH + timedelta(microseconds=micros)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def outbox_micros(epoch: float) -> int:
+    """Whole microseconds since 1970 of a time of the store's clock, rounded as
+    `timestamp` rounds it: `outbox_time` of the result is that function's text."""
+    spent = datetime.fromtimestamp(epoch, timezone.utc) - _EPOCH
+    return (spent.days * 86400 + spent.seconds) * 10 ** 6 + spent.microseconds
+
+
+def audit_id(micros: int, before: Optional[Tuple[int, int]] = None) -> Tuple[str, int]:
+    """The id of an audit event written at `micros`, and the number it is made of.
+
+    `aud_` and 26 characters, as every id (`new_id`). The number starts with the
+    millisecond and the microsecond inside it, so the ids of the events of one
+    millisecond sort as their times do. `before` is `(micros, number)` of the event this
+    store wrote last: an event of the same microsecond gets the number after it, so that
+    events of one time sort as they were written. Otherwise the rest is random: an id
+    cannot be guessed, and two stores that write at one microsecond do not meet.
+    """
+    if before is not None and before[0] == micros:
+        number = before[1] + 1
+    else:
+        chance = int.from_bytes(os.urandom(_CHANCE_BYTES), "big") >> (
+            _CHANCE_BYTES * 8 - _CHANCE_BITS)
+        milli = (micros // _MICROS_A_MILLI) & ((1 << _MILLI_BITS) - 1)
+        number = ((milli << _MICRO_BITS | micros % _MICROS_A_MILLI) << _CHANCE_BITS) | chance
+    return id_text("aud", number), number
+
+
+def _milli_text(milli: int) -> str:
+    return outbox_time(milli * _MICROS_A_MILLI)[:_MILLI_TEXT]
 
 
 def scrub(value: Any, depth: int = 0) -> Any:
@@ -69,8 +120,12 @@ class AuditMixin:
                      detail: Optional[Dict[str, Any]] = None,
                      before: Any = None, after: Any = None,
                      changed: Optional[List[str]] = None) -> str:
-        now = self.now()  # type: ignore[attr-defined]
-        event = {"event_id": new_id("aud", now), "_time": timestamp(now),
+        micros = outbox_micros(self.now())  # type: ignore[attr-defined]
+        # One writer works at a time (`transaction`), so the event before this one is
+        # the one this store wrote last.
+        event_id, number = audit_id(micros, getattr(self, "_audit_before", None))
+        self._audit_before = (micros, number)
+        event = {"event_id": event_id, "_time": outbox_time(micros),
                  "_type": AUDIT_TYPE, "actor": who, "action": action, "outcome": outcome}
         if resource:
             event["resource"] = resource
@@ -141,65 +196,56 @@ class AuditMixin:
             events.append(event)
         return events
 
-    def newest_audit(self, before: Optional[int] = None, since: Optional[int] = None,
-                     limit: Optional[int] = 500) -> List[Tuple[str, int]]:
-        """Where the newest events that wait are: `(time, outbox id)`, newest first.
+    def waiting_audit(self, below: Optional[Tuple[int, str]] = None,
+                      since: Optional[int] = None, limit: int = 500) -> List[Dict[str, Any]]:
+        """The events that wait, newest first, without taking any out.
 
-        The order is the order of the times and, among events of one time, of writing,
-        the last written first. `before` and `since` are whole microseconds since 1970:
-        only events before the one and not before the other are named. `limit` is how
-        many at most; None is all of them.
+        The order is by the millisecond of the time and, inside a millisecond, by
+        `event_id`, the greater first: the order of the audit log, which an event keeps
+        when it moves to the index (see the top of this file).
 
-        Nothing of the events themselves is read (`audit_events` does that), so a
-        reader that wants the newest few of very many does not take them all apart.
-        The outbox is kept in the order of writing, not of time, so every row is looked
-        at: its `time` is fixed-width text (`timestamp`), whose order as text is the
-        order in time.
+        below: a place in that order, `(millisecond since 1970, event id)`: only the
+            events after it. `(m, "")` is every event before millisecond `m`; the place
+            of the last event of one read is where the next read goes on.
+        since: a millisecond since 1970: only events at it or later.
+        limit: how many at most.
+
+        Each event is what `drain_audit` gives: the document to index, plus `id`.
         """
-        for name, value in (("before", before), ("since", since)):
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
-                raise ValidationError("%s must be whole microseconds since 1970" % name,
-                                      field=name)
-        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int)
-                                  or limit < 1):
+        if below is not None and not (
+                isinstance(below, tuple) and len(below) == 2 and type(below[0]) is int
+                and isinstance(below[1], str)):
+            raise ValidationError("below must be (millisecond, event id)", field="below")
+        if since is not None and type(since) is not int:
+            raise ValidationError("since must be whole milliseconds since 1970",
+                                  field="since")
+        if type(limit) is not int or limit < 1:
             raise ValidationError("limit must be a positive integer", field="limit")
         where, values = [], []  # type: List[str], List[Any]
-        if before is not None:
-            where.append("time < ?")
-            values.append(outbox_time(before))
-        if since is not None:
-            where.append("time >= ?")
-            values.append(outbox_time(since))
-        text = "SELECT time, id FROM audit_outbox"
+        if below is not None and below[0] <= _LAST_MILLI:
+            if below[0] < 0:
+                return []
+            # The first term is the one an index on the millisecond can start from.
+            where.append("%s <= ? AND (%s < ? OR event_id < ?)" % (MILLI_SQL, MILLI_SQL))
+            values.extend([_milli_text(below[0])] * 2 + [below[1]])
+        if since is not None and since > 0:
+            if since > _LAST_MILLI:
+                return []
+            where.append("%s >= ?" % MILLI_SQL)
+            values.append(_milli_text(since))
+        text = "SELECT id, event FROM audit_outbox"
         if where:
             text += " WHERE " + " AND ".join(where)
-        text += " ORDER BY time DESC, id DESC"
-        if limit is not None:
-            text += " LIMIT ?"
-            values.append(limit)
+        text += " ORDER BY %s DESC, event_id DESC LIMIT ?" % MILLI_SQL
+        values.append(limit)
         with self._reading() as conn:  # type: ignore[attr-defined]
-            return [(time, outbox_id) for time, outbox_id in conn.execute(text, values)]
-
-    def audit_events(self, ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
-        """The events that wait under some outbox ids, by outbox id. Each is what
-        `drain_audit` gives: the document to index, plus `id`. An id whose event is no
-        longer in the outbox (it was acknowledged since) is left out."""
-        wanted = []
-        for item in ids:
-            if isinstance(item, bool) or not isinstance(item, int):
-                raise ValidationError("audit ids must be integers", field="ids")
-            wanted.append(item)
-        found = {}  # type: Dict[int, Dict[str, Any]]
-        for start in range(0, len(wanted), ID_BATCH):
-            chunk = wanted[start:start + ID_BATCH]
-            with self._reading() as conn:  # type: ignore[attr-defined]
-                rows = conn.execute("SELECT id, event FROM audit_outbox WHERE id IN (%s)"
-                                    % ", ".join("?" * len(chunk)), chunk).fetchall()
-            for outbox_id, text in rows:
-                event = json.loads(text)
-                event["id"] = outbox_id
-                found[outbox_id] = event
-        return found
+            rows = conn.execute(text, values).fetchall()
+        events = []
+        for outbox_id, body in rows:
+            event = json.loads(body)
+            event["id"] = outbox_id
+            events.append(event)
+        return events
 
     def ack_audit(self, ids: Iterable[int]) -> int:
         """Remove delivered events from the outbox. Returns how many were removed."""
