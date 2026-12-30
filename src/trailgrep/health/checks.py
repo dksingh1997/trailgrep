@@ -464,7 +464,38 @@ def _recent_deliveries(app: Any,
     return found, cursor is not None
 
 
+#: What to do when case messages have waited too long to be sent.
+CASE_EVENTS_FIX = ("Case messages are sent by the process that does the background work, in "
+                   "its job housekeeping.cases. See that this process runs, and read the "
+                   "last error of the job in GET /v1/status and in the server log.")
+
+
 def check_sinks(app: Any, now: float) -> Dict[str, Any]:
+    """The alert destinations (`_deliveries`), and the case messages that wait to be
+    sent to them: `case_events` is what the app says of its case events (the figures of
+    `trailgrep.server.casenotify`, read through `app.case_events` because this package
+    imports nothing of the server), None from an app that cannot say. When the oldest
+    of them has waited longer than the server allows (`late`), the part is `warn` at
+    least and says so."""
+    found = _deliveries(app, now)
+    read = getattr(app, "case_events", None)
+    waiting = found["case_events"] = read() if callable(read) else None
+    if not (isinstance(waiting, Mapping) and waiting.get("late")):
+        return found
+    text = "%s to be sent, the oldest for %s" % (
+        plural(int(waiting.get("waiting") or 0), "case message waits", "case messages wait"),
+        human_duration(waiting.get("oldest_seconds")))
+    level = worst([found["level"], "warn"])
+    found.update(level=level, status=STATUS_WORDS[level],
+                 summary="%s; %s" % (found["summary"].rstrip("."), text),
+                 headline=", ".join(part for part in (found.get("headline"), text) if part),
+                 fix=". ".join(part for part in ((found.get("fix") or "").rstrip("."),
+                                                 CASE_EVENTS_FIX) if part))
+    found["detail"] = found["summary"]
+    return found
+
+
+def _deliveries(app: Any, now: float) -> Dict[str, Any]:
     """How often each alert destination failed in the last 24 hours, from the stored
     delivery records."""
     name, path = "Alert destinations", "/settings/sinks"

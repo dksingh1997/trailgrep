@@ -183,7 +183,7 @@ def test_part_routes_success_shapes():
 
     status, body = get(app, router, "/v1/health/sinks")
     assert status == 200 and set(body) == common | {
-        "items", "total", "counts", "next", "window_seconds", "truncated"}
+        "items", "total", "counts", "next", "window_seconds", "truncated", "case_events"}
     assert body["items"][0]["status"] == "healthy" and body["items"][0]["kind"] == "slack"
     assert body["items"][0]["failures_24h"] == 0 and body["level"] == "ok"
 

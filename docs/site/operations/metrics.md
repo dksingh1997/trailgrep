@@ -122,6 +122,10 @@ Detections:
 | `trailgrep_alerts` | gauge | `status` | Alerts in the store, by status |
 | `trailgrep_sink_deliveries_total` | counter | `status` | Deliveries of alerts to destinations recorded in the store |
 | `trailgrep_sink_delivery_failures_total` | counter | | Deliveries that failed for good |
+| `trailgrep_case_events_waiting`, `trailgrep_case_events_begun` | gauge | | Case messages that wait in the store to be sent to the destinations, and how many of them have a delivery that began and is not finished |
+| `trailgrep_case_events_oldest_seconds` | gauge | | How long the oldest waiting case message has waited; 0 when none waits |
+| `trailgrep_case_events_sent_total`, `trailgrep_case_events_failed_total` | counter | | Case messages this process sent, and case messages a destination did not get |
+| `trailgrep_case_events_removed_total` | counter | | Case messages removed unsent because more than 10,000 waited. Read from the store, so it keeps its count across restarts |
 
 The server itself:
 
@@ -170,6 +174,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
+| `trailgrep_case_events_oldest_seconds` above a few minutes, or `trailgrep_case_events_removed_total` rising | Case messages are not being sent to the destinations, or were removed unsent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
 

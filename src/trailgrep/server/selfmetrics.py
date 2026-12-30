@@ -201,6 +201,11 @@ def register_collectors(app: Any) -> None:
 
     metrics.add_collector(query_jobs, "query_jobs")
 
+    # The case events that wait in the store to be sent (`trailgrep.server.casenotify`).
+    from . import casenotify
+    case_events = _Cached(app, lambda: casenotify.figures(app))
+    metrics.add_collector(lambda: casenotify.samples(case_events()), "case_events")
+
     engine_state = _Cached(app, lambda: _engine_up(app))
 
     def engine() -> List[Sample]:

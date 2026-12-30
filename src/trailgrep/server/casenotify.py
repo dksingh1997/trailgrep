@@ -43,18 +43,29 @@ run ends between two events when the process may no longer do the background wor
 Without the `detect` service the events wait (at most
 `trailgrep.store.outbox.MAX_ROWS`; what the outbox removes beyond that is logged), and
 with no sink configured they are acknowledged without a message.
+
+**What is shown of it.** `figures(app)` says how the outbox stands and what this
+process did with it: how many events wait, on how many of them a delivery began and is
+not acknowledged, how long the oldest has waited and whether that is too long
+(`LATE_SECONDS`, `TRAILGREP_CASE_EVENTS_LATE_SECONDS`), how many were sent, how many
+failed, how many were removed beyond the limit. The status answer (`GET /v1/status`,
+`case_events`), the metrics page (`samples`) and the health check of the destinations
+(`app.case_events`) all show these figures, so that events that pile up are seen.
 """
 
 import os
 import threading
 import time
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from trailgrep.sinks import cases as messages
 from trailgrep.store import outbox as boxes
 from trailgrep.store.outbox import Outbox
 
-__all__ = ["install", "drain", "outbox", "BATCH", "ROUNDS", "RUN_SECONDS", "RUN_VARIABLE"]
+from .metrics import Sample
+
+__all__ = ["install", "drain", "outbox", "figures", "samples", "BATCH", "ROUNDS",
+           "RUN_SECONDS", "RUN_VARIABLE", "LATE_SECONDS", "LATE_VARIABLE"]
 
 BATCH = 100
 ROUNDS = 10
@@ -65,22 +76,44 @@ ROUNDS = 10
 RUN_VARIABLE = "TRAILGREP_CASE_EVENTS_RUN_SECONDS"
 DEFAULT_RUN_SECONDS = 60.0
 RUN_LEAST, RUN_MOST = 1.0, 900.0
+#: How long an event may wait in the outbox before it is late. Health then says that
+#: case messages are not going out (the part "Alert destinations" is degraded). An
+#: event normally leaves within seconds; a destination that answers slowly, or many
+#: events at once, can keep one for minutes.
+#: `TRAILGREP_CASE_EVENTS_LATE_SECONDS`, from thirty seconds to one day.
+LATE_VARIABLE = "TRAILGREP_CASE_EVENTS_LATE_SECONDS"
+DEFAULT_LATE_SECONDS = 900.0
+LATE_LEAST, LATE_MOST = 30.0, 86400.0
+#: What the delivery log says of a destination that did not get its message: the
+#: delivery failed, or the destination is resting after it failed repeatedly.
+NOT_DELIVERED = ("failed", "circuit_open")
+
+
+def _seconds(variable: str, default: float, least: float, most: float) -> float:
+    """A number of seconds from the environment, read once when the program starts:
+    the default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = float(text) if text else default
+    except ValueError:
+        found = default
+    if found != found:  # "nan"
+        found = default
+    return max(least, min(found, most))
 
 
 def _run_seconds() -> float:
-    """`TRAILGREP_CASE_EVENTS_RUN_SECONDS`, read once when the program starts: the
-    default when it is not set or is no number, and never outside its range."""
-    text = os.environ.get(RUN_VARIABLE, "").strip()
-    try:
-        found = float(text) if text else DEFAULT_RUN_SECONDS
-    except ValueError:
-        found = DEFAULT_RUN_SECONDS
-    if found != found:  # "nan"
-        found = DEFAULT_RUN_SECONDS
-    return max(RUN_LEAST, min(found, RUN_MOST))
+    """`TRAILGREP_CASE_EVENTS_RUN_SECONDS`."""
+    return _seconds(RUN_VARIABLE, DEFAULT_RUN_SECONDS, RUN_LEAST, RUN_MOST)
+
+
+def _late_seconds() -> float:
+    """`TRAILGREP_CASE_EVENTS_LATE_SECONDS`."""
+    return _seconds(LATE_VARIABLE, DEFAULT_LATE_SECONDS, LATE_LEAST, LATE_MOST)
 
 
 RUN_SECONDS = _run_seconds()  # type: float
+LATE_SECONDS = _late_seconds()  # type: float
 #: The clock a run is timed with. Sends take real time, whatever clock the app has.
 _clock = time.monotonic
 _MAKE = threading.Lock()
@@ -98,6 +131,11 @@ class _Work(object):
         self.unacked = None  # type: Optional[int]
         #: How many removed events (`Outbox.trimmed`) the log was told about.
         self.trim_said = 0
+        #: Events this process took through delivery since it started: `sent` with no
+        #: destination failing, `failed` with one that did not get its message, or with
+        #: no message that could be made of the event. Counted under `lock`.
+        self.sent = 0
+        self.failed = 0
 
 
 def outbox(app: Any) -> Outbox:
@@ -117,8 +155,63 @@ def _work(app: Any) -> _Work:
     return found
 
 
+def figures(app: Any) -> Dict[str, Any]:
+    """How the outbox of the case events stands, and what this process did with it:
+
+    - `waiting`: events in the outbox, that is accepted with a change of a case and
+      not acknowledged yet;
+    - `begun`: of those, the events whose delivery began and is not acknowledged: the
+      one that is being sent, or one that a run which did not finish left behind;
+    - `oldest_seconds`: how long the oldest of them has waited, 0 when none waits;
+    - `late`: whether that is longer than `LATE_SECONDS`;
+    - `removed`: events the outbox dropped unsent because more than
+      `trailgrep.store.outbox.MAX_ROWS` waited, ever;
+    - `sent`: events this process took through delivery since it started without a
+      destination failing: each destination took the message, holds it for a digest or
+      a summary, or does not want it;
+    - `failed`: events this process took through delivery of which a destination did
+      not get its message (the delivery log says `failed` or `circuit_open`), and
+      events no message could be made of.
+
+    The first five are read from the store: every process of a data directory says
+    the same. The last two are this process's own, and only the one that does the
+    background work counts any. An event that is held for a digest counts as sent
+    when it is held; what becomes of the digest is in the delivery log. Raises when
+    the store cannot be read."""
+    box, work = outbox(app), _work(app)
+    found = box.figures(messages.TOPIC)
+    waited = 0.0 if found["oldest"] is None else \
+        round(max(0.0, box.store.now() - found["oldest"]), 3)
+    return {"waiting": found["waiting"], "begun": found["begun"], "oldest_seconds": waited,
+            "late": waited > LATE_SECONDS, "sent": work.sent, "failed": work.failed,
+            "removed": found["removed"]}
+
+
+def samples(found: Dict[str, Any]) -> List[Sample]:
+    """What `figures` returned, as it stands on the metrics page."""
+    return [Sample("trailgrep_case_events_" + name, kind, text, [({}, found[key])])
+            for name, kind, key, text in (
+                ("waiting", "gauge", "waiting",
+                 "Case events that wait in the store to be sent to the destinations."),
+                ("begun", "gauge", "begun",
+                 "Waiting case events whose delivery began and is not acknowledged."),
+                ("oldest_seconds", "gauge", "oldest_seconds",
+                 "Seconds the oldest waiting case event has waited; 0 when none waits."),
+                ("sent_total", "counter", "sent",
+                 "Case events this process took through delivery without a "
+                 "destination failing."),
+                ("failed_total", "counter", "failed",
+                 "Case events this process took through delivery of which a destination "
+                 "did not get its message, or no message could be made."),
+                ("removed_total", "counter", "removed",
+                 "Case events removed from the store unsent because more waited than "
+                 "it keeps."))]
+
+
 def install(app: Any) -> bool:
     """Start listening to changes of cases. False when the store has no change hooks."""
+    #: For the health check of the destinations, which imports nothing of the server.
+    app.case_events = lambda: figures(app)
     register = getattr(app.store, "on_change", None)
     if not callable(register):
         return False
@@ -173,9 +266,10 @@ def _handled(store: Any, message: Dict[str, Any]) -> Tuple[Set[str], Set[str]]:
             {str(record["sink_name"]) for record in records if record.get("sink_name")})
 
 
-def _send(app: Any, deliverer: Any, message: Dict[str, Any], again: bool) -> None:
+def _send(app: Any, deliverer: Any, message: Dict[str, Any], again: bool) -> bool:
     """Send one message to its sinks and write the delivery records. again: the event
-    was under way before, so the sinks that have a record of it are left out."""
+    was under way before, so the sinks that have a record of it are left out. Returns
+    False when a sink did not get the message (`NOT_DELIVERED`)."""
     from trailgrep.detect.delivery import deliver
     store = deliverer.store
     options = {"state": deliverer.state}  # type: Dict[str, Any]
@@ -184,13 +278,19 @@ def _send(app: Any, deliverer: Any, message: Dict[str, Any], again: bool) -> Non
     records = deliver(message, deliverer.sinks(), store, messages.case_rule(message), None,
                       deliverer.transport, deliverer.sleep, deliverer.now,
                       handled=_handled(store, message) if again else None, **options)
+    reached = True
     for record in records:
+        # A digest or a summary that went out with it has a record of its own id.
+        if record.get("detection_id") == message["detection_id"] \
+                and record.get("status") in NOT_DELIVERED:
+            reached = False
         if record.get("store_error"):
             app.log("the delivery of the case event %s to %s (%s) could not be written "
                     "to the delivery log: %s" % (
                         message["detection_id"],
                         record.get("sink_name") or record.get("sink_id") or "a sink",
                         record.get("status"), record["store_error"]))
+    return reached
 
 
 def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, Any],
@@ -198,9 +298,11 @@ def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, A
     """Send one waiting event and acknowledge it. True when it was sent; False when
     there was nothing to send (it left the outbox since it was taken, or no message can
     be made of it). Raises when the store fails; the event then waits for the next
-    run."""
+    run. An event is counted (`_Work.sent`, `_Work.failed`) once: when its send has
+    ended, or when it has left the outbox for one no message can be made of."""
     seq = row["seq"]
     sent = work.unacked == seq              # by the run before this one
+    unreadable = False
     if not sent:
         work.unacked = None
         body = row["body"]
@@ -209,13 +311,20 @@ def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, A
                                             body.get("case") or {}, body.get("entry"), base)
         except Exception as err:  # noqa: BLE001 - a message that cannot be made
             app.log("a case event was dropped: %s: %s" % (type(err).__name__, err))
+            unreadable = True
         else:
             if not box.begin(seq):
                 return False
-            _send(app, deliverer, message, row["started"] is not None)
+            reached = _send(app, deliverer, message, row["started"] is not None)
             work.unacked, sent = seq, True
+            if reached:
+                work.sent += 1
+            else:
+                work.failed += 1
     box.ack([seq])
     work.unacked = None
+    if unreadable:
+        work.failed += 1
     return sent
 
 

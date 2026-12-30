@@ -346,6 +346,34 @@ At most 10,000 case messages wait. If more than that wait, the oldest are remove
 server log says how many. If no sink is configured there is nobody to tell, and a case
 message is removed without a delivery record.
 
+Trailgrep shows how the case messages stand, so that you see when they pile up:
+
+| Figure | In `GET /v1/status`, under `case_events` | On the metrics page |
+|---|---|---|
+| Messages that wait to be sent | `waiting` | `trailgrep_case_events_waiting` |
+| Of those, messages whose delivery began and is not finished | `begun` | `trailgrep_case_events_begun` |
+| Seconds the oldest of them has waited | `oldest_seconds` | `trailgrep_case_events_oldest_seconds` |
+| Messages sent | `sent` | `trailgrep_case_events_sent_total` |
+| Messages that a sink did not get | `failed` | `trailgrep_case_events_failed_total` |
+| Messages removed because more than 10,000 waited | `removed` | `trailgrep_case_events_removed_total` |
+
+The first three and the last are read from the metadata store. Every process on a data
+directory shows the same numbers for them, and `removed` keeps its count across restarts.
+`sent` and `failed` are counted by one process since it started, and only the process that
+does the background work counts any. A message counts as failed when a sink did not get
+it: its delivery record says `failed` or `circuit_open`. Every other message that went
+through delivery counts as sent, also one that a sink holds for a digest. The delivery
+record of the digest says what became of that one.
+
+`begun` is 1 while a message is being sent. If it stays above 0, a run ended before it
+finished: the process was killed, or the store refused a write. The next run takes the
+message up.
+
+If the oldest message has waited longer than 15 minutes, `late` is `true` under
+`case_events`, and the health check of the alert destinations warns and says how many
+messages wait and for how long. `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from
+30 to 86400 seconds. See [Health and self-monitoring](../operations/health.md).
+
 ## Resolve notifications
 
 When an alert is closed in Trailgrep, sinks that support it tell the destination. PagerDuty
