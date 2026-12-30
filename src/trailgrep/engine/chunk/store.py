@@ -630,6 +630,25 @@ def _others(looked: Survey) -> List[str]:
             if number != keep or (parts_of(name) or (0, ""))[1] not in own]
 
 
+def _linked(temporary: str, final: str) -> bool:
+    """Whether `final` is the file that was written as `temporary`: a link that the
+    folder says failed because the name is taken has taken it itself. A folder that
+    is mounted over a network can answer so when it carries a request out twice."""
+    try:
+        return os.path.samefile(temporary, final)
+    except OSError:
+        return False
+
+
+def _drop(temporary: str) -> None:
+    """Remove a temporary file whose content is in place under its own name, or is
+    not needed. One that cannot be removed now is left for `IndexFolder.sweep`."""
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+
+
 class IndexFolder(object):
     """The folder of one index. It keeps the segments it has opened; a call to `live`
     looks at the folder again."""
@@ -1421,14 +1440,12 @@ class IndexFolder(object):
             try:
                 os.link(temporary, target)
             except FileExistsError:
-                return False
+                if not _linked(temporary, target):
+                    return False
             sync_folder(self.path)
             return True
         finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+            _drop(temporary)
 
     def _finish_receipt(self, name: str, data: bytes) -> bool:
         """Only a pending receipt can change. The inode lock serializes the
@@ -1626,9 +1643,13 @@ class IndexFolder(object):
             try:
                 os.link(temporary, final)      # fails when the name is taken
             except FileExistsError:
-                return False
+                if not _linked(temporary, final):
+                    return False
             finally:
-                os.unlink(temporary)
+                # From the link on the record is published. A temporary file that
+                # cannot be removed must not make this say that it was not written:
+                # its writer would take away the segments the record names.
+                _drop(temporary)
             sync_folder(self.path)
         except OSError as err:
             raise EngineError("chunk engine: cannot write the commit record of the index "
