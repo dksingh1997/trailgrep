@@ -36,7 +36,7 @@ written, and still leaves its audit event (`_deciding`).
 
 import functools
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 
 from trailgrep.api import ApiError, Request, Response
 from trailgrep.auth.firstrun import ADMINISTRATOR, PERSON, SETUP
@@ -86,6 +86,28 @@ def _deciding(app: Any, request: Request) -> Iterator[None]:
     except BaseException:
         request.audited = marked  # type: ignore[attr-defined]
         raise
+
+
+def _keeping_admins(handler: Callable[[Any, Request], Any],
+                    settings: Optional[Sequence[str]] = None
+                    ) -> Callable[[Any, Request], Any]:
+    """A write that can take the `admin` role, or the way in, from accounts it does not
+    name: the role mapping of SCIM (the setting `scim`), a single sign-on connection
+    that is turned off, deleted or pointed at another provider.
+
+    The handler runs inside one store transaction. Who administers the workspace is
+    looked at before the change and again after it, and a change that leaves no
+    administrator is undone and answered 409 `last_admin` (`FirstRun.keeping`).
+    `settings`: only the settings with these names are guarded; the others go
+    straight to the handler."""
+    @functools.wraps(handler)
+    def keeping_admins(app: Any, request: Request) -> Any:
+        if settings is not None and request.params.get("name") not in settings:
+            return handler(app, request)
+        with _deciding(app, request):
+            with app.auth.firstrun.keeping():
+                return handler(app, request)
+    return keeping_admins
 
 
 def _caller_now(app: Any, request: Request) -> Any:
@@ -168,19 +190,21 @@ def register(router: Any) -> None:
 
     router.get("/v1/settings", list_settings, permission="settings:read")
     router.get("/v1/settings/{name}", get_setting, permission="settings:read")
-    router.put("/v1/settings/{name}", _stored(put_setting), permission=config,
-               audit="setting.update")
-    router.delete("/v1/settings/{name}", _stored(delete_setting), permission=config,
+    # The setting `scim` holds the role mapping of SCIM, which can give `admin`.
+    router.put("/v1/settings/{name}", _stored(_keeping_admins(put_setting, ("scim",))),
+               permission=config, audit="setting.update")
+    router.delete("/v1/settings/{name}",
+                  _stored(_keeping_admins(delete_setting, ("scim",))), permission=config,
                   audit="setting.delete")
 
     router.get("/v1/sso-connections", list_sso, permission="settings:read")
     router.post("/v1/sso-connections", _stored(create_sso), permission=config,
                 audit="sso_connection.create")
     router.get("/v1/sso-connections/{id}", get_sso, permission="settings:read")
-    router.put("/v1/sso-connections/{id}", _stored(update_sso), permission=config,
-               audit="sso_connection.update")
-    router.delete("/v1/sso-connections/{id}", _stored(delete_sso), permission=config,
-                  audit="sso_connection.delete")
+    router.put("/v1/sso-connections/{id}", _stored(_keeping_admins(update_sso)),
+               permission=config, audit="sso_connection.update")
+    router.delete("/v1/sso-connections/{id}", _stored(_keeping_admins(delete_sso)),
+                  permission=config, audit="sso_connection.delete")
 
     router.get("/v1/scim-tokens", list_scim_tokens, permission="settings:read")
     router.post("/v1/scim-tokens", _stored(create_scim_token), permission=config,

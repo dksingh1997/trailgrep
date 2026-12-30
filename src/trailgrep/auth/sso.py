@@ -21,6 +21,11 @@ has that value (or, for a claim that is a list, contains it). So leaving a group
 the role away at the next sign-in. Roles an administrator gave the user directly are
 separate and are not touched.
 
+One role is not taken away like that: `admin`, from the last administrator. A sign-in
+that would leave the workspace without an administrator (`FirstRun.loss`) goes
+through and keeps `admin` among the roles it writes, and its audit event says so
+(`kept_roles`). The role goes at the first sign-in after somebody else holds it.
+
 Users are matched by (issuer, subject) first. A first sign-in may also adopt an existing
 account with the same user name when SCIM created it, or, for local accounts, only when
 the connection sets `link_local_users: true`.
@@ -212,14 +217,18 @@ class SingleSignOn:
         now = self.store.now()
         identity = oidc.finish_login(connection.body, pending.body, params, transport,
                                      self.cache, now)
-        user, created, roles = self._provision(connection, identity)
+        user, created, roles, kept = self._provision(connection, identity)
         token, session = self.auth.sessions.create(user.id, "sso", ip, user_agent)
         principal = Principal("user", user_id=user.id, username=user.body.get("username"),
                               session_id=session.id, via="sso", ip=ip,
                               display_name=user.body.get("display_name"))
+        detail = {"via": "sso", "connection": connection.id, "created": created,
+                  "roles": roles}
+        if kept:
+            # The provider no longer gives these; they stay with the last administrator.
+            detail["kept_roles"] = kept
         self.store.record_audit(principal, "auth.login", {"kind": "users", "id": user.id},
-                                "success", {"via": "sso", "connection": connection.id,
-                                            "created": created, "roles": roles})
+                                "success", detail)
         return SsoResult(principal, token, user.id, created, roles)
 
     def _mapped_roles(self, connection: Mapping[str, Any], groups: List[str],
@@ -240,7 +249,11 @@ class SingleSignOn:
                 names.append(name)
         return names
 
-    def _provision(self, connection: Any, identity: oidc.Identity) -> Tuple[Any, bool, List[str]]:
+    def _provision(self, connection: Any,
+                   identity: oidc.Identity) -> Tuple[Any, bool, List[str], List[str]]:
+        """Find or create the user of this sign-in and write the roles it gives.
+        Returns (user, was it created, the roles written, the ones among them that
+        the provider no longer gives and that were kept)."""
         settings = connection.body
         if identity.email_verified is False:
             raise SsoError("the identity provider says this email address is not verified",
@@ -301,6 +314,20 @@ class SingleSignOn:
                 raise SsoError("this account is disabled", "account_disabled", 403)
             if user.body.get("type") == "service":
                 raise SsoError("a service account cannot sign in", "account_conflict", 409)
+            mapped = roles
+
+            def as_mapped(body: Dict[str, Any]) -> None:
+                body["sso"] = link
+                body["sso_roles"] = mapped
+
+            # The last administrator keeps `admin` when the mapping no longer gives it:
+            # the look for another one and the write are this one transaction, so of two
+            # administrators who sign in at the same moment one keeps the role.
+            kept = []  # type: List[str]
+            if not created and "admin" not in mapped \
+                    and self.auth.firstrun.loss(user.id, as_mapped) is not None:
+                kept = ["admin"]
+                roles = mapped + kept
 
             def refresh(body: Dict[str, Any]) -> None:
                 body["sso"] = link
@@ -314,4 +341,4 @@ class SingleSignOn:
                                 or (user.body.get("sso_roles") or []) != roles):
                 user = self.store.mutate("users", user.id, refresh, actor={
                     "id": connection.id, "type": "sso", "name": settings.get("name")})
-        return user, created, roles
+        return user, created, roles, kept

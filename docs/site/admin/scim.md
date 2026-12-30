@@ -193,6 +193,10 @@ sends `{"value": "admin"}` does not make anyone an administrator.
 A role that `role_map` names, or that a user holds through a value, cannot be deleted
 while that is so. See [Deleting a role](roles-and-permissions.md#deleting-a-role).
 
+The setting cannot be changed or deleted while that would take the `admin` role from
+the last administrator: `PUT /v1/settings/scim` and `DELETE /v1/settings/scim` then
+answer 409 `last_admin` and the mapping stays as it is.
+
 ## What SCIM cannot touch
 
 SCIM sees users that it created or that single sign-on created, and groups that it

@@ -197,17 +197,18 @@ class FirstRun(object):
             if not cursor:
                 return
 
-    def _connections(self) -> Dict[str, bool]:
+    def _connections(self) -> Dict[str, Any]:
         """What the enabled single sign-on connections can do: is there one (`any`),
         does one create accounts on first sign-in (`jit`), does one match local
-        accounts (`link_local`)."""
+        accounts (`link_local`), and which providers they trust (`issuers`)."""
         found = [record.body for record in self.store.list_all("sso_connections")
                  if record.body.get("enabled") is not False]
         return {"any": bool(found),
                 "jit": any(body.get("jit") is not False for body in found),
-                "link_local": any(body.get("link_local_users") is True for body in found)}
+                "link_local": any(body.get("link_local_users") is True for body in found),
+                "issuers": frozenset(body.get("issuer") for body in found)}
 
-    def can_act_as(self, record: Any, connections: Optional[Mapping[str, bool]] = None,
+    def can_act_as(self, record: Any, connections: Optional[Mapping[str, Any]] = None,
                    without_key: Optional[str] = None) -> bool:
         """True when somebody can act as this account. `record` is a user read with
         `private=True` (the password hash is a private field).
@@ -217,8 +218,11 @@ class FirstRun(object):
           `without_key` leaves one key out, to ask what holds once it is revoked.
         - A person: whoever knows the password, or signs in through an enabled single
           sign-on connection that this account is linked to or would be matched by.
-          A person's API keys do not count: they end when the person cannot sign in to
-          make another one, and first-run setup does not count them either.
+          An account that is linked to a provider gets in through a connection to
+          that provider and through no other: a sign-in finds it by the provider and
+          the subject, and a second provider is refused the user name. A person's API
+          keys do not count: they end when the person cannot sign in to make another
+          one, and first-run setup does not count them either.
         """
         body = record.body
         if body.get("active") is False:
@@ -234,8 +238,10 @@ class FirstRun(object):
         if body.get("password_hash"):
             return True
         found = self._connections() if connections is None else connections
-        return bool(found["any"] and ((body.get("sso") or {}).get("subject")
-                                      or found["link_local"]
+        linked = body.get("sso") or {}
+        if linked.get("subject"):
+            return linked.get("issuer") in found["issuers"]
+        return bool(found["any"] and (found["link_local"]
                                       or body.get("source", "local") != "local"))
 
     def administrators(self, without: Optional[str] = None,
@@ -256,7 +262,7 @@ class FirstRun(object):
         return record is not None and self._administers(record, self._connections(),
                                                         without_key)
 
-    def _administers(self, record: Any, connections: Mapping[str, bool],
+    def _administers(self, record: Any, connections: Mapping[str, Any],
                      without_key: Optional[str]) -> bool:
         return "admin" in self.auth.access.user_role_names(record.body, record.id) \
             and self.can_act_as(record, connections, without_key)

@@ -105,9 +105,10 @@ class Directory(object):
         self.idp = FakeIdp(clock)
         self._by_code = {}
         app.sso_transport = self
-        made = admin.post("/v1/sso-connections", dict(
-            {"name": "okta", "issuer": ISSUER, "client_id": CLIENT_ID,
-             "client_secret": CLIENT_SECRET}, **connection))
+        #: The connection as it was sent, to send again with a change (`PUT`).
+        self.settings = dict({"name": "okta", "issuer": ISSUER, "client_id": CLIENT_ID,
+                              "client_secret": CLIENT_SECRET}, **connection)
+        made = admin.post("/v1/sso-connections", self.settings)
         assert made.status == 201, made.data()
         self.connection = made.json_body()
         issued = admin.post("/v1/scim-tokens", {"name": "okta"})
