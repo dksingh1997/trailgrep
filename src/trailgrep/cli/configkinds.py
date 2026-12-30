@@ -102,7 +102,8 @@ _INDEX_RULE = ("name", "source_type", "index", "storage_account_id", "prefix", "
 _COLLECT_RULE = ("name", "source_type", "mode", "enabled", "interval", "index", "config")
 _CONNECTION = ("name", "source_type", "method", "index", "retention_days", "interval",
                "transforms", "expected_cadence", "config", "storage_account_id", "prefix",
-               "format", "compression", "key_regex")
+               "format", "compression", "key_regex", "keep_rejects", "state")
+_CONNECTION_STATES = ("active", "paused")
 _SHARING = ("visibility", "shared_with_roles", "editors")
 _SAVED = ("name", "description", "query", "start", "end", "tags") + _SHARING
 _DASHBOARD = ("name", "description", "tags", "range", "refresh_seconds", "variables",
@@ -259,6 +260,11 @@ class StorageAccounts(Kind):
 
 
 class Connections(Kind):
+    """A connection, with the two things a person sets on one that are not part of
+    what it reads: whether the text of rejected records is kept (`keep_rejects`) and
+    whether it is paused (`state`: `active` or `paused`). Both are always written, so
+    that a change of either on the server is a difference from the file."""
+
     name, one, group = "connections", "connection", "connections"
 
     def views(self, client: Any, book: "Book") -> List[Dict[str, Any]]:
@@ -268,9 +274,42 @@ class Connections(Kind):
         return {name: value for name, value in pick(view, _CONNECTION).items()
                 if value is not None}
 
+    @staticmethod
+    def _state(body: Mapping[str, Any]) -> Optional[str]:
+        """`state` of a document entry: None when it does not say."""
+        if "state" not in body:
+            return None
+        state = body["state"]
+        if state not in _CONNECTION_STATES:
+            raise Problem("the connection %s has the state %r in the file; a connection "
+                          "is `active` or `paused`" % (body.get("name"), state))
+        return state
+
     def create(self, client: Any, body: Dict[str, Any], options: Mapping[str, Any]) -> Any:
-        return client.connections.create(
+        paused = self._state(body) == "paused"
+        made = client.connections.create(
             dict(body, skip_checks=True) if options.get("skip_checks") else body)
+        if paused and isinstance(made, dict) and made.get("state") != "paused" \
+                and made.get("id"):
+            # A server that does not create a connection paused: pause it at once.
+            client.connections.pause(str(made["id"]))
+        return made
+
+    def update(self, client: Any, view: Mapping[str, Any], body: Dict[str, Any],
+               changed: List[str], options: Mapping[str, Any]) -> Any:
+        """The state is not a field of the change request: pausing and resuming are
+        requests of their own. A connection is paused before anything else about it
+        changes, and resumed after."""
+        ident = str(view["id"])
+        state = self._state(body) if "state" in changed else None
+        done = None  # type: Any
+        if state == "paused":
+            done = client.connections.pause(ident)
+        if state is None or len(changed) > 1:
+            done = client.connections.update(ident, without(body, ("state",)))
+        if state == "active":
+            done = client.connections.resume(ident)
+        return done
 
     def delete(self, client: Any, view: Mapping[str, Any]) -> Any:
         return client.connections.delete(str(view["id"]), {"name": view.get("name")})

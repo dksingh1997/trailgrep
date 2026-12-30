@@ -163,6 +163,7 @@ curl -X DELETE http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
 | `PATCH /v1/indexes/{name}` with a new `retention_days` | Saved, not applied: `applied` is `false` and `notes` says why. The new period reaches the engine when the hold is released |
 | A second `POST /v1/indexes/{name}/legal-hold` | Refused with 409 `legal_hold`. Release and place again to change the reason |
 | The daily comparison with the engine | Removes a retention period that someone put back in the engine |
+| An index made again under the same name, by a connection, by `POST /v1/indexes` or, for a built-in index, by the start of the server | Made without a retention period, whatever period was asked for. The hold stays on |
 
 A 409 `legal_hold` answer carries the hold, so the caller sees who placed it and why:
 
@@ -192,9 +193,21 @@ The built-in indexes can be held too, under their names `_audit`, `_usage` and
 `index.hold_release`, each with the person, the time and the reason; the release also
 names who placed the hold and since when.
 
+A request that is refused because of a hold is in the audit log as well: the event
+`access.denied` with the outcome `denied`, who sent it, the request, the index and the
+code `legal_hold`. So the log shows who tried to remove held data, and when.
+
 If the answer to placing a hold has `notes`, read them: the hold is recorded and
 deletions are refused, but the engine could not be told to stop its retention, so it
 still removes old events until the server's next attempt succeeds.
+
+A hold outlives its index. When the search engine loses an index, or is replaced by an
+empty one while the store is kept, the record of the index is still there with its
+hold. Whatever makes an index of that name again reads the record first, with the same
+lock on the index that a hold takes, and makes the index without a retention period:
+the engine is never given a period for a held index, not even until the next
+comparison. A period that was set for the index through the API and is not under hold
+is used in the same way, in place of the period a connection asks for.
 
 ### A hold and another request at the same moment
 
@@ -561,7 +574,7 @@ nothing.
 | `GET /v1/indexes`, `GET /v1/indexes/{name}/deletions` | `indexes:read` |
 | `PATCH /v1/indexes/{name}` (retention) | `settings:write` |
 | `POST` and `DELETE /v1/indexes/{name}/legal-hold` | `indexes:hold` |
-| `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete` |
+| `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete`, and the caller must be able to read the whole index |
 | `POST /v1/indexes/{name}/deletions` | `events:delete`, and the caller must be able to read the whole index |
 | `GET /v1/usage/budget` | `usage:read` |
 | `PUT /v1/usage/budget` | `settings:write` |
@@ -573,9 +586,18 @@ built-in roles only `admin` holds any of the three; see
 [Roles and permissions](roles-and-permissions.md).
 
 A caller whose [data scope](data-scope.md) hides part of the index, through a
-restriction filter or because the index is outside the role's indexes, cannot delete
-from it: the answer is 403. A deletion would otherwise remove events its author cannot
-see.
+restriction filter, through masked fields or because the index is outside the role's
+indexes, cannot delete from it: the answer is 403. A deletion would otherwise remove
+events its author cannot see.
+
+The preview is refused for that caller in the same way. Both are refused before
+anything is counted, and the answer is the same whatever the filter matches: a count,
+or a refusal only where hidden events match, would tell the caller that those events
+exist.
+
+The same caller sees the index in `GET /v1/indexes` with figures of their own. Under a
+restriction filter `events`, `earliest_at` and `latest_at` are counted by searches run
+as the caller, `size_bytes` is null and `pending_deletion_events` is 0.
 
 ## Audit events
 
@@ -642,6 +664,12 @@ sensitive value, for example a leaked key, restrict who holds `audit:read`.
   an hour only, and a person has to look at the engine.
 - **Events cannot be deleted from the built-in indexes** `_audit`, `_usage` and
   `_detections` (409 `builtin_index`). They are the record of what happened here.
+- **The retention of the built-in indexes cannot be changed through the API.**
+  `PATCH /v1/indexes/_audit` with `retention_days` is refused with 409
+  `builtin_index`, and so it is for `_usage` and `_detections`: a period removes
+  events as surely as a deletion, a little later. How long they keep events is the
+  `sysindex` setting, which applies when an index is created. Their description can
+  still be changed.
 - **Source files are never touched.** Objects in your S3 buckets, messages in your
   queues and logs at a vendor are yours. A deletion removes events from the index
   only; a backfill of the same objects brings them back.

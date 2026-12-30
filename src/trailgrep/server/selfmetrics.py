@@ -62,14 +62,13 @@ def _engine_up(app: Any) -> Optional[int]:
     engine = getattr(app, "engine", None)
     if engine is None:
         return None
+    # Waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`: an engine that
+    # hangs is not up, and the page answers.
+    from trailgrep.health.probe import NotAsked, engine_answers
     try:
-        alive = getattr(engine, "health", None)
-        if callable(alive):
-            return 1 if alive() else 0
-        engine.list_indexes()
-        return 1
-    except Exception:  # noqa: BLE001 - not answering is the reading
-        return 0
+        return 0 if engine_answers(app) else 1
+    except NotAsked:            # no thread for the call: there is no reading
+        return None
 
 
 def sysindex_samples(app: Any) -> List[Sample]:
@@ -100,6 +99,10 @@ def sysindex_samples(app: Any) -> List[Sample]:
         Sample("trailgrep_sysindex_stalls_total", "counter",
                "Times the writer stopped waiting for a request the engine did not "
                "answer in time.", per_index("stalls")),
+        Sample("trailgrep_sysindex_timeouts_total", "counter",
+               "Times a pass ran out of its total time before everything of a "
+               "built-in index was written; the writing goes on behind it.",
+               per_index("timeouts")),
         Sample("trailgrep_sysindex_dropped_events_total", "counter",
                "Events dropped because the buffer of a built-in index was full.",
                per_index("dropped")),
@@ -177,6 +180,26 @@ def register_collectors(app: Any) -> None:
                    [({}, getattr(found, "start_failures", 0))]),
         ]
 
+    def watchdog() -> List[Sample]:
+        # The platform watchdog of the health service (`trailgrep.health.platform`); a
+        # server without that service has none, and the page then leaves these out.
+        found = getattr(app.services.get("health"), "platform", None)
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_platform_watchdog_running", "gauge",
+                   "1 when the thread of the platform watchdog is alive, 0 when it is not.",
+                   [({}, 1 if getattr(found, "watching", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_expected", "gauge",
+                   "1 when this process is meant to run the platform watchdog: it holds "
+                   "the worker lease.",
+                   [({}, 1 if getattr(found, "wanted", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_start_failures_total", "counter",
+                   "Starts of the watchdog's thread that the system refused. It is asked "
+                   "for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
+        ]
+
     def query_jobs() -> List[Sample]:
         # Counted by the manager of the query jobs (`trailgrep.queryapi.jobs`); a
         # server that has run no query has none, and the page then leaves these out.
@@ -208,6 +231,76 @@ def register_collectors(app: Any) -> None:
         ]
 
     metrics.add_collector(query_jobs, "query_jobs")
+
+    # The case events that wait in the store to be sent (`trailgrep.server.casenotify`).
+    from . import casenotify
+    case_events = _Cached(app, lambda: casenotify.figures(app))
+    metrics.add_collector(lambda: casenotify.samples(case_events()), "case_events")
+
+    def delivery() -> List[Sample]:
+        # The worker that sends alerts to the sinks (`trailgrep.detect.delivery`).
+        found = getattr(app.services.get("detect"), "deliverer", None)
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_alert_delivery_worker_running", "gauge",
+                   "1 when the thread that sends alerts to the sinks is alive.",
+                   [({}, 1 if getattr(found, "running", False) else 0)]),
+            Sample("trailgrep_alert_delivery_worker_expected", "gauge",
+                   "1 when this process is meant to send alerts: it holds the worker "
+                   "lease.", [({}, 1 if getattr(found, "expected", False) else 0)]),
+            Sample("trailgrep_alert_delivery_worker_start_failures_total", "counter",
+                   "Starts of the thread that sends alerts that the system refused. It "
+                   "is asked for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
+        ]
+
+    metrics.add_collector(delivery, "delivery")
+
+    def intake() -> List[Sample]:
+        # The threads of the syslog intake (`trailgrep.intake.service`), in the process
+        # that runs the listeners. A process that runs none leaves these out.
+        state = getattr(app.services.get("intake"), "state", None)
+        if not callable(state):
+            return []
+        found = state()
+        flusher, listeners = found["flusher"], found["listeners"]
+        samples = []  # type: List[Sample]
+        if flusher["wanted"]:
+            samples += [
+                Sample("trailgrep_intake_flusher_running", "gauge",
+                       "1 while the thread that stores buffered syslog lines runs, 0 "
+                       "while it does not; the lines are then stored every few seconds.",
+                       [({}, 1 if flusher["running"] else 0)]),
+                Sample("trailgrep_intake_flusher_start_failures_total", "counter",
+                       "Tries to start the thread that stores buffered syslog lines "
+                       "that failed.", [({}, flusher["not_started"])]),
+                Sample("trailgrep_intake_flusher_restarts_total", "counter",
+                       "Times the thread that stores buffered syslog lines had ended "
+                       "and another one was started.", [({}, flusher["restarts"])]),
+            ]
+
+        def per_listener(key: str) -> List[Tuple[Dict[str, str], Any]]:
+            return [({"listener": item["id"], "protocol": item["protocol"]},
+                     int(item[key])) for item in listeners]
+
+        if listeners:
+            samples += [
+                Sample("trailgrep_intake_listener_listening", "gauge",
+                       "1 while the port of a syslog listener is open and a thread "
+                       "reads it, 0 while the listener is failed or its thread ended.",
+                       per_listener("listening")),
+                Sample("trailgrep_intake_listener_restarts_total", "counter",
+                       "Times the thread of a syslog listener had ended and was "
+                       "started again.", per_listener("restarts")),
+                Sample("trailgrep_intake_listener_start_failures_total", "counter",
+                       "Tries to start a syslog listener that failed: its port could "
+                       "not be opened, its thread could not be started, or its "
+                       "connection is gone.", per_listener("start_failures")),
+            ]
+        return samples
+
+    metrics.add_collector(intake, "intake")
 
     engine_state = _Cached(app, lambda: _engine_up(app))
 
@@ -321,6 +414,7 @@ def register_collectors(app: Any) -> None:
                    "Size of the disk that holds the data directory.", [({}, found[1])]),
         ]
 
-    for collect in (build, scheduler, engine, store, process, disk, integrity, readers):
+    for collect in (build, scheduler, watchdog, engine, store, process, disk, integrity,
+                    readers):
         metrics.add_collector(collect, collect.__name__)
     metrics.add_collector(lambda: sysindex_samples(app), "sysindex")
