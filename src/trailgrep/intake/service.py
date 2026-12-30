@@ -14,6 +14,11 @@ nobody stopped the service, the tick stores in its place and asks for the thread
 again, at most every `FLUSHER_RETRY_SECONDS`
 (`TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS`). Nothing a flush raises ends the thread.
 
+What the threads do is shown, not only logged: `state()` is what the metrics page
+reads (`trailgrep.server.selfmetrics`), and `trouble()` says in words what is wrong
+now, a listener that is `failed` or a flusher that is not there, for the health answer
+(`trailgrep.health.checks.check_sources`).
+
 Only a started service binds sockets. The server starts services in the process that
 does the background work, so with several processes on one data directory there is
 still one set of listeners. Without `start()` (tests, a process that only serves the
@@ -25,10 +30,11 @@ from __future__ import annotations
 import os
 import re
 import threading
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import endpoints
 from .errors import bad, not_found
+from .listener import FAILED
 from .listeners import Listeners
 
 NAME = "intake"
@@ -57,6 +63,8 @@ def _flusher_retry_seconds() -> float:
 
 
 FLUSHER_RETRY_SECONDS = _flusher_retry_seconds()  # type: float
+#: How many failed listeners the health answer names; the others are counted.
+TROUBLE_NAMED = 3
 _RECEIVER_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
@@ -94,10 +102,10 @@ class IntakeService(object):
         """Never raises: a listener that cannot bind is `failed` and says why, and a
         flusher that cannot be started is asked for again by the tick."""
         self.listeners.start()
-        self.listeners.publish()
         with self._lock:
             self._wanted = self._with_flusher
         self._ensure_flusher(self._now())
+        self.listeners.publish(self._flusher_state())
 
     def stop(self) -> None:
         with self._lock:
@@ -116,7 +124,7 @@ class IntakeService(object):
             # or it could not be started, or it ended. The tick stores in its place.
             stored = self.listeners.flush()
             self._ensure_flusher(self._now() if now is None else now)
-        self.listeners.publish()
+        self.listeners.publish(self._flusher_state())
         return {"listeners": len(self.listeners.running()), "stored": stored}
 
     @property
@@ -124,6 +132,69 @@ class IntakeService(object):
         """Whether the flusher thread is there to store what the listeners buffer."""
         flusher = self._flusher
         return flusher is not None and flusher.is_alive()
+
+    def _flusher_state(self) -> Dict[str, Any]:
+        """The flusher of this process: whether one should run (`wanted`), whether one
+        does (`running`), and the two counts."""
+        with self._lock:
+            wanted = self._wanted
+        return {"wanted": wanted, "running": self.flushing,
+                "not_started": self.flusher_not_started,
+                "restarts": self.flusher_restarts}
+
+    def state(self) -> Dict[str, Any]:
+        """The threads of the intake in this process, for the metrics page: `flusher`
+        (see `_flusher_state`) and one entry per running listener (`Listeners.threads`).
+        A process that was not started runs none, so both say nothing there. It reads
+        what is in memory."""
+        return {"flusher": self._flusher_state(), "listeners": self.listeners.threads()}
+
+    def trouble(self) -> List[Dict[str, str]]:
+        """What is wrong with the syslog intake now, for the health answer: an entry
+        for the listeners that are `failed` and one for a flusher that should run and
+        does not. Each has `headline` (a few words), `summary` and `fix`. Empty when
+        nothing is wrong. A process that does not run the listeners says what the one
+        that does last reported, as `GET /v1/intake/listeners` does."""
+        found = []  # type: List[Dict[str, str]]
+        failed = [item for item in self.listeners.list()["items"]
+                  if item.get("status") == FAILED]
+        if failed:
+            named = ", ".join("\"%s\" (%s port %s)" % (
+                item.get("name") or item.get("id"), item.get("protocol"), item.get("port"))
+                for item in failed[:TROUBLE_NAMED])
+            if len(failed) > TROUBLE_NAMED:
+                named += " and %d more" % (len(failed) - TROUBLE_NAMED,)
+            one = len(failed) == 1
+            first = failed[0]
+            found.append({
+                "headline": "%d syslog %s not listening" % (
+                    len(failed), "listener is" if one else "listeners are"),
+                "summary": "%d syslog %s not listening and %s nothing in: %s" % (
+                    len(failed), "listener is" if one else "listeners are",
+                    "takes" if one else "take", named),
+                "fix": "The syslog listener \"%s\": %s" % (
+                    first.get("name") or first.get("id"),
+                    first.get("status_reason") or "GET /v1/intake/listeners says why "
+                                                  "it is not listening.")})
+        flusher = self._flusher_state() if self.listeners.started \
+            else self.listeners.flusher_elsewhere()
+        if flusher.get("wanted") and not flusher.get("running"):
+            tried = flusher.get("not_started")
+            tried = tried if isinstance(tried, int) and not isinstance(tried, bool) else 0
+            how = "has ended" if not tried else (
+                "is not running (%d failed %s to start it since the server started)"
+                % (tried, "try" if tried == 1 else "tries"))
+            found.append({
+                "headline": "syslog lines are stored late",
+                "summary": "the thread that stores the lines of the syslog listeners %s, "
+                           "so the lines are stored every %d seconds until one runs"
+                           % (how, TICK_SECONDS),
+                "fix": "The server asks for the thread that stores syslog lines again by "
+                       "itself. One that cannot be started means the server is short of "
+                       "memory or at its limit of threads: see the server log. Until "
+                       "then a busy UDP listener can fill its buffer and drop lines "
+                       "(`dropped.buffer_full`)."})
+        return found
 
     def _now(self) -> float:
         return float(self.app.now())

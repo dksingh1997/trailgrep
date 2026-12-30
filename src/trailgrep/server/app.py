@@ -983,6 +983,9 @@ class App(object):
             keep = getattr(self.services.get("health"), "keep", None)
             if callable(keep):
                 keep()
+            # A service asks again for a thread of its own in the same way.
+            for entry in self.service_entries:
+                self._call(entry, "keep_running")
 
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.

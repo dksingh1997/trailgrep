@@ -22,7 +22,12 @@ thread ended although nobody stopped it gets another thread at the next tick.
 What a read shows beside the stored fields: `status` (`listening`, `failed`,
 `disabled`, `stopped`), `status_reason`, `last_error`, `counters` and how much is
 buffered. A process that does not run the listeners itself shows what the one that
-does last wrote to `intake-listeners.json` in the data directory.
+does last wrote to `intake-listeners.json` in the data directory. The same file says
+whether that process has the thread that stores the buffered lines (`flusher`).
+
+Counted for the metrics page, for each listener, since the server started: how often
+its thread had ended and was started again (`restarts`), and how often a try to start
+the listener failed (`start_failures`). `threads()` gives both.
 """
 
 from __future__ import annotations
@@ -106,6 +111,13 @@ class Listeners(object):
         self._bound: Dict[str, Tuple[Any, ...]] = {}   # what each was started with
         self._retry_at: Dict[str, float] = {}
         self._counters: Dict[str, Counters] = {}
+        #: By listener: times its thread had ended and was started again, and times a
+        #: try to start the listener failed. Kept as long as the listener is stored.
+        self._restarts: Dict[str, int] = {}
+        #: How often this was stopped. A `reconcile` that began before a stop starts
+        #: nothing after it, also when the service was started again in between.
+        self._stops = 0
+        self._start_failures: Dict[str, int] = {}
 
     # -- settings --------------------------------------------------------------------
 
@@ -304,6 +316,8 @@ class Listeners(object):
         self.reconcile()
         with self._lock:
             self._counters.pop(ident, None)
+            self._restarts.pop(ident, None)
+            self._start_failures.pop(ident, None)
         return record
 
     # -- reading ---------------------------------------------------------------------
@@ -367,22 +381,30 @@ class Listeners(object):
 
     def start(self) -> None:
         """Start every enabled listener. A failure is recorded on the listener."""
-        self.started = True
+        with self._lock:
+            self.started = True
         self.reconcile()
 
     def stop(self) -> None:
-        """Close every socket, then store what the listeners had taken in."""
-        self.started = False
+        """Close every socket, then store what the listeners had taken in. From here on
+        nothing starts: a `reconcile` that was under way (a tick, the end of a request)
+        finds the stop when it gets the lock, and ends without starting anything."""
         with self._lock:
+            self.started = False
+            self._stops += 1
             for ident in list(self._running):
                 self._stop_one(ident)
-        self._write_state({})
+            self._write_state({})
 
     def reconcile(self, now: Optional[float] = None) -> None:
         """Make what runs match what is stored. Does nothing in a process that has not
-        been started: that one does not bind sockets. Never raises."""
-        if not self.started:
-            return
+        been started: that one does not bind sockets. Nor in one that was stopped
+        while this read the stored listeners: whether it runs is decided again under
+        the lock that `stop` closes the sockets under. Never raises."""
+        with self._lock:
+            if not self.started:
+                return
+            stops = self._stops
         moment = self.app.now() if now is None else now
         try:
             wanted = {str(record.get("id")): record for record in self.records()
@@ -392,6 +414,8 @@ class Listeners(object):
                          % (type(err).__name__, err))
             return
         with self._lock:
+            if not self.started or self._stops != stops:
+                return      # stopped since this began: what it read is of before
             for ident in [ident for ident in self._running if ident not in wanted
                           or self._bound.get(ident) != self._signature(wanted[ident])]:
                 self._stop_one(ident)
@@ -413,9 +437,11 @@ class Listeners(object):
                 elif running.status == LISTENING and not running.serving:
                     # The thread that reads its port ended and nobody stopped it.
                     if running.ensure():
+                        self._restarts[ident] = self._restarts.get(ident, 0) + 1
                         self.app.log("intake: the thread of listener %s had ended and "
                                      "was started again" % (ident,))
                     else:
+                        self._not_started(ident)
                         self._retry_at[ident] = moment + RETRY_SECONDS
                         self.app.log("intake: listener %s stopped listening: %s"
                                      % (ident, running.reason))
@@ -441,6 +467,7 @@ class Listeners(object):
         gone = self._receiver_gone(record)
         if gone:
             listener.status, listener.reason = FAILED, gone
+            self._not_started(ident)
             self._retry_at[ident] = now + RETRY_SECONDS
             self.app.log("intake: listener %s was not started: %s" % (ident, gone))
         elif listener.start():
@@ -448,8 +475,23 @@ class Listeners(object):
             self.app.log("intake: listener %s is listening on %s %s:%s"
                          % (ident, protocol, record.get("host"), record.get("port")))
         else:
+            self._not_started(ident)
             self._retry_at[ident] = now + RETRY_SECONDS
             self.app.log("intake: listener %s could not start: %s" % (ident, listener.reason))
+
+    def _not_started(self, ident: str) -> None:
+        self._start_failures[ident] = self._start_failures.get(ident, 0) + 1
+
+    def threads(self) -> List[Dict[str, Any]]:
+        """The listeners that run in this process, for the metrics page: `id`,
+        `protocol`, whether a thread reads the port now (`listening`), and the two
+        counts. It reads what is in memory and asks the store nothing."""
+        with self._lock:
+            return [{"id": ident, "protocol": running.protocol,
+                     "listening": running.status == LISTENING and running.serving,
+                     "restarts": self._restarts.get(ident, 0),
+                     "start_failures": self._start_failures.get(ident, 0)}
+                    for ident, running in sorted(self._running.items())]
 
     def _receiver_gone(self, record: Mapping[str, Any]) -> Optional[str]:
         """Why the listener's receiver cannot be delivered to any more, or None while it
@@ -514,27 +556,36 @@ class Listeners(object):
         folder = self._config("data_dir", None)
         return os.path.join(str(folder), STATE_FILE) if folder else None
 
-    def publish(self) -> None:
+    def publish(self, flusher: Optional[Mapping[str, Any]] = None) -> None:
         """Write the state of the running listeners where other processes of this
-        install read it. Never raises."""
-        if self.started:
-            self._write_state({listener.id: self._live(listener)
-                               for listener in self.running()})
+        install read it, and with it what the service says of its flusher. Never
+        raises. A stopped process writes nothing: `stop` wrote that none runs, and a
+        tick that was under way must not write over that."""
+        with self._lock:
+            if self.started:
+                self._write_state({listener.id: self._live(listener)
+                                   for listener in self.running()}, flusher)
 
-    def _write_state(self, listeners: Dict[str, Any]) -> None:
+    def _write_state(self, listeners: Dict[str, Any],
+                     flusher: Optional[Mapping[str, Any]] = None) -> None:
         path = self._state_path()
         if path is None:
             return
+        saved = {"at": self.app.now(), "listeners": listeners}  # type: Dict[str, Any]
+        if flusher is not None:
+            saved["flusher"] = dict(flusher)
         try:
             scratch = "%s.%d.tmp" % (path, os.getpid())
             with open(scratch, "w", encoding="utf-8") as handle:
-                json.dump({"at": self.app.now(), "listeners": listeners}, handle)
+                json.dump(saved, handle)
             os.replace(scratch, path)
         except OSError as err:
             self.app.log("intake: the listener state could not be written to %s: %s"
                          % (path, err.strerror or err))
 
-    def _read_state(self) -> Dict[str, Any]:
+    def _read_state(self, part: str = "listeners") -> Dict[str, Any]:
+        """One part of what the process that runs the listeners last wrote:
+        `listeners` or `flusher`. Empty when there is none, or it is too old."""
         path = self._state_path()
         if path is None:
             return {}
@@ -543,10 +594,15 @@ class Listeners(object):
                 saved = json.load(handle)
             if abs(self.app.now() - float(saved.get("at") or 0)) > STATE_FRESH_SECONDS:
                 return {}
-            found = saved.get("listeners")
+            found = saved.get(part)
             return found if isinstance(found, dict) else {}
         except (OSError, ValueError, TypeError, AttributeError):
             return {}
+
+    def flusher_elsewhere(self) -> Dict[str, Any]:
+        """What the process that runs the listeners last said of its flusher; empty in
+        that process itself, and when nothing recent was written."""
+        return {} if self.started else self._read_state("flusher")
 
 
 __all__ = ["DEFAULT_TCP_BYTES", "DEFAULT_UDP_BYTES", "DISABLED", "FIELDS", "Listeners",
