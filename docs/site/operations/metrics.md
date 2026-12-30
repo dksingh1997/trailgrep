@@ -129,6 +129,8 @@ The server itself:
 |---|---|---|---|
 | `trailgrep_engine_up` | gauge | | 1 when the search engine answered its last check, 0 when it did not |
 | `trailgrep_scheduler_running` | gauge | | 1 when the scheduler thread is alive |
+| `trailgrep_scheduler_expected` | gauge | | 1 when this process is meant to run the scheduler: it holds the worker lease and the scheduler is not turned off. 0 in a standby |
+| `trailgrep_scheduler_start_failures_total` | counter | | Starts of the scheduler's thread that the system refused. The server asks again until the scheduler runs |
 | `trailgrep_scheduler_lag_seconds` | gauge | | The longest any job has been due without starting, or has run past its interval |
 | `trailgrep_scheduler_job_lag_seconds` | gauge | `job` | The same, for each job |
 | `trailgrep_scheduler_job_runs_total`, `trailgrep_scheduler_job_failures_total`, `trailgrep_scheduler_job_skipped_total` | counter | `job` | Runs of each job, runs that raised, and times a job came due while its last run was still going |
@@ -163,7 +165,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | Condition | Meaning |
 |---|---|
 | `trailgrep_engine_up == 0` | Searches, rules and ingest are failing |
-| `trailgrep_scheduler_running == 0`, or `trailgrep_scheduler_lag_seconds` above a few minutes | Rules are not evaluated and sources are not collected |
+| `trailgrep_scheduler_running == 0` where `trailgrep_scheduler_expected == 1`, or `trailgrep_scheduler_lag_seconds` above a few minutes | Rules are not evaluated and sources are not collected. A standby has both at 0: it is not meant to run the scheduler |
 | `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
 | `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
 | `trailgrep_sysindex_request_seconds` above the request limit, or `trailgrep_sysindex_stalls_total` that grows | The engine does not answer the writer of the built-in indexes |

@@ -171,6 +171,14 @@ def register_collectors(app: Any) -> None:
                    "Passes of the scheduler's loop that raised, jobs a pass could not "
                    "look at, and times the loop ended and was started again.",
                    [({}, getattr(found, "loop_errors", 0))]),
+            Sample("trailgrep_scheduler_expected", "gauge",
+                   "1 when this process is meant to run the scheduler: it holds the "
+                   "worker lease and the scheduler is not turned off.",
+                   [({}, 1 if getattr(found, "expected", False) else 0)]),
+            Sample("trailgrep_scheduler_start_failures_total", "counter",
+                   "Starts of the scheduler's thread that the system refused. It is "
+                   "asked for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
         ]
 
     def query_jobs() -> List[Sample]:

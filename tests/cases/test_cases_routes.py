@@ -346,7 +346,8 @@ def test_suggestions_route():
                       group={"ecs.user.name": "alice"})
     made = new_case(app, router, alerts=[seed.id])
     body = call(app, router, "GET", "/v1/cases/%s/suggestions" % made["id"]).json_body()
-    assert set(body) == {"items", "entities", "window"}
+    assert set(body) == {"items", "entities", "window", "total", "partial", "note"}
+    assert body["total"] == 1 and body["partial"] is False and body["note"] is None
     assert [item["alert"]["id"] for item in body["items"]] == [other.id]
     assert body["items"][0]["shared"] == [{"kind": "user", "value": "alice"}]
     narrow = call(app, router, "GET", "/v1/cases/%s/suggestions?window=10m" % made["id"])
