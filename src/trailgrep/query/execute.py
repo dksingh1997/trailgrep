@@ -1426,8 +1426,10 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
         meta["matched"] = len(scan.events)
         if compiled.exact and scan.total is not None:
             meta["matched"] = max(scan.total, len(scan.events))  # the engine's count is the truth
-        # `head n` below the limit asked for n events and got them: nothing was cut short.
-        meta["more"] = scan.partial or (scan.unread and want >= limit)
+        # `head n` up to the limit asked for n events and got them: nothing was cut
+        # short. Only a `head` above the limit, or no `head`, leaves rows unreturned.
+        cut_by_limit = not head_only or max(int(stages[0].n), 0) > limit
+        meta["more"] = scan.partial or (scan.unread and cut_by_limit)
         meta["scanned"] = scan.scanned
         meta["partial"] = scan.partial
         meta["notes"].extend(scan.notes)

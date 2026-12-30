@@ -518,7 +518,7 @@ HTTP/1.1 200 OK
 | `ran_at` | When it last ran |
 | `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one. Runs at the same moment, from two tabs or through two servers, are each counted |
 | `matched` | How many events matched. `null` for exports and jobs, and for a run that stopped before it had counted them all |
-| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept |
+| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. A query that ends in `head N` and returned its N events under a `limit` of N or more is whole: `more` is `false`. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept |
 | `total_ms` | Milliseconds taken. `null` for exports and jobs |
 | `source` | `api`, `app` (the web app) or `mcp` (an AI agent) |
 | `how` | `query`, `export` or `job` |
