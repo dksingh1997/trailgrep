@@ -25,6 +25,7 @@ its fields, its own time and its normalized fields, as it would from a file.
 from __future__ import annotations
 
 import base64
+import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.ingest import PushBuffer, make_time_extractor
@@ -127,6 +128,10 @@ class Receivers(object):
 
     def __init__(self, svc: Any):
         self.svc = svc
+        #: For a connection whose receive note could not be written (`_keep`): when
+        #: its first batch without a note arrived, and how many events are not counted.
+        self._owed: Dict[str, Tuple[float, int]] = {}
+        self._owed_lock = threading.Lock()
 
     # -- who is sending ------------------------------------------------------------------
 
@@ -220,12 +225,27 @@ class Receivers(object):
                                "Trailgrep could not store the events just now, so none were "
                                "accepted. Send the request again.", dict(HEC_SERVER_BUSY))
         now = svc.now()
+        with self._owed_lock:
+            first, count = self._owed.pop(connection.id, (now, 0))
+        count += len(kept)
 
         def change(state: Dict[str, Any]) -> None:
-            state.setdefault("first_received_at", now)
+            state.setdefault("first_received_at", first)
             state["last_received_at"] = now
-            state["received_total"] = int(state.get("received_total") or 0) + len(kept)
-        svc.state.mutate(connection.id, change)
+            state["received_total"] = int(state.get("received_total") or 0) + count
+        try:
+            svc.state.mutate(connection.id, change)
+        except Exception as err:  # noqa: BLE001 - the events are stored; do not refuse them
+            # They are pending, and the next tick indexes them. An error from here
+            # would tell the sender that they are not, it would send them again, and
+            # every one would be indexed twice. What could not be noted is noted with
+            # the connection's next batch.
+            with self._owed_lock:
+                later = self._owed.get(connection.id, (first, 0))
+                self._owed[connection.id] = (min(first, later[0]), count + later[1])
+            svc.app.log("connections: when %s received its events could not be noted: "
+                        "%s: %s. The events are stored." % (connection.id,
+                                                            type(err).__name__, err))
         try:
             dimensions = {"connection_id": connection.id, "source_type": source_type,
                           "index": connection.body.get("index")}

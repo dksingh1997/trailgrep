@@ -19,9 +19,24 @@ from .common import (END, INDEX, START, bounded, field_ref, index_term, looks_wr
 from .registry import ToolError, tool
 from .render import clip, event_line, fit, summarize_columns
 from .results import MAX_ROWS_PER_RESULT
+from .tools_partial import (SCAN_STOPPED, counted, env_int, events_left_out, is_partial, oldest,
+                            scan_note)
 
 #: Rows of one query kept for paging.
 STORE_ROWS = 1000
+#: The environment variable for `FILTER_ROW_CHARS`.
+FILTER_ROW_CHARS_VARIABLE = "TRAILGREP_MCP_FILTER_ROW_CHARS"
+
+
+def _filter_row_chars() -> int:
+    """`TRAILGREP_MCP_FILTER_ROW_CHARS`, read once when the program starts: from 1,000 to
+    100,000,000 characters; 1,000,000 when it is not set or is no number."""
+    return env_int(FILTER_ROW_CHARS_VARIABLE, 1000000, 1000, 100000000)
+
+
+#: Characters of one row's text that `filter_regex` of `fetch_results` searches. A row
+#: with more text is searched that far, and the page says how many rows that was.
+FILTER_ROW_CHARS = _filter_row_chars()
 _EVENT_SUMMARY = ("_type", "ecs.event.action", "ecs.event.outcome", "ecs.user.name",
                   "ecs.source.ip")
 _NESTED_QUANTIFIER = re.compile(r"\([^()]*[+*][^()]*\)\s*[+*{]")
@@ -77,9 +92,12 @@ def _table_rows(rows: List[Dict[str, Any]], columns: List[str]) -> List[List[Any
 
 def _meta_flags(meta: Dict[str, Any]) -> Dict[str, Any]:
     out = {"matched": meta.get("matched"), "scanned": meta.get("scanned")}  # type: Dict[str, Any]
+    if not counted(meta):
+        # The events read so far, not the events that match: never left to be taken for
+        # the total (`trailgrep.query.Result`).
+        out["matched_exact"] = False
     if meta.get("partial"):
-        out["partial"] = ("The scan limit stopped the query early, so counts are a lower "
-                          "bound. Narrow the time range or add filter terms.")
+        out["partial"] = SCAN_STOPPED
     if meta.get("approximate"):
         out["approximate"] = "Distinct counts or percentiles are estimates."
     notes = [str(note) for note in (meta.get("notes") or [])][:3]
@@ -93,23 +111,22 @@ def _left_out(is_table: bool, meta: Dict[str, Any], kept: int) -> Dict[str, Any]
     nothing when it holds them all.
 
     A table is cut when the query returned more rows than one result keeps
-    (`MAX_ROWS_PER_RESULT`); an event result when it is as long as one read may be
-    (`STORE_ROWS`) and more events matched. Both are constants, not settings.
+    (`MAX_ROWS_PER_RESULT`). An event result is cut when the server says that matching
+    events remain beyond the ones it returned (`meta["more"]`): one read keeps
+    `STORE_ROWS` of them, and the server may return fewer to this caller. How many are
+    left out is said only when the server counted them (`events_left_out`). Both numbers
+    are constants, not settings.
     """
-    whole = meta.get("rows_returned") if is_table else meta.get("matched")
+    if not is_table:
+        return events_left_out(meta, kept, STORE_ROWS)
+    whole = meta.get("rows_returned")
     if isinstance(whole, bool) or not isinstance(whole, int) or whole <= kept:
         return {}
-    if is_table:
-        note = ("The query returned %d rows; this result keeps the first %d and leaves the "
-                "other %d out, where fetch_results cannot read them. To see them, make "
-                "the table smaller in the query: sort it and keep the top rows (`| sort "
-                "-count | head 100`), group by fewer fields, add filter terms, or narrow "
-                "the range." % (whole, kept, whole - kept))
-    elif kept < STORE_ROWS:
-        return {}  # the query itself asked for fewer events (head, dedup)
-    else:
-        note = ("%d events matched; the newest %d are kept for paging. Aggregate with "
-                "stats, or narrow the range, to see them all." % (whole, kept))
+    note = ("The query returned %d rows; this result keeps the first %d and leaves the "
+            "other %d out, where fetch_results cannot read them. To see them, make "
+            "the table smaller in the query: sort it and keep the top rows (`| sort "
+            "-count | head 100`), group by fewer fields, add filter terms, or narrow "
+            "the range." % (whole, kept, whole - kept))
     return {"complete": False, "rows_left_out": whole - kept, "note": note}
 
 
@@ -121,7 +138,10 @@ def _left_out(is_table: bool, meta: Dict[str, Any], kept: int) -> Dict[str, Any]
     the first rows, plus a `result_id`. Read more rows with fetch_results(result_id).
     A result keeps at most 1,000 events or 5,000 table rows: when the query produced
     more, the result says `complete: false`, how many rows it leaves out
-    (`rows_left_out`) and, in `note`, how to get them.
+    (`rows_left_out`, when the server counted them) and, in `note`, how to get them.
+    `matched` is the number of events that match unless the result says
+    `matched_exact: false`: then it is a lower bound. `partial` means that the scan
+    limit stopped the query, so its rows are made from part of the events.
     The time range is passed as start and end (default: the last 24 hours), never inside
     the query text. A query without stages returns events, newest first, one per line; a
     query with stats, top, timechart or similar returns a table. If the query does not
@@ -158,9 +178,10 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     is_table = bool(getattr(result, "is_table", False))
     meta = result.meta or {}
     columns = list(result.columns or []) if is_table else []
-    # The kept result carries how many rows the query returned, so that every page of it
+    # The kept result carries how many rows the query returned and whether it has stages
+    # (the server's count is then of the events before them), so that every page of it
     # can say whether rows were left out.
-    stored = dict(meta, rows_returned=len(rows))
+    stored = dict(meta, rows_returned=len(rows), staged=bool(ctx.parse(text).stages))
     result_id = ctx.keep(rows, columns, stored, text, start, end, is_table)
     kept = min(len(rows), MAX_ROWS_PER_RESULT)
     out = {
@@ -179,16 +200,16 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["rows"] = _table_rows(rows[:shown], columns)
         key = "rows"
     else:
-        matched = meta.get("matched")
-        if isinstance(matched, int) and matched > kept:
-            out["note"] = ("%d events matched; the newest %d are kept for paging. Aggregate "
-                           "with stats, or narrow the range, to see them all."
-                           % (matched, kept))
-        out.update(_left_out(False, stored, kept))
+        cut = _left_out(False, stored, kept)
+        out.update(cut)
         out["column_summary"] = summarize_columns(_event_rows(rows), _EVENT_SUMMARY)
         found = _event_span(rows)
         if found:
             out["event_span"] = found
+        if cut and rows:
+            # The summaries below are read from the events kept, not from all that match.
+            out["summary_covers"] = ("column_summary and event_span are of the %d events "
+                                     "kept, not of every event that matches." % kept)
         out["events"] = [event_line(event) for event in rows[:shown]]
         key = "events"
     if not rows:
@@ -210,9 +231,10 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _row_text(row: Dict[str, Any], is_table: bool) -> str:
+    """Every field of a row as `name=value` text, which is what `filter_regex` searches."""
     if is_table:
-        return " ".join("%s=%s" % (name, value) for name, value in row.items())[:4000]
-    return " ".join("%s=%s" % (path, leaf) for path, leaf in iter_leaves(row))[:4000]
+        return " ".join("%s=%s" % (name, value) for name, value in row.items())
+    return " ".join("%s=%s" % (path, leaf) for path, leaf in iter_leaves(row))
 
 
 def _project(row: Dict[str, Any], fields: List[str], is_table: bool) -> Dict[str, Any]:
@@ -229,6 +251,8 @@ def _project(row: Dict[str, Any], fields: List[str], is_table: bool) -> Dict[str
             out[name] = row[name]
         elif found:
             out[name] = found[0] if len(found) == 1 else found[:20]
+            if len(found) > 20:
+                out[name].append("+%d more" % (len(found) - 20))
         else:
             out[name] = None
     return out
@@ -242,8 +266,10 @@ def _project(row: Dict[str, Any], fields: List[str], is_table: bool) -> Dict[str
     or event fields as objects; without it events come one per line and table rows as
     lists in column order. `filter_regex` keeps only rows whose text matches a regular
     expression (case-insensitive), which is a cheap way to search inside a result without
-    running the query again. A result_id stays valid for 30 minutes and only for the
-    caller who made it.""",
+    running the query again. It searches the rows the result keeps: a page of a result
+    that is cut says `complete: false`, and `filter_partial` says when rows were too
+    long to be searched to their end. A result_id stays valid for 30 minutes and only
+    for the caller who made it.""",
     permission="query:run",
     input_schema={
         "properties": {
@@ -283,6 +309,7 @@ def fetch_results(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     fields = [str(name) for name in (args.get("fields") or [])]
     rows = entry.records
     pattern = args.get("filter_regex")
+    unsearched = 0
     if pattern:
         if _NESTED_QUANTIFIER.search(pattern):
             raise ToolError("`filter_regex` nests one repetition inside another, which can "
@@ -295,15 +322,33 @@ def fetch_results(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                             code="invalid_regex",
                             hint="Escape special characters with a backslash, or use a "
                                  "plain word.")
-        rows = [row for row in rows if compiled.search(_row_text(row, entry.is_table))]
+        matching = []
+        for row in rows:
+            ctx.check_cancelled()  # a row can be long: a cancelled call stops between rows
+            text = _row_text(row, entry.is_table)
+            if compiled.search(text[:FILTER_ROW_CHARS]):
+                matching.append(row)
+            elif len(text) > FILTER_ROW_CHARS:
+                unsearched += 1  # no match as far as it was searched; the rest is unknown
+        rows = matching
         ctx.check_cancelled()
     page = rows[offset:offset + limit]
     out = {"result_id": result_id, "kind": "table" if entry.is_table else "events",
            "offset": offset, "rows_total": len(rows)}  # type: Dict[str, Any]
     if pattern:
         out["filtered_from"] = len(entry.records)
+    if unsearched:
+        out["rows_searched_in_part"] = unsearched
+        out["filter_partial"] = (
+            "%d rows have more than %d characters of text and no match in the first %d, "
+            "which is as far as filter_regex searches one row: a match further in is not "
+            "found. Search for it with run_query, which reads whole events."
+            % (unsearched, FILTER_ROW_CHARS, FILTER_ROW_CHARS))
     # A page of a result that was cut says so, the last page included: without it the end
-    # of the kept rows reads as the end of the result.
+    # of the kept rows reads as the end of the result. So does a page of a result that
+    # the scan limit stopped.
+    if is_partial(entry.meta):
+        out["partial"] = SCAN_STOPPED
     out.update(_left_out(entry.is_table, entry.meta or {}, len(entry.records)))
     if fields:
         out["rows"] = [_project(row, fields, entry.is_table) for row in page]
@@ -336,8 +381,10 @@ def fetch_results(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     common value first. This is the fastest way to answer "who", "from where" and "what
     kind": for example filter `eventName=ConsoleLogin ecs.event.outcome=failure` with
     field `ecs.source.ip`. Also returns the total number of matching events, how many of
-    them have the field, and the number of distinct values. The filter is filter text
-    only (no | stages); leave it empty to count every event.""",
+    them have the field, and the number of distinct values. When the scan limit stopped
+    a count, `partial` says so and `lower_bounds` names the numbers that are lower
+    bounds. The filter is filter text only (no | stages); leave it empty to count every
+    event.""",
     permission="query:run",
     input_schema={
         "properties": {
@@ -373,7 +420,23 @@ def count_by(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     groups = ctx.query("%s | stats count() as count by %s | sort -count | head %d"
                        % (text, field, top), start, end, limit=top)
     total_rows = records(totals)
-    summary = total_rows[0] if total_rows else {}
+    summary = dict(total_rows[0]) if total_rows else {}
+    # Each number is the engine's own, or is named as a lower bound: the totals and the
+    # groups are two queries, and either can be stopped by the scan limit on its own.
+    lower = []  # type: List[str]
+    said = scan_note(totals) or scan_note(groups)
+    if is_partial(totals):
+        # The three totals were counted over the events read. The engine counts the
+        # matching events without reading them, so that number is asked for alone.
+        alone = ctx.query("%s | stats count() as events" % text, start, end, limit=1)
+        counted_rows = records(alone)
+        if counted_rows and not is_partial(alone):
+            summary["events"] = counted_rows[0].get("events", 0)
+        else:
+            lower.append("events")
+        lower.extend(("events_with_field", "distinct_values"))
+    if is_partial(groups):
+        lower.append("values")
     values = [[row.get(args["field"], row.get(field)), row.get("count")]
               for row in records(groups)]
     out = {
@@ -384,10 +447,18 @@ def count_by(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         "distinct_values": summary.get("distinct_values", 0),
         "values": values,
     }  # type: Dict[str, Any]
-    flags = _meta_flags(groups.meta or {})
-    for name in ("partial", "approximate"):
-        if name in flags:
-            out[name] = flags[name]
+    if lower:
+        out["partial"] = ("The scan limit stopped a count early: %s %s made from the newest "
+                          "events read only, so %s. Narrow the time range or add filter "
+                          "terms.%s"
+                          % (", ".join("`%s`" % name for name in lower),
+                             "is" if len(lower) == 1 else "are",
+                             "it is a lower bound" if len(lower) == 1
+                             else "they are lower bounds",
+                             " The server says: %s" % said if said else ""))
+        out["lower_bounds"] = lower
+    if (groups.meta or {}).get("approximate") or (totals.meta or {}).get("approximate"):
+        out["approximate"] = "Distinct counts or percentiles are estimates."
     warnings = looks_wrong(text)
     if not values and out["events"]:
         warnings.append("Events match the filter but none has the field %s. top_fields "
@@ -635,7 +706,9 @@ def _span(value: Any, name: str, default: int) -> int:
     first, with the anchor event marked `>>`. Use it to see what led to an event and
     what followed. By default it shows every event in the same index within 5 minutes
     on each side. Pass `same_field` to keep only events that share the anchor's value of
-    a field, for example ecs.user.name or ecs.source.ip, which follows one actor.""",
+    a field, for example ecs.user.name or ecs.source.ip, which follows one actor. The
+    events shown on a side are the ones next to the anchor: a side that could not be
+    read in order up to the anchor is left out, and `partial` says why.""",
     permission="query:run",
     input_schema={
         "properties": {
@@ -686,10 +759,49 @@ def surrounding_events(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         text += "%s=%s " % (name, quote(value))
         pinned = {"field": args["same_field"], "value": value}
     whole = int(moment)
-    earlier = records(ctx.query(text.strip(), whole - before, whole + 1, limit=half + 1))
-    later = records(ctx.query("%s| sort _time | head %d" % (text, half + 1), whole,
-                              whole + after + 1, limit=half + 1))
     anchor_id = anchor.get("_id")
+
+    def holds_anchor(events: List[Dict[str, Any]]) -> bool:
+        return anchor_id is not None and any(event.get("_id") == anchor_id
+                                             for event in events)
+
+    # Each side is read from the far end of the anchor's second towards the anchor: the
+    # newest events up to the end of that second, and the oldest from its start. A read
+    # that holds the anchor, or every event of its window, is an unbroken run around the
+    # anchor. One that holds neither is made of events on the far side of the anchor's
+    # second (more share that second than were asked for), so it is read again, larger,
+    # and when a read as large as one result keeps still has no anchor, its events are
+    # not next to the anchor and are not shown as if they were.
+    problems = []  # type: List[str]
+    asked = half + 1
+    while True:
+        result = ctx.query(text.strip() or "*", whole - before, whole + 1, limit=asked)
+        earlier = records(result)
+        earlier_whole = not (result.meta or {}).get("more") and not is_partial(result)
+        if earlier_whole or holds_anchor(earlier) or asked >= STORE_ROWS:
+            break
+        asked = min(STORE_ROWS, asked * 4)
+    if not (earlier_whole or holds_anchor(earlier)):
+        earlier = []
+        problems.append("More than %d events share the anchor's second after it, so the "
+                        "events before the anchor were not reached and none is shown."
+                        % asked)
+    asked = half + 1
+    while True:
+        later, problem, more = oldest(ctx, text.strip(), whole, whole + after + 1, asked)
+        later_whole = len(later) < asked and not more and problem is None
+        if later_whole or problem or holds_anchor(later) or asked >= STORE_ROWS:
+            break
+        asked = min(STORE_ROWS, asked * 4)
+    if problem:
+        later = []
+        problems.append("The events after the anchor could not be read in order: %s"
+                        % problem)
+    elif not (later_whole or holds_anchor(later)):
+        later = []
+        problems.append("More than %d events share the anchor's second before it, so the "
+                        "events after the anchor were not reached and none is shown."
+                        % asked)
     seen = set()
     ordered = []  # type: List[Dict[str, Any]]
     for event in list(reversed(earlier)) + [anchor] + later:
@@ -701,16 +813,23 @@ def surrounding_events(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     # Oldest first by the instant, not by the text of `_time` (`oldest_first_key`): the
     # anchor of a whole second comes before what followed it within that second.
     ordered.sort(key=oldest_first_key)
-    lines = [(">> " if event.get("_id") == anchor_id else "   ") + event_line(event)
-             for event in ordered]
+    at = next((index for index, event in enumerate(ordered)
+               if event is anchor or (anchor_id is not None
+                                      and event.get("_id") == anchor_id)), 0)
+    leading, following = ordered[:at], ordered[at + 1:]
+    shown = leading[-half:] + [ordered[at]] + following[:half]
+    lines = [(">> " if event is ordered[at] else "   ") + event_line(event)
+             for event in shown]
     out = {"anchor": {"id": anchor_id, "time": anchor.get("_time")},
            "window": {"start": ctx.stamp(whole - before), "end": ctx.stamp(whole + after + 1)},
            "events": lines}  # type: Dict[str, Any]
     if pinned:
         out["same"] = pinned
-    if len(earlier) > half or len(later) > half:
+    if len(leading) > half or len(following) > half or not earlier_whole or not later_whole:
         out["note"] = ("More events exist in the window than were returned. Raise limit, "
                        "shorten before/after, or pass same_field.")
+    if problems:
+        out["partial"] = " ".join(problems)
     return out
 
 

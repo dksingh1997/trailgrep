@@ -123,7 +123,8 @@ from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
 from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
-                    IndexFolder, Survey, _others, by_receipt, by_record, uid_of)
+                    IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
+                    uid_of)
 
 try:
     import fcntl
@@ -1978,8 +1979,8 @@ class IndexBucket(IndexFolder):
             # asked then.
             path = os.path.join(self.bucket.folder, self.group, META_FILE)
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    text = handle.read()
+                text = asked(path, settings_text, "the settings of the index %s cannot be "
+                             "read" % (self.name,))
             except FileNotFoundError:
                 raise self._missing()
             except (OSError, ValueError) as err:
@@ -2037,9 +2038,15 @@ class IndexBucket(IndexFolder):
 
     def _settings_text(self, read: Callable[[str], bytes]) -> str:
         """The settings as text, read with `read`. A 404 when there are none, or what
-        is there is the mark of an index that was deleted (`destroy`)."""
+        is there is the mark of an index that was deleted (`destroy`).
+
+        "Not there" is the answer of one request. It is asked again, and is taken for
+        "no such index" only when no listing shows the settings either
+        (`store.asked`): one such answer once made `resolve` say that stored events
+        are not stored, and `delete_index` answer without deleting."""
         try:
-            data = read(self.prefix + META_FILE)
+            data = asked(self.prefix + META_FILE, read, "the settings of the index %s "
+                         "cannot be read" % (self.name,), self._lists_settings)
             if is_gone(data):
                 raise self._missing()
             return data.decode("utf-8")
@@ -2048,6 +2055,12 @@ class IndexBucket(IndexFolder):
         except UnicodeDecodeError as err:
             raise EngineError("chunk engine: the settings of the index %s cannot be "
                               "read: %s" % (self.name, err))
+
+    def _lists_settings(self, key: str) -> bool:
+        """For `store.asked`: whether a listing shows the settings object, and not the
+        mark of an index that was deleted."""
+        return any(info.key == key and int(info.size) != GONE_SIZE
+                   for info in self.bucket.list(key))
 
     def destroy(self, uid: Any = CURRENT) -> None:
         """Delete the index: the one with the identity `uid` when that is given, and
@@ -2098,6 +2111,8 @@ class IndexBucket(IndexFolder):
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
+                if self._lists_settings(key):
+                    continue             # listed, and answered "not there": read again
                 return True
             if is_gone(data):
                 return True              # a deletion that did not get further
@@ -2602,6 +2617,8 @@ class IndexBucket(IndexFolder):
                 # A store that cannot write only when nothing is there: the plain
                 # write, and no void one when it fails.
                 self.bucket.put(key, b"")
+            if done is False and reservation:
+                done = self._publish_again(key, reservation)
         except EngineError as err:
             try:
                 void = self.bucket.put_if_match(key, VOID, reservation) if reservation \
@@ -2634,6 +2651,38 @@ class IndexBucket(IndexFolder):
         if done is False:
             self._check_prior_receipt(segment_id, size, uid)
         self._forget()
+
+    def _publish_again(self, key: str, reservation: str) -> bool:
+        """The store said no to the replacement of this writer's reservation by the
+        receipt: another object is under the key, or none. A store, or what stands
+        between it and this process, can say that of a reservation that is there and
+        unchanged: an answer from a copy that had not caught up, a folder that hides
+        a file for a moment, or a conflict with a request that was under way, which
+        `objstore.put_if_match` gives up on after a few tries. Taken at its word, the
+        writer asked next what had become of its publication (`acknowledged`), and
+        that question cancels a reservation that is still pending: its own.
+
+        So the reservation is read. While it is the one this writer made (pending,
+        under the tag it was made with) the replacement is asked for again, and while
+        it is not there it is looked for again, with the pauses and for the time of
+        `IndexFolder._receipt_looks` (`store.RECEIPT_WAIT_SECONDS`). The first read
+        that shows anything else ends it: someone settled the publication, one way
+        or the other, and what became of it is asked as before. True when the
+        receipt was published here. A request that fails is the caller's to settle,
+        like the first one."""
+        looks = self._receipt_looks()
+        while True:
+            try:
+                data, tag = self.bucket.get_tagged(key)
+                there = True
+            except FileNotFoundError:
+                there = False
+            if there and (data != PENDING or tag != reservation):
+                return False
+            if not next(looks, False):
+                return False
+            if there and self.bucket.put_if_match(key, b"", reservation):
+                return True
 
     def _committed(self, segment_id: str, uid: Optional[str], size: int,
                    check_receipt: bool = False) -> Optional[bool]:

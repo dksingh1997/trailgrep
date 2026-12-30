@@ -490,7 +490,7 @@ curl \
 
 ## PUT /v1/settings/{name}
 
-Store the value of one setting: `{"value": ...}`. The settings whose form is known (`alert_sla`, `entity_risk`) are checked first, and a value they could not use is refused with 400 and the path of what to change in `field`.
+Store the value of one setting: `{"value": ...}`. The settings whose form is known (`alert_sla`, `entity_risk`) are checked first, and a value they could not use is refused with 400 and the path of what to change in `field`. With `version` (the one `GET` gave) the value is stored only while the setting is still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored.
 
 - Permission: `settings:write`.
 - Audit action: `setting.update`.
@@ -499,6 +499,7 @@ Store the value of one setting: `{"value": ...}`. The settings whose form is kno
 |---|---|---|---|
 | `name` | path | text | Required. For example `pricing` |
 | `value` | body | JSON | Read by the handler |
+| `version` | body | JSON | Read by the handler |
 
 ```bash
 curl \

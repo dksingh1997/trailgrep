@@ -179,6 +179,8 @@ for a scheduled search. See [How it works](docs/site/overview/how-it-works.md) a
 
 ## Tests
 
+Start with [End-to-end validation](docs/testing/END_TO_END_VALIDATION.md) for the single-tenant release checks. It walks through a local smoke test, browser and recovery checks, a 24 GB Azure Blob trial on three VMs, failure drills, performance comparisons and a report for all 54 P0 controls.
+
 For a distributed test, follow the [three-VM deployment and failure-testing guide](bench/harness/three-vm-validation.md) for Azure Blob, Amazon S3 or Google Cloud Storage. It covers private networking, credentials, the 24 GB dataset, simultaneous reader and writer failures, audits, metrics and cleanup.
 
 ```bash

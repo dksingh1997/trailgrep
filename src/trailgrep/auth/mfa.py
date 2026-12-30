@@ -261,9 +261,11 @@ class Mfa:
     # --- the second step -----------------------------------------------------------------
 
     def _match(self, user_id: str, code: Any) -> Tuple[Optional[str], int]:
-        """(`totp`, `recovery_code` or None; recovery codes left). Accepting a code and
-        remembering that it was used are one transaction."""
+        """(`totp`, `recovery_code` or None; recovery codes left). Looking at the
+        lockout, accepting a code and remembering that it was used are one transaction:
+        a code is not accepted for an account that locked a moment before."""
         with self.store.transaction():
+            self.lockout.check(self.store.find("users", user_id, private=True))
             record = self._factor(user_id)
             if record is None or record.body.get("confirmed") is not True:
                 return None, 0

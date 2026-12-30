@@ -50,6 +50,12 @@ requests of its own. Delivery rules:
 - A store that cannot hold a read to the listing (see `objstore.open_listed`) is asked
   for the object again after it was read. There the change is seen only then, and
   the events an earlier request has carried may be those of the other content.
+- What is recorded about a rule's objects is true of one index. A caller that knows
+  what the engine says the index is (`Engine.index_uid`) says so with
+  `IngestRunner.bind`. When the index was deleted and created again since, the
+  records on file do not count for it and every object is read again: an object
+  recorded `done` for the index that is gone would otherwise be left out of the new
+  one for good.
 """
 
 from __future__ import annotations
@@ -123,6 +129,11 @@ def _resolve_seconds() -> float:
 
 
 RESOLVE_SECONDS: float = _resolve_seconds()
+
+#: The key (and the empty etag) of the record that says which index the file records
+#: of a rule are true of (`IngestRunner.bind`). No object has an empty key, so no
+#: listing and no notification leads to it.
+BINDING_KEY = ""
 
 OnEvent = Callable[[Dict[str, Any]], Any]
 
@@ -933,6 +944,50 @@ class IngestRunner(object):
         #: are still being read have got (`_Batcher.on_progress`).
         self.on_progress: Optional[Callable[[List[Tuple[str, str, int]]], Any]] = None
         self.plans = [compile_rule(rule) for rule in rules]
+        #: Rule id -> the id its file records are kept under, for a rule that `bind`
+        #: has tied to an index. Any other rule keeps them under its own id.
+        self._kept_under: Dict[str, str] = {}
+
+    def bind(self, rule_id: str, index_uid: Optional[str], created: bool = False) -> bool:
+        """Tie what is recorded about the objects of a rule to the index as it is now.
+
+        index_uid: what the engine says the index is (`Engine.index_uid`): another
+            text for every creation of the name. None when the engine cannot tell.
+        created: the index did not exist and the caller is about to create it. Call
+            this before it does: should the caller die in between, the records on
+            file are already known not to count.
+
+        The records of a rule are true of the index they were written for. They are
+        kept as they are for as long as the index is that one. For a new index (it
+        is created now, or the engine says it is another one than the one written
+        down) they do not count: the rule starts over, and every object is read
+        again. An engine that cannot tell one creation of a name from another is
+        trusted for as long as an index of that name exists; so are the records of a
+        rule that was never bound, when its index exists.
+
+        Returns True when records that were written for another index were set
+        aside. Raises what the state raises when the binding cannot be written; no
+        object is read then.
+        """
+        marker = self.state.get(rule_id, BINDING_KEY, "")
+        known = marker.pending if marker is not None and isinstance(marker.pending, dict) \
+            else None
+        generation = (_whole(known.get("generation")) or 0) if known else 0
+        recorded = known.get("index_uid") if known else None
+        other = created or (recorded is not None and index_uid is not None
+                            and str(recorded) != str(index_uid))
+        if other:
+            generation += 1
+        if known is None or other or (recorded is None and index_uid is not None):
+            self.state.put(FileRecord(
+                rule_id=rule_id, key=BINDING_KEY, etag="", status=DONE,
+                pending={"index_uid": index_uid, "generation": generation}))
+        self._kept_under[rule_id] = "%s@%d" % (rule_id, generation) if generation else rule_id
+        return other and known is not None
+
+    def _kept(self, plan: CompiledRule) -> str:
+        """The id the file records of a rule are kept under: see `bind`."""
+        return self._kept_under.get(plan.rule.id, plan.rule.id)
 
     def _save(self, records: List[FileRecord]) -> None:
         save = getattr(self.state, "checkpoint", None)
@@ -945,12 +1000,13 @@ class IngestRunner(object):
     def _checkpoint(self, plan: CompiledRule, affected: List[ObjectResult]) -> None:
         """Persist all the positions of a request before its outcome is probed."""
         records = []
+        kept = self._kept(plan)
         for result in affected:
-            before = self.state.get(plan.rule.id, result.key, result.etag)
+            before = self.state.get(kept, result.key, result.etag)
             rejected = (before.rejected if before else 0) + result.rejected \
                 - result.checkpointed_rejected
             records.append(FileRecord(
-                rule_id=plan.rule.id, key=result.key, etag=result.etag, status=PARTIAL,
+                rule_id=kept, key=result.key, etag=result.etag, status=PARTIAL,
                 events=result.events, raw_bytes=result.raw_bytes, bad_records=result.bad_records,
                 rejected=rejected, attempts=before.attempts if before else 0,
                 pending=result.pending))
@@ -984,7 +1040,7 @@ class IngestRunner(object):
 
     def _todo(self, plan: CompiledRule, info: ObjectInfo) -> Optional[int]:
         """How many events of an object were already sent, or None when it needs no work."""
-        seen = self.state.get(plan.rule.id, info.key, info.etag)
+        seen = self.state.get(self._kept(plan), info.key, info.etag)
         if seen is None:
             return 0
         if seen.pending is not None:
@@ -1020,7 +1076,7 @@ class IngestRunner(object):
             if self.on_changed is not None:
                 self.on_changed(result)
             return 0
-        rule_id = plan.rule.id
+        rule_id = self._kept(plan)
         before = self.state.get(rule_id, result.key, result.etag)
         attempts = before.attempts if before else 0
         if result.status == FAILED and not (result.store_failed
@@ -1226,7 +1282,8 @@ class IngestRunner(object):
 
 
 __all__ = [
-    "BATCH_EVENTS", "CHANGED", "DONE", "FAILED", "MAX_ATTEMPTS", "PARTIAL", "FileRecord",
+    "BATCH_EVENTS", "BINDING_KEY", "CHANGED", "DONE", "FAILED", "MAX_ATTEMPTS", "PARTIAL",
+    "FileRecord",
     "FileState",
     "IngestRunner", "MemoryFileState", "ObjectResult", "RunAborted", "SqliteFileState", "Totals",
     "ingest_object",
