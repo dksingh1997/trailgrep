@@ -86,7 +86,9 @@ says how many evaluations could not read every matching event. It is no error of
 backtest. A search that reports nothing about further events (no `meta["more"]`) and
 returns as many as `max_events` is asked once for one event more: that many is also
 what a range with exactly `max_events` matching events returns, and such a range is
-not partial.
+not partial. In **query** mode a search that reports nothing is read on for as long as
+a read stops at what it was asked for and gives a place to read on from (`cursor`);
+where it gives none, a read that came back full is asked once for one event more.
 """
 
 from __future__ import annotations
@@ -100,6 +102,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from trailgrep.query import run_stages
 from trailgrep.query.expr import compile_expr, truthy
 
+from . import evaluator as live
 from . import newvalue, screen, screenplan
 from .alerting import dedup_key, epoch, group_key, iso, sample_order
 from .evaluator import (LOOK_AHEAD, SAMPLE_FETCH, Evaluator, Outcome, _leading_wheres,
@@ -202,6 +205,10 @@ class _Replay(Evaluator):
         self._reading_on = False     # inside `_whole`: the reads past the first one
         self.queries = 0
         self.incomplete = 0          # evaluations whose own query was cut short
+        # A window is read as the live rule reads it: so many events at a time, and at
+        # most so many of one window (`MAX_RULE_EVENTS`, `MAX_RULE_SCAN`).
+        options.setdefault("max_events", live.MAX_RULE_EVENTS)
+        options.setdefault("max_scan", live.MAX_RULE_SCAN)
         Evaluator.__init__(self, [rule], store, None, mode="scheduled", catch_up=0, **options)
 
     def hold(self, rule: Rule, events: List[Dict[str, Any]]) -> None:
@@ -217,6 +224,15 @@ class _Replay(Evaluator):
         self._asked += 1
         result = self._run_query(query, start, end, limit) if after is None \
             else self._run_query(query, start, end, limit, after=after)
+        if not isinstance(getattr(result, "meta", None), dict):
+            result = _Read(result)   # the evaluator reads `meta` of every result
+        if self._reading_on and "more" not in result.meta \
+                and not getattr(result, "is_table", False):
+            # A read that goes on and does not say whether events remain. They may
+            # where it stopped at what it was asked for: it then gives a place to
+            # read on from, or it came back full.
+            result = _Read(result, getattr(result, "cursor", None) is not None
+                           or len(result.records()) >= limit)
         if self._asked == 1 and _cut_short(result):
             self.incomplete += 1     # the rule's query; the read of samples comes after
         return result
@@ -226,19 +242,40 @@ class _Replay(Evaluator):
         """A window that holds more matching events than one read returns is read on to
         its end, as the live rule reads it (`Evaluator._whole`), when `run` can read on.
         A backtest does not stop for a window it could not read to its end, and does
-        not run it again: the evaluation stays counted (`incomplete`, counted when its
-        first read came back) and the report says so. The live rule's error for such a
-        window is no failure of the backtest."""
-        if _meta(result).get("partial") or not getattr(self._run_query, "reads_on", False):
-            return None              # evaluated on what was read, and counted
+        not run it again: the evaluation is counted (`incomplete`: when its first read
+        came back and said that more match, else here) and the report says so. The
+        live rule's error for such a window is no failure of the backtest."""
+        meta = _meta(result)
+        if getattr(result, "is_table", False) or meta.get("partial"):
+            return None              # a table; or cut short, and counted
+        reads_on = getattr(self._run_query, "reads_on", False)
+        counted = bool(meta.get("more"))            # by `_execute`, at its first read
+        if "more" not in meta:
+            # The search does not say whether events remain (see `_more_than`). Where it
+            # stopped at what it was asked for and gives a place to read on from, it is
+            # read on, to the end of the window. Where it cannot be, as many events as
+            # were asked for are no answer: one more is asked for.
+            read = len(result.records())
+            if read and reads_on and getattr(result, "cursor", None) is not None:
+                result = _Read(result, True)
+            else:
+                if read >= self.max_events and _more_than(self._run_query, query, start, slot,
+                                                          read, self.max_events):
+                    self.incomplete += 1
+                return None
+        elif not counted or not reads_on:
+            return None              # whole; or evaluated on what was read, and counted
         self._reading_on = True
         try:
             outcomes = Evaluator._whole(self, rule, query, start, slot, result)
         finally:
             self._reading_on = False
-        if outcomes is not None and self._unread is None:
-            self.incomplete -= 1     # read to its end after all: it is whole
+        whole = outcomes is not None and self._unread is None
         self._unread = None
+        if whole and counted:
+            self.incomplete -= 1     # read to its end after all: it is whole
+        elif not whole and not counted:
+            self.incomplete += 1
         return outcomes
 
     def _cut_short(self, rule: Rule, result: Any) -> Optional[str]:
@@ -274,6 +311,22 @@ class _Replay(Evaluator):
 def _meta(result: Any) -> Dict[str, Any]:
     found = getattr(result, "meta", None)
     return found if isinstance(found, dict) else {}
+
+
+class _Read(object):
+    """A search result as the evaluator reads it, for one that has no `meta` or does
+    not say in it whether events remain. `more`, when given, says it."""
+
+    def __init__(self, result: Any, more: Optional[bool] = None) -> None:
+        self._result = result
+        self.is_table = bool(getattr(result, "is_table", False))
+        self.cursor = getattr(result, "cursor", None)
+        self.meta = dict(_meta(result))
+        if more is not None:
+            self.meta["more"] = bool(more)
+
+    def records(self) -> List[Dict[str, Any]]:
+        return self._result.records()
 
 
 def _cut_short(result: Any) -> bool:
