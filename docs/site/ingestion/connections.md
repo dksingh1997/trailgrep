@@ -465,6 +465,11 @@ the answer to the create request shows once. See [Secrets](../admin/secrets.md).
 Rotating a push connection makes a new token. Both tokens work until the first event
 arrives with the new one. Send `{"revoke_old": true}` to drop the old token at once.
 
+A connection never runs twice at the same time. That also holds when you change, pause,
+resume or rotate it while a run is under way: the run finishes with the settings it
+started with, the connection is skipped until then, and the next run uses the new ones.
+So a change in the middle of a poll does not store the events of that poll twice.
+
 Deleting a connection keeps the events:
 
 ```json
