@@ -33,12 +33,30 @@ How one index is moved (`move_index`):
    day are added up. A day whose count or sum differs is named in the report
    (`content_differences`) and makes `ok` false. A sum, unlike an exclusive or, does
    not cancel an event that is there twice.
+6. Copying takes a while, and the source may not have stood still: the server that
+   should have been stopped, or another writer, may have sent it an event on a day
+   that was read already, which is then in neither the copy nor the count of step 2.
+   So what is said of an index is said of the source as it is at the end. Every span
+   that was read from the source is read once more and must give the same number as
+   the first time (a count alone would not do: one event that arrives while another
+   is deleted leaves it as it was), and the index is counted again by day
+   (`_source_changes`). When every index is done, each one that verified is counted a
+   last time, and with no names given the indexes are listed again (`_last_look`,
+   `_appeared`). A source that changed is named in the report (`source_changes`, and a
+   sentence in `differences`) and makes `ok` false; an index that was made meanwhile
+   gets a report with the status `new`.
 
-What the comparison costs. The source is read once, as before: the numbers of its
-events are taken while they are copied. The target is read once in full after the copy,
-which it was not before. An index that is already on the target is read in full on both
-sides, where two counts used to be enough; that is the price of saying "verified" for
-it. When the counts differ nothing is read: the index has failed already.
+What the comparison costs. The source is read twice: the numbers of its events are
+taken while they are copied, and once more after the copy (step 6). The target is read
+once in full after the copy. An index that is already on the target is read in full on
+both sides, once; that is the price of saying "verified" for it. When the counts
+differ nothing more is read: the index has failed already.
+
+What step 6 cannot see. No engine gives a view of an index that stands still while it
+is read, so between the second reading of a day and the last count there is a time in
+which one event that arrives on that day while another of that day is deleted changes
+no number that is looked at again. Anything else that happens before the last count is
+seen, and what happens after it happens after the move.
 
 What a copied event is. A search hit holds the event as the engine stores it: every
 field, with `_time`, `_type`, `_id`, `_file`, `_ingest_time` and `_long`. It does not
@@ -134,18 +152,24 @@ def count_documents(engine: Any, name: str) -> int:
                                          "query": _EVERYTHING}))
 
 
-def _census(engine: Any, name: str) -> Tuple[int, Optional[Dict[int, int]]]:
+def _census(engine: Any, name: str, by_day: bool = False
+            ) -> Tuple[int, Optional[Dict[int, int]]]:
     """How many events the index holds, and how many on each UTC day:
     `(total, {first second of the day: events})`. Days without events are left out.
 
     The days are None when the engine cannot give them (the histogram is refused, for
     example because two events are too many days apart) or when they do not add up to
-    the total. The index is then copied and compared as one piece."""
+    the total. The index is then copied and compared as one piece.
+
+    by_day: the engine gave the days before, so a histogram that it refuses now is an
+    error and not an engine that has none: what it raises is raised here."""
     body = {"size": 0, "track_total_hits": True, "query": _EVERYTHING,
             "aggs": {"days": {"date_histogram": {"field": "_time", "fixed_interval": "1d"}}}}
     try:
         found = engine.search([name], body)
     except EngineError:
+        if by_day:
+            raise
         return count_documents(engine, name), None
     total = _total(found)
     days = {}  # type: Dict[int, int]
@@ -502,27 +526,39 @@ def move_index(source: Any, target: Any, name: str, force: bool = False,
     sleep: waits that many seconds between two counts; for tests.
 
     Returns a report: `index`, `status` (`moved`, `skipped`, `differs` or `failed`),
-    `ok`, `source_documents`, `target_documents`, `copied`, `rejected`, `profile`,
+    `ok`, `source_documents` (what the source holds at the end), `target_documents`,
+    `copied`, `rejected`, `profile`,
     `retention_days`, `commit_timeout_secs`, `days_compared`, `day_differences`
     (`[{"day", "source", "target"}]`: days whose counts differ), `events_compared` (the
     events of the source whose identity was looked for on the target; 0 when the counts
     differed already), `content_differences` (`[{"day", "source", "target"}]`: days
     that hold other events although the counts are equal, with the events read on each
-    side; `day` is None for an index compared as one piece), `differences` (sentences;
-    empty when `ok`) and `notes` (things to know that are not failures).
+    side; `day` is None for an index compared as one piece), `source_changes`
+    (`[{"day", "then", "now"}]`: days of the source that do not hold what they held
+    when the move began, with their events then and now; empty for a source that
+    stood still), `differences` (sentences; empty when `ok`) and `notes` (things to
+    know that are not failures).
 
-    `ok` is true only when the counts agree and the events are the same ones.
+    `ok` is true only when the counts agree, the events are the same ones, and the
+    source holds at the end what it held when it was read.
 
     Raises MoveError when `force` is set and the target turns out to be the source."""
     if force and same_engine(source, target):
         raise MoveError(_SAME)
-    return _move_index(source, target, name, force, progress, page, settle_seconds, sleep)
+    kept = {}  # type: Dict[str, Any]
+    report = _move_index(source, target, name, force, progress, page, settle_seconds, sleep,
+                         kept)
+    _last_look(source, target, [report], kept)
+    return report
 
 
 def _move_index(source: Any, target: Any, name: str, force: bool,
                 progress: Optional[Progress], page: int, settle_seconds: Optional[float],
-                sleep: Callable[[float], Any]) -> Dict[str, Any]:
-    """`move_index` once the two engines are known to be two."""
+                sleep: Callable[[float], Any], kept: Dict[str, Any]) -> Dict[str, Any]:
+    """`move_index` once the two engines are known to be two, up to the last look at
+    the source (`_last_look`), which the caller makes when every index is done. An
+    index that has no difference so far leaves in `kept` what that look needs, and
+    `ok` is still false in its report."""
     size = max(1, min(int(page), MAX_PAGE))
     began = time.time()                 # what the source holds now is what is copied
     origins = _origins(source, name, began)
@@ -533,9 +569,10 @@ def _move_index(source: Any, target: Any, name: str, force: bool,
               "profile": settings["profile"], "retention_days": settings["retention_days"],
               "commit_timeout_secs": settings["commit_timeout_secs"],
               "days_compared": 0, "day_differences": [], "events_compared": 0,
-              "content_differences": [], "differences": [],
+              "content_differences": [], "source_changes": [], "differences": [],
               "notes": []}  # type: Dict[str, Any]
     todo = None if days is None else sorted(days)  # type: Optional[List[int]]
+    tallies = {}  # type: Dict[Slice, Tuple[int, int]]
     exists = target.index_exists(name)
     if exists and force:
         target.delete_index(name)
@@ -599,27 +636,46 @@ def _move_index(source: Any, target: Any, name: str, force: bool,
 
     held, held_days = _census(target, name)
     report["target_documents"] = held
-    if held != total:
+    again = None  # type: Optional[Dict[Slice, Tuple[int, int]]]
+    if copied and held == total and not report["rejected"] \
+            and not _day_differences(days, held_days):
+        # The counts agree. Are these the events that were read from the source?
+        report["events_compared"] += sum(tally[0] for tally in copied.values())
+        report["content_differences"] = _unlike(copied, target, name, size)
+        if not report["content_differences"]:
+            # And does the source still hold them? Copying took a while: every span
+            # that was read from it, before the copy or during it, is read once more.
+            tallies.update(copied)
+            again = dict((span, _read_tally(source, name, span, size))
+                         for span in sorted(tallies, key=lambda item: item[0] or 0))
+    # The source as it is now: what is said of the index is said of that.
+    seen = _census(source, name, by_day=days is not None)
+    report["source_documents"] = seen[0]
+    report["source_changes"] = _source_changes((total, days), seen, tallies, again)
+    if days is not None and seen[1] is None:
+        report["differences"].append(_NO_DAYS)
+    if report["source_changes"]:
+        report["differences"].append(_changes_words(
+            report["source_changes"], total, seen[0],
+            "while the index was %s" % ("copied" if copied else "compared"),
+            "when the move began"))
+    if held != seen[0]:
         report["differences"].append("the source holds %d events and the target %d"
-                                     % (total, held))
+                                     % (seen[0], held))
     if report["rejected"]:
         report["differences"].append("the target engine rejected %d events"
                                      % report["rejected"])
-    if days is not None and held_days is not None:
-        report["days_compared"] = len(set(days) | set(held_days))
-        report["day_differences"] = _day_differences(days, held_days)
-        if report["day_differences"] and held == total:
+    if seen[1] is not None and held_days is not None:
+        report["days_compared"] = len(set(seen[1]) | set(held_days))
+        report["day_differences"] = _day_differences(seen[1], held_days)
+        if report["day_differences"] and held == seen[0]:
             report["differences"].append("%d days hold a different number of events"
                                          % len(report["day_differences"]))
     else:
         report["notes"].append("the counts per day could not be read, so only the total "
                                "was compared")
-    if copied and not report["differences"]:
-        # The counts agree. Are these the events that were read from the source?
-        report["events_compared"] += sum(tally[0] for tally in copied.values())
-        report["content_differences"] = _unlike(copied, target, name, size)
-        if report["content_differences"]:
-            report["differences"].append(_unlike_words(report["content_differences"]))
+    if report["content_differences"]:
+        report["differences"].append(_unlike_words(report["content_differences"]))
     now = _settings(target, name)
     for key, what in (("profile", "profile"), ("retention_days", "retention in days")):
         if now[key] != settings[key]:
@@ -630,9 +686,128 @@ def _move_index(source: Any, target: Any, name: str, force: bool,
                                "the target" % (settings["commit_timeout_secs"],
                                                now["commit_timeout_secs"]))
     if not report["differences"]:
-        _hand_on(target, name, origins, report)
-    report["ok"] = not report["differences"]
+        kept[name] = (seen, held_days, origins)
     return report
+
+
+_NO_DAYS = ("the source counted its events by day when the move began and its days do "
+            "not add up now, so the index is not called verified. Run the move again: it "
+            "compares the index")
+
+
+def _source_changes(then: Tuple[int, Optional[Dict[int, int]]],
+                    now: Tuple[int, Optional[Dict[int, int]]],
+                    first: Optional[Dict[Slice, Tuple[int, int]]] = None,
+                    again: Optional[Dict[Slice, Tuple[int, int]]] = None
+                    ) -> List[Dict[str, Any]]:
+    """Where the source is not what it was, oldest first: `[{"day", "then", "now"}]`,
+    with the day as `2026-12-20` (None for an index looked at as one piece) and the
+    number of events it held at the first look and at the second. Empty when nothing
+    was seen to change.
+
+    then, now: two answers of `_census`. Their days are compared, or their totals when
+    one of them has no days.
+    first, again: what `_read_tally` gave for each span at two moments, for a source
+    that was read twice. A span whose events are other ones in the same number is
+    found by these alone: one event that arrives while another is deleted leaves every
+    count as it was."""
+    rows = {}  # type: Dict[Optional[int], Dict[str, Any]]
+    if then[1] is not None and now[1] is not None:
+        for day in set(then[1]) | set(now[1]):
+            if then[1].get(day, 0) != now[1].get(day, 0):
+                rows[day] = {"day": _day_name(day), "then": then[1].get(day, 0),
+                             "now": now[1].get(day, 0)}
+    elif then[0] != now[0]:
+        rows[None] = {"day": None, "then": then[0], "now": now[0]}
+    for span in again or ():
+        before = (first or {}).get(span, (0, 0))
+        if again[span] != before and span[0] not in rows:
+            rows[span[0]] = {"day": None if span[0] is None else _day_name(span[0]),
+                             "then": before[0], "now": again[span][0]}
+    return [rows[key] for key in sorted(rows, key=lambda day: -1 if day is None else day)]
+
+
+def _changes_words(rows: List[Dict[str, Any]], then: int, now: int, when: str,
+                   since: str) -> str:
+    """One sentence, without its full stop, for what `_source_changes` found."""
+    days = ["%s: %d then, %d now" % (row["day"], row["then"], row["now"])
+            for row in rows if row["day"] is not None]
+    named = ", ".join(days[:5]) + (" and %d more" % (len(days) - 5) if len(days) > 5 else "")
+    if then != now:
+        what = "it held %d events %s and holds %d now" % (then, since, now)
+    else:
+        what = "it holds as many events as %s, and other ones" % since
+    return ("the source changed %s: %s%s. Something still writes to it or deletes from "
+            "it. Stop that and run the move again" % (when, what,
+                                                      " (%s)" % named if named else ""))
+
+
+def _last_look(source: Any, target: Any, reports: List[Dict[str, Any]],
+               kept: Dict[str, Any]) -> None:
+    """The end of a move. Each index that has no difference so far is counted on the
+    source once more, by day: it was compared a while ago when other indexes were
+    moved after it, and what is said of it is said of the source as it is when the
+    move ends. An index that changed since, or cannot be counted, does not verify.
+    One that stood still is told what it is a copy of (`_hand_on`), and `ok` is set."""
+    for report in reports:
+        if report["index"] not in kept or report["differences"]:
+            continue
+        then, held_days, origins = kept[report["index"]]
+        try:
+            now = _census(source, report["index"], by_day=then[1] is not None)
+        except EngineError as err:
+            report["differences"].append(
+                "the source could not be counted once more at the end (%s), so the index "
+                "is not called verified. Run the move again: it compares the index" % (err,))
+            continue
+        if then[1] is not None and now[1] is None:
+            report["differences"].append(_NO_DAYS)
+            continue
+        changes = _source_changes(then, now)
+        if changes:
+            report.update(source_documents=now[0], source_changes=changes,
+                          day_differences=_day_differences(now[1], held_days))
+            report["differences"].append(_changes_words(
+                changes, then[0], now[0], "after the index was compared", "then"))
+            continue
+        _hand_on(target, report["index"], origins, report)
+    for report in reports:
+        if report["index"] in kept:
+            report["ok"] = not report["differences"]
+
+
+def _appeared(source: Any, wanted: Sequence[str],
+              reports: List[Dict[str, Any]]) -> None:
+    """The indexes the source has now and did not have when the move listed them: each
+    gets a report of its own, with the status `new`, that does not verify. A source
+    that cannot be listed leaves that unknown, and no index that had verified does."""
+    try:
+        have = list(source.list_indexes())
+    except EngineError as err:
+        for report in reports:
+            if not report["differences"]:
+                report["differences"].append(
+                    "the source could not list its indexes at the end (%s), so it is not "
+                    "known whether one was made while these were moved. Run the move "
+                    "again: it compares the indexes" % (err,))
+        return
+    for name in have:
+        if name in wanted:
+            continue
+        try:
+            total = count_documents(source, name)  # type: Optional[int]
+        except EngineError:
+            total = None
+        reports.append({"index": name, "status": "new", "ok": False,
+                        "source_documents": total, "target_documents": None,
+                        "copied": 0, "rejected": 0, "days_compared": 0,
+                        "day_differences": [], "events_compared": 0,
+                        "content_differences": [], "source_changes": [],
+                        "differences": ["the index was made on the source after the move "
+                                        "began, and was not copied. Something still "
+                                        "writes to the source. Stop that and run the "
+                                        "move again: it copies this index"],
+                        "notes": []})
 
 
 def _origins(source: Any, name: str, began: float) -> List[Dict[str, Any]]:
@@ -692,6 +867,9 @@ def move_all(source: Any, target: Any, names: Optional[Sequence[str]] = None,
     Returns `{"dry_run", "ok", "indexes"}`: one report per index, in the order of the
     names, and `ok` true when every index verified. An index that fails does not stop
     the others; its report has the status `failed` and the reason in `differences`.
+    With no names given, an index that the source has at the end and did not have at
+    the start gets a report too, after the others, with the status `new`: it was not
+    copied, and `ok` is false.
 
     Raises MoveError for a name the source does not have, and when the target turns out
     to be the source (see `same_engine`)."""
@@ -708,16 +886,20 @@ def move_all(source: Any, target: Any, names: Optional[Sequence[str]] = None,
     if options:
         raise TypeError("unknown options: %s" % ", ".join(sorted(options)))
     reports = []
+    kept = {}  # type: Dict[str, Any]
     for name in wanted:
         try:
             reports.append(_move_index(source, target, name, force, progress, page,
-                                       settle_seconds, sleep))
+                                       settle_seconds, sleep, kept))
         except (EngineError, MoveError) as err:
             reports.append({"index": name, "status": "failed", "ok": False,
                             "source_documents": None, "target_documents": None,
                             "copied": 0, "rejected": 0, "days_compared": 0,
                             "day_differences": [], "events_compared": 0,
-                            "content_differences": [], "differences": [str(err)],
-                            "notes": []})
+                            "content_differences": [], "source_changes": [],
+                            "differences": [str(err)], "notes": []})
+    if not names:
+        _appeared(source, wanted, reports)
+    _last_look(source, target, reports, kept)
     return {"dry_run": False, "ok": all(report["ok"] for report in reports),
             "indexes": reports}
