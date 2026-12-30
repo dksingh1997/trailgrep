@@ -78,7 +78,16 @@ table with a `note` that says what the chart needs. A bar chart over a query wit
 ### stat
 
 One number. With a query that returns events and no table, the number is the count of
-matching events.
+the events the query returns: every matching event, or what is left of them after a
+stage such as `where`, `dedup` or `head`. A panel reads at most 2,000 events, so the
+number is never taken from the events it read. The engine's own count is used when the
+engine can count the matches of the filter. When it cannot, or when the query has
+stages, and more events exist than the panel read, the server runs the query once more
+with `| count` at its end and shows that number.
+
+Only the scan limit can stop that count. The panel then says `partial: true` with the
+note of the query, and the number carries `"at_least": true`: more events match than it
+counts. The console prints it with a plus sign and the words "At least".
 
 ```query
 _type=okta:system outcome.result=FAILURE | stats count() as failures
@@ -89,12 +98,20 @@ _type=okta:system outcome.result=FAILURE | stats count() as failures
 ```
 
 End the query in `timechart` to get a trend line as well. The value is then the sum of
-the buckets for counts and sums, and the last bucket for other aggregates:
+every bucket for counts and sums, and the last bucket for other aggregates:
 
 ```json
 {"kind": "stat", "value": 5, "label": "count", "unit": "events",
  "sparkline": [{"t": "2026-12-20T10:00:00Z", "v": 5}]}
 ```
+
+The trend line holds at most 5,000 points. Over a longer result it keeps the last
+5,000, and `sparkline_cut` says so, for example `{"kept": 5000, "of": 6000}`. The value
+is still made from all 6,000 buckets.
+
+A query that ends in `stats ... by field` returns a row for each group. The number is
+then the first row's, and `total_rows` says how many rows there are. Sort the query so
+that the row you mean comes first, or leave `by` out.
 
 | Option | Meaning |
 |---|---|
@@ -123,6 +140,15 @@ _type=okta:system | stats count() as events, dc(actor.alternateId) as users by o
   "truncated": false
 }
 ```
+
+`total_rows` is how many rows there are, and `truncated` is `true` when `rows` holds
+fewer. A table of events holds at most the 2,000 events a panel reads, whatever `rows`
+asks for. When more events match, `truncated` is `true` and `total_rows` is the number
+of matching events as the engine counted them. When the engine cannot count the matches
+of the filter, or the query has stages, nobody knows the total: `total_rows` is then the
+number of events read and `"at_least": true` says that more exist. The console writes
+"Showing the first 2,000 of 3,000 rows." in the first case and "Showing the first 2,000
+rows. More match; how many is not known." in the second.
 
 | Option | Meaning |
 |---|---|
@@ -229,6 +255,9 @@ _type=okta:system | stats count() by actor.alternateId, outcome.result
 | `limit` | How many columns when both axes are fields: 50 when not set, at most 200 |
 | `series_limit` | How many rows: 25 when not set, at most 100. The rows with the largest totals are kept |
 
+`truncated` is `true` when the result has more columns or more rows than the grid
+keeps. The cells of those columns and rows are not in `cells`.
+
 ### map-table
 
 Counts per country, as a ranked table with each country's share of the total. `code` is
@@ -271,7 +300,7 @@ A run returns one entry for each panel:
 | `status` | `ok` or `error` |
 | `error` | The reason, when the panel failed |
 | `data` | The shape described above |
-| `meta` | How the query ran: `exact`, `approximate`, `partial`, `matched`, `scanned` and `notes`, as the query reported them |
+| `meta` | How the query ran: `exact`, `approximate`, `partial`, `more`, `matched`, `scanned` and `notes`, as the query reported them. `more` is `true` when more events match than the panel read. `matched` is the number of matching events only for a query without stages whose `exact` is `true`. Otherwise it is the events read so far, or what the filter matched before a later stage took events away. A page shows `data`, which is made with that in mind, and not `matched`. For a `stat` over events that was counted by a second query, `meta` is that of the count |
 | `partial` | `true` when the query was stopped by a limit, so the chart shows a lower bound. The same value as `meta.partial` |
 | `notes` | The notes of the query, as a list of sentences. Empty when there are none |
 | `needs` | For a panel with no rows: what the server lacks for the panel to show data, as `code`, `message`, `action` and `setup`. Today the only code is `geoip_database`, for a panel that reads `ecs.*.geo.*` fields on a server without a GeoIP database. `null` otherwise |
@@ -295,8 +324,12 @@ The grid has 12 columns.
 
 ## Limits
 
-- A panel query returns at most 2,000 rows to the chart. Aggregate in the query; a
-  chart of more than a few dozen series or bars is unreadable anyway.
+- A panel reads at most 2,000 events. A table of events that is cut there says
+  `truncated`, and a `stat` over events is counted by the query, not from the events
+  read. Aggregate in the query; a chart of more than a few dozen series or bars is
+  unreadable anyway.
+- A chart draws at most 5,000 rows of a table the query returns (`stats ... by`). With
+  more, `truncated` is `true`. A number and `total_rows` are made from every row.
 - A time chart has at most 2,000 buckets. With more, only the buckets that hold events
   are returned.
 - There is no scatter plot, gauge or geographic map. `map-table` is a table.
