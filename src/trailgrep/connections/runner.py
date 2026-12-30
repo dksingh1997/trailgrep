@@ -16,7 +16,9 @@ saved together as `pending` before anything is indexed. While `pending` exists t
 vendor is not polled again; the same buffer objects are retried, and the ingest file
 state remembers how many events of each the engine already accepted. The cursor moves
 only when every pending object is indexed, so an engine failure neither loses events
-nor reads them from the vendor twice.
+nor reads them from the vendor twice. A pending object that is not in the store any
+more was never indexed: the poll is forgotten, the cursor stays, and the run fails, so
+the next one asks the vendor for the same events again.
 
 Times. Object timestamps come from the storage system, so "is this object new" is
 decided against the real clock. Everything else uses the app's clock.
@@ -39,7 +41,8 @@ from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
 from .metering import Batch, MeteredEngine, rfc3339
-from .runtime import ClaimedState, PrefixedStreamState, RecordingBuffer, event_hook, explain
+from .runtime import (BufferGone, ClaimedState, PrefixedStreamState, RecordingBuffer,
+                      event_hook, explain)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -48,6 +51,7 @@ QUEUE_POLLS = 20               # receive calls per run while the queue keeps ans
 QUEUE_DEPTH_SECONDS = 60.0     # how often the depth of a notification queue is asked for
 QUEUE_DELAY_LOOKUPS = 5        # objects per queue poll whose last-modified time is looked up
 PENDING_PER_RUN = 500          # buffer objects indexed per run
+GONE_ATTEMPTS = 3              # runs that look for a missing buffer object before it is given up
 STREAM_STEPS = 20              # stream reads per run while they return events
 MAX_BACKOFF_SECONDS = 900.0
 FIRST_BACKOFF_SECONDS = 10.0
@@ -357,7 +361,8 @@ class Worker(object):
             else:
                 self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
                                       auth_failures=None, last_error=None,
-                                      throttled_until=None, next_run_at=None)
+                                      throttled_until=None, next_run_at=None,
+                                      gone_buffers=None)
             finally:
                 keeper, live.rejects = live.rejects, None
                 if keeper is not None:
@@ -528,10 +533,15 @@ class Worker(object):
 
     def _ingest(self, connection_id: str, live: Live, keys: List[str], now: float) -> List[str]:
         """Index buffer objects. Returns the keys that need no more work, also when the
-        engine stopped the run half way (the exception still propagates)."""
+        engine stopped the run half way (the exception still propagates).
+
+        A key whose object is not in the store is not one of them: nothing of it was
+        indexed. The objects that are there are indexed first, then the run fails with
+        `BufferGone` (see `_gone`)."""
         infos = [info for info in (object_info(live.store, key) for key in keys) if info]
-        gone = [key for key in keys if key not in set(info.key for info in infos)]
-        settled: List[str] = list(gone)
+        there = set(info.key for info in infos)
+        gone = [key for key in keys if key not in there]
+        settled: List[str] = []
         # A buffer object is written when a push request or a stream read arrives, so
         # its time is the receive time. A poll's buffer is measured per event instead.
         received = {} if live.method == "pull" else {
@@ -543,7 +553,66 @@ class Worker(object):
         finally:
             settled.extend(info.key for info in infos if self._settled(live, info))
             self.svc.state.remove_pending(connection_id, settled)
+        if gone:
+            self._gone(connection_id, live, gone)
         return settled
+
+    def _gone(self, connection_id: str, live: Live, gone: List[str]) -> None:
+        """Fail the run for buffer objects that are remembered and are not in the store.
+        Their events were not indexed, so they are not taken for work that is done.
+
+        A poll's buffer is not looked for again: the caller forgets the poll and keeps
+        the cursor, so the vendor is asked for the same events. A pushed or streamed one
+        stays on the list, because a disk that is not mounted lists as empty and comes
+        back. After `GONE_ATTEMPTS` runs in a row it is given up like any file that
+        failed that often, and counted as a failed file."""
+        names = gone[0] if len(gone) == 1 else "%s and %d more" % (gone[0], len(gone) - 1)
+        fix = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
+               "and that no lifecycle rule removes files under collect/.")
+        if live.method == "pull":
+            raise BufferGone(
+                "A buffer file of the last poll is not in Trailgrep's store any more "
+                "(%s), so its events were not indexed. They are asked for again from the "
+                "position before that poll." % (names,), fix)
+        given_up: List[str] = []
+
+        def change(state: Dict[str, Any]) -> None:
+            before = state.get("gone_buffers") or {}
+            looks = {key: int(before.get(key) or 0) + 1 for key in gone}
+            given_up[:] = [key for key in gone if looks[key] >= GONE_ATTEMPTS]
+            left = {key: count for key, count in looks.items() if count < GONE_ATTEMPTS}
+            if left:
+                state["gone_buffers"] = left
+            else:
+                state.pop("gone_buffers", None)
+            if given_up:
+                state["failed_objects"] = int(state.get("failed_objects") or 0) + len(given_up)
+        self.svc.state.mutate(connection_id, change)
+        if not given_up:
+            raise BufferGone(
+                "%d buffer file(s) are not in Trailgrep's store (%s), so their events are "
+                "not indexed. Trailgrep looks for a file on %d runs before it gives it up."
+                % (len(gone), names, GONE_ATTEMPTS), fix)
+        self.svc.state.remove_pending(connection_id, given_up)
+        if live.quality is not None:
+            live.quality["failed_objects"] += len(given_up)
+            live.quality["examples"]["failed_objects"] = {"file": given_up[0]}
+        raise BufferGone(
+            "%d buffer file(s) were not in Trailgrep's store on %d runs in a row and were "
+            "given up, so their events were not indexed: %s%s."
+            % (len(given_up), GONE_ATTEMPTS, given_up[0],
+               " and %d more" % (len(given_up) - 1,) if len(given_up) > 1 else ""),
+            fix + " The events of a file that was given up have to be sent again.")
+
+    def _poll_indexed(self, record: Any, live: Live, keys: List[str], now: float) -> bool:
+        """Index the buffer objects of one poll: True when every one needs no more work.
+        When one is gone the poll is forgotten and the cursor stays where it was, so the
+        next run asks the vendor for the same events again, and this run fails."""
+        try:
+            return len(self._ingest(record.id, live, keys, now)) == len(keys)
+        except BufferGone:
+            self.svc.state.update(record.id, pending=None)
+            raise
 
     def _run_push(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:
@@ -575,7 +644,7 @@ class Worker(object):
         pending = state.get("pending")
         if pending:
             keys = list(pending.get("keys") or [])
-            if len(self._ingest(record.id, live, keys, now)) < len(keys):
+            if not self._poll_indexed(record, live, keys, now):
                 return  # an object is still being retried; do not poll past it
             state = update(record.id, cursor={"value": pending.get("cursor")}, pending=None)
         if (state.get("next_poll_at") or 0) > now:
@@ -594,7 +663,7 @@ class Worker(object):
             if last:
                 keys.append(last)
             update(record.id, pending={"cursor": cursor, "keys": keys})
-            if len(self._ingest(record.id, live, keys, now)) == len(keys):
+            if self._poll_indexed(record, live, keys, now):
                 update(record.id, cursor={"value": cursor}, pending=None)
         else:
             update(record.id, cursor={"value": cursor})

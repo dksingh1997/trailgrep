@@ -7,8 +7,10 @@ path picks those objects up, so every log is in object storage before it is inde
 Two rules make this safe:
 
 - At-least-once. A position is committed to the source's checkpoint store only after the
-  object holding the events up to that position was written. A crash therefore re-reads
-  some events; it never skips any.
+  object holding the events up to that position was written, and, where the buffer
+  remembers its objects for a later step (`RecordingBuffer`), remembered: the buffer
+  fails every call until it is. A crash therefore re-reads some events; it never
+  skips any.
 - Back-pressure. The runner does not read from the stream while the store is refusing
   writes or while an earlier batch is still waiting to be buffered, so what it holds in
   memory is bounded by the buffer size plus one poll.
@@ -102,8 +104,10 @@ class StreamRunner(object):
                 try:
                     key = self.buffer.add(event)
                 except Exception as err:
-                    # The buffer keeps an event whose flush failed; it is not added twice.
-                    if len(self.buffer) > held:
+                    # The buffer keeps an event whose flush failed, and an event can be
+                    # in an object that was written and could not be remembered (the
+                    # error is then marked `taken`). Neither is added twice.
+                    if len(self.buffer) > held or getattr(err, "taken", False):
                         entry[1] += 1
                         added += 1
                     self._store_problem(err)
