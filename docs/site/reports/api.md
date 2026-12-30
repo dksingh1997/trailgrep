@@ -83,7 +83,11 @@ every key. The calls were made as the server itself, which is why `ran_as` is `s
 | `GET /v1/reports/{id}/runs/{run_id}/download` | The output. Add `?file=<name>` for one file of several | `dashboards:read` |
 
 Create, change, delete, take ownership, run and download each write an event to the
-[audit log](../system-indexes/audit.md).
+[audit log](../system-indexes/audit.md). The event of a run, `report.run`, carries
+`status` and, in its detail, `complete` and how many parts of the run failed
+(`errors`), are incomplete (`incomplete`), were cut (`cut`) or were left out
+(`skipped`), so the audit log tells a run that was sent with less than the report asks
+for from one that holds all of it.
 
 Every route refuses what it does not read. A query parameter or a body field that is
 not listed for the route answers 400 `invalid_request`, names it in `field` and lists
@@ -137,9 +141,24 @@ would otherwise be dropped without a word.
 
 The server adds these read-only fields: `id`, `version`, `owner`, `created_by`,
 `schedule_text`, `next_run_at`, `last_run_at`, `last_status`, `last_run_id`,
-`section_count`, `created_at` and `updated_at`. You can send a report back as you read
-it. A changed `id`, `owner` or `created_by` is refused with 400, not ignored: the id
-never changes, and the owner changes only through `take-ownership`.
+`last_complete`, `last_cut`, `last_incomplete`, `last_skipped`, `section_count`,
+`created_at` and `updated_at`. You can send a report back as you read it. A changed
+`id`, `owner` or `created_by` is refused with 400, not ignored: the id never changes,
+and the owner changes only through `take-ownership`.
+
+`last_status` alone does not say whether the last run holds all of what the report
+asks for: a run with rows or a part left out is `succeeded` or `delivered`. Read it
+together with these four, in the list and on the report:
+
+| Field | Meaning |
+|---|---|
+| `last_complete` | `complete` of the last run: `true` only when no part failed, none is incomplete, none is cut and none was left out |
+| `last_cut` | How many parts of the last run keep fewer rows than their query returned |
+| `last_incomplete` | How many parts of the last run did not read every matching event |
+| `last_skipped` | How many parts of the last run were left out |
+
+All four are null when the report has not run, and when its last run was recorded
+before runs said this: whether such a run is complete is not known.
 
 `PUT` and `PATCH` accept `version`, the version you read. When someone else changed the
 report in between, the call answers 409 and changes nothing.
@@ -195,7 +214,7 @@ report in between, the call answers 409 and changes nothing.
 | `errors` | How many parts failed, counting the parts that are incomplete. A part is a query section, a panel of a dashboard, or an item of a compliance pack under one control |
 | `incomplete` | The parts whose query did not read every matching event: `id`, `title`, `code` (`partial_result`, `unverified_publication` or `lower_bound`) and `message` for each. A run with one is `failed` and is not delivered; its output is kept and marked. See "Results that are not complete" in [Scheduled reports](index.md) |
 | `cut` | The parts that keep fewer rows than their query returned: `id`, `title`, `kept`, `of`, `at_least` (true when `of` is a lower bound) and `limit` for each. Such a run is not a failure |
-| `complete` | `true` only when no part failed, none is incomplete, none is cut and none was left out. A run made before this field existed does not have it |
+| `complete` | `true` only when no part failed, none is incomplete, none is cut and none was left out. A `succeeded` or `delivered` run with `complete: false` holds less than the report asks for, and `cut` or `skipped` says what. Null on a run recorded before runs said this: not known |
 | `skipped` | The parts that were left out of this run: a section whose dashboard is not shared with the account the run was made as, and an item of a compliance pack that was not collected because that account may not read what it needs. `id`, `title` and `note` for each. Empty when nothing was left out. A part that was left out is not an error |
 | `run_id` | The same value as `id` |
 | `delivery` | What happened to the delivery; null when the report has none or the run was not sent |
@@ -250,8 +269,9 @@ out to run the report's own period.
 files it would produce, without keeping a run and without delivering anything. It needs
 `query:run` as well, because it runs whatever queries you send. The body is the report
 object itself, or `{"report": {...}}` with nothing beside it. The answer carries
-`errors`, `error`, `incomplete`, `cut` and `complete` with the meaning they have on a
-run, so a preview shows that a result is not complete before the report is saved.
+`errors`, `error`, `incomplete`, `cut`, `skipped` and `complete` with the meaning they
+have on a run, so a preview shows that a result is not complete before the report is
+saved.
 
 ## Downloading
 
@@ -262,6 +282,18 @@ compression and with a fixed date, so it is the same bytes for the same files.
 The answer is sent as an attachment with `X-Content-Type-Options: nosniff` and a
 `Content-Security-Policy` that sandboxes it. A report holds values from your logs, and a
 browser must not run anything it finds in them.
+
+The file may be all that a script keeps of a run, so the answer says in its headers
+what the run says of itself:
+
+| Header | Holds |
+|---|---|
+| `X-Trailgrep-Run-Status` | The `status` of the run: `succeeded`, `delivered` or `failed`. The output of a failed run is kept and can be downloaded |
+| `X-Trailgrep-Complete` | `true`, `false`, or `unknown` for a run recorded before runs said this. `false` means that the file holds less than the report asks for |
+| `X-Trailgrep-Partial` | `true` when a part of the run did not read every matching event. Left out otherwise. An export of a search sends the same header |
+
+The same headers are sent with `?file=<name>`: one file of a run that is not complete
+may be the one that is whole, and the header speaks for the run.
 
 ## Errors
 

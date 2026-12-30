@@ -121,7 +121,9 @@ def record_view(detection: Any) -> Optional[Dict[str, Any]]:
 
     Nothing in it describes a rule, a group, a count of events or a window, because
     there is none: `kind`, `id`, `name` (the report's or the playbook's, or the title
-    of the case), `title`, `fields`, `message`, and for a report its `period`, for a
+    of the case), `title`, `fields`, `message`, and for a report its `period` and its
+    `run` (the run's id, whether it is `complete`, and the parts that were `cut` or
+    `skipped`, as the run records them), for a
     playbook its `severity`. A case message has `event` (one of `CASE_EVENTS`), `id`
     (the id of the case), `severity` and `case`: its status, owner, tags, who made the
     change, and what the changed value was before.
@@ -136,6 +138,9 @@ def record_view(detection: Any) -> Optional[Dict[str, Any]]:
            "message": record.get(_CARRIED[kind][1])}  # type: Dict[str, Any]
     if kind == REPORT:
         out["period"] = {"start": record.get("window_start"), "end": record.get("window_end")}
+        if isinstance(record.get("report_run"), dict):
+            # Whether the run holds all of what its report asks for, as data.
+            out["run"] = dict(record["report_run"])
     else:
         out["severity"] = record.get("severity")
     if kind == CASE:

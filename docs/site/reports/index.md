@@ -309,7 +309,9 @@ where your alerts already go.
 
 The sink supplies the destination and the credentials. The report supplies what is sent:
 
-- **Email**: one message with a short plain-text summary and every file attached.
+- **Email**: one message with a short plain-text summary and every file attached. When
+  the run holds less than the report asks for, the subject ends in `rows left out`,
+  `parts left out` or `rows and parts left out`, and the text names each such part.
 - **Object storage**: one object per file under
   `<prefix>/<report name>/<generated time>/<file name>`.
 - **Any other sink** (Slack, Teams, a webhook, a pager, a ticket system): one message
@@ -335,6 +337,11 @@ By action: 2 rows
 File: weekly-sign-in-review-20261221-1200.html (5.8 kB)
 Download (sign in first): https://trailgrep.example.com/v1/reports/rep_01mak7n9js70stks58tr0aeay1/runs/rrun_01mac7j3g0kc5v1hnq497bj0qp/download
 ```
+
+When the run holds less than the report asks for, the summary says so in a line of
+its own above the sections: `Not every row is in this report: 1 part keeps the rows up
+to its limit.` and `Not every part is in this report: 1 part was left out of this
+run.` These lines are never among those that are dropped from a long summary.
 
 There is one line per section, with the number a reader looks for first:
 
@@ -367,8 +374,9 @@ alert, so a receiver can tell the two apart. It has no `rule_id` and no `severit
 | `name` | The report's name |
 | `title` | `Report:` followed by the name |
 | `message` | The text of the summary. `trailgrep.text` holds the same text |
-| `fields` | The period, the account the run was made as, and the run id, each as `label` and `value` |
+| `fields` | The period, the account the run was made as, and the run id, each as `label` and `value`. A run that holds less than the report asks for has a fourth, `Not complete`, that says what is missing |
 | `period` | `start` and `end` of the period the run covered |
+| `run` | The run as data: `id`, `report_id`, `complete`, and the lists `cut` and `skipped` as the run records them. Read `run.complete` to tell a run that holds everything from one that does not |
 | `url`, `trailgrep.report_url` | The report's page. Left out when `public_url` is not set |
 | `trailgrep.event` | `report.ready`. The `X-Trailgrep-Event` header says the same |
 

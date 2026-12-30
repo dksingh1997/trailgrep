@@ -517,6 +517,16 @@ def test_an_item_the_account_may_not_read_is_a_part_that_was_left_out(site):
     assert run["complete"] is False
 
 
+def test_a_preview_lists_the_items_that_were_left_out(site):
+    there = site(["counted", "roles"], owner_role="analyst")
+    seen = there.reports.preview(there.caller(), there.body)
+    assert seen["errors"] == 0 and seen["complete"] is False
+    assert seen["skipped"] == [
+        {"id": "sec_01.1.1.roles", "title": "Demo, 1.1, Role assignments",
+         "note": "Not collected: the account that built this report does not hold the "
+                 "permission users:read."}]
+
+
 # -- a pack that is whole ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["manual", "schedule"])

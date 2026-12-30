@@ -290,7 +290,13 @@ class ReportService(object):
         self.log.forget(report_id)
 
     def state(self, record: Any, now: Optional[float] = None) -> Dict[str, Any]:
-        """What the list shows beside the definition: the last run and the next time."""
+        """What the list shows beside the definition: the last run and the next time.
+
+        `last_status` alone does not say whether the last run holds all of what the
+        report asks for: a run with rows or a part left out is `succeeded` or
+        `delivered`. So the state carries `last_complete` and how many parts were cut,
+        are incomplete or were left out. All four are None when there is no run, or
+        when the run was recorded before runs said this."""
         moment = float(self.app.now() if now is None else now)
         last = self.log.last(record.id) or {}
         upcoming = None
@@ -301,8 +307,13 @@ class ReportService(object):
                     schedules.time_zone(record.body.get("timezone")), moment)
             except schedules.ScheduleError:
                 upcoming = None
+        said = isinstance(last.get("complete"), bool)
         return {"last_run_at": last.get("finished_at"), "last_status": last.get("status"),
-                "last_run_id": last.get("id"), "next_run_at": model.iso(upcoming)}
+                "last_run_id": last.get("id"), "next_run_at": model.iso(upcoming),
+                "last_complete": last["complete"] if said else None,
+                "last_cut": len(last.get("cut") or []) if said else None,
+                "last_incomplete": len(last.get("incomplete") or []) if said else None,
+                "last_skipped": len(last.get("skipped") or []) if said else None}
 
     def view(self, record: Any) -> Dict[str, Any]:
         return model.view(record, self.state(record))
@@ -368,7 +379,12 @@ class ReportService(object):
         self.app.audit(actor, "report.run", run["report_id"],
                        {"run_id": run["id"], "trigger": run["trigger"], "status": run["status"],
                         "ran_as": run["ran_as"], "scheduled_for": run["scheduled_for"],
-                        "error": run["error"]},
+                        "error": run["error"],
+                        # The status does not say it: a run that was sent can hold less
+                        # than the report asks for.
+                        "complete": run["complete"], "errors": run["errors"],
+                        "incomplete": len(run["incomplete"]), "cut": len(run["cut"]),
+                        "skipped": len(run["skipped"])},
                        "failure" if run["status"] == "failed" else "success")
         return run
 
@@ -482,6 +498,7 @@ class ReportService(object):
         return {"format": cleaned["format"], "period": document["period"],
                 "ran_as": document["ran_as"], "errors": document["errors"],
                 "incomplete": incomplete, "cut": cut,
+                "skipped": left_out(document["sections"]),
                 "complete": not (document["errors"] or incomplete or cut
                                  or document["skipped"]),
                 "error": None if failed is None else "%s: %s" % (failed["where"],

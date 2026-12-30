@@ -34,6 +34,13 @@ and a run that holds a dashboard is `readable` only for callers who may see it.
 `succeeded` (kept for download), `delivered` (also sent) or `failed`, with `error`
 saying why.
 
+A status is not the whole answer. A run that is `succeeded` or `delivered` can hold
+less than its report asks for: parts that kept their limit of rows (`cut`) and parts
+that were left out (`skipped`). Every answer that carries a status carries `complete`
+beside it: a run, the list of runs, and a report (`last_complete`, with `last_cut`,
+`last_incomplete` and `last_skipped`). A download says it in its headers, because the
+file may be all a caller keeps.
+
 Nothing a caller sends is dropped without a word: a query parameter or a body field a
 route does not read is a 400 that names it and lists what the route accepts.
 """
@@ -159,6 +166,12 @@ def take_ownership(app: Any, request: Any) -> Any:
     return service.view(service.take_ownership(request.params["id"], request.principal))
 
 
+#: On a download: the status of the run the file is of, whether that run holds all of
+#: what its report asks for (`true`, `false`, or `unknown` for a run recorded before
+#: runs said so), and `true` when a part of it was made from part of the events.
+STATUS_HEADER, COMPLETE_HEADER = "X-Trailgrep-Run-Status", "X-Trailgrep-Complete"
+PARTIAL_HEADER = "X-Trailgrep-Partial"
+
 NOT_READABLE = ("This run was made with %s's access to data, which is not the same as "
                 "yours, so its output is not shown to you. Run the report yourself "
                 "(POST /v1/reports/%s/run) to get it with your own access.")
@@ -181,6 +194,11 @@ def _run_view(app: Any, request: Any, run: Dict[str, Any]) -> Dict[str, Any]:
     out.pop("scope", None)
     out.pop("dashboards", None)
     out["skipped"] = list(run.get("skipped") or [])
+    # A run recorded before runs said this has none of the three: whether it is
+    # complete is then not known, which is not the same as true.
+    out["complete"] = run["complete"] if isinstance(run.get("complete"), bool) else None
+    out["cut"] = list(run.get("cut") or [])
+    out["incomplete"] = list(run.get("incomplete") or [])
     out["run_id"] = run["id"]
     rule = app.service("reports").not_readable(request, run)
     out["readable"] = rule is None
@@ -261,8 +279,16 @@ def download_run(app: Any, request: Any) -> Any:
         request.params["id"], request.params["run_id"], request.str_query("file"))
     safe = "".join(ch for ch in name if ch.isalnum() or ch in "._-") or "report"
     # Sent as a file, never as a page of this site: a report holds text from logs.
-    return Response(200, data, content_type, [
+    headers = [
         ("Content-Disposition", 'attachment; filename="%s"' % safe),
         ("X-Content-Type-Options", "nosniff"),
         ("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'"),
-        ("Cache-Control", "private, no-store")])
+        ("Cache-Control", "private, no-store"),
+        # The file may be all that a caller keeps of the run, so what the run says of
+        # itself travels with it.
+        (STATUS_HEADER, str(run.get("status") or "unknown")),
+        (COMPLETE_HEADER, {True: "true", False: "false"}.get(run.get("complete"), "unknown"))]
+    if run.get("incomplete"):
+        # Made from part of the events that match, as on an export of a search.
+        headers.append((PARTIAL_HEADER, "true"))
+    return Response(200, data, content_type, headers)
