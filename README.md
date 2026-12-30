@@ -179,6 +179,8 @@ for a scheduled search. See [How it works](docs/site/overview/how-it-works.md) a
 
 ## Tests
 
+Start with the [Azure benchmark guide](docs/testing/END_TO_END_VALIDATION.md) to generate 100 GB or 1 TB on Azure, measure indexing and search on three VMs with Blob Storage, and compare throughput, latency, storage overhead and recovery. The [release checklist](docs/testing/END_TO_END_VALIDATION.md#release-validation) covers the separate 24 GB trial, local tests, browser checks and all 54 P0 controls.
+
 For a distributed test, follow the [three-VM deployment and failure-testing guide](bench/harness/three-vm-validation.md) for Azure Blob, Amazon S3 or Google Cloud Storage. It covers private networking, credentials, the 24 GB dataset, simultaneous reader and writer failures, audits, metrics and cleanup.
 
 ```bash

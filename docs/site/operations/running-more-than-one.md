@@ -277,6 +277,12 @@ the refusals, `GET /v1/status` answers `degraded` and gives the reason under
 thread could not be started. Giving up the lease, stopping the server and a scheduler
 that is turned off end the asking.
 
+The platform watchdog of the health service has a thread of its own, started at the
+same moment, and it is asked for again in the same way when the system refused it.
+While it does not run, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
+retry setting.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
