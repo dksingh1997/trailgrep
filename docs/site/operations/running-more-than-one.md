@@ -222,16 +222,28 @@ it and then works on what that one left, so rows added through two processes at 
 are all in the table. A request waits for its turn for up to 30 seconds. Then it
 answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 `TRAILGREP_LOOKUP_GATE_WAIT_SECONDS` (0 to 3600; 0 does not wait) where the upload of a
-very large table takes longer than that. 409 `lookup_table_changed` means that the
-table's record was changed by something that does not take turns, for example a server
-of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. Adding rows answers the
-same when a threat feed replaced the table's file while the rows were being added: the
-rows are not written over what the feed put. The turns are kept with
-a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there. Whatever writes a table's files, a threat feed too, also holds
-`lookups/.lock` for the moment it switches the table
-(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
+very large table takes longer than that.
+
+409 `lookup_table_changed` means that the table's record was changed by something that
+does not take turns, for example a server of an older version during an upgrade, while
+the request was being carried out. Read the table again before you repeat the request. A
+change of options that was refused this way has left nothing behind. Rows, an upload or
+a rollback that had reached the table's files before the record was refused are in the
+table that you then read, and rows that are sent again are added twice.
+
+Adding rows answers the same when a threat feed replaced the table's file while the rows
+were being added: the rows are not written over what the feed put. A rollback answers
+the same when a threat feed has replaced the table's file and the table's record does
+not show it yet, or replaces it while the rollback is being made: what the feed put is
+not undone. The record follows the file as soon as the feed has written it, or at the
+holder's next look at the table files, which it takes every 60 seconds.
+
+The turns are kept with a lock file for each table in `lookups/.gates/` of the data
+directory; the files are empty and stay there. Whatever writes a table's files, a threat
+feed too, also holds `lookups/.lock` for the moment it switches the table (see
+"Replacing a table" in [Lookup tables](../transform/lookup-tables.md)). The wait for
+that lock has a limit of its own, which that page names. A request that runs into it is
+answered with 503 `lookup_table_busy` as well, and has changed nothing.
 
 Alert deliveries that a request asks for are sent by the holder as well. Today that
 means the alerts opened from a backtest with `notify`. The process that answered writes
