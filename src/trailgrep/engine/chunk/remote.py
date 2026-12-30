@@ -122,7 +122,7 @@ from .receipt import PENDING, VOID, voided_among, voided_has, voided_lines, void
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
-from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
+from .store import (CURRENT, DEFAULT_SEAL_SECONDS, LOOKS, META_FILE, STALE_SECONDS, Formats,
                     IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
                     uid_of)
 
@@ -2343,7 +2343,7 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
-        for _ in range(8):
+        for look in range(LOOKS):
             seen = self._listing(reuse=True)
             sizes = seen[1]
             if seen[2] is None:
@@ -2399,6 +2399,15 @@ class IndexBucket(IndexFolder):
                 suspect = mark
                 self._forget()
                 continue
+            if found.unacked and self._left_out(found.unacked):
+                # A receipt that says published is stored under its key, and the
+                # listing had none (`IndexFolder._receipt_said`): a search by this
+                # look would answer without stored events and call its answer whole.
+                # The look is taken again, and the last one says it is not sure.
+                if look + 1 < LOOKS:
+                    self._forget()
+                    continue
+                found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
@@ -2787,6 +2796,18 @@ class IndexBucket(IndexFolder):
         if found.confirms([segment_id]):
             return False
         return not any(segment.id == segment_id for segment in found.found)
+
+    def _receipt_said(self, segment: Segment) -> Optional[int]:
+        """The length of the receipt object of a segment, asked for by its key
+        (`IndexFolder._receipt_said`); None when there is none."""
+        try:
+            name = receipt_name(segment.id, segment.size, segment.index_uid)
+        except ValueError:
+            return None
+        try:
+            return len(self.bucket.get(self.prefix + name))
+        except FileNotFoundError:
+            return None
 
     def _voided(self, name: str, uid: Optional[str]) -> bool:
         """Whether the void receipt under this name was put away: whether the record
