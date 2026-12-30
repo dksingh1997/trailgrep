@@ -7,6 +7,7 @@ import pytest
 from trailgrep import demo
 from trailgrep.api.testing import FakeApp
 from trailgrep.demo import content, workspace
+from trailgrep.lifecycle import holds
 
 NOW = 1797775200.0          # 2026-12-20T14:00:00Z
 KINDS = ("storage_accounts", "index_rules", "connections", "indexes", "rules", "rule_packs",
@@ -177,10 +178,15 @@ def test_unseed_removes_exactly_what_seed_made(tmp_path):
     assert not any(app.engine.index_exists(name) for name, _, _, _ in workspace.INDEXES)
     assert not os.path.exists(os.path.join(app.data_dir, "demo"))
     # The state files of the connections and detection services stay, as on any server;
-    # nothing about the demo's rules is left in the detection one.
+    # nothing about the demo's rules is left in the detection one. So do the lock files
+    # of the gates of the four indexes that were deleted: one empty file each, which
+    # the server never removes (`trailgrep.lifecycle.holds`).
     left = [path for path in _files(app.data_dir) if path not in files]
+    gates = [path for path in left
+             if os.path.basename(os.path.dirname(path)) == holds.GATE_FOLDER]
+    assert len(gates) == 4 and all(os.path.getsize(path) == 0 for path in gates), gates
     assert all(os.path.basename(path).startswith(("connections.db", "detect.db"))
-               for path in left), left
+               for path in left if path not in gates), left
     state = open_state(app)
     try:
         assert state.last_runs() == {} and state.rule_ids() == []
