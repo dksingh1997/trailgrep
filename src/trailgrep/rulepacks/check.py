@@ -117,7 +117,7 @@ def check_rule(path: str, seen_ids: Optional[Dict[str, str]] = None) -> List[Pro
     try:
         with open(path, encoding="utf-8") as handle:
             rule = yaml.safe_load(handle)
-    except (OSError, yaml.YAMLError) as err:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as err:
         return [bad("cannot read: %s" % (err,))]
     if not isinstance(rule, dict):
         return [bad("a rule file holds one YAML mapping")]

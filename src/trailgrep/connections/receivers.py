@@ -199,7 +199,7 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
         try:
             whole = json.loads(text)
             parsed_whole = True
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed_whole = False
     if parsed_whole and isinstance(whole, list):
         items = whole
@@ -212,7 +212,8 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
                 continue
             try:
                 items.append(json.loads(line))
-            except ValueError:
+            except (ValueError, RecursionError):
+                # RecursionError: an item nested deeper than the decoder goes.
                 broken[len(items)] = "not valid JSON"
                 if refused is not None and len(lines) < MAX_REFUSED_TEXTS:
                     lines[len(items)] = line
@@ -315,7 +316,7 @@ def parse_hec_events(data: bytes, read_line: Optional[ReadLine] = None,
             break
         try:
             item, position = _DECODER.raw_decode(text, position)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise hec_invalid(HEC_INVALID_DATA, number)
         if not isinstance(item, dict):
             raise hec_invalid(HEC_INVALID_DATA, number)

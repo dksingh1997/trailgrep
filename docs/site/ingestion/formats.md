@@ -96,10 +96,12 @@ kept with the reason, the line and the start of each one; see
 | `json_array`, `json_concat`, `cloudtrail` | A value that is not an object, or damaged JSON between two records |
 | `csv` | A row with more cells than the header. A row with fewer cells leaves the missing fields out |
 | Any JSON format | A single record larger than 64 MiB |
+| Any JSON format | A record nested more than about a thousand levels deep |
 
 Three more rules apply to every format:
 
-- `NaN` and `Infinity` are not JSON. They are stored as `null`.
+- `NaN` and `Infinity` are not JSON. They are stored as `null`. So is a number too
+  large for a 64-bit float, such as `1e999`: it would read as infinity.
 - A field of the source whose name starts with `_` is renamed with the prefix `src`, so
   `_raw` becomes `src_raw`. Names that start with `_` are reserved for Trailgrep.
 - A file that ends in the middle of a compressed stream is an error for that object, not

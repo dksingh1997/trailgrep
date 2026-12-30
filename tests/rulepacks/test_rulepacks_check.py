@@ -114,3 +114,10 @@ def test_duplicate_ids_across_files(tmp_path):
     count, problems = check_paths([str(tmp_path)])
     assert count == 2
     assert any("is also used by" in p.message for p in problems)
+
+
+def test_a_rule_file_that_is_not_utf8_is_a_problem_of_that_file(tmp_path):
+    path = tmp_path / "latin.yaml"
+    path.write_bytes(b"id: probe.latin\nname: caf\xe9\nseverity: high\nquery: 'a:b'\n")
+    problems = check_rule(str(path))
+    assert len(problems) == 1 and "cannot read" in str(problems[0])
