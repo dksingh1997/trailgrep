@@ -303,6 +303,43 @@ delivery record with the status `failed` and the reason `unknown_sink`.
 What is written survives the kill of the process. It is a row of the metadata store like
 an alert or a delivery record, and is in every backup of that store.
 
+### Case messages
+
+Trailgrep also tells the sinks when a case is opened, when its status changes and when it
+gets an owner. A case message is routed, retried, held for a digest and recorded like an
+alert. Its delivery records have the rule id `trailgrep.case`.
+
+A case message does not go through the queue of alerts. It is written to the metadata
+store in the same transaction as the change of the case, and it stays there until a
+delivery record is written for every sink. The process that does the background work
+looks every 5 seconds and sends what waits, oldest first. This means:
+
+- A full alert queue does not hold a case message back. A case message never gets a
+  delivery record with the reason `queue_full`, and it is not counted as dropped.
+- A process that is killed loses no case message. The next process sends the message to
+  the sinks that have no delivery record for it. As with an alert, one message can
+  repeat: the message a destination had accepted when the process was killed before the
+  record was written. The repeat has the same idempotency key.
+- Without a kill a case message is sent once. If the store refuses a write after the
+  message went out, the message is not sent again. Only the missing write is tried again.
+- While the metadata store takes no writes, no case message is sent. The messages wait.
+  The server log says why the job `housekeeping.cases` failed, and the messages are sent
+  when the store takes writes again.
+- If a message went out and the store cannot take its delivery record, for example
+  because the database has no room left, the server log names the message and the sink.
+  The message is not sent again while the process runs.
+- With several processes on one data directory, only the process that holds the worker
+  lease sends case messages.
+
+One run of the job sends for at most 60 seconds. Then it ends, and the next run goes on
+with the messages that are left. `TRAILGREP_CASE_EVENTS_RUN_SECONDS` sets that time, from
+1 to 900 seconds. A sink that answers slowly therefore delays case messages, but the job
+never looks stuck.
+
+At most 10,000 case messages wait. If more than that wait, the oldest are removed and the
+server log says how many. If no sink is configured there is nobody to tell, and a case
+message is removed without a delivery record.
+
 ## Resolve notifications
 
 When an alert is closed in Trailgrep, sinks that support it tell the destination. PagerDuty

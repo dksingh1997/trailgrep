@@ -21,7 +21,7 @@ ever end without `stop`, its thread starts it again.
 
 Housekeeping jobs: ended sessions are purged, the store's audit outbox and the app's
 usage events are handed to the `sysindex` service when it is running, and case events
-are handed to the delivery queue.
+are sent to the destinations.
 
 Each run of a job has its own request scope (`trailgrep.server.context`) with the source
 `system`, so the audit events of one run share an id. `lag(now)` says how far behind the
@@ -408,8 +408,8 @@ def drain_audit(app: Any, batch: int = DRAIN_BATCH, rounds: int = DRAIN_ROUNDS) 
 
 
 def drain_cases(app: Any) -> int:
-    """Hand the case events that wait in the store's outbox to the delivery queue
-    (`trailgrep.server.casenotify`). Returns how many were handed over."""
+    """Send the case events that wait in the store's outbox to the destinations
+    (`trailgrep.server.casenotify`). Returns how many were sent."""
     from .casenotify import drain
     return drain(app)
 

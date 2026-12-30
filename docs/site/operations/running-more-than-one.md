@@ -204,8 +204,9 @@ It does not:
 Most work that a request starts is saved in the store and done by the holder. A
 backfill started through a standby is saved as pending, and the holder starts it the
 next time it looks, within 10 seconds. A case notification waits in the store until
-the holder sends it. A test message to a destination is sent at once, by the process
-that answered.
+the holder sends it, and stays there until its delivery is recorded (see "Case
+messages" in [Alert destinations](../detections/sinks.md)). A test message to a
+destination is sent at once, by the process that answered.
 
 One kind of work is not taken up by the holder at once: alert deliveries that a request
 asks for, which today means the alerts opened from a backtest with `notify`. They are
