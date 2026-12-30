@@ -43,7 +43,7 @@ from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_i
 from ..fake import parse_query_text, plan_search
 from . import fanout, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
-from .rows import row_time
+from .rows import ROW_ORIGIN, row_time
 from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
 from .store import (COMMITS, Formats, IndexFolder, META_FILE, asked, by_receipt,
                     settings_stored, uid_of)
@@ -693,6 +693,14 @@ class ChunkEngine(object):
                                  "unresolved": unresolved}
         if undecided:
             sizes["undecided"] = undecided
+        # Nor verified: events that a deletion took out and that are stored again.
+        # Every segment is asked when all of it is read anyway; else those no commit
+        # record names yet, which is where a copy leaves such a segment.
+        again = self._deleted_again(name, folder, view.live() if deep else
+                                    view.unsealed() if view.record is not None else [])
+        if again:
+            sizes["deleted_events"] = again
+            sizes["unresolved"] += len(set(item["segment"] for item in again))
         for segment in view.live():
             sizes["segments"] += 1
             sizes["events"] += segment.rows
@@ -1162,8 +1170,10 @@ class ChunkEngine(object):
         (`IndexFolder.repair`); `"unacknowledged_action"` says which was done.
         `"assumed"`, when there are any, lists in the same form the segments of new
         events that `without_record` took in although no receipt stands for them: the
-        lost record may have named them, and nothing that is stored says. Not part of
-        the engine contract."""
+        lost record may have named them, and nothing that is stored says.
+        `"deleted_events"`, when there are any, lists the segments that hold events
+        a deletion had taken out of the index (`_deleted_again`). Not part of the
+        engine contract."""
         folder = self._folder(name)
         uid = folder.uid()
         excluded = 0
@@ -1178,6 +1188,13 @@ class ChunkEngine(object):
             lost, wrote, bare, assumed = folder.repair(
                 without_record=without_record, unacknowledged=unacknowledged, prepare=prepare)
             folder.write_footers(force=True)
+            # What is left to say: events a deletion took out that are stored again.
+            # After a record was written from the segments alone, every segment is
+            # asked: that is the repair that can bring deleted events back.
+            looked = folder.survey(go_on=True)
+            again = self._deleted_again(
+                name, folder, looked.live() if wrote and without_record else
+                looked.unsealed() if looked.record is not None else [])
         result = {"index": name, "lost_segments": lost, "record_rewritten": wrote,
                   "unacknowledged": [{"segment": segment.id, "events": segment.rows,
                                       "bytes": segment.size} for segment in bare],
@@ -1187,7 +1204,78 @@ class ChunkEngine(object):
         if assumed:
             result["assumed"] = [{"segment": segment.id, "events": segment.rows,
                                   "bytes": segment.size} for segment in assumed]
+        if again:
+            result["deleted_events"] = again
         return result
+
+    def _deleted_again(self, name: str, folder: IndexFolder,
+                       segments: List[Segment]) -> List[Dict[str, Any]]:
+        """Of some segments of the index, those that hold events which match a
+        deletion that was completed after the events were written: each as
+        `{"segment", "events", "query", "opstamp"}`, once for every such deletion.
+
+        A deletion takes the events that match it out of every segment of the index,
+        and ends with a commit record that names every segment. Events that were
+        written before a deletion and match it were no part of the index then. A
+        copy that keeps what the index removed stores their segment again, and its
+        receipt with it. When every event of the segment had been deleted, no
+        segment of the index holds any of them, so nothing says that it was ever
+        taken out (`IndexFolder._merged`): its events were searched again, and
+        `verify` passed. A record that `repair` wrote from the segments alone can
+        name such a segment as well. When an event was written its chunk says,
+        through every merge since (`IndexFolder.written_before`).
+
+        The other way to hold such events is a writer that took longer than that
+        allows from its segment to its receipt, with the deletion in between.
+        Nothing is removed here: the answer says what was found, and the deletion
+        can be made again. A deletion that was begun and not finished says nothing,
+        and neither does one whose filter cannot be read."""
+        tasks = [task for task in folder.meta().get("delete_tasks") or []
+                 if isinstance(task, dict) and task.get("query") and not task.get("state")]
+        found: List[Dict[str, Any]] = []
+        token_hash = self.formats.token_hash
+        for task in tasks if segments else ():
+            opstamp = int(task.get("opstamp") or 0)
+            plan: Any = None
+            for segment in segments:
+                old = folder.written_before(segment, opstamp / 1000.0)
+                if old is None:
+                    continue
+                if plan is None:
+                    try:
+                        plan, _ = self._selection(name, task["query"], task.get("start"),
+                                                  task.get("end"))
+                    except EngineError:
+                        break
+                    need = need_of(plan.query)
+                    low, high = time_bounds(plan.query)
+                mask = segment.in_time(low, high)
+                if mask and need != ANY:
+                    try:
+                        mask = chunk_mask(
+                            need,
+                            lambda token: segment.token_index().lookup(token_hash(token)),
+                            segment.types_mask, mask)
+                    except ValueError as err:
+                        raise EngineError("chunk engine: the token index of %s cannot be "
+                                          "read: %s" % (segment.path, err))
+                events = 0
+                for ordinal, info in enumerate(segment.chunks):
+                    first = info.origins if info.origins is not None else (info.uid,)
+                    if not info.rows or not (mask >> ordinal) & 1 \
+                            or (old is not True and old.isdisjoint(first)):
+                        continue
+                    chunk = self.formats.decode(segment.chunk_bytes(ordinal))
+                    rows = search.matching_ordinals(chunk, info, name, need, plan.matcher)
+                    if old is True or info.origins is None:
+                        events += len(rows)
+                    elif rows:
+                        events += sum(1 for row in chunk.rows(rows)
+                                      if info.origins[row[ROW_ORIGIN]] in old)
+                if events:
+                    found.append({"segment": segment.id, "events": events,
+                                  "query": task["query"], "opstamp": opstamp})
+        return found
 
     def _prepare_adoption(self, name: str, folder: IndexFolder,
                           segments: List[Segment]) -> Tuple[int, List[Segment]]:

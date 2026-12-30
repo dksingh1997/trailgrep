@@ -1526,6 +1526,42 @@ class IndexFolder(object):
         except ValueError:
             return segment.created
 
+    def written_before(self, segment: Segment, moment: float) -> Any:
+        """Which events of a segment were first written more than `UNACKED_AFTER`
+        before a moment (in seconds): a writer of new events does not take that long
+        from its segment to its receipt. None when none were; True when all were;
+        else the numbers of the chunks they were first written in, as a set.
+
+        A chunk says in which segment its events were first written
+        (`identify_chunks`), through every merge and deletion since, and the id of
+        that segment says when. A chunk from before chunks said so counts by the id
+        of the segment it is in now."""
+        own = self._time_of(segment)
+
+        def written(number: Any) -> float:
+            origin = original_segment_id(number)
+            try:
+                return int(origin[:13], 16) / 1000.0 if origin else own
+            except ValueError:
+                return own
+
+        def numbers() -> Iterator[Any]:
+            for chunk in segment.chunks:
+                if chunk.rows:
+                    for number in chunk.origins if chunk.origins is not None else (chunk.uid,):
+                        yield number
+
+        span = getattr(segment, "_written_span", None)
+        if span is None:
+            times = [written(number) for number in numbers()] or [own]
+            span = segment._written_span = (min(times), max(times))
+        limit = moment - UNACKED_AFTER
+        if span[0] >= limit:
+            return None
+        if span[1] < limit:
+            return True
+        return set(number for number in numbers() if written(number) < limit)
+
     def _ahead(self, found: Survey) -> List[Segment]:
         """The segments that say the commit record a look went by is not the last one
         the index had. Such a segment was written in the place of others, no record

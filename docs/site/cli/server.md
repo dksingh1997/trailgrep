@@ -671,7 +671,12 @@ The command returns status 1 if an index fails validation or any receipt is
 unresolved. It also does when what is stored of an index can be read as two
 different indexes: the row says `Can be read in two ways. Run engine repair to see
 why.`, and `"undecided"` in the JSON form holds the sentences that
-`trailgrep engine repair` prints for it. Without `--index` it also returns status 1 when segments are stored
+`trailgrep engine repair` prints for it. And it does when a segment holds events
+that a deletion had taken out of the index, which a copy that keeps removed files
+can store again: the row says `Holds events that were deleted. Make the deletion
+again.`, and `"deleted_events"` in the JSON form names the segment, the number of
+events and the filter of the deletion. `trailgrep engine repair` prints the same
+and removes nothing. Without `--index` it also returns status 1 when segments are stored
 under the name of an index that has no settings (`index.json`): no index is listed
 for them and nothing reads them, which is what a copy that came without the
 settings looks like. The row of such an index says `SettingsMissing`. An engine

@@ -1576,6 +1576,20 @@ Two things such a copy can still bring back, because nothing in it tells:
   index holds any of its events, so nothing says that it was ever replaced. With
   its receipt in the copy, its events are searched again. Without the receipt it is
   a segment without a receipt, which `trailgrep engine repair` counts.
+
+  For deleted events the two commands now say so. They ask every deletion that
+  the index settings still list whether a segment holds events that match it and
+  were written before it. `trailgrep engine verify` then fails, with `Holds events
+  that were deleted. Make the deletion again.` in the row, and `trailgrep engine
+  repair` prints which deletion and how many events. Neither removes anything:
+  make the deletion again, and the events are gone. Without `--deep`, `verify`
+  asks only the segments that no commit record names yet, which is where a copy
+  leaves such a segment; run `trailgrep engine verify --deep` after a restore, so
+  that every segment is asked. A writer that needed more than two minutes from
+  its segment to its receipt, with a deletion in between, is reported the same
+  way. A deletion that the settings no longer list is not asked, and a search
+  does not ask at all: until the deletion is made again it finds these events.
+  Expired events are not reported: the next retention run removes them.
 - **An older commit record without the newer one.** When the copy also holds a
   segment of the newer record with events that the index lacks by the older one,
   `trailgrep engine verify` fails and `trailgrep engine repair` asks which of the

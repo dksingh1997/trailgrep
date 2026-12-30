@@ -437,6 +437,9 @@ def engine_verify(ctx: Context) -> int:
                 # and changes nothing while it is like that.
                 rows[-1]["diagnostic"] = ("Can be read in two ways. Run engine repair to "
                                           "see why.")
+            elif result.get("deleted_events"):
+                rows[-1]["diagnostic"] = ("Holds events that were deleted. Make the "
+                                          "deletion again.")
         except (_package().EngineError, OSError, ValueError) as err:
             # Keep the operator's next step without leaking storage URLs,
             # credentials or the names of source objects in a provider error.
@@ -551,6 +554,8 @@ def engine_repair(ctx: Context) -> int:
                 row["excluded_events"] = int(done["excluded_events"])
             if done.get("assumed"):
                 row["assumed"] = list(done["assumed"])
+            if done.get("deleted_events"):
+                row["deleted_events"] = list(done["deleted_events"])
         except package.EngineError as err:
             row["error"] = output.one_line(err)
     lines = [output.table(rows, REPAIR_COLUMNS)]
@@ -582,6 +587,18 @@ def engine_repair(ctx: Context) -> int:
                          "and events that were sent again are there twice"
                          % (row["index"], _number(len(taken)), "" if len(taken) == 1 else "s",
                             _number(sum(int(item.get("events") or 0) for item in taken))))
+        again = row.get("deleted_events") or []
+        if again:
+            held = len(set(item["segment"] for item in again))
+            lines.append("%s: %s segment%s of the index hold%s %s events that match a "
+                         "deletion made after the segment was written (%s). A deletion "
+                         "takes such events out of every segment it finds, so a copy "
+                         "stored them again or their writer published them late. Make "
+                         "the deletion again to remove them"
+                         % (row["index"], _number(held), "" if held == 1 else "s",
+                            "s" if held == 1 else "",
+                            _number(sum(int(item.get("events") or 0) for item in again)),
+                            "; ".join(sorted(set(str(item.get("query")) for item in again)))))
         if row.get("error"):
             # In full: the table cuts it short, and it says how to go on.
             lines.append("%s: %s" % (row["index"], row["error"]))
