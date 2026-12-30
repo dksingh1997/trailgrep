@@ -166,6 +166,9 @@ curl -X POST http://127.0.0.1:8280/v1/rules/aws.iam.access-key-created-for-anoth
   someone promotes the rule at the same moment, one of the two requests comes first:
   either the rule is active by then and a request without `rules:promote` is refused
   with 403, or the window is there when the promotion is answered.
+- **Several servers.** A window, its early end and an override are in force on every
+  server that shares the data directory, whichever of them answered the request: the
+  server that evaluates the rules reads them again at its next evaluation.
 
 ## Severity and dedup overrides
 
