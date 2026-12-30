@@ -123,10 +123,12 @@
   var COVER = 100;
   /* A title that has the question as it was typed, question words included, or an address
      that is the question: "what is siem" for the page "What is SIEM? ...". Worth one more
-     hit in a name for every word that is searched. So is a title that has all the searched
-     words one after the other in the order they were typed, "test rule" in "Testing
-     rules". A title of two words or more that the question has whole and asks more than,
-     as "rotate api keys" has "API keys", counts for its own words. */
+     hit in a name for every word that is searched. A title that has all the searched words
+     one after the other in the order they were typed, "test rule" in "Testing rules",
+     counts by the share of the title that those words are, so a long title that only
+     contains the question does not come before the page that is named for its subject. A
+     title of two words or more that the question has whole and asks more than, as "rotate
+     api keys" has "API keys", counts for its own words. */
   var PHRASE = 100;
   /* A heading or a description that has the whole question counts less than a title that
      has it: the page has a part about the question, it is not named for it. Both together
@@ -246,6 +248,9 @@
     var pages = prepare(index);
     var typed = inOrder(query).join(" ");
     var isPhrase = typed.indexOf(" ") > 0;  // a question of one word is no phrase
+    // The question was typed with words that are not searched: a title that has it with
+    // those words, "What is SIEM?" for "what is a siem", is the question.
+    var isQuestion = typed.split(" ").length > words.length;
     var hits = [];
     // Where each word is found on each page, and on how many pages it is found at all.
     words.forEach(function (word) { word.pages = 0; });
@@ -311,13 +316,17 @@
           (covered(page._n, words) === 1 ? 1 : covered(page._w, words));
       }
       var phrase = 0;  // the share of the question that the page has as it was typed
-      if (isPhrase && named &&
+      if (isPhrase && named && isQuestion &&
           (page._tp.indexOf(" " + typed) >= 0 || page._ap === " " + typed + " ")) {
         phrase = 1;
       } else if (words.length > 1 && named) {
         var run = together(page._to, words);
         if (run.length > 1 && run.length === words.length) {
-          phrase = 1;
+          // The searched words are in the title in their order: they count by the share
+          // of the title that they are, all of "Testing rules" for "test rule" and less
+          // than half of "Who created a service account key? Check Google SecOps" for
+          // "create a service account".
+          phrase = covered(page._n, words) === 1 ? 1 : covered(page._w, words);
         } else if (run.length > 1 && run.length === page._to.length) {
           // The question asks for more than the title names: the title counts for its own
           // words, "API keys" for two of the three words of "rotate api keys".

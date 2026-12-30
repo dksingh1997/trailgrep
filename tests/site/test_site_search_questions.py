@@ -171,6 +171,65 @@ FIRST = [
     ("limits", "docs/overview/limits/"),
     ("compare trailgrep with a siem", "compare/"),
     ("incident response", "docs/use-cases/incident-response/"),
+    # Asked after the ranking was changed, to see what it still got wrong.
+    ("sizing", "docs/getting-started/sizing/"),
+    ("what is a rule pack", "docs/detections/rule-packs/"),
+    ("how do I open a case", "docs/triage/cases/"),
+    ("how do I share a dashboard", "docs/dashboards/sharing/"),
+    ("playbook actions", "docs/respond/actions/"),
+    ("what is the _audit index", "docs/system-indexes/audit/"),
+    ("how do I validate my install", "docs/getting-started/validate/"),
+    ("how do I load demo data", "docs/getting-started/demo-data/"),
+    ("first seen rules", "docs/detections/first-seen-rules/"),
+    ("how do I deduplicate alerts", "docs/detections/deduplication/"),
+    ("attack coverage", "docs/detections/attack-coverage/"),
+    ("how do I format an alert", "docs/detections/alert-formatting/"),
+    ("retro hunt", "docs/detections/retro-hunt/"),
+    ("what is a retro hunt", "docs/detections/retro-hunt/"),
+    ("security hardening", "docs/operations/security-hardening/"),
+    ("how do I plan capacity", "docs/operations/capacity-planning/"),
+    ("how do I write a plugin", "docs/operations/plugins/"),
+    ("what is the mcp server", "docs/ai/mcp/"),
+    ("ai analyst", "docs/ai/ai-analyst/"),
+    ("how do I create a service account", "docs/admin/service-accounts/"),
+    ("how do I store secrets", "docs/admin/secrets/"),
+    ("what is data scope", "docs/admin/data-scope/"),
+    ("time ranges", "docs/query/time/"),
+    ("boolean logic", "docs/query/boolean/"),
+    ("aggregation functions", "docs/query/aggregations/"),
+    ("cheat sheet", "docs/query/cheat-sheet/"),
+    ("cookbook", "docs/query/cookbook/"),
+    ("how do I export results", "docs/query/saved-and-jobs/"),
+    ("deployment models", "docs/overview/deployment-models/"),
+    ("what is the data model", "docs/overview/data-model/"),
+    ("aws troubleshooting", "docs/getting-started/aws-troubleshooting/"),
+    ("cloudformation", "docs/getting-started/aws-cloudformation/"),
+    ("quick start", "docs/getting-started/local-quick-start/"),
+    ("transform language", "docs/transform/script-language/"),
+    ("how do I promote a rule", "docs/detections/staging-and-promotion/"),
+    ("rule health", "docs/detections/rule-health/"),
+    ("two-step sign-in", "docs/admin/mfa/"),
+    ("how do I set up two-step sign-in", "docs/admin/mfa/"),
+    ("scim provisioning", "docs/admin/scim/"),
+    ("streaming rules", "docs/detections/streaming-and-scheduled/"),
+    ("request limits", "docs/operations/request-limits/"),
+    ("openapi", "docs/operations/openapi/"),
+    ("how do I filter on a field", "docs/query/fields/"),
+    ("how do I search for a phrase", "docs/query/search/"),
+    ("alert response times", "docs/detections/alert-response-times/"),
+    ("detection recall", "docs/detections/recall/"),
+    ("chart types", "docs/dashboards/panels/"),
+    ("reverse proxy", "docs/operations/tls/"),
+    ("how do I run more than one process", "docs/operations/running-more-than-one/"),
+    ("playbooks api", "docs/respond/api/"),
+    ("reports api", "docs/reports/api/"),
+    ("compliance api", "docs/compliance/api/"),
+    ("how do I group alerts", "docs/detections/deduplication/"),
+    ("what are rule types", "docs/detections/rule-types/"),
+    ("self-monitoring", "docs/operations/health/"),
+    ("how do I check past data against my rules", "docs/detections/retro-hunt/"),
+    ("scalar functions", "docs/query/functions/"),
+    ("subqueries", "docs/query/joins/"),
 ]
 
 # Two pages answer these equally well, a guide and its reference or a guide and an article
@@ -196,6 +255,9 @@ EITHER = [
      ("docs/operations/upgrading/", "docs/getting-started/upgrade-and-backup/")),
     ("upgrade", ("docs/operations/upgrading/", "docs/getting-started/upgrade-and-backup/")),
     ("how to write a detection rule", ("docs/detections/writing-rules/", "docs/cli/rules/")),
+    ("threat intelligence",
+     ("docs/transform/threat-intelligence/", "docs/siem/threat-intelligence-integration/")),
+    ("what are entities", ("docs/triage/entities/", "docs/api/reference/entities/")),
 ]
 
 # The name of an error, a setting, a variable or a metric, and a page that defines it. The
@@ -347,12 +409,13 @@ def test_the_words_in_another_order_keep_the_answer_among_the_first_three(real_i
 
 
 def other_number(word):
-    """The plural of a singular word and the singular of a plural one, None when unsure."""
+    """The plural of a singular word and the singular of a plural one, None for a word
+    whose other number is not made with an "s": "status", "analysis", "proxy", "openapi"."""
     if not re.match(r"^[a-z]{4,}$", word):
         return None
     if word.endswith("s"):
         return None if word.endswith(("ss", "us", "is")) else word[:-1]
-    return None if word.endswith(("x", "y", "h", "z")) else word + "s"
+    return None if word.endswith(("x", "y", "h", "z", "i")) else word + "s"
 
 
 def test_one_or_many_of_the_last_word_has_the_same_answer(real_index):
