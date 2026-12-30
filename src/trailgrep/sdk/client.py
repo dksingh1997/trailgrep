@@ -25,7 +25,7 @@ from .errors import ApiError
 from .transport import Transport, UrllibTransport
 
 __all__ = ["Client", "Rows", "JobRows", "Export", "DEFAULT_API_URL", "INCOMPLETE",
-           "incomplete", "stopped_early"]
+           "CUT_FLAGS", "incomplete", "not_whole", "said", "stopped_early"]
 
 DEFAULT_API_URL = "http://127.0.0.1:8280"
 USER_AGENT = "trailgrep-sdk/0.1"
@@ -35,6 +35,10 @@ JOB_POLL_SECONDS = 0.5
 JOB_TIMEOUT_SECONDS = 600.0
 #: The code of the `ApiError` raised for a result that is not the whole answer.
 INCOMPLETE = "incomplete_result"
+#: Keys of a list answer that say items are missing from it, when their value is true,
+#: a count above zero or a list that is not empty. With a `next` the list is read on;
+#: on a page without one it ends cut.
+CUT_FLAGS = ("truncated", "more", "incomplete", "cut")
 SESSION_COOKIE = "trailgrep_session"
 HALF_SESSION_COOKIE = "trailgrep_mfa"
 SECOND_STEP_CODES = ("mfa_required", "mfa_enrollment_required")
@@ -155,6 +159,39 @@ def incomplete(what: str, rows: Optional[int], notes: List[str],
         "is not the answer to the query.%s Narrow the time range or the filter, or pass "
         "`allow_partial=True` to take it as it is."
         % (what, " " + said if said else ""), found)
+
+
+def said(answer: Any) -> List[str]:
+    """What an answer says about itself, as sentences: its `notes`, its `note` and the
+    notes of its `meta`."""
+    found = []  # type: List[str]
+    if not isinstance(answer, Mapping):
+        return found
+    meta = answer.get("meta") if isinstance(answer.get("meta"), Mapping) else {}
+    for notes in (answer.get("notes"), answer.get("note"), meta.get("notes")):
+        if isinstance(notes, str):
+            notes = [notes]
+        for note in notes if isinstance(notes, (list, tuple)) else []:
+            if isinstance(note, str) and note and note not in found:
+                found.append(note)
+    return found
+
+
+def not_whole(what: str, why: str, rows: int, notes: List[str],
+              details: Optional[Dict[str, Any]] = None) -> ApiError:
+    """The error for a list or a stream that is not all there is. `what` names it
+    (`The list at /v1/entities`), `why` says in a sentence what is missing, `rows` is
+    how many items were handed over before the error and `notes` what the server said."""
+    remarks = " ".join(notes)
+    return ApiError(
+        0, INCOMPLETE,
+        "%s %s%s Pass `allow_partial=True` to take what there is."
+        % (what, why, " " + remarks if remarks else ""),
+        dict(details or {}, rows=rows, notes=list(notes)))
+
+
+def _items(count: int, name: str = "item") -> str:
+    return "%d %s%s" % (count, name, "" if count == 1 else "s")
 
 
 class Export(bytes):
@@ -440,11 +477,27 @@ class Client(object):
 
     def paginate(self, path: str, query: Optional[Mapping[str, Any]] = None,
                  limit: Optional[int] = None, page_size: Optional[int] = None,
-                 cursor_param: str = "cursor") -> Iterator[Any]:
-        """Yield every item of a list endpoint, asking for the next page as needed.
+                 cursor_param: str = "cursor", allow_partial: bool = False) -> Iterator[Any]:
+        """Yield every item of a list endpoint, asking for the next page as needed. A
+        page is followed for as long as the server gives a cursor, also from a page
+        that holds no item.
 
         limit: stop after this many items (None: all of them).
         page_size: how many to ask for per request; the server caps it.
+
+        A list that is not whole does not pass for one. `ApiError` with the code
+        `incomplete_result` is raised:
+
+        - when a page says that it was made from part of the data (`partial`: a read
+          that stopped at a limit, a field whose values were not all listed), before an
+          item of that page is yielded;
+        - when the last page says that items are missing (`truncated`, `more`,
+          `incomplete` or `cut`) and gives no cursor to read on with;
+        - when the server gives the cursor of an earlier page again, so the list cannot
+          be read to its end.
+
+        `allow_partial=True` yields what there is and ends without an error. Reaching
+        `limit` is the cut you asked for and raises nothing.
         """
         wanted = dict(query or {})
         if page_size is not None:
@@ -453,19 +506,43 @@ class Client(object):
             wanted["limit"] = PAGE_SIZE if limit is None else max(1, min(PAGE_SIZE, limit))
         given = 0
         seen = set()  # cursors already used: a server that repeats one must not loop us
+        what = "The list at %s" % path
         while True:
             page = self.get(path, dict(wanted))
-            items = page.get("items") if isinstance(page, dict) else page
-            for item in items or []:
+            listed = isinstance(page, dict)
+            items = (page.get("items") if listed else page) or []
+            if listed and not allow_partial and (stopped_early(page)
+                                                 or stopped_early(page.get("meta"))):
+                # Before the items of the page: each of them is made from part of the data.
+                raise not_whole(
+                    what, "was made from part of the data and not from all of it, so it "
+                    "is not the whole list.", given, said(page),
+                    {"path": path, "partial": True})
+            for item in items:
                 if limit is not None and given >= limit:
                     return
                 given += 1
                 yield item
-            following = page.get("next") if isinstance(page, dict) else None
-            if following is None or following == "" or following in seen:
-                return
             if limit is not None and given >= limit:
                 return
+            following = page.get("next") if listed else None
+            if following is None or following == "":
+                cut = [name for name in CUT_FLAGS if page.get(name)] if listed else []
+                if cut and not allow_partial:
+                    details = {"path": path}  # type: Dict[str, Any]
+                    details.update((name, page[name]) for name in cut)  # as the server said
+                    raise not_whole(
+                        what, "ends after %s, and the server says that more belong to it "
+                        "(`%s`) without a cursor to read on with." % (_items(given), cut[0]),
+                        given, said(page), details)
+                return
+            if following in seen:
+                if allow_partial:
+                    return
+                raise not_whole(
+                    what, "cannot be read to its end: after %s the server gave the cursor "
+                    "of an earlier page again." % _items(given), given, said(page),
+                    {"path": path, "cursor": following})
             seen.add(following)
             wanted[cursor_param] = following
 

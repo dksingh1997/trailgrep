@@ -56,8 +56,12 @@ class Group(object):
     def _get(self, path: str, **query: Any) -> Any:
         return self._client.get(path, _clean(query) or None)
 
-    def _iter(self, path: str, limit: Optional[int], filters: Mapping[str, Any]) -> Iterator[Any]:
-        return self._client.paginate(path, _clean(filters), limit)
+    def _iter(self, path: str, limit: Optional[int], filters: Mapping[str, Any],
+              allow_partial: bool = False) -> Iterator[Any]:
+        """The items of every page of a list. A list that is not whole raises, as
+        `Client.paginate` describes, unless `allow_partial` is true."""
+        return self._client.paginate(path, _clean(filters), limit,
+                                     allow_partial=allow_partial)
 
 
 # ------------------------------------------------------------------------------- query
@@ -213,26 +217,56 @@ class Query(Group):
             "index": _indexes(index)}))
 
     def follow(self, text: str, index: Any = None, start: Any = None, last: int = 0,
-               limit: Optional[int] = None, polls: Optional[int] = None
-               ) -> Iterator[Dict[str, Any]]:
+               limit: Optional[int] = None, polls: Optional[int] = None,
+               allow_partial: bool = False) -> Iterator[Dict[str, Any]]:
         """The events that match a filter as they arrive: a generator over `tail` that
         waits as long as each answer asks (`poll_after_ms`) and does not end by itself.
         Leave the loop to stop it.
 
-        last: how many of the newest events that are already there to yield first.
+        last: how many of the newest events that are already there to yield first. They
+            are a look back and not part of the stream: when more arrived in the last
+            seconds than one call reads, they are a sample of the newest, which the
+            notes of `tail` say.
         limit: the most events one call returns.
         polls: end after this many calls, for a script that watches for a while.
+
+        A tail with a hole in it does not pass for the stream. When an answer says that
+        events were left out (`skipped`, `meta.partial`) or that the tail fell too far
+        behind and began again at the newest events (`reset`), `ApiError` with the code
+        `incomplete_result` is raised before the events of that answer are yielded: the
+        hole lies before them. A search finds what was left out. `allow_partial=True`
+        goes on through such answers, as a tail on a screen does.
         """
+        from .client import not_whole, said, stopped_early
         answer = self.tail(text, limit=max(1, int(last)), start=start, index=index)
         calls = 1
+        given = 0
         for event in (answer.get("items") or []) if last > 0 else []:
+            given += 1
             yield event
         while polls is None or calls < polls:
             self._client._sleep(float(answer.get("poll_after_ms") or 2000) / 1000.0)
             answer = self.tail(text, after=answer.get("next"), limit=limit, start=start,
                                index=index)
             calls += 1
+            skipped = answer.get("skipped")
+            if not isinstance(skipped, int) or isinstance(skipped, bool):
+                skipped = 0
+            reset = bool(answer.get("reset"))
+            partial = stopped_early(answer.get("meta"))
+            if not allow_partial and (reset or skipped > 0 or partial):
+                if reset:
+                    why = ("fell too far behind and began again at the newest events, so "
+                           "the events in between were not shown.")
+                elif skipped:
+                    why = "left out %d event%s that matched." % (skipped,
+                                                                "" if skipped == 1 else "s")
+                else:
+                    why = "left out events that matched."
+                raise not_whole("The live tail", why, given, said(answer),
+                                {"skipped": skipped, "reset": reset, "partial": partial})
             for event in answer.get("items") or []:
+                given += 1
                 yield event
 
     def create_job(self, text: str, start: Any = None, end: Any = None,
@@ -1037,12 +1071,21 @@ class Entities(Group):
 
     def iter(self, kind: Optional[str] = None, q: Optional[str] = None, start: Any = None,
              end: Any = None, sort: Optional[str] = None, limit: Optional[int] = None,
-             min_risk: Optional[int] = None) -> Iterator[Dict[str, Any]]:
+             min_risk: Optional[int] = None, allow_partial: bool = False
+             ) -> Iterator[Dict[str, Any]]:
         """Every entity of the list, in order, asking for the next page as needed.
-        `limit` stops after that many entities. The arguments are those of `search`."""
+        `limit` stops after that many entities. The arguments are those of `search`.
+
+        A list the server marks `partial` is not every entity: a field held more values
+        than the list reads, a field could not be listed, or the figures were made from
+        a sample or from the newest alerts only. `ApiError` with the code
+        `incomplete_result` is raised then, before an entity of that page is yielded,
+        and its message carries the server's notes. `allow_partial=True` yields the
+        entities as they are; `search` returns one page with `partial`, `capped` and
+        `notes` for code that wants to read them."""
         return self._iter("/v1/entities", limit, {"kind": kind, "q": q, "start": start,
                                                   "end": end, "sort": sort,
-                                                  "min_risk": min_risk})
+                                                  "min_risk": min_risk}, allow_partial)
 
     def resolve(self, q: str) -> Dict[str, Any]:
         """What kind of entity a piece of text is."""
@@ -1054,14 +1097,24 @@ class Entities(Group):
 
     def timeline(self, kind: str, value: str, start: Any = None, end: Any = None,
                  limit: Optional[int] = None, cursor: Optional[str] = None) -> Dict[str, Any]:
-        """The entity's events, newest first, one page."""
+        """The entity's events, newest first, one page. `partial` is true, with a
+        `note`, when the read stopped at the scan limit: events may then be missing
+        from this page and the ones after it."""
         return self._get("/v1/entities/%s/%s/timeline" % (quote(kind), quote(value)),
                          start=start, end=end, limit=limit, cursor=cursor)
 
     def iter_timeline(self, kind: str, value: str, start: Any = None, end: Any = None,
-                      limit: Optional[int] = None) -> Iterator[Dict[str, Any]]:
+                      limit: Optional[int] = None, allow_partial: bool = False
+                      ) -> Iterator[Dict[str, Any]]:
+        """Every event of the entity's timeline, newest first, asking for the next page
+        as needed. `limit` stops after that many events.
+
+        A read that stopped at the scan limit is not the timeline: `ApiError` with the
+        code `incomplete_result` is raised, before an event of that page is yielded,
+        and its message carries the server's note. Narrow the time range, or pass
+        `allow_partial=True` to take the events that were read."""
         return self._iter("/v1/entities/%s/%s/timeline" % (quote(kind), quote(value)), limit,
-                          {"start": start, "end": end})
+                          {"start": start, "end": end}, allow_partial)
 
     def update(self, kind: str, value: str, **changes: Any) -> Dict[str, Any]:
         """Set `tags` and the `watched` flag."""
@@ -1835,21 +1888,33 @@ class Audit(Group):
              limit: Optional[int] = None, cursor: Optional[str] = None) -> Dict[str, Any]:
         """One page of audit events, newest first. `action` may be a pattern such as
         `rule.*`; `outcome` is `success`, `failure` or `denied`. When `truncated` is
-        true, older events match: `next` is the `cursor` of the page after this one,
-        to send with the same filters."""
+        true, older events match, or may: `next` is the `cursor` of the page after this
+        one, to send with the same filters.
+
+        A page is not the trail. It can hold no event and still have a `next`, when the
+        server looked at as many waiting events as one read takes and found none that
+        match: `items` being empty says that the trail has no such event only when
+        `truncated` is false. `iter` reads on for you."""
         return self._get("/v1/audit", start=start, end=end, actor=actor, action=action,
                          outcome=outcome, limit=limit, cursor=cursor)
 
     def iter(self, start: Any = None, end: Any = None, actor: Optional[str] = None,
              action: Optional[str] = None, outcome: Optional[str] = None,
-             limit: Optional[int] = None, page_size: int = 500) -> Iterator[Dict[str, Any]]:
+             limit: Optional[int] = None, page_size: int = 500,
+             allow_partial: bool = False) -> Iterator[Dict[str, Any]]:
         """Every matching event, newest first, each one once. A page is asked for with
         the cursor the server gave with the page before it, so the log is read through
-        however many events share a second or a time.
+        however many events share a second or a time. The cursor is followed for as
+        long as the server gives one, also from a page that holds no event: the server
+        looks at a limited number of waiting events in one read, and goes on from there
+        with the next.
 
-        Raises `ApiError` with the code `incomplete_response` when the server says that
-        older events match and gives no cursor to read them with: the events yielded
-        so far are not the whole log, and ending quietly would say they were."""
+        Raises `ApiError` with the code `incomplete_result` when the server says that
+        older events match (`truncated`) and gives no cursor to read them with, or
+        gives one it gave before: the events yielded so far are not the whole log, and
+        ending quietly would say they were. `allow_partial=True` ends the read there
+        without an error. `limit` stops after that many events and raises nothing."""
+        from .client import _items, not_whole, said
         given = 0
         cursor = None  # type: Optional[str]
         used = set()  # type: set
@@ -1860,18 +1925,25 @@ class Audit(Group):
                     return
                 given += 1
                 yield item
-            if not page.get("truncated") or (limit is not None and given >= limit):
+            if limit is not None and given >= limit:
                 return
             cursor = page.get("next")
-            if not cursor or cursor in used:
-                note = page.get("note")
-                from .errors import ApiError
-                raise ApiError(0, "incomplete_response",
-                               "The audit log holds older events that match, and the server "
-                               "gave no way to read on to them after %d event%s.%s"
-                               % (given, "" if given == 1 else "s",
-                                  " " + str(note) if note else ""))
-            used.add(cursor)
+            if cursor and cursor not in used:
+                used.add(cursor)
+                continue
+            if not cursor and not page.get("truncated"):
+                return                               # the end of the trail
+            if allow_partial:
+                return
+            if cursor:
+                raise not_whole(
+                    "The audit log", "cannot be read to its end: after %s the server gave "
+                    "the cursor of an earlier page again." % _items(given, "event"),
+                    given, said(page), {"cursor": cursor})
+            raise not_whole(
+                "The audit log", "holds older events that match, and the server gave no "
+                "way to read on to them after %s." % _items(given, "event"),
+                given, said(page), {"truncated": True})
 
 
 class Usage(Group):
