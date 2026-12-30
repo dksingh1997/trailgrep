@@ -35,11 +35,16 @@ changed. And a sweep removes nothing as abandoned while a newer record is stored
 Each test runs for an index in a folder and for one in a bucket, where that makes
 sense. The bucket is the one the tests for several machines on one bucket use: a
 folder opened as a bucket. Its listing is changed at `Bucket.list`, where the listing
-of every store comes through; the folder's at `os.listdir`.
+of every store comes through; the folder's at `os.listdir`. The last tests have a
+second process on the index, which is told what to do one step at a time and
+answers each step, so that nothing depends on how fast either process is.
 """
 
 import dataclasses
+import multiprocessing
 import os
+import pathlib
+import queue
 import time
 
 import pytest
@@ -60,6 +65,8 @@ LONG_WAIT = 30.0
 NO_WAIT = 10.0
 #: The receipts stand: no commit record names a segment of new events by itself.
 NEVER_SEALED = 86400.0
+#: How long one process waits for the other to answer, before the test fails.
+ANSWER_WAIT = 120.0
 
 
 @pytest.fixture(params=["folder", "bucket"])
@@ -903,3 +910,183 @@ def test_a_receipt_a_discard_did_not_list_stands_for_nothing(tmp_path, monkeypat
     reader.compact("t")
     assert left[0] not in names_of(reader)
     whole(tmp_path, "folder", 3)
+
+
+# -- two processes on one index ----------------------------------------------------------
+
+
+class Plain(object):
+    """What `lists` needs of `monkeypatch`, for a process that ends with its test."""
+
+    @staticmethod
+    def setattr(target, name, value):
+        setattr(target, name, value)
+
+
+def second_process(root, kind, steps, done):
+    """What a second process does with the index store under `root`: it opens an
+    engine of its own and does what it is told, one step at a time, and answers each
+    step. A step that fails is answered with what failed."""
+    store.SEAL_SECONDS = NEVER_SEALED
+    engine = open_at(pathlib.Path(root), kind, "second")
+    while True:
+        step = steps.get(timeout=ANSWER_WAIT)
+        if step[0] == "stop":
+            return
+        try:
+            if step[0] == "ingest":
+                answer = engine.ingest("t", [event(number) for number in step[1]])
+            elif step[0] == "compact":
+                answer = engine.compact("t")
+            elif step[0] == "compact and wait":
+                answer = compact_and_wait(engine, steps, done)
+            elif step[0] == "a listing that is not the truth":
+                # Every name twice, and no receipt, from here on.
+                answer = len(lists(Plain, engine,
+                                   lambda names, number: without_receipts(names + names, number)))
+            elif step[0] == "read":
+                answer = (ids(engine), count(engine))
+            else:
+                answer = "not a step: %r" % (step,)
+        except Exception as err:  # noqa: BLE001 - the test says what it expected
+            answer = "failed: %s: %s" % (type(err).__name__, err)
+        done.put(answer)
+
+
+def compact_and_wait(engine, steps, done):
+    """A forced merge that stops where its commit record is about to be written,
+    says so, and goes on when it is told to: the merged segment is stored, the lock
+    is held, and no record names the segment yet."""
+    commit, waited = store.IndexFolder.commit, []
+
+    def waiting(self, removing=(), found=None):
+        if removing and not waited:
+            waited.append(1)
+            done.put("at the commit record")
+            assert steps.get(timeout=ANSWER_WAIT) == ("go on",)
+        return commit(self, removing, found)
+
+    store.IndexFolder.commit = waiting
+    try:
+        return engine.compact("t")
+    finally:
+        store.IndexFolder.commit = commit
+
+
+class Second(object):
+    """A second process on the index store of a test (`second_process`)."""
+
+    def __init__(self, root, kind):
+        context = multiprocessing.get_context("spawn")
+        self.steps, self.done = context.Queue(), context.Queue()
+        self.process = context.Process(target=second_process,
+                                       args=(str(root), kind, self.steps, self.done))
+        self.process.start()
+
+    def tell(self, *step):
+        """Give the process a step, without waiting for its answer."""
+        self.steps.put(step)
+
+    def answer(self):
+        """The next answer of the process. Waits for it, not for ever, and not for a
+        process that has ended."""
+        waited = 0
+        while True:
+            try:
+                return self.done.get(timeout=1.0)
+            except queue.Empty:
+                waited += 1
+                assert self.process.is_alive(), "the second process ended without an answer"
+                assert waited < ANSWER_WAIT, "the second process did not answer"
+
+    def ask(self, *step):
+        self.tell(*step)
+        return self.answer()
+
+    def stop(self):
+        self.steps.put(("stop",))
+        self.process.join(ANSWER_WAIT)
+        if self.process.is_alive():
+            self.process.terminate()
+            self.process.join(ANSWER_WAIT)
+        return self.process.exitcode
+
+
+@pytest.fixture
+def second(tmp_path, kind, monkeypatch):
+    """A second process on the index `t`, which this process has created. The
+    receipts stand in both."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    process = Second(tmp_path, kind)
+    try:
+        yield writer, process
+    finally:
+        process.stop()
+
+
+def test_a_batch_another_process_stores_while_a_merge_is_listed_late_is_kept(
+        tmp_path, monkeypatch, kind, second):
+    """The second writer is a process of its own: it stores a batch while this one is
+    at the listing its commit record is written from, which does not show the merged
+    segment."""
+    writer, process = second
+    before = set(names_of(writer))
+    hidden, answers = [], []
+
+    def late(names, number):
+        new = new_segments(names, before)
+        if not new or hidden:
+            return names
+        hidden.extend(new)
+        answers.append(process.ask("ingest", [12, 13, 14]))
+        return [name for name in names if name not in new]
+
+    with monkeypatch.context() as patch:
+        lists(patch, writer, late)
+        assert writer.compact("t") >= 1
+    assert hidden and answers == [{"ingested": 3, "rejected": 0}]
+    whole(tmp_path, kind, 15)
+    assert process.ask("read") == (list(range(15)), (15, True))
+    assert process.stop() == 0
+
+
+def test_a_search_during_the_merge_of_another_process_finds_every_event_once(
+        tmp_path, monkeypatch, kind, second):
+    """The other process holds the lock and has written its merged segment, which no
+    commit record names yet. This one searches meanwhile, and afterwards, under a
+    listing that shows every name twice and no receipt."""
+    writer, process = second
+    process.tell("compact and wait")
+    assert process.answer() == "at the commit record"
+    reader = open_at(tmp_path, kind, "reader")
+    with monkeypatch.context() as patch:
+        asked = lists(patch, reader,
+                      lambda names, number: without_receipts(names + names, number))
+        assert count(reader) == (12, True)
+        assert ids(reader) == list(range(12))
+        process.tell("go on")
+        assert process.answer() == 1             # one merge, and its record is written
+        assert count(reader) == (12, True)
+        assert ids(reader) == list(range(12))
+    assert asked
+    whole(tmp_path, kind, 12)
+    assert process.stop() == 0
+
+
+def test_a_process_whose_listing_is_not_the_truth_reads_and_merges_what_another_wrote(
+        tmp_path, kind, second):
+    """A process that starts later lists every name twice and no receipt, in every
+    listing it takes: it finds every event once, merges them, and finds them again."""
+    writer, process = second
+    assert process.ask("a listing that is not the truth") == 0
+    assert process.ask("read") == (list(range(12)), (12, True))
+    assert process.ask("compact") == 1
+    assert process.ask("read") == (list(range(12)), (12, True))
+    assert process.ask("ingest", [12, 13, 14]) == {"ingested": 3, "rejected": 0}
+    assert process.ask("read") == (list(range(15)), (15, True))
+    whole(tmp_path, kind, 15)
+    assert ids(writer) == list(range(15)) and count(writer) == (15, True)
+    assert process.stop() == 0
