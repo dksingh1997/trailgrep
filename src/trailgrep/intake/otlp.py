@@ -696,7 +696,10 @@ def receive(app: Any, headers: Mapping[str, str], body: bytes,
         data = door.body(headers, body, MAX_BODY_BYTES)
         batch = decode_protobuf(data) if kind == PROTOBUF else decode_json(data)
         if batch.events:
-            door.keep(svc, connection, collect, batch.events, len(data))
+            unwritable: List[int] = []
+            door.keep(svc, connection, collect, batch.events, len(data), "otlp", unwritable)
+            for _ in unwritable:
+                batch.reject("a log record holds %s" % (door.NOT_WRITABLE,))
     except OtlpError as err:
         return _refuse(reply_kind, err.status, err.message)
     except DoorRejected as err:
