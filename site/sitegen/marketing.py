@@ -16,6 +16,11 @@ Three things are expanded in the body:
 - `{{ name }}` or `{{ name argument }}` inserts a generated component (see components.py).
 - `{{ code query "Title" }}` ... `{{ endcode }}` wraps literal text in a code block. The
   text is escaped, so it is written as plain text, not as HTML.
+
+A block with the attribute `data-reveal` fades in the first time it scrolls into view;
+`data-reveal-delay="1"` to `"4"` staggers neighbours by 80 ms each. Without JavaScript,
+or when the reader asks for reduced motion, such a block is simply visible. The rules are
+in assets/css/20-base.css and the script in assets/js/30-ui.js.
 """
 
 import os

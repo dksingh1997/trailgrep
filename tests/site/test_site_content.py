@@ -112,6 +112,19 @@ def test_no_logos_testimonials_awards_or_invented_statistics(result):
         assert main.find("blockquote") is None, "%s has a quotation" % path
 
 
+def test_homepage_index_bars_are_as_wide_as_the_measured_sizes(result):
+    values = data("benchmarks")["measured"]["values"]
+    rows = main_of(result, "").find("dl", class_="ratio").find_all("div", class_="ratio-row")
+    assert [row.find("dt").text for row in rows] == [
+        "Raw logs in your bucket", "Index, full profile", "Index, lean profile",
+        "Index, compact profile"]
+    sizes = ["100%", values["index_full"], values["index_lean"], values["index_compact"]]
+    for row, size in zip(rows, sizes):
+        assert row.find("span", class_="num").text == size
+        assert row.find("rect").attrs["width"] == size.rstrip("%")
+    assert main_of(result, "").find("span", class_="tag-measured") is None
+
+
 def test_performance_figures_are_labelled_as_targets(result):
     home = main_of(result, "")
     cards = [card for card in home.find_all("li", class_="card")
