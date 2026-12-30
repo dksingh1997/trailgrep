@@ -265,7 +265,9 @@ slow, or the connection is paused, the buffer fills and then:
 - a UDP listener drops what arrives and counts it under `buffer_full`, because UDP has
   no way to tell a sender to wait;
 - a TCP or TLS listener stops reading from its connections until there is room. The
-  sender's own queue fills and it slows down. Nothing is dropped.
+  sender's own queue fills and it slows down. Nothing is dropped. A connection waits
+  for room for the line it holds, whether the buffer is full by its number of lines or
+  by its bytes, and it uses no processor time while it waits.
 
 So use TCP or TLS where losing lines matters.
 

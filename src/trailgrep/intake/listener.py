@@ -289,7 +289,10 @@ class Session(object):
             if self.refused:
                 return self._turned_away()
             # The buffer is full: leave the socket unread, so the sender has to wait.
-            listener.buffer.wait_room(POLL_SECONDS)
+            # Wait for room for the line that waits, not for any room at all: a buffer
+            # full by its bytes has a byte to spare, and this thread would spin. The
+            # wait ends after `POLL_SECONDS` at the latest, so a stop is noticed.
+            listener.buffer.wait_room(POLL_SECONDS, len(self.pending[0]) + LINE_OVERHEAD)
             return True
         if self.ended:
             return False
