@@ -182,6 +182,18 @@ def bounded(app: Any, name: str, call: Callable[[], Any], seconds: float,
     return outcome.value
 
 
+def alone(name: str, call: Callable[[], Any], seconds: float, what: str = "it") -> Any:
+    """`bounded` for a caller without an app to keep the probe, such as a command that
+    asks once. A call that hangs keeps its thread; the thread is a daemon, so it does
+    not keep the command from ending."""
+    outcome = Probe(name).ask(call, seconds)
+    if not outcome.done:
+        raise Unfinished(outcome.seconds, what)
+    if outcome.error is not None:
+        raise outcome.error
+    return outcome.value
+
+
 def engine_answers(app: Any) -> Optional[str]:
     """Ask the engine whether it is there: its health call, or a listing of its indexes
     when it has none, waited for no longer than `ENGINE_SECONDS`. None when it answered;

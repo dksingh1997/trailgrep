@@ -27,6 +27,7 @@ from test_reports_service import NOW
 
 WHERE = '* | where _type="okta:system"'
 BARE = "This number counts the events that were read"
+KEPT = "This number counts the events that were kept"
 OLD_WORDS = "Only the largest groups are drawn."
 
 
@@ -59,9 +60,10 @@ def files_of(found, fmt):
 # -- one number over events with a later stage ------------------------------------------------
 
 @pytest.mark.parametrize("fmt", ["html", "csv", "json"])
-def test_a_number_over_events_with_a_later_stage_is_not_given_bare(fmt):
-    # Three events were read at the section's limit, the filter matched eight before
-    # the stage, and nothing counted the events the query returns.
+def test_a_number_behind_a_stage_that_gives_no_count_is_not_given_bare(fmt):
+    # Three events were read at the section's limit and the filter matched eight before
+    # the stage. Asked for its count, the query gives the same events again and no
+    # number, so nothing counted the events it returns.
     answer = Result(events=events(3), meta=dict(new_meta(), exact=True, more=True,
                                                 matched=8, scanned=8))
     app, service, _, wire = make(answer=answer)
@@ -71,18 +73,18 @@ def test_a_number_over_events_with_a_later_stage_is_not_given_bare(fmt):
     assert run["status"] == "failed" and run["complete"] is False and run["errors"] == 1
     assert [(part["id"], part["code"]) for part in run["incomplete"]] == [
         ("sec_01", "lower_bound")]
-    assert run["error"].startswith("Sign-ins: " + BARE) and "more match" in run["error"]
+    assert run["error"].startswith("Sign-ins: " + KEPT) and "returns more" in run["error"]
     assert wire.requests == [] and run["delivery"] is None
     files = kept_files(service, run)
     if fmt == "html":
         (page,) = files.values()
-        assert "Incomplete: " + BARE in page
+        assert "Incomplete: " + KEPT in page
         assert '<div class="stat-label">at least</div><div class="stat-value">3</div>' in page
     elif fmt == "csv":
         assert sorted(files) == ["01-sign-ins.csv", "02-sign-ins-rows-left-out.csv",
                                  "03-sign-ins-incomplete.csv"]
         notice = rows_of(files["03-sign-ins-incomplete.csv"])
-        assert notice[1][0] == "lower_bound" and notice[1][1].startswith(BARE)
+        assert notice[1][0] == "lower_bound" and notice[1][1].startswith(KEPT)
     else:
         block = json.loads(next(iter(files.values())))["sections"][0]["blocks"][0]
         assert block["data"]["value"] == 3 and block["data"]["at_least"] is True
@@ -92,17 +94,22 @@ def test_a_number_over_events_with_a_later_stage_is_not_given_bare(fmt):
         "Sign-ins: at least 3, incomplete (the query did not read every matching event)")
 
 
-@pytest.mark.parametrize("query", [WHERE, "* | eval a=1", "* | dedup ecs.user.name",
-                                   "* | head 5"])
-def test_the_same_through_the_engine_for_every_stage_that_keeps_events(query):
+@pytest.mark.parametrize("query, returned", [
+    (WHERE, 8), ("* | eval a=1", 8), ("* | dedup ecs.user.name", 8), ("* | head 5", 5)])
+def test_through_the_engine_a_number_behind_a_stage_is_the_count_of_the_query(query, returned):
+    """The section keeps three events. The number is what the query says when it is
+    asked for its count, and a number that is counted carries no mark."""
     app, service, _, _ = make()
     record = service.create(report([{"title": "N", "kind": "stat", "query": query,
                                      "limit": 3}], format="json"))
     run = service.run_now(caller(app), record.id)
-    assert run["status"] == "failed" and run["incomplete"][0]["code"] == "lower_bound"
+    assert run["status"] == "succeeded" and run["incomplete"] == [] and run["errors"] == 0
     block = json.loads(next(iter(kept_files(service, run).values())))["sections"][0][
         "blocks"][0]
-    assert block["data"]["value"] == 3 and block["data"]["at_least"] is True
+    assert block["data"]["value"] == returned and "at_least" not in block["data"]
+    assert block["cut"] == {"kept": 3, "of": returned, "at_least": False, "limit": 3,
+                            "figure": False}
+    assert [(part["kept"], part["of"]) for part in run["cut"]] == [(3, returned)]
 
 
 @pytest.mark.parametrize("limit", [8, 100])

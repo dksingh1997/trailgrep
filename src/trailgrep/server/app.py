@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from trailgrep.api import ApiError, Request, Response, Router, dispatch, error_response
-from trailgrep.api.routes import load_all
+from trailgrep.api.routes import RoutesMissing, load_all
 from trailgrep.api.services import SERVICE_MODULES, ServiceEntry, load_services
 from trailgrep.auth import Auth, AuthError, CsrfError, Principal
 from trailgrep.auth.web import CSRF_HEADER, SAFE_METHODS, csrf_ok, session_token_from_cookie
@@ -170,10 +170,17 @@ class App(object):
 
         self.auth.bootstrap(env)
         self.router = Router()
-        if route_modules is None:
-            self.route_report = load_all(self.router, self.log)
-        else:
-            self.route_report = _load_routes(self.router, route_modules, self.log)
+        try:
+            if route_modules is None:
+                self.route_report = load_all(self.router, self.log)
+            else:
+                self.route_report = _load_routes(self.router, route_modules, self.log)
+        except RoutesMissing:
+            # A server without its routes does not start. Nothing runs yet; the store
+            # this app opened is closed again.
+            if self._owns_store:
+                self.store.close()
+            raise
         modules = SERVICE_MODULES if service_modules is None else tuple(service_modules)
         self.service_entries = load_services(self, modules, self.log)  # type: List[ServiceEntry]
         self.scheduler = Scheduler(self, self.service_entries)
@@ -883,8 +890,20 @@ class App(object):
             request.session_token = cookie  # type: ignore[attr-defined]
         return None
 
+    @staticmethod
+    def _error_of(response: Response) -> Dict[str, Any]:
+        """The `error` object of an answer that carries one, else an empty one."""
+        read = getattr(response, "json_body", None)
+        try:
+            found = read().get("error") if callable(read) else None
+        except Exception:  # noqa: BLE001 - the answer is not a JSON object
+            found = None
+        return found if isinstance(found, dict) else {}
+
     def _audit_outcome(self, request: Request, route: Any, response: Response) -> None:
-        """Successful writes and refused attempts. Sign-ins are recorded by `trailgrep.auth`."""
+        """Successful writes and refused attempts: a request refused for a missing
+        permission (403), and one refused because the index is under legal hold (409
+        `legal_hold`). Sign-ins are recorded by `trailgrep.auth`."""
         if getattr(request, "audited", False) or route is None:
             return
         status = response.status
@@ -896,6 +915,20 @@ class App(object):
             detail["reason"] = "the caller's roles do not allow this"
             self._record_audit(request, "access.denied", target, detail, "denied")
             return
+        if status == 409:
+            refused = self._error_of(response)
+            if refused.get("code") == "legal_hold":
+                # Refused because the index is under legal hold. Who tried to remove
+                # held data, and when, belongs to the record as much as a request that
+                # was refused for a missing permission.
+                detail["code"] = "legal_hold"
+                detail["request"] = "%s %s" % (route.method, route.pattern)
+                detail["reason"] = "the index is under legal hold"
+                if refused.get("index"):
+                    detail["index"] = refused["index"]
+                    target = target or {"id": refused["index"]}
+                self._record_audit(request, "access.denied", target, detail, "denied")
+                return
         if request.method in SAFE_METHODS or status >= 400:
             return
         if route.audit is None:
@@ -976,6 +1009,9 @@ class App(object):
             keep = getattr(self.services.get("health"), "keep", None)
             if callable(keep):
                 keep()
+            # A service asks again for a thread of its own in the same way.
+            for entry in self.service_entries:
+                self._call(entry, "keep_running")
 
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.
@@ -1023,6 +1059,27 @@ class App(object):
         for entry in reversed(self.service_entries):
             if not callable(getattr(entry.service, "start", None)):
                 self._call(entry, "stop")
+        self._keep_usage()
+
+    def _keep_usage(self) -> None:
+        """Write the usage events that still wait in memory to the store, where the
+        `sysindex` service of the server that runs next finds them. They wait there
+        only in a process that has no such service to take them. Never raises."""
+        events = self.drain_usage(MAX_USAGE_BACKLOG)
+        if not events:
+            return
+        kept = 0
+        try:
+            from trailgrep.sysindex.service import keep_usage
+            kept = keep_usage(self.store, events, self.now())
+        except Exception as err:  # noqa: BLE001 - a stop goes on
+            self.log("usage events that waited in memory were not kept: %s: %s"
+                     % (type(err).__name__, err))
+        lost = len(events) - kept
+        if lost > 0:
+            self.metrics.inc("trailgrep_usage_events_lost_total", None, lost)
+            self.log("%d usage events that waited in memory were lost when the server "
+                     "stopped" % lost)
 
     def close(self) -> None:
         self.stop()

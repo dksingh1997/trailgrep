@@ -92,6 +92,31 @@ def just_before(store, method, rule_id, request):
     return done
 
 
+def just_before_the_dropped_rules_go(monkeypatch, request):
+    """Run `request` on another thread, from start to finish, when the upgrade has
+    written the rules the pack ships and is about to take out the ones it dropped. (A
+    rule is taken out inside one transaction of the store, so a request that arrives
+    later than this waits for it.)"""
+    done = {}
+    real = packs._retire
+
+    def retire(*args, **kwargs):
+        if not done:
+            def run():
+                try:
+                    done["saved"] = request()
+                except Exception as err:  # noqa: BLE001 - the test looks at it
+                    done["error"] = err
+            thread = threading.Thread(target=run, name="other request")
+            thread.start()
+            thread.join(30)
+            assert not thread.is_alive(), "the other request did not finish"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(packs, "_retire", retire)
+    return done
+
+
 def edit(other, rule_id):
     return lambda: other.patch("rules", rule_id, EDIT, actor="usr_engineer")
 
@@ -126,10 +151,11 @@ def test_an_upgrade_without_force_keeps_an_edit_saved_while_it_runs(app, root, o
     assert again["changed"] == [DELETED] and body_of(app, DELETED)["query"] == EDIT["query"]
 
 
-def test_an_upgrade_does_not_delete_a_dropped_rule_edited_while_it_runs(app, root, other):
+def test_an_upgrade_does_not_delete_a_dropped_rule_edited_while_it_runs(app, root, other,
+                                                                        monkeypatch):
     packs.install_pack(app.store, "demo", root=root)
     ship(root, [rule("deleted")], version=2)                # the pack drops `stopped`
-    engineer = just_before(app.store, "delete", STOPPED, edit(other, STOPPED))
+    engineer = just_before_the_dropped_rules_go(monkeypatch, edit(other, STOPPED))
 
     result = packs.install_pack(app.store, "demo", actor="usr_admin", root=root)
 
@@ -187,11 +213,11 @@ def test_a_rule_promoted_while_an_author_upgrades_goes_to_staging_and_is_named(a
     assert result["demoted"] == [DELETED] and result["updated"] == [DELETED]
 
 
-def test_an_author_does_not_delete_a_dropped_rule_that_was_promoted_meanwhile(app, root,
-                                                                              other):
+def test_an_author_does_not_delete_a_dropped_rule_that_was_promoted_meanwhile(
+        app, root, other, monkeypatch):
     packs.install_pack(app.store, "demo", root=root)
     ship(root, [rule("deleted")], version=2)                # the pack drops `stopped`
-    reviewer = just_before(app.store, "delete", STOPPED, status(other, STOPPED, "active"))
+    reviewer = just_before_the_dropped_rules_go(monkeypatch, status(other, STOPPED, "active"))
 
     result = packs.install_pack(app.store, "demo", actor="usr_author", root=root,
                                 can_promote=False)

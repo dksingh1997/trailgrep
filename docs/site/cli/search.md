@@ -89,6 +89,10 @@ note: Only the first 3 events are shown; narrow the time range, add a filter or 
 Event tables get wide. Pick the columns you want with the `table` stage, or use
 `--format json`.
 
+In `--format csv`, a heading or a value that a spreadsheet would run as a formula (it
+starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front, as in the
+server's export. Use `--format json` when a program needs the values as they are.
+
 `--format csv` prints a header line and one line per row, and nothing else, so it is
 safe to redirect:
 

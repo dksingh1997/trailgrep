@@ -30,7 +30,7 @@
 - The document holds no timings and no run id: the same data gives the same document.
 """
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.api import ApiError
 from trailgrep.dashboards.model import resolve_range
@@ -138,14 +138,24 @@ class Held(object):
     the limit let the query return (`meta.more`). `at_least` says that `of` is a lower
     bound: the engine could not count the matches on its own, or the read stopped early.
     `figure` says that what the part draws (its chart, its number) was built from the
-    kept rows alone; it is False for events, whose count is the engine's own."""
+    kept rows alone; it is False for events, whose count is the engine's own.
 
-    def __init__(self, result: Any, limit: int):
+    `staged` says that the query has a stage after its filter (`where`, `dedup`, `sort`,
+    `eval`, `head`). `meta.matched` is then what the filter matched before the stages
+    took events away or let them all through, so it is not how many events the query
+    returns. `recount` asks the same query for its count (`... | count`); `of` is that
+    number, and `total` holds it for a single number to print. A count that cannot be
+    had, or that did not read every event, leaves `of` a lower bound (`at_least`)."""
+
+    def __init__(self, result: Any, limit: int, staged: bool = False,
+                 recount: Optional[Callable[[], Any]] = None):
         meta = getattr(result, "meta", None) or {}
         self.meta = meta
         self.columns = getattr(result, "columns", None)
         self.cursor = None
         self.cut = None  # type: Optional[Dict[str, Any]]
+        self.staged = bool(staged)
+        self.total = None  # type: Optional[int]
         stopped = bool(meta.get("partial"))
         if self.columns is not None:
             rows = list(getattr(result, "rows", None) or [])
@@ -160,11 +170,43 @@ class Held(object):
             if meta.get("more") or meta.get("truncated"):
                 matched = _whole(meta.get("matched")) or 0
                 counted = meta.get("exact") is True and not stopped and matched > kept_rows
+                if self.staged:
+                    # What the filter matched is not what the stages let through: the
+                    # query is asked how many events it returns.
+                    matched, whole = (0, False) if stopped else _asked(recount)
+                    counted = whole and matched > kept_rows
+                    if counted:
+                        self.total = matched
+                    elif whole and matched == kept_rows == returned:
+                        # The query returns as many events as are kept (`head 100` under
+                        # a limit of 100): nothing was left out.
+                        return
                 returned = max(returned, matched if counted else max(matched, kept_rows + 1))
                 at_least = not counted
         if returned > kept_rows:
             self.cut = {"kept": kept_rows, "of": returned, "at_least": bool(at_least),
                         "limit": limit, "figure": self.columns is not None}
+
+
+def _asked(recount: Optional[Callable[[], Any]]) -> Tuple[int, bool]:
+    """(the number a query gave when it was asked for its count, that count covers every
+    event). (0, False) when there is nobody to ask, the count failed or its answer is
+    not one whole number: the caller then has a lower bound and says so, and the reason
+    a query fails is the part's own when the part itself fails."""
+    if recount is None:
+        return 0, False
+    try:
+        again = recount()
+    except Exception:  # noqa: BLE001 - no count is a lower bound, which the part reports
+        return 0, False
+    rows = getattr(again, "rows", None) or []
+    if getattr(again, "columns", None) is None or len(rows) != 1 or len(rows[0]) != 1:
+        return 0, False
+    number = _whole(rows[0][0])
+    if number is None:
+        return 0, False
+    meta = getattr(again, "meta", None) or {}
+    return number, not (meta.get("partial") or meta.get("unacknowledged"))
 
 
 def incomplete_of(meta: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -216,7 +258,11 @@ class Runner(object):
             parsed = parse(section["query"])
             # The one place the limit is applied: everything below reads `held`.
             held = Held(self.app.query(request, section["query"], start=start, end=end,
-                                       limit=limit, source="report"), limit)
+                                       limit=limit, source="report"), limit,
+                        staged=bool(parsed.stages),
+                        recount=lambda: self.app.query(
+                            request, section["query"] + " | count", start=start, end=end,
+                            limit=limit, source="report"))
             options = dict(section.get("options") or {})
             shown = _whole(options.get("rows"))
             options["rows"] = min(shown, limit) if shown else limit
@@ -227,6 +273,11 @@ class Runner(object):
             # cut result covers the buckets that were kept and no more.
             first, last = (None, None) if held.cut and held.cut["figure"] else (start, end)
             data = shape(kind, held, parsed, options, first, last)
+            if held.total is not None and data.get("kind") == "stat" \
+                    and data.get("at_least") is True:
+                # The query counted what it returns: that is the number, not the rows kept.
+                data = dict(data, value=held.total)
+                del data["at_least"]
             if held.columns is not None:
                 table = {"columns": list(held.columns),
                          "rows": [list(row) for row in held.rows or []]}
@@ -237,11 +288,13 @@ class Runner(object):
                 said = {"total_rows": held.cut["of"], "truncated": True}
                 if held.cut["at_least"]:
                     said["at_least"] = True
-                table.update(said)
-                if data.get("kind") == "table":
-                    data.pop("at_least", None)      # the cut says it, for both of them
-                    data.update(said)
-                elif data.get("kind") == "stat" and "total_rows" in data:
+                for found in (table, data) if data.get("kind") == "table" else (table,):
+                    found.update(said)
+                    if not held.cut["at_least"]:
+                        # The shaping marks events it cannot count on its own; here the
+                        # count is known, and every format gives the same second number.
+                        found.pop("at_least", None)
+                if data.get("kind") == "stat" and "total_rows" in data:
                     # The number is the first row's of every row the query returned,
                     # not of the rows that were kept.
                     data["total_rows"] = held.cut["of"]
@@ -249,7 +302,7 @@ class Runner(object):
                 # out); that it was made from the kept rows is in `cut`.
             block["data"], block["table"], block["cut"] = data, table, held.cut
             block["meta"] = {key: held.meta.get(key) for key in _META}
-            block["incomplete"] = incomplete_of(held.meta) or _lower_bound(data)
+            block["incomplete"] = incomplete_of(held.meta) or _lower_bound(data, held.staged)
         except Exception as err:  # noqa: BLE001 - the reason goes into the report
             block["status"] = "error"
             block["error"] = self._error(err)
@@ -354,14 +407,22 @@ class Runner(object):
         }
 
 
-def _lower_bound(data: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+def _lower_bound(data: Mapping[str, Any], staged: bool = False) -> Optional[Dict[str, Any]]:
     """A single number that says of itself that it is a lower bound (`at_least`): it is
     how many events were read, and more match. That is so for a filter the engine
-    cannot count on its own, and for a query with a stage after its filter, whose
-    events nothing counted. None for every other part. The data's own mark is read, so
-    a number of a query section and a number of a panel are held to the same rule."""
+    cannot count on its own, and for a query with a stage after its filter that was
+    asked for its count and gave none that covers every event (`staged`: a section
+    asks, and so does a dashboard for its panels). None for every other part. The
+    data's own mark is read, so a number of a query section and a number of a panel
+    are held to the same rule."""
     if data.get("kind") != "stat" or data.get("at_least") is not True:
         return None
+    if staged:
+        return {"code": LOWER_BOUND,
+                "message": "This number counts the events that were kept, and the query "
+                           "returns more: asked for its count, the query gave none that "
+                           "covers every event. Count them in the query, with `| count`, "
+                           "so that the part says why."}
     return {"code": LOWER_BOUND,
             "message": "This number counts the events that were read, and more match: "
                        "nothing counted the events this query returns. End the query "

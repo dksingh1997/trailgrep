@@ -98,7 +98,11 @@ def test_what_a_dead_worker_published_is_not_sent_again(tmp_path):
     assert all(record.status == DONE and record.events == 5 and not record.pending
                for record in last.values())
     # ... the engine is asked what became of the request, and nothing is sent again.
-    assert report["batches"] == []
+    # The worker that died never counted the ten events it stored. They are counted
+    # now: one request, under the name the meter wrote into its receipt, for the two
+    # files that ask about it.
+    assert [batch[:2] for batch in report["batches"]] == [("trail", 10)]
+    assert report["batches"][0][5] and report["batches"][0][6] is None
     assert sequences(tmp_path) == list(range(10))
 
 
@@ -135,12 +139,18 @@ def test_a_backfill_that_cannot_write_the_checkpoint_down_lets_nothing_be_publis
 
 def test_the_crew_gives_the_backfills_checkpoint_to_its_worker_processes():
     class Pool(object):
-        def get(self, save=None):
-            self.save = save
+        def get(self, save=None, take=None):
+            self.save, self.take = save, take
             return {"records": []}
 
     crew = parallel.Crew.__new__(parallel.Crew)
     crew.mode, crew.outstanding, crew._pool = "processes", 1, Pool()
     crew.checkpoint = save = lambda records: None
+    crew.so_far = None
     assert crew.take() == {"records": []}
-    assert crew._pool.save is save
+    assert crew._pool.save is save and crew._pool.take is None
+    # And what takes in the part of a chunk that a worker has finished so far.
+    crew.so_far = take = lambda part: None
+    crew.outstanding = 1
+    assert crew.take() == {"records": []}
+    assert crew._pool.save is save and crew._pool.take is take

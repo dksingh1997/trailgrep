@@ -105,6 +105,7 @@ from .aggregate import GroupBy, StatsPlan
 from .alerting import (MAX_SAMPLES, Detection, build_detection, epoch, group_key, group_records,
                        iso, sample_order)
 from .correlation import correlate
+from .delivery import raise_alert
 from .exceptions import ExceptionSet
 from .newvalue import SeenSet, history, narrowed
 from .packtables import table_refs, waiting_for
@@ -980,6 +981,8 @@ class Evaluator(object):
         there. What was found is recorded either way."""
         plan = self.plans[rule.id]
         self._unread = None
+        if rule.is_new_value:
+            self.seen.settle(rule)      # what the window before this one found new stays
         try:
             if rule.is_correlation:
                 mode, outcomes = "correlation", self._correlation(rule, slot)
@@ -993,6 +996,10 @@ class Evaluator(object):
         except Exception as err:  # noqa: BLE001 - one failing rule must not stop the others
             self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                     "time": iso(now)}
+            if rule.is_new_value:
+                # Nothing of this window was recorded: what it found new is new again
+                # when the window is evaluated again.
+                self.seen.take_back(rule)
             return []
         unread = self._unread
         self.errors.pop(rule.id, None)
@@ -1003,6 +1010,9 @@ class Evaluator(object):
             except Exception as err:  # noqa: BLE001 - a store that refuses one record
                 self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                         "time": iso(now)}
+                if rule.is_new_value:
+                    # A value counts as seen once its detection is recorded, not before.
+                    self.seen.take_back(rule, outcome.key)
                 continue
             if detection is not None:
                 out.append(detection)
@@ -1331,9 +1341,10 @@ class Evaluator(object):
             # The detection and its alert are recorded together or not at all. A
             # detection that was stored without its alert would pass for "this group
             # fired then" when the window is evaluated again, and the alert would
-            # never be opened.
-            alert = self.store.add_alerted(detection)
-            if alert is None:
+            # never be opened. The delivery is queued with them (`raise_alert`): a
+            # process that is killed here leaves no alert that is never sent.
+            if raise_alert(self.deliverer, self.store.add_alerted, detection,
+                           rule.to_dict) is None:
                 return None
         else:
             if not self.store.add_detection(detection):

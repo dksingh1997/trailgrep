@@ -336,6 +336,12 @@ under them how many rows there were and how many the other formats hold.
   there are, and the item is `partial`, with rows or without, as it is when the search
   of the audit index stopped early. Build the report again once the `sysindex` service
   has caught up (see [Audit log](../admin/audit.md)).
+- In the app, an item says what it lacks beside its status: **Not every row** for
+  `truncated`, **Partial** for a query that stopped at its scan limit (`meta.partial`)
+  and **Approximate** for `meta.approximate`. An item with nothing found whose query
+  stopped early says that matching events may exist. The evidence and each control say
+  how many items lack rows or events, and so does "Check the last 30 days" in the list
+  of packs. "Collected" without a mark is the whole answer of the query.
 - The event names in the queries follow each vendor's audit log as mapped by the sources
   that ship with Trailgrep. A source you mapped yourself is covered only when it fills the
   same `ecs.*` fields.
