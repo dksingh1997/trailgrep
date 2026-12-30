@@ -266,6 +266,22 @@ def test_the_events_that_wait_are_counted_up_to_a_number_at_the_cost_of_that_num
             small.audit_backlog(bad)
 
 
+def test_the_events_under_some_outbox_ids_are_read_whether_or_not_all_still_wait(stores):
+    # The system index service asks whether the events it is about to publish still wait.
+    store, clock = stores("one")
+    write(store, clock, 1200)
+    waiting = store.drain_audit(1200)
+    ids = [event["id"] for event in waiting]
+    assert store.audit_events(ids) == {event["id"]: event for event in waiting}
+    assert store.audit_events(iter(ids[:3])) == {event["id"]: event for event in waiting[:3]}
+    assert store.ack_audit(ids[:700]) == 700
+    assert sorted(store.audit_events(ids)) == ids[700:]
+    assert store.audit_events([]) == {} and store.audit_events([10 ** 9]) == {}
+    for bad in (["7"], [True], [2.5]):
+        with pytest.raises(ValidationError):
+            store.audit_events(bad)
+
+
 # ------------------------------------------------------------------ an outbox from before
 
 

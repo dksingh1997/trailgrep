@@ -46,6 +46,8 @@ from .secrets import REDACTED
 
 AUDIT_TYPE = "trailgrep:audit"
 MAX_DRAIN = 5000
+#: How many outbox ids one statement of `audit_events` asks for.
+ID_BATCH = 500
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 #: The millisecond of an outbox row, as SQL: the first 23 characters of its time,
 #: `2026-12-24T10:00:00.123`. Their order as text is the order in time.
@@ -271,6 +273,27 @@ class AuditMixin:
             event["id"] = outbox_id
             events.append(event)
         return events
+
+    def audit_events(self, ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
+        """The events that wait under some outbox ids, by outbox id. Each is what
+        `drain_audit` gives: the document to index, plus `id`. An id whose event is no
+        longer in the outbox (it was acknowledged since) is left out."""
+        wanted = []
+        for item in ids:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise ValidationError("audit ids must be integers", field="ids")
+            wanted.append(item)
+        found = {}  # type: Dict[int, Dict[str, Any]]
+        for start in range(0, len(wanted), ID_BATCH):
+            chunk = wanted[start:start + ID_BATCH]
+            with self._reading() as conn:  # type: ignore[attr-defined]
+                rows = conn.execute("SELECT id, event FROM audit_outbox WHERE id IN (%s)"
+                                    % ", ".join("?" * len(chunk)), chunk).fetchall()
+            for outbox_id, text in rows:
+                event = json.loads(text)
+                event["id"] = outbox_id
+                found[outbox_id] = event
+        return found
 
     def ack_audit(self, ids: Iterable[int]) -> int:
         """Remove delivered events from the outbox. Returns how many were removed."""
