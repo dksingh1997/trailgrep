@@ -1771,7 +1771,10 @@ class IndexFolder(object):
                                   "index %s: %s" % (self.name, refused))
             if not stored:
                 return False
-        sync_folder(self.path)
+        try:
+            sync_folder(self.path)
+        except OSError:
+            pass                         # as `sync_folder` itself: it is stored
         return True
 
     @staticmethod

@@ -193,6 +193,32 @@ def test_the_temporary_file_that_stayed_goes_when_it_is_old(tmp_path, monkeypatc
     assert files(tmp_path, ".tmp") == [] and state(tmp_path) == list(range(stored))
 
 
+def test_a_folder_that_is_not_synced_after_the_link_holds_the_record(tmp_path, monkeypatch):
+    """The record is linked and the call after it fails, the one that has the folder
+    written to disk. The record is stored, so the merge is done."""
+    writer, stored = filled(tmp_path)
+    link, sync, linked, failed = os.link, store.sync_folder, [], []
+
+    def links(source, target, *args, **kwargs):
+        link(source, target, *args, **kwargs)
+        if os.path.basename(os.fspath(target)).startswith(commit.PREFIX):
+            linked.append(target)
+
+    def fails(path):
+        if linked and not failed:
+            failed.append(path)
+            raise io_error(path)
+        return sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", links)
+        patch.setattr(store, "sync_folder", fails)
+        assert writer.compact("t") == 1
+    assert len(failed) == 1
+    assert state(tmp_path) == list(range(stored))
+    assert len(files(tmp_path, ".tgs")) == 1, "the merged segment, and it alone"
+
+
 # ------------------------------------------------- the record is not stored
 
 
