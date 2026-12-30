@@ -711,6 +711,26 @@ They say which code reads chunks and which writes them:
 With `--json` they are `chunk_reader` and `chunk_writer`: `native`, `python` or
 `reference`. [The chunk engine](../operations/chunk-engine.md) says how to choose.
 
+`engine show` waits for the engine no longer than `doctor` does. An engine that says it
+is there and then does not list its indexes fails the command with
+`could not list its indexes` and `the listing has not answered for 5 seconds`.
+
+When the built-in engine reads through search nodes, the row `search nodes` says how
+many of them answer, and a row `search node` follows for each one: its worker count,
+`at capacity`, `does not answer`, or `no host has this name`. The nodes are asked side
+by side and have 4.5 seconds together. A node that has not said what it is by then is
+listed as `does not answer`, also when it took the connection and is still sending its
+answer; the command does not wait for it and ends. At most 64 nodes are asked at once.
+A node that was not reached in the 4.5 seconds, because that many others were silent,
+is listed as `was not asked`: nothing is known of it.
+
+When the look at the nodes as a whole takes longer than a health check may take (30
+seconds unless the check bound of [Health](../operations/health.md) is set), the row
+says `could not be asked: no answer within 30 seconds` and the command goes on with
+the indexes. A name that is slow to look up can cause this. With `--json` the nodes
+are in `search_nodes`. When they could not be asked that key is absent and
+`search_nodes_error` says why.
+
 The address of a service with no engine named is refused, because the engine that is
 used then keeps a folder:
 
