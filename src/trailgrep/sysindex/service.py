@@ -90,6 +90,36 @@ def _parts(events: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
     return parts
 
 
+def keep_usage(store: Any, events: List[Mapping], now: float) -> int:
+    """Write usage events that no `sysindex` service took to the store, the way a
+    server that stops leaves its own: the service of the server that runs next writes
+    them to `_usage` (`drain_kept`). For the server app, whose `record_usage` keeps the
+    events in memory while it has no such service. Returns how many were kept: an
+    event that has no place in the index (no metric, an amount that is no number) or
+    is too large to keep is not. All that can be kept or nothing: what the store
+    raises is raised, and then nothing was written."""
+    nonce, docs = os.urandom(6).hex(), []
+    for number, event in enumerate(events):
+        try:
+            docs.append(shapes.finish(
+                shapes.usage_event(event, now, "%s#%d" % (nonce, number)), now))
+        except Exception:  # noqa: BLE001 - not an event of the index
+            continue
+    kept, done, work = Outbox(store), 0, deque(_parts(docs))
+    with store.transaction():
+        while work:
+            part = work.popleft()
+            try:
+                kept.add(KEPT_TOPIC + USAGE, {"events": part})
+                done += len(part)
+            except ValueError:
+                if len(part) > 1:
+                    half = len(part) // 2
+                    work.appendleft(part[half:])
+                    work.appendleft(part[:half])
+    return done
+
+
 def create(app: Any) -> "SysIndexService":
     return SysIndexService(app.store, app.engine, now=app.now, log=getattr(app, "log", None),
                            config=getattr(app, "config", None))
