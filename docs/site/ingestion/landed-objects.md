@@ -359,8 +359,14 @@ connection and for the files of a bucket connection:
 
 A file that cannot be read for what it holds (cut short, damaged compression) is given
 up after 3 attempts as before, and so is a file that the store says is not there any
-more. A [backfill](backfill.md) is a reader of its own: it counts every failed read as
-one of the 3 attempts, also one the store failed.
+more.
+
+A [backfill](backfill.md) does not count a read the store failed either. It counts the
+file in its `progress.objects_failed` and leaves it as one that is still to be read:
+the connection, or the next backfill, reads it when the store answers again. In a
+test, four backfills ran one after the other against a folder that listed a file and
+answered an I/O error to every read. The file had used up none of its attempts, and
+the backfill after the folder was back indexed its three events.
 
 ## Limits
 
