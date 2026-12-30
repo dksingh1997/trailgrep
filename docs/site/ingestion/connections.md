@@ -478,6 +478,12 @@ resume or rotate it while a run is under way: the run finishes with the settings
 started with, the connection is skipped until then, and the next run uses the new ones.
 So a change in the middle of a poll does not store the events of that poll twice.
 
+The runs go on a few threads beside the server's own. When the system has no thread to
+give (the log says "can't start new thread"), the connections are not stopped: the runs
+wait for the threads that are there, and when there is none yet they are made at the
+next tick, ten seconds later. A backfill that could not get its thread stays pending
+and starts at the next tick. The health checks of the connections go on meanwhile.
+
 Deleting a connection keeps the events:
 
 ```json

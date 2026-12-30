@@ -20,6 +20,10 @@ others; without `start()` (tests) a tick does everything itself, in order.
 
 `stop()` drops the runs that are queued and have not begun, and gives the ones that are
 under way `STOP_SECONDS` to end (`TRAILGREP_CONNECTIONS_STOP_SECONDS`).
+
+When the system has no thread to give ("can't start new thread"), a tick goes on. A
+run waits for the run threads that are there; when there is none, it is not begun and
+is due again at the next tick, and a backfill stays pending until then.
 """
 
 from __future__ import annotations
@@ -27,8 +31,8 @@ from __future__ import annotations
 import os
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from trailgrep.ingest import MemoryFileState, SqliteFileState
 from trailgrep.streams.state import MemoryStreamState, SqliteStreamState
@@ -81,6 +85,17 @@ def create(app: Any) -> "ConnectionsService":
     return ConnectionsService(app)
 
 
+class _Handed(object):
+    """A call on its way to a run thread. `call` is None once it must not be made: it
+    was handed over when the service had no thread at all."""
+
+    __slots__ = ("call", "args")
+
+    def __init__(self, call: Callable[..., Any], args: Any):
+        self.call = call  # type: Optional[Callable[..., Any]]
+        self.args = args
+
+
 class ConnectionsService(object):
     """See the module text. `clients` is where every outbound call is made; tests pass
     one built around fake transports."""
@@ -107,11 +122,19 @@ class ConnectionsService(object):
         self.rules_dir = rules_dir
         self.threaded = False
         self._pool: Optional[ThreadPoolExecutor] = None
-        #: What was handed to the run threads and has not ended (`_submit`).
-        self._futures: Set[Future] = set()
         #: Set from `stop` until the next `start`: a queued run does not begin.
         self._stopping = threading.Event()
         self._lock = threading.Lock()
+        #: How many calls the run threads are making now (`_begin`); `_idle` is told
+        #: when one ends.
+        self._going = 0
+        self._idle = threading.Condition(self._lock)
+        #: Whether the pool has a thread: one hand-over to it went well.
+        self._has_threads = False
+        #: For one tick: the system gave no thread and there is none, so nothing more
+        #: is handed over; and what the system said when it last refused a thread.
+        self._no_thread = False
+        self._refused: Optional[str] = None
         self._cancel: Dict[str, threading.Event] = {}
         self._backfill_threads: Dict[str, threading.Thread] = {}
         self._next_monitor = 0.0
@@ -310,8 +333,22 @@ class ConnectionsService(object):
                     continue
                 thread = threading.Thread(target=backfills.run, args=(self, backfill_id),
                                           name="trailgrep-backfill-" + backfill_id, daemon=True)
-                self._backfill_threads[backfill_id] = thread
-            thread.start()
+                try:
+                    # Under the lock, and kept only once it runs: `stop` joins what it
+                    # finds here, and a thread that never started cannot be joined.
+                    thread.start()
+                except RuntimeError as err:
+                    refused = "%s: %s" % (type(err).__name__, err)
+                else:
+                    refused = None
+                    self._backfill_threads[backfill_id] = thread
+            if refused is not None:
+                # Nothing was taken: the backfill is pending as before, and so are the
+                # ones after it. The next tick starts them.
+                self.app.log("connections: the system gave no thread for the backfill %s "
+                             "(%s). It stays pending and is started at the next tick."
+                             % (backfill_id, refused))
+                break
             count += 1
         return count
 
@@ -324,6 +361,7 @@ class ConnectionsService(object):
         with self._lock:
             self._pool = ThreadPoolExecutor(max_workers=RUN_THREADS,
                                             thread_name_prefix="trailgrep-connection")
+            self._has_threads = False
             self._stopping.clear()
             self.threaded = True
 
@@ -355,13 +393,15 @@ class ConnectionsService(object):
                 event.set()
             threads = list(self._backfill_threads.values())
             pool, self._pool = self._pool, None
-            handed = list(self._futures)
         deadline = time.monotonic() + STOP_SECONDS
         if pool is not None:
+            # What is queued is dropped here, and what a thread takes up from now on
+            # is not begun (`_begin`): only the calls under way are waited for.
             pool.shutdown(wait=False, cancel_futures=True)
-            # What was queued is cancelled now and never ends: only the rest is waited for.
-            begun = [future for future in handed if not future.cancelled()]
-            going = len(wait(begun, timeout=STOP_SECONDS).not_done)
+            with self._lock:
+                while self._going and time.monotonic() < deadline:
+                    self._idle.wait(max(0.0, deadline - time.monotonic()))
+                going = self._going
             if going:
                 self.app.log("connections: %d run(s) were still going %s seconds after "
                              "the service was asked to stop and are left to end by "
@@ -377,19 +417,48 @@ class ConnectionsService(object):
         self.worker.close()
 
     def _submit(self, call: Callable[..., Any], *args: Any) -> bool:
-        """Hand a call to the run threads of a started service. False when there are
-        none: the service was not started, or it is stopping."""
+        """Hand a call to the run threads of a started service. False when it was not
+        taken: the service was not started, it is stopping, or the system gave no
+        thread for it and the service has none. What was not taken is due again at
+        the next tick."""
+        handed = _Handed(call, args)
         with self._lock:
-            if not self.threaded or self._pool is None:
+            if not self.threaded or self._pool is None or self._no_thread:
                 return False
-            future = self._pool.submit(call, *args)
-            self._futures.add(future)
-        future.add_done_callback(self._ended)
+            try:
+                self._pool.submit(self._begin, handed)
+            except RuntimeError as err:
+                # "can't start new thread": the pool wanted one more thread for this
+                # call and the system had none. The pool has put the call in its queue
+                # before it asked.
+                self._refused = "%s: %s" % (type(err).__name__, err)
+                if not self._has_threads:
+                    # Nobody is there to take it. Left as it is, it would be begun
+                    # ticks later, when a thread can be started again, beside the run
+                    # that tick hands over: so it is taken back, and this tick hands
+                    # over nothing more.
+                    handed.call = handed.args = None
+                    self._no_thread = True
+                    return False
+                # A thread that is there takes it as soon as it is free.
+            else:
+                self._has_threads = True
         return True
 
-    def _ended(self, future: Future) -> None:
+    def _begin(self, handed: _Handed) -> None:
+        """On a run thread: make the call that was handed over, unless it was taken
+        back or the service was stopped in the meantime."""
         with self._lock:
-            self._futures.discard(future)
+            call, args = handed.call, handed.args
+            if call is None or self._stopping.is_set():
+                return
+            self._going += 1
+        try:
+            call(*args)
+        finally:
+            with self._lock:
+                self._going -= 1
+                self._idle.notify_all()
 
     def tick(self, now: Optional[float] = None) -> Dict[str, int]:
         """Run every active connection's due work, then pending backfills, then the
@@ -404,6 +473,7 @@ class ConnectionsService(object):
         # Decided once: a service that is stopped during this tick hands out nothing
         # more (`_submit` answers False) and the tick does not do the work itself.
         threaded = self.threaded and self._pool is not None
+        self._no_thread, self._refused = False, None
         # First what the configuration asks for, so a stream entry runs on this tick.
         self.configured.tick(now, self._submit if threaded else None)
         if threaded:
@@ -440,6 +510,14 @@ class ConnectionsService(object):
             elif self._submit(landed.sweep_safely, self, now):
                 # Listing a large store takes a while: beside the runs, not before them.
                 self._next_landed = now + landed.SWEEP_SECONDS
+        if self._no_thread:
+            self.app.log("connections: the system gave no thread to run on (%s), and "
+                         "the service has none yet. %d run(s) were not begun and are due "
+                         "again at the next tick." % (self._refused, skipped))
+        elif self._refused is not None:
+            self.app.log("connections: the system gave no further thread to run on "
+                         "(%s). The runs wait for the threads that are there."
+                         % (self._refused,))
         return {"ran": ran, "skipped": skipped, "backfills": ran_backfills,
                 "detections": changes}
 
