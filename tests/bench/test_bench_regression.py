@@ -243,6 +243,62 @@ def test_fault_evidence_is_rechecked_even_if_harness_said_passed(tmp_path, case)
         with pytest.raises(gate.EvidenceError):
             gate._drills(auto)
 
+def test_a_node_without_memory_may_be_started_often_and_has_to_run_at_the_end(tmp_path):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    std = json.loads(drills[0].read_text())
+    ooms = [drill for drill in std["drills"] if drill["kind"] == "oom"]
+    assert [(drill["phase"], drill["target"]) for drill in ooms] == [
+        ("ingest", "writer5"), ("search", "reader2")]
+    # What the 24 GB rounds have at the end of the two: Docker started the node again
+    # until the drill gave its memory back.
+    for drill, name in zip(ooms, ("writer5", "reader2")):
+        drill["states"][name]["restarts"] = 8
+    gate._drills(std)
+    save(drills[0], std)
+    assert gate.compare(base, candidate, drills)["passed"] is True
+    ooms[0]["states"]["writer5"]["restarts"] = 400
+    gate._drills(std)
+    # It still has to be there, as itself, and not killed once more.
+    for state in (dict(running=False), dict(oom_killed=True), dict(exit=137), dict(restarts=-1),
+                  dict(restarts=True), dict(restarts=8.0), dict(restarts=None)):
+        broken = json.loads(json.dumps(std))
+        broken["drills"][std["drills"].index(ooms[1])]["states"]["reader2"].update(state)
+        with pytest.raises(gate.EvidenceError, match="missing running drill target"):
+            gate._drills(broken)
+    broken = json.loads(json.dumps(std))
+    del broken["drills"][std["drills"].index(ooms[0])]["states"]["writer5"]
+    with pytest.raises(gate.EvidenceError):
+        gate._drills(broken)
+
+
+@pytest.mark.parametrize("number", range(len(gate.fleet_drills.INGEST_PLAN)
+                                         + len(gate.fleet_drills.SEARCH_PLAN)))
+def test_any_other_drill_leaves_its_target_started_three_times_at_most(tmp_path, number):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    std = json.loads(drills[0].read_text())
+    drill = std["drills"][number]
+    name = sorted(drill["states"])[-1]
+    drill["states"][name]["restarts"] = gate.MOST_RESTARTS
+    gate._drills(std)
+    drill["states"][name]["restarts"] = gate.MOST_RESTARTS + 1
+    if drill["kind"] in gate.UNBOUNDED_RESTARTS:
+        gate._drills(std)
+        return
+    with pytest.raises(gate.EvidenceError, match="missing running drill target"):
+        gate._drills(std)
+    save(drills[0], std)
+    outcome = gate.compare(base, candidate, drills)
+    assert not outcome["passed"] and outcome["hard_failures"] and not outcome["metrics"]
+
+
+def test_only_a_drill_that_takes_memory_away_has_no_bound():
+    assert gate.UNBOUNDED_RESTARTS == ("oom", "squeeze") and gate.MOST_RESTARTS == 3
+    kinds = {kind for _, kind, _, _ in gate.fleet_drills.INGEST_PLAN}
+    kinds |= {kind for kind, _, _ in gate.fleet_drills.SEARCH_PLAN}
+    assert "oom" in kinds and "pause" in kinds and "squeeze" not in kinds
+    assert "squeeze" in gate.fleet_drills.SHORTAGE_KINDS
+
+
 @pytest.mark.parametrize("field, value, accepted", [
     ("writer_lease_notices", {"writer4.log": 1}, True),
     ("writer_lease_notices", {"writer4.log": 2, "writer2.log": 1, "again3.out": 1}, True),

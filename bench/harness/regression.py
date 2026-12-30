@@ -20,6 +20,13 @@ FIXED_READS = {"known": 1, "bench": 48, "cold": 12, "swept_check": 6, "size": 1,
                "runwarmer": 6, "varied": 10, "runfresh": 10, "runrepeat": 10}
 FAULTS = {"before_receipt", "published_before_progress"}
 HIGHER_IS_BETTER = {"warm_qps", "ingest_events_s"}
+#: How often Docker may have started a drill target again by the end of its drill.
+MOST_RESTARTS = 3
+#: The drills that have no such bound. A node whose memory is taken away is killed and
+#: started again by Docker for as long as the drill holds, and how often depends on how
+#: fast the node fills what it is left with: five to nine times in the 24 GB rounds.
+#: The node still has to be running at the end, with status 0 and not killed.
+UNBOUNDED_RESTARTS = ("oom", "squeeze")
 
 
 class EvidenceError(ValueError):
@@ -192,7 +199,8 @@ def _drills(report):
                  "missing standard phases or merge kills")
         for drill in report["drills"]:
             nodes = drill.get("states") or {}
-            _require(nodes and all(fleet_drills._running(s) and s["restarts"] <= 3
+            most = math.inf if drill["kind"] in UNBOUNDED_RESTARTS else MOST_RESTARTS
+            _require(nodes and all(fleet_drills._running(s) and s["restarts"] <= most
                                    for s in nodes.values()), "missing running drill target")
             ready = {n for n in nodes if n.startswith(("reader", "writer"))}
             _require(ready == set(drill.get("ready", [])), "incomplete post-fault readiness")

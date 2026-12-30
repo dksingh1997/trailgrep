@@ -140,7 +140,12 @@ change in the additional storage percentage.
   The automatic paired crash plan has no quiet search phase. It must instead
   show both monitored pairs recovering, all four restart counts advancing
   once, and successful searches from both clients in each fault window.
-  Each tested node must recover and be ready near shutdown. A container
+  Each tested node must recover and be ready near shutdown. At the end of
+  a standard drill every target must be running with at most three
+  container restarts. The two `oom` drills are exempt from that count:
+  Docker restarts the node until the drill restores its memory, five to
+  nine times in the recorded rounds. The node must still end the drill
+  running, with exit status 0 and not OOM-killed. A container
   traceback fails the run. The standard plan requires all phases,
   monitoring and both merge interruptions. Partial runs cannot certify the
   standard plan.
