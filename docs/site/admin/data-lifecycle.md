@@ -566,6 +566,17 @@ restriction filter or because the index is outside the role's indexes, cannot de
 from it: the answer is 403. A deletion would otherwise remove events its author cannot
 see.
 
+That caller is given no number of the events they cannot see. The refusal says that the
+role hides some of the matching events, not how many. In a preview `already_pending` is
+0 for a caller whose roles hide rows or fields of the index, because it is counted over
+the whole index. The refusal itself still tells the caller that an event they cannot
+see matches the filter they sent, so give `events:delete` and `settings:write` to roles
+that read the whole index where that must stay unknown.
+
+The same caller sees the index in `GET /v1/indexes` with figures of their own. Under a
+restriction filter `events`, `earliest_at` and `latest_at` are counted by searches run
+as the caller, `size_bytes` is null and `pending_deletion_events` is 0.
+
 ## Audit events
 
 | Action | When | Detail |

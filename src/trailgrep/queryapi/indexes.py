@@ -21,9 +21,13 @@ Where each part comes from:
 - `profile`: `engine.index_caps(name)`. The engine is the only record of it (event-model.md
   section 7); an engine without profiles has `full`.
 - `events`, `size_bytes` and the time span (`earliest_at`, `latest_at`):
-  `engine.describe(name)` when the engine has it (Quickwit). Otherwise they are counted
+  `engine.describe(name)` when the engine has it (Quickwit, the built-in engine).
+  Otherwise they are counted
   with two queries as the caller, `size_bytes` is null, and `earliest_at` is null when
   the index is too large to read to its start. All four are null when they cannot be read.
+  The engine's figures are for the whole index, so a caller whose roles put a
+  restriction filter on the index is never given them: such a caller gets the counted
+  ones, whatever the engine.
 - `sources`: the source types (`_type`) of its events, most frequent first, from one
   `top` query as the caller, kept for five minutes for each data scope. Empty when it
   cannot be read.
@@ -230,7 +234,8 @@ class IndexManager(object):
         # a query made (an engine that does not describe its indexes) has left them out
         # already, so none of that count is being removed.
         removing = 0
-        if callable(getattr(engine, "describe", None)) and view["events"]:
+        if callable(getattr(engine, "describe", None)) and view["events"] \
+                and self._sees_every_event(request, public):
             removing = min(lifecycle.pending_deletion_events(self.app).get(public, 0),
                            view["events"])
         view["pending_deletion_events"] = removing
@@ -274,9 +279,17 @@ class IndexManager(object):
                          % (public, type(err).__name__, err))
             return dict(_NO_STATS)
 
+    @staticmethod
+    def _sees_every_event(request: Any, public: str) -> bool:
+        """False for a caller whose roles put a restriction filter on the index: the
+        engine's own figures count the events that filter hides, so such a caller gets
+        figures counted by queries run as themselves."""
+        from ..server.visibility import Visibility
+        return Visibility.of(request).every_event(public)
+
     def _read_stats(self, request: Any, engine_name: str, public: str) -> Dict[str, Any]:
         describe = getattr(self.app.engine, "describe", None)
-        if callable(describe):
+        if callable(describe) and self._sees_every_event(request, public):
             found = describe(engine_name) or {}
             return {"events": found.get("num_published_docs"),
                     "size_bytes": found.get("size_published_splits"),

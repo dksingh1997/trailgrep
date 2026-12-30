@@ -125,6 +125,13 @@ def _system() -> Any:
     return Principal.system()
 
 
+def _reads_whole(request: Any, public: str) -> bool:
+    """False for a caller whose data scope hides a part of the index: rows (a restriction
+    filter) or fields (a mask). A number counted over the whole index is not for them."""
+    from ..server.visibility import Visibility
+    return Visibility.of(request).every_event(public, whole=True)
+
+
 def _refused(err: BaseException) -> bool:
     """True when the engine turned a delete request down before it did anything (see
     `REFUSALS`). False leaves open whether some of the events were removed."""
@@ -483,9 +490,11 @@ class Deletions(object):
         count = visible_count(_system())
         mine = visible_count(request)
         if mine != count:
-            raise forbidden("Your role does not show you every event this filter matches (%d "
-                            "of %d), so you cannot delete them. A restriction filter or a "
-                            "data scope hides the rest." % (mine, count), index=public)
+            # No figures: the two counts apart are the number of events hidden from the
+            # caller that the filter matches.
+            raise forbidden("Your role does not show you every event this filter matches, so "
+                            "you cannot delete them. A restriction filter or a data scope "
+                            "hides the rest.", index=public)
         samples = []  # type: List[Dict[str, Any]]
         if count:
             samples = verified(request, format_query(scan), limit=SAMPLE).events or []
@@ -562,8 +571,11 @@ class Deletions(object):
         engine_query, engine_text, matched = self._plan(engine_name, parsed, start, end)
         count, samples, scan = self._visible(request, public, parsed, start, end)
         copies = self._copies(scan, start, end, count)
+        # Matching events that an earlier deletion hides already: counted over the whole
+        # index, so a caller who sees a part of it is told of none.
+        waiting = max(matched - count, 0) if _reads_whole(request, public) else 0
         preview = {"index": public, "query": text, "start": rfc3339(start), "end": rfc3339(end),
-                   "count": count, "already_pending": max(matched - count, 0),
+                   "count": count, "already_pending": waiting,
                    "samples": samples, "copies": copies, "engine_query": engine_text}
         if dry:
             return dict(preview, dry_run=True)
