@@ -5,7 +5,7 @@
     journal.hold("queued", "", now, {"detection": ...})        # accepted: it waits here
     rows = journal.claim(me, period)                           # what nobody holds is mine now
     journal.owns(me, seq)                                      # still mine? then send it
-    journal.hold("digest", sink_id, opened_at, alert, owner=me)   # held for a digest of mine
+    journal.hold_once("digest", sink_id, opened_at, alert, owner=me)  # held for my digest
     batch, alerts, total = journal.take("digest", sink_id, me)    # the open ones are sent now
     with journal.transaction():                                # with the delivery record,
         record_delivery(...)                                   # or not at all
@@ -25,6 +25,12 @@ A row of a digest or a summary has no `batch` while its window is open. `take` g
 the open rows of one sink a batch when they are sent, and `settle` removes the batch
 together with the delivery record, in one transaction: after a kill there is either the
 record and nothing held, or no record and the alerts still here, to be sent again.
+
+An alert is held once for a sink (`hold_once`). A process can be killed after it held
+an alert and before it wrote down that it did; the alert is then delivered again by
+the next process, which holds it again. The row that is there already is the alert:
+a second one would put it into the digest twice. `holds` says whether a sink has an
+alert, for a caller that knows nothing of the sink yet.
 
 **One holder for every row.** Several processes can share a metadata store, and at a
 hand-over of the worker lease two of them deliver for a while. A row is sent by the one
@@ -71,16 +77,18 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS detect_held ("
     "seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, sink_id TEXT NOT NULL, "
     "opened_at REAL NOT NULL, batch TEXT, body TEXT NOT NULL, at REAL NOT NULL, "
-    "owner TEXT, claims INTEGER NOT NULL DEFAULT 0)",
+    "owner TEXT, claims INTEGER NOT NULL DEFAULT 0, ident TEXT)",
     "CREATE TABLE IF NOT EXISTS detect_claimants ("
     "owner TEXT PRIMARY KEY, place TEXT, pid INTEGER, seen REAL NOT NULL)",
 )
-#: Columns the first form of the table did not have. Its rows are nobody's.
-_ADDED = (("owner", "TEXT"), ("claims", "INTEGER NOT NULL DEFAULT 0"))
+#: Columns the first form of the table did not have. Its rows are nobody's, and they
+#: do not say which alert they hold (`ident`: the id of the detection).
+_ADDED = (("owner", "TEXT"), ("claims", "INTEGER NOT NULL DEFAULT 0"), ("ident", "TEXT"))
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS detect_held_sink ON detect_held (kind, sink_id, seq)",
     "CREATE INDEX IF NOT EXISTS detect_held_batch ON detect_held (batch)",
     "CREATE INDEX IF NOT EXISTS detect_held_owner ON detect_held (owner, kind, seq)",
+    "CREATE INDEX IF NOT EXISTS detect_held_alert ON detect_held (sink_id, ident)",
 )
 _COLUMNS = "seq, kind, sink_id, opened_at, batch, body, at, owner, claims"
 
@@ -165,6 +173,12 @@ def journal_of(store: Any, clock: Optional[Callable[[], float]] = None) -> Optio
 def _parts(numbers: Sequence[int]) -> Iterator[List[int]]:
     for start in range(0, len(numbers), _PART):
         yield list(numbers[start:start + _PART])
+
+
+def _ident(kind: str, body: Dict[str, Any]) -> Optional[str]:
+    """Which alert a row of a digest or a summary holds: the id of its detection."""
+    found = body.get("detection_id") if kind != QUEUED else None
+    return found if isinstance(found, str) and found else None
 
 
 def _body(text: Any) -> Dict[str, Any]:
@@ -252,24 +266,66 @@ class Journal(object):
         it is free for whoever claims it. Raises when it cannot be written, for a body
         that is not a JSON object, and `Full` when `most` rows of this kind wait
         already: the caller then knows that this alert is in memory only."""
-        if kind not in KINDS:
-            raise ValueError("a held alert is one of: %s" % ", ".join(KINDS))
-        if not isinstance(body, dict):
-            raise ValueError("a held alert is a JSON object")
-        text = json.dumps(body, separators=(",", ":"))
+        text = self._text(kind, body)
         moment = self._now(now)
         with self._changing() as conn:
             if most is not None and most > 0 and int(conn.execute(
                     "SELECT COUNT(*) FROM detect_held WHERE kind = ?",
                     (kind,)).fetchone()[0]) >= most:
                 raise Full("%d alerts wait already" % most)
-            if owner is not None:
-                self._seen(conn, owner, moment)
-            return int(conn.execute(
-                "INSERT INTO detect_held (kind, sink_id, opened_at, batch, body, at, owner, "
-                "claims) VALUES (?, ?, ?, NULL, ?, ?, ?, 0)",
-                (kind, str(sink_id), float(opened_at), text, moment,
-                 owner.name if owner is not None else None)).lastrowid)
+            return self._insert(conn, kind, sink_id, opened_at, body, text, moment, owner)
+
+    def hold_once(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any],
+                  now: Optional[float] = None, owner: Optional[Claimant] = None
+                  ) -> Tuple[int, bool]:
+        """Write one alert that is held for the digest or the summary of a sink, unless
+        that sink holds this alert already: a row with the same detection id, open or
+        being sent, whoever holds it. Returns the number of the row and whether it was
+        written now. An alert without a detection id is always written."""
+        text = self._text(kind, body)
+        ident = _ident(kind, body)
+        moment = self._now(now)
+        with self._changing() as conn:
+            if ident is not None:
+                found = conn.execute(
+                    "SELECT seq FROM detect_held WHERE sink_id = ? AND ident = ? AND kind = ? "
+                    "ORDER BY seq LIMIT 1", (str(sink_id), ident, kind)).fetchone()
+                if found is not None:
+                    if owner is not None:
+                        self._seen(conn, owner, moment)
+                    return int(found[0]), False
+            return self._insert(conn, kind, sink_id, opened_at, body, text, moment,
+                                owner), True
+
+    def holds(self, kind: str, sink_id: str, body: Dict[str, Any]) -> bool:
+        """Whether a sink holds this alert for its digest or its summary already: a row
+        with its detection id, open or being sent, whoever holds it."""
+        ident = _ident(kind, body) if isinstance(body, dict) else None
+        if ident is None or kind not in KINDS:
+            return False
+        with self._changing() as conn:
+            return conn.execute(
+                "SELECT 1 FROM detect_held WHERE sink_id = ? AND ident = ? AND kind = ? "
+                "LIMIT 1", (str(sink_id), ident, kind)).fetchone() is not None
+
+    @staticmethod
+    def _text(kind: str, body: Dict[str, Any]) -> str:
+        if kind not in KINDS:
+            raise ValueError("a held alert is one of: %s" % ", ".join(KINDS))
+        if not isinstance(body, dict):
+            raise ValueError("a held alert is a JSON object")
+        return json.dumps(body, separators=(",", ":"))
+
+    def _insert(self, conn: Any, kind: str, sink_id: str, opened_at: float,
+                body: Dict[str, Any], text: str, moment: float,
+                owner: Optional[Claimant]) -> int:
+        if owner is not None:
+            self._seen(conn, owner, moment)
+        return int(conn.execute(
+            "INSERT INTO detect_held (kind, sink_id, opened_at, batch, body, at, owner, "
+            "claims, ident) VALUES (?, ?, ?, NULL, ?, ?, ?, 0, ?)",
+            (kind, str(sink_id), float(opened_at), text, moment,
+             owner.name if owner is not None else None, _ident(kind, body))).lastrowid)
 
     # -- who holds what ------------------------------------------------------------
 

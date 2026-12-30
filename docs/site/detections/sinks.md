@@ -294,6 +294,12 @@ replaced), the process that next does the delivery work takes up what waited:
 | A digest or a summary that was being sent | Sends it again at once, with the same alerts in the same order |
 | Alerts held back by a rate limit | Sends the summary when the minute is over, or at once when it ended while no process ran |
 
+A sink holds an alert once. A process can be killed after it put an alert into a digest
+and before it wrote the delivery record that says so. The next process delivers that
+alert again, finds it in the digest and leaves it there: the digest names the alert
+once. The same holds for an alert that a rate limit held back, and for
+[case messages](#case-messages).
+
 A process that is stopped in the normal way still sends its open digests before it ends.
 What it has no time left for stays in the store for the next start.
 
