@@ -35,11 +35,18 @@ def client_of(app, request=None):
 
 # -------------------------------------------------------------------------- list_alerts
 
+#: A role that reads one index: it sees the alerts made from that index and no other.
+SCOPED = {"name": "cloud-reader", "indexes": ["cloudtrail"],
+          "permissions": ["agents:use", "query:run", "alerts:read"]}
 
-def alert(number, seconds_ago):
-    return {"rule_id": "rule.%d" % (number % 7), "severity": "high", "status": "open",
+
+def alert(number, seconds_ago, **changes):
+    """An alert as the product stores it: `time` and `created_at` are the same moment."""
+    body = {"rule_id": "rule.%d" % (number % 7), "severity": "high", "status": "open",
             "title": "Alert %d" % number, "group": {"user": "user%d" % number},
-            "count": 1, "created_at": stamp(seconds_ago)}
+            "count": 1, "created_at": stamp(seconds_ago), "time": stamp(seconds_ago)}
+    body.update(changes)
+    return body
 
 
 def alerts_app(newer, older=5):
@@ -52,68 +59,130 @@ def alerts_app(newer, older=5):
     return app
 
 
+def read_alerts(app, monkeypatch):
+    """Counts the alerts the store hands out from here on: `read_alerts(...)[0]`."""
+    count, whole = [0], app.store.list
+
+    def counting(kind, *args, **kwargs):
+        page = whole(kind, *args, **kwargs)
+        if kind == "alerts":
+            count[0] += len(page.items)
+        return page
+
+    monkeypatch.setattr(app.store, "list", counting)
+    return count
+
+
 TWENTY_DAYS_AGO = {"start": "-21d", "end": "-19d", "limit": 50}
 
 
-def test_list_alerts_does_not_say_no_alert_matches_when_it_stopped_looking(monkeypatch):
-    """The time range is checked alert by alert over the newest alerts, and the tool
-    stops after a bound. Five alerts of twenty days ago lie behind that many newer
-    ones: the note "more alerts match" was written and then replaced by "No alert
-    matches these filters." because the list was empty."""
-    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", BOUND)
-    client = client_of(alerts_app(BOUND))
-    payload = ok(client, "list_alerts", TWENTY_DAYS_AGO)
-    assert payload["alerts"] == [] and payload["partial"] is True
-    assert payload["scanned"] == BOUND
-    assert payload["note"].startswith("Not all alerts were looked at: this call read the "
-                                      "newest %d " % BOUND)
-    assert "None of them matches; an older alert may." in payload["note"]
-    assert "No alert matches" not in payload["note"]
-    # ...and the call that goes on from there reaches them
-    rest = ok(client, "list_alerts", dict(TWENTY_DAYS_AGO, cursor=payload["next"]))
-    assert rest["returned"] == 5 and "partial" not in rest and "next" not in rest
-    assert sorted(item["title"] for item in rest["alerts"]) == ["Alert %d" % n for n in range(5)]
+def titles(payload):
+    return [item["title"] for item in payload["alerts"]]
 
 
-def test_calls_that_go_on_from_next_read_every_alert_once(monkeypatch):
-    """Three calls reach alerts behind two bounds. An alert stored between the calls is
-    newer than where the next one goes on from, so it is neither repeated nor in the way."""
-    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
+def test_a_narrower_time_range_reduces_what_list_alerts_reads(monkeypatch):
+    """The range was checked alert by alert over every alert read, newest first, so five
+    alerts of twenty days ago cost a read of the 400 newer ones, and lay out of reach
+    behind more of them than one call reads. The store now reads the range."""
     app = alerts_app(400)
+    count = read_alerts(app, monkeypatch)
+    payload = ok(client_of(app), "list_alerts", TWENTY_DAYS_AGO)
+    assert sorted(titles(payload)) == ["Alert %d" % n for n in range(5)]
+    assert count[0] == 5, "the alerts outside the range are not read"
+    assert "partial" not in payload and "next" not in payload and "note" not in payload
+
+
+def test_the_range_of_list_alerts_is_decided_by_the_instant():
+    """The time of an alert was compared as text. A time written with an offset names
+    another instant than its digits read: one alert inside the range was left out and
+    one outside was listed."""
+    app = make_app({})
+    end = NOW - 86400
+
+    def local(moment, hours):
+        text = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(moment + hours * 3600))
+        return "%s%+03d:00" % (text, hours)
+
+    inside, outside = local(end - 1800, 2), local(end + 1800, -2)
+    app.store.create("alerts", alert(1, 0, created_at=inside, time=inside))
+    app.store.create("alerts", alert(2, 0, created_at=outside, time=outside))
+    app.store.create("alerts", alert(3, 86400 + 7200))
+    payload = ok(client_of(app), "list_alerts", {"start": "-3d", "end": "-1d"})
+    assert sorted(titles(payload)) == ["Alert 1", "Alert 3"]
+
+
+def test_list_alerts_gives_next_whenever_the_list_is_cut():
+    """A list cut by `limit` said "more alerts match" and gave nothing to go on from.
+    `next` carries the range of its call, so the call that goes on needs no times and a
+    relative one that has moved on since changes nothing."""
+    app = alerts_app(25)
     client = client_of(app)
-    first = ok(client, "list_alerts", TWENTY_DAYS_AGO)
-    assert first["alerts"] == [] and first["scanned"] == 200
-    app.store.create("alerts", alert(999, 20 * 86400))
-    second = ok(client, "list_alerts", dict(TWENTY_DAYS_AGO, cursor=first["next"]))
-    assert second["alerts"] == [] and second["partial"] is True and second["scanned"] == 200
+    first = ok(client, "list_alerts", {"start": "-3d", "limit": 10})
+    assert first["returned"] == 10 and first["note"].startswith("More alerts match.")
+    assert "partial" not in first
+    app.store.create("alerts", alert(999, 30))       # arrives between two calls
+    second = ok(client, "list_alerts", {"cursor": first["next"], "limit": 10})
+    third = ok(client, "list_alerts", {"cursor": second["next"], "start": "-9d", "limit": 10})
+    assert (second["returned"], third["returned"]) == (10, 5) and "next" not in third
+    seen = titles(first) + titles(second) + titles(third)
+    assert seen == ["Alert %d" % (124 - n) for n in range(25)], "each once, newest first"
+    exact = ok(client, "list_alerts", {"start": "-3d", "limit": 26})
+    assert exact["returned"] == 26 and "next" not in exact and "note" not in exact
+
+
+def scoped_app(hidden, seen=3):
+    """`seen` alerts of an index the role above reads, behind `hidden` newer ones of
+    another index."""
+    app = make_app({})
+    for number in range(seen):
+        app.store.create("alerts", alert(number, 5000 + number,
+                                         provenance={"indexes": ["cloudtrail"]}))
+    for number in range(hidden):
+        app.store.create("alerts", alert(100 + number, 60 + number,
+                                         provenance={"indexes": ["hr"]}))
+    return app
+
+
+def test_list_alerts_does_not_say_no_alert_matches_when_it_stopped_looking(monkeypatch):
+    """What a caller may see is decided alert by alert, and one call reads a bounded
+    number. Three alerts lie behind that many the caller may not see: the answer was
+    "No alert matches these filters." It says that it stopped, and `next` goes on."""
+    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
+    app = scoped_app(hidden=400)
+    client = client_of(app, agent_request(app, role=SCOPED))
+    first = ok(client, "list_alerts", {"start": "-2d"})
+    assert first["alerts"] == [] and first["partial"] is True and first["scanned"] == 200
+    assert first["note"].startswith("Not all alerts were looked at: this call read the "
+                                    "newest 200 ")
+    assert "None of them matches; an older alert may." in first["note"]
+    second = ok(client, "list_alerts", {"cursor": first["next"]})
+    assert second["alerts"] == [] and second["partial"] is True
     assert second["note"].startswith("Not all alerts were looked at: this call read the "
                                      "next 200 ")
-    assert second["next"] != first["next"]
-    third = ok(client, "list_alerts", dict(TWENTY_DAYS_AGO, cursor=second["next"]))
-    assert sorted(item["title"] for item in third["alerts"]) == ["Alert %d" % n for n in range(5)]
-    assert "partial" not in third and "next" not in third
-    # a call from the start sees the alert that was stored in between
-    again = ok(client, "list_alerts", TWENTY_DAYS_AGO)
-    assert [item["title"] for item in again["alerts"]] == ["Alert 999"] and again["partial"]
+    third = ok(client, "list_alerts", {"cursor": second["next"]})
+    assert sorted(titles(third)) == ["Alert 0", "Alert 1", "Alert 2"]
+    assert "partial" not in third and "next" not in third and "note" not in third
 
 
 def test_a_scan_that_reaches_the_last_alert_at_its_bound_is_whole(monkeypatch):
-    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", BOUND)
-    client = client_of(alerts_app(BOUND - 5))
-    payload = ok(client, "list_alerts", TWENTY_DAYS_AGO)
-    assert payload["returned"] == 5 and "partial" not in payload and "note" not in payload
+    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
+    app = scoped_app(hidden=197)
+    payload = ok(client_of(app, agent_request(app, role=SCOPED)), "list_alerts")
+    assert payload["returned"] == 3 and "partial" not in payload and "note" not in payload
 
 
 def test_a_scan_that_stops_with_some_alerts_found_says_that_more_may_match(monkeypatch):
     monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
-    app = alerts_app(197, older=0)
-    for number in range(6):  # three of these are among the newest 200, three behind
-        app.store.create("alerts", dict(alert(900 + number, 3 * 86400), severity="low"))
-    for number in range(197):
-        app.store.create("alerts", alert(300 + number, 30 + number))
-    payload = ok(client_of(app), "list_alerts", {"start": "-4d", "end": "-2d"})
-    assert payload["returned"] == 3 and payload["partial"] is True
+    app = scoped_app(hidden=198)
+    for number in range(2):
+        app.store.create("alerts", alert(900 + number, 30,
+                                         provenance={"indexes": ["cloudtrail"]}))
+    payload = ok(client_of(app, agent_request(app, role=SCOPED)), "list_alerts")
+    assert titles(payload) == ["Alert 901", "Alert 900"] and payload["partial"] is True
     assert "Older alerts that match may be missing." in payload["note"]
+    rest = ok(client_of(app, agent_request(app, roles=["cloud-reader"], username="second")),
+              "list_alerts", {"cursor": payload["next"]})
+    assert sorted(titles(rest)) == ["Alert 0", "Alert 1", "Alert 2"] and "next" not in rest
 
 
 def test_a_list_cut_by_its_limit_and_an_empty_one_read_as_before():
@@ -126,13 +195,14 @@ def test_a_list_cut_by_its_limit_and_an_empty_one_read_as_before():
     assert ok(client_of(make_app({})), "list_alerts")["note"] == "No alert matches these filters."
 
 
-def test_a_cursor_the_list_did_not_give_out_is_refused(monkeypatch):
-    monkeypatch.setattr(tools_alerts, "ALERT_SCAN", 200)
-    client = client_of(alerts_app(205, older=0))
-    following = ok(client, "list_alerts", TWENTY_DAYS_AGO)["next"]
-    for cursor, more in (("made-up", {}), (following, {"status": "open"})):
-        payload, failed = client.call("list_alerts", dict(TWENTY_DAYS_AGO, cursor=cursor, **more))
-        assert failed and payload["code"] == "invalid_request", payload
+def test_a_cursor_the_list_did_not_give_out_is_refused():
+    client = client_of(alerts_app(30, older=0))
+    following = ok(client, "list_alerts", {"start": "-3d", "limit": 5})["next"]
+    moved = following.replace(following.split(".")[0], str(NOW - 86400), 1)
+    for cursor, more in (("made-up", {}), ("-.-.made-up", {}), (following, {"status": "open"}),
+                         (moved, {}), ("1.2", {})):
+        payload, failed = client.call("list_alerts", dict(cursor=cursor, **more))
+        assert failed and payload["code"] == "invalid_request", (cursor, payload)
         assert "cursor" in payload["error"] and payload["hint"]
 
 

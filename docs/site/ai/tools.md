@@ -95,15 +95,18 @@ you trust a number or an empty list:
 | `filter_partial`, `rows_searched_in_part` | `filter_regex` searched some rows only as far as it searches one row. A match further in is not found. |
 | `first_event_unknown` in place of `first_event` | `first_last_seen` could not read the earliest event, and shows none under that name. |
 
-An empty list with `partial` does not mean that nothing matches. `list_alerts` then
-returns `next`: call it again with `cursor` set to that value and the same status and
-severity, and it looks through the alerts after the ones it read.
+An empty list with `partial` does not mean that nothing matches. `list_alerts` returns
+`next` whenever more alerts match than it returned, also when `limit` cut the list:
+call it again with `cursor` set to that value and the same status and severity, and it
+reads the alerts after those. The cursor carries the time range of its call, so `start`
+and `end` are not needed again, and a relative time that has moved on changes nothing.
+The store reads only the alerts of the range, so a narrower range is a shorter read.
 
 The bounds are settings of the server process, read from the environment when it starts:
 
 | Variable | Default | Range | What it bounds |
 |---|---|---|---|
-| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The newest alerts one call of `list_alerts` looks through. |
+| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The alerts of its filters one call of `list_alerts` looks through. Only what a key's data scope hides is read without being listed. |
 | `TRAILGREP_MCP_CASE_SCAN` | 1,000 | 200 to 1,000,000 | The newest cases one call of `list_cases` looks through for a key whose data scope is limited. |
 | `TRAILGREP_MCP_RULE_SCAN` | 20,000 | 200 to 1,000,000 | The matching rules one call of `list_rules` counts. |
 | `TRAILGREP_MCP_FILTER_ROW_CHARS` | 1,000,000 | 1,000 to 100,000,000 | The characters of one row that `filter_regex` searches. |

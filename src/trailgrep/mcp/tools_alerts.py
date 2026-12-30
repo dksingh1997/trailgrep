@@ -22,7 +22,6 @@ import secrets
 from typing import Any, Dict, List, Optional
 
 from .common import END, START, bounded
-from .context import iso
 from .registry import ToolError, tool
 from .render import clip, event_line
 from .tools_partial import cut_lists, env_int
@@ -51,9 +50,10 @@ def _case_scan() -> int:
     return env_int(CASE_SCAN_VARIABLE, 1000, 200, 1000000)
 
 
-#: The newest alerts one call of `list_alerts` looks through. The time range and the
-#: caller's data scope are checked alert by alert, so more are read than are listed;
-#: a call that stops here says so and gives a `next` to go on from.
+#: The alerts one call of `list_alerts` looks through. The store reads the status, the
+#: severity and the time range; the caller's data scope is checked alert by alert, so
+#: more can be read than are listed. A call that stops here says so and gives a `next`
+#: to go on from.
 ALERT_SCAN = _alert_scan()
 #: The newest cases one call of `list_cases` looks through for a caller whose data
 #: scope is limited.
@@ -156,20 +156,41 @@ def _alert_row(alert: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in out.items() if value is not None}
 
 
-def _in_range(stamp: Any, start: Optional[int], end: Optional[int]) -> bool:
+def _within(moment: Optional[float], start: Optional[int], end: Optional[int]) -> bool:
+    """Whether the instant `moment` (epoch seconds) is in `[start, end)`. A time that
+    could not be read is in no range."""
     if start is None and end is None:
         return True
-    text = str(stamp or "")
-    if not text:
+    if moment is None:
         return False
-    first = iso(start) if start is not None else None
-    last = iso(end) if end is not None else None
-    head = text[:19] + "Z" if len(text) >= 19 else text  # whole seconds compare as text
-    if first is not None and head < first:
-        return False
-    if last is not None and head >= last:
-        return False
-    return True
+    return (start is None or moment >= start) and (end is None or moment < end)
+
+
+#: How much wider than the range the store is asked to read, on each side. The store
+#: compares the text of an alert's time, and a time written with an offset reads up to
+#: fourteen hours away from its instant; the instant is checked after the read.
+_TEXT_SLACK = 86400
+_CURSOR_HINT = ("Pass `next` of the result before with the same status and severity, or "
+                "leave cursor out to start at the newest.")
+
+
+def _next(start: Optional[int], end: Optional[int], cursor: str) -> str:
+    """`next` of a list of alerts: the store's cursor with the range of the call in
+    front of it, so that the call that goes on reads the same list, whatever a relative
+    time means by then."""
+    return "%s.%s.%s" % ("-" if start is None else int(start),
+                         "-" if end is None else int(end), cursor)
+
+
+def _resume(text: str) -> Any:
+    """`(start, end, the store's cursor)` of a `next` this list gave out."""
+    parts = text.split(".", 2)
+    if len(parts) == 3 and parts[2] and all(
+            part == "-" or (part.isascii() and part.isdigit()) for part in parts[:2]):
+        return (None if parts[0] == "-" else int(parts[0]),
+                None if parts[1] == "-" else int(parts[1]), parts[2])
+    raise ToolError("`cursor` is not one this list gave out.", code="invalid_request",
+                    hint=_CURSOR_HINT)
 
 
 @tool(
@@ -178,11 +199,12 @@ def _in_range(stamp: Any, start: Optional[int], end: Optional[int]) -> bool:
     description="""Lists alerts, newest first, optionally filtered by status (open,
     acknowledged, closed), by severity and by creation time. Each entry has the id, the
     severity, the title, the rule that fired, the group value (the user, address or key
-    the alert is about) and the event count. Call get_alert(id) for the evidence. One
-    call looks through a bounded number of the newest alerts: when it stopped before the
-    end, the result says `partial: true`, and `next` is the `cursor` of a call that goes
-    on from there with the same status and severity. An empty list with `partial` does
-    not mean that no alert matches. This tool never changes an alert.""",
+    the alert is about) and the event count. Call get_alert(id) for the evidence. When
+    more alerts match than were returned, the result has `next`: pass it as `cursor`,
+    with the same status and severity, to read the ones after these. One call looks
+    through a bounded number of alerts for a role with a limited data scope: when it
+    stopped before the end, the result also says `partial: true`, and an empty list
+    then does not mean that no alert matches. This tool never changes an alert.""",
     permission="alerts:read",
     input_schema={
         "properties": {
@@ -194,32 +216,48 @@ def _in_range(stamp: Any, start: Optional[int], end: Optional[int]) -> bool:
             "limit": {"type": "integer", "minimum": 1, "maximum": 200,
                       "description": "Alerts to return. Default 25."},
             "cursor": {"type": "string", "minLength": 1, "maxLength": 600,
-                       "description": "`next` of a result that said `partial`, to look "
-                                      "through the alerts after the ones that call read. "
-                                      "Keep status and severity the same."},
+                       "description": "`next` of the result before, to read the alerts "
+                                      "after it. It carries the time range of that call, "
+                                      "so start and end are not needed again. Keep status "
+                                      "and severity the same."},
         },
     },
     examples=[{"status": "open"}, {"severity": "critical", "start": "-24h", "limit": 10}],
 )
 def list_alerts(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    from trailgrep.detect.alerting import epoch
+    from trailgrep.detect.alerting import iso as stored_time
     start, end = ctx.times(args, default_start=None, default_end=None)
     limit = bounded(args.get("limit"), 25, 1, 200)
+    cursor = None
+    if args.get("cursor"):
+        # The list that goes on is the list of the call that gave the cursor: its range.
+        start, end, cursor = _resume(str(args["cursor"]))
     filters = {}  # type: Dict[str, Any]
     for name in ("status", "severity"):
         if args.get(name):
             filters[name] = args[name]
+    if start is not None or end is not None:
+        # The store reads the alerts of the range and no others (`_TEXT_SLACK`).
+        span = {}  # type: Dict[str, Any]
+        if start is not None:
+            span["gte"] = stored_time(start - _TEXT_SLACK)
+        if end is not None:
+            span["lt"] = stored_time(end + _TEXT_SLACK)
+        filters["time"] = span
+    resumed = cursor is not None
     found = []  # type: List[Dict[str, Any]]
-    cursor = args.get("cursor") or None
     scanned = 0
     more = False
+    last = None  # type: Any    # where the last alert listed stands in the page it came in
     view = _view(ctx)
     while True:
         page = _page_of(ctx, "alerts", filters or None, cursor)
-        for record in page.items:
+        for position, record in enumerate(page.items):
             scanned += 1
             alert = _body(record)
-            if not _in_range(alert.get("created_at"), start, end):
-                continue
+            if not _within(epoch(alert.get("created_at")), start, end):
+                continue                      # by the instant, not by the text of the time
             alert = view.alert(alert)
             if alert is None:
                 continue                      # outside the caller's data scope
@@ -227,26 +265,37 @@ def list_alerts(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                 more = True
                 break
             found.append(_alert_row(alert))
+            last = (cursor, position, len(page.items), page.next_cursor)
+        if more:
+            break
         cursor = page.next_cursor
-        if more or cursor is None or scanned >= ALERT_SCAN:
+        if cursor is None or scanned >= ALERT_SCAN:
             break
         ctx.check_cancelled()
     out = {"alerts": found, "returned": len(found)}  # type: Dict[str, Any]
     if more:
-        out["note"] = ("More alerts match. Narrow by status, severity or time, or raise "
-                       "limit.")
+        # One more alert passes: the list is cut by `limit`, and `next` stands just
+        # after the last alert listed, wherever in a page of the store that is.
+        came_from, position, size, following = last
+        if position < size - 1:
+            following = _page_of(ctx, "alerts", filters or None, came_from,
+                                 size=position + 1).next_cursor
+        out["next"] = _next(start, end, following)
+        out["note"] = ("More alerts match. Call list_alerts again with cursor set to "
+                       "`next` for the ones after these, or narrow by status, severity "
+                       "or time.")
     elif cursor is not None:
         # The scan ended at its bound with alerts unread. What was found is not all that
         # may match, and nothing found is not "no alert matches".
         out["partial"] = True
         out["scanned"] = scanned
-        out["next"] = cursor
+        out["next"] = _next(start, end, cursor)
         out["note"] = ("Not all alerts were looked at: this call read the %s %d%s and "
                        "stopped there, the most one call reads. %s Call list_alerts again "
                        "with cursor set to `next` and the same status and severity to "
                        "look through the alerts after them."
-                       % ("next" if args.get("cursor") else "newest", scanned,
-                          " of this status and severity" if filters else "",
+                       % ("next" if resumed else "newest", scanned,
+                          " of these filters" if filters else "",
                           "Older alerts that match may be missing." if found
                           else "None of them matches; an older alert may."))
     elif not found:
@@ -265,8 +314,7 @@ def _page_of(ctx: Any, kind: str, filters: Any, cursor: Any, size: int = _PAGE) 
             raise
         raise ToolError("`cursor` is not one this list gave out for these filters: %s."
                         % (getattr(err, "message", None) or err), code="invalid_request",
-                        hint="Pass `next` of the result before with the same status and "
-                             "severity, or leave cursor out to start at the newest.")
+                        hint=_CURSOR_HINT)
 
 
 list_alerts.lists = ("alerts",)  # type: ignore[attr-defined]
