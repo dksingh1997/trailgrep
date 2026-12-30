@@ -20,6 +20,9 @@
 // One Node process loads web/lib/state.js and web/lib/api.js once, so the store and the
 // API client are shared between boots; boot() resets them, and close() signs the old
 // instance out so that its shell and page unsubscribe before the next one starts.
+//
+// app.until(check, label, limit) waits for the page; the limit is WAIT_MS unless the
+// test names another. A wait for real work of the server names SERVER_WORK_WAIT_MS.
 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,6 +32,19 @@ import { WEB, startServer } from "./helpers.mjs";
 const { store, DEFAULT_TIME_RANGE } = await import(join(WEB, "lib", "state.js"));
 const { api } = await import(join(WEB, "lib", "api.js"));
 let boots = 0;
+
+// How long a wait for the page may take, in milliseconds, before the test fails with
+// what the page shows instead.
+const WAIT_MS = 20000;
+
+// The limit of a wait for real work of the server: a load of demo data, a rule checked
+// against days of events, evidence for every control of a pack, and the first list of a
+// server that was seeded a moment ago, which also loads the page's modules. Such a wait
+// takes five to fifty seconds when this suite runs alone on a busy machine, and a
+// multiple of that with a second suite beside it, so WAIT_MS is too little for it. The
+// limit stays under the time the runner gives one test (tests/web/test_web_node.py), so
+// that a wait that runs out still says what the page showed.
+export const SERVER_WORK_WAIT_MS = 120000;
 
 export { store, api };
 
@@ -62,7 +78,7 @@ export async function boot(t, options) {
   async function until(check, label, timeoutMs) {
     // Generous on purpose: the server is a second process, and a busy machine (other test
     // files, other work) can keep it waiting for seconds. It only costs time on a failure.
-    const deadline = Date.now() + (timeoutMs || 20000);
+    const deadline = Date.now() + (timeoutMs || WAIT_MS);
     for (;;) {
       let value;
       try {

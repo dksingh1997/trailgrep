@@ -153,6 +153,10 @@ class Coordinator(object):
                 self.app.log("role: this process (%s) lost the worker lease; its "
                              "background work stops" % self.holder)
                 self._call(self._on_loss, "stop_background")
+            elif held:
+                # Still the holder: what the start could not get (a thread the system
+                # refused) is asked for again, so it does not take a restart.
+                self._call(None, "keep_background")
             try:
                 self.lease.beat(moment, self.role)
             except Exception as err:  # noqa: BLE001 - the list of processes is advisory
@@ -187,9 +191,11 @@ class Coordinator(object):
         held = self.step()
         if threaded and self._thread is None:
             self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name="trailgrep-role",
-                                            daemon=True)
-            self._thread.start()
+            thread = threading.Thread(target=self._loop, name="trailgrep-role", daemon=True)
+            # Kept once it runs. A thread the system refused ("can't start new thread")
+            # is not one for `stop` to wait for: that raises, and the lease is kept.
+            thread.start()
+            self._thread = thread
         return held
 
     def stop(self, timeout: float = 5.0) -> None:
