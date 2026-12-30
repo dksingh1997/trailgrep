@@ -47,6 +47,9 @@ export function eventsShown(result, text) {
   // that matched more than is here is a part, and nothing is known behind a stage.
   const more = typeof meta.more === "boolean" ? meta.more : !staged && shown < matched;
   if (!more) return { whole: true, staged, text: plural(shown, "event", "events") };
+  // Not one event, in an answer that is not whole (a read that stopped early): that
+  // nothing matches is not known.
+  if (shown === 0) return { whole: false, staged, text: "No events in what was read; more may match" };
   // After a stage the order is the stages' (a `| sort` puts anything first), and the
   // server does not count the rows that the stages leave.
   if (staged) return { whole: false, staged, text: "Showing the first " + plural(shown, "event", "events") + "; more match" };

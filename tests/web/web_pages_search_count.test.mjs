@@ -38,6 +38,7 @@ const CASES = [
   { name: "the server says this is all of it, whatever it counted", query: "who=alice", result: list(10, { more: false }), lead: "10 events", under: null },
   { name: "an empty editor is the filter `*`", query: "", result: list(200, { more: true }), lead: "Showing the newest 200 of 3,000 events", under: "Showing the newest 200 of 3,000 events" },
   { name: "nothing matches", query: "who=nobody", result: list(0, { matched: 0, scanned: 0 }), lead: "0 events", under: null },
+  { name: "no event, in an answer whose read stopped early", query: "who=alice", result: list(0, { more: true, exact: false, partial: true, matched: 0 }), lead: "No events in what was read; more may match", under: "No events in what was read; more may match" },
   // An answer without `more`: a plain filter that matched more than is here is a part.
   { name: "no `more` in the answer, a plain filter", query: "who=alice", result: without(list(200, {}), "more"), lead: "Showing the newest 200 of 3,000 events", under: "Showing the newest 200 of 3,000 events" },
   { name: "no `more` in the answer, behind a stage", query: "who=alice | where n < 10", result: without(list(10, {}), "more"), lead: "10 events", under: null },
@@ -119,6 +120,26 @@ test("a cut result behind a stage can be loaded further, and at the most the way
   assert.equal(most.el.querySelector(".search-more button"), null, "200 events under a limit of 1,000: the limit did not cut the list");
   assert.match(textOf(most.el.querySelector(".search-more")), /^Showing the first 200 events; more match\.\s*This is the most one search shows\. Narrow the time range or add a filter to see the rest\.$/);
   most.page.destroy();
+});
+
+test("an answer with no event whose read stopped early is not shown as \"nothing matches\"", async () => {
+  const note = "The scan stopped at 200,000 events; narrow the time range.";
+  const cut = list(0, { more: true, exact: false, partial: true, matched: 0, scanned: 200000, notes: [note] });
+  const s = await openSearch(document, { api: backend({ runQuery: async () => cut }), query: { q: "who=alice" } });
+  await tick(20);
+  assert.deepEqual(s.facts(), ["No events in what was read; more may match", "5 ms", "Partial"]);
+  const body = textOf(s.results());
+  assert.doesNotMatch(body, /No events match|Nothing matched/, "the read stopped early; the page says: " + JSON.stringify(body));
+  assert.match(body, /No events found in the part that was read/);
+  assert.ok(body.includes("events that match may exist") && body.includes(note), body);
+  s.page.destroy();
+
+  // The control: an answer that is whole and empty is "nothing matches".
+  const none = await openSearch(document, { api: backend({ runQuery: async () => list(0, { matched: 0, scanned: 0 }) }), query: { q: "who=nobody" } });
+  await tick(20);
+  assert.equal(none.facts()[0], "0 events");
+  assert.match(textOf(none.results()), /No events match/);
+  none.page.destroy();
 });
 
 test("the sentence is for the query that gave the result, not for what the editor holds since", async () => {
