@@ -260,6 +260,13 @@ that the object is given up, counted as a failed file in
 environment variable `TRAILGREP_CONNECTIONS_GONE_ATTEMPTS` sets the number of runs. It
 is a whole number from 1 to 1000, read when the server starts; the default is 3.
 
+An object that was indexed to its end and is lost after that is not missed, also when
+it was still on the list of what waits: a run that stopped between indexing an object
+and taking it off the list leaves it there. Trailgrep writes down what the store called
+each object when it first looks at it, and its record of what was read says by that
+name that the object is done. Such an object is taken off the list, and no run fails
+because of it.
+
 ## A file that is there and cannot be read for a while
 
 A store can list a file and fail to hand it out: the disk answers an I/O error, the
@@ -285,9 +292,12 @@ one of the 3 attempts, also one the store failed.
 
 ## Limits
 
-- An object of a push or a stream connection that was indexed and then lost before
-  Trailgrep took it off its list is also counted as a failed file, although its events
-  are indexed.
+- An object of a push or a stream connection that was indexed by a
+  [backfill](backfill.md) before the connection itself had looked at it, and is lost
+  before the connection takes it off its list, is counted as a failed file although
+  its events are indexed. Trailgrep writes down what the store called an object when
+  the connection first looks at it, and only that tells of an object that is gone
+  whether it was indexed.
 - Trailgrep tells the events of a poll apart by their content. An event that the vendor
   sends with other content when it is asked again is stored a second time.
 - What is written down for a poll is 16 characters for each event, kept with the

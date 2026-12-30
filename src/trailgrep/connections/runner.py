@@ -168,6 +168,13 @@ class Live(object):
         self.away: Optional[List[Any]] = None
 
 
+class _Named(object):
+    """A buffer object by its key and by what the store called it."""
+
+    def __init__(self, key: str, etag: str) -> None:
+        self.key, self.etag = key, etag
+
+
 def object_info(store: Any, key: str) -> Any:
     """The listing entry of one key, or None when the object is gone."""
     for info in store.list(key):
@@ -693,13 +700,27 @@ class Worker(object):
         no more work, also when the engine stopped the run half way (the exception
         still propagates).
 
-        A key whose object is not in the store is not one of them: nothing of it was
-        indexed. The objects that are there are indexed first, then the run fails with
-        `BufferGone` (see `_gone`)."""
+        A key whose object is not in the store is not one of them, unless the object
+        was indexed to its end before it went: what the store called each object is
+        written down when it is first looked at, and the file state says by that name
+        whether the object is done. Such an object is not missed. Of any other object
+        that is gone nothing certain was indexed: the objects that are there are
+        indexed first, then the run fails with `BufferGone` (see `_gone`)."""
         infos = [info for info in (object_info(live.store, key) for key in keys) if info]
         there = set(info.key for info in infos)
+        state = self.svc.state
+        noted = state.pending_etags(connection_id, len(keys))
+        state.note_pending(connection_id, {info.key: info.etag for info in infos
+                                            if noted.get(info.key) != info.etag})
         gone = [key for key in keys if key not in there]
-        settled = self._index(connection_id, live, infos, now)
+        done = [key for key in gone if key in noted and self._settled(
+            live, _Named(key, noted[key]))]
+        if done:
+            # Indexed, and then lost before it was taken off the list: a run that
+            # stopped between the two, or a list that could not be written to.
+            state.remove_pending(connection_id, done)
+            gone = [key for key in gone if key not in done]
+        settled = self._index(connection_id, live, infos, now) + done
         if gone:
             self._gone(connection_id, live, gone)
         return settled
