@@ -63,7 +63,8 @@ from ... import measurements
 from .. import EngineError, engine_index_id
 from . import reference
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID, voided_among, voided_in, voided_lines, voided_name
+from .receipt import PENDING, VOID, cancelled, voided_among, voided_in, voided_lines
+from .receipt import voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import (SUFFIX, ChunkInfo, Segment, Vanished, original_segment_id, sync_folder,
@@ -1024,7 +1025,7 @@ class IndexFolder(object):
                 read = receipt_parts(name)
                 if read is not None:
                     try:
-                        length = self._receipt_length(name, read[0] + SUFFIX in shown)
+                        length = self._receipt_length(name)
                     except FileNotFoundError:
                         if left:
                             stale = True     # a commit took it over: list again
@@ -1089,23 +1090,29 @@ class IndexFolder(object):
                     "chunk engine: cannot list the index %s: its folder is said not to be "
                     "there, and its settings are in it" % (self.name,))
 
-    def _receipt_length(self, name: str, stored: bool = True) -> int:
+    def _receipt_length(self, name: str) -> int:
         """How long the receipt of this name is, which is what says its state
         (`receipt.py`): empty, it is published; as long as `PENDING`, reserved; else
-        void. `stored`: whether its segment is among the files that are stored.
+        void.
 
         The reservation is the one state that changes, and a shared folder may go on
         giving the size a file had before its last write (it keeps what `stat`
         answered). Taken at its word, a receipt that was published a moment ago read
         as a reservation: its segment was left out of the look as one that is still
         being written, and a search answered without acknowledged events and called
-        its answer exact. So a size that says "reserved", of a receipt whose segment
-        is stored, is asked again of the file itself, which is opened and read."""
+        its answer exact. So a size that says "reserved" is asked again of the file
+        itself, which is opened and read.
+
+        What it holds decides, and not its length: a cancellation that was cut
+        between its two writes is as long as a reservation (`receipt.cancelled`).
+        It is given the length of a void receipt here, which is what it is for
+        everyone who reads the look."""
         path = os.path.join(self.path, name)
         length = os.path.getsize(path)
-        if stored and length == len(PENDING):
+        if length == len(PENDING):
             with open(path, "rb") as handle:
-                length = len(handle.read(len(PENDING) + 1))
+                held = handle.read(len(PENDING) + 1)
+            length = len(VOID) if cancelled(held) else len(held)
         return length
 
     def _receipt_at(self, name: str) -> Optional[int]:
@@ -1865,10 +1872,11 @@ class IndexFolder(object):
 
     def _receipt_settled(self, name: str) -> bool:
         """Whether the receipt under this name is there and is no reservation: it was
-        published (it is empty) or cancelled (it is void). False when it is not
-        there, or cannot be looked at just now, or is the reservation still."""
+        published (it is empty) or cancelled (it is void, or a cancellation that was
+        cut: `_receipt_length`). False when it is not there, or cannot be looked at
+        just now, or is the reservation still."""
         try:
-            return os.stat(os.path.join(self.path, name)).st_size != len(PENDING)
+            return self._receipt_length(name) != len(PENDING)
         except FileNotFoundError:
             return False
         except OSError as err:
@@ -1916,13 +1924,22 @@ class IndexFolder(object):
     def _finish_receipt(self, name: str, data: bytes) -> bool:
         """Only a pending receipt can change. The inode lock serializes the
         writer and recovery without taking the whole index's maintenance lock.
-        Empty means committed, so cancellation never truncates to zero."""
+        Empty means committed, so cancellation never truncates to zero.
+
+        A cancellation is two writes, the bytes of `VOID` and the cut to their
+        length, and its writer can be killed between them. What it leaves is a
+        cancellation (`receipt.cancelled`) and no reservation: nobody can publish
+        it, and whoever cancels next, with the lock on the inode held, writes both
+        again and so finishes it. True when the receipt holds `data` because of
+        this call."""
         path = os.path.join(self.path, name)
         try:
             with open(path, "r+b") as handle:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-                if not os.path.samestat(os.fstat(handle.fileno()), os.stat(path)) \
-                        or handle.read(len(PENDING) + 1) != PENDING:
+                if not os.path.samestat(os.fstat(handle.fileno()), os.stat(path)):
+                    return False
+                held = handle.read(len(PENDING) + 1)
+                if held != PENDING and not (data and held != data and cancelled(held)):
                     return False
                 if data:
                     handle.seek(0)
@@ -1997,10 +2014,11 @@ class IndexFolder(object):
         return None
 
     def _void(self, name: str) -> bool:
-        """Whether the receipt under this name is a void one, asked of the file."""
+        """Whether the receipt under this name is a void one, asked of the file: one
+        that is whole, or a cancellation that was cut (`receipt.cancelled`)."""
         try:
             with open(os.path.join(self.path, name), "rb") as handle:
-                return handle.read(len(VOID) + 1) == VOID
+                return cancelled(handle.read(len(PENDING) + 1))
         except FileNotFoundError:
             return False
 
@@ -2034,12 +2052,21 @@ class IndexFolder(object):
 
         Where a reservation cannot be replaced under a lock on its inode a void
         receipt proves nothing without its segment (`acknowledged`), and nothing
-        would read the record: there an old void receipt is removed, as before."""
+        would read the record: there an old void receipt is removed, as before.
+
+        A void receipt that is not as long as `VOID` is a cancellation that was cut
+        between its two writes (`_finish_receipt`). Whoever sweeps holds the lock of
+        the index, and finishes it here; it is put away when it is old, counted
+        from then."""
         old = []
         for name in looked.voids:
             parts = receipt_parts(name)
             try:
-                written = os.stat(os.path.join(self.path, name)).st_mtime
+                seen = os.stat(os.path.join(self.path, name))
+                if seen.st_size != len(VOID) and fcntl is not None \
+                        and self._finish_receipt(name, VOID):
+                    continue
+                written = seen.st_mtime
             except OSError:
                 continue
             if parts is not None and now - written > self._void_age() \

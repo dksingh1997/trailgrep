@@ -46,8 +46,8 @@ from typing import Callable, Iterable, Optional, Set, Tuple
 
 from .commit import tag_of
 
-__all__ = ["PREFIX", "PENDING", "VOID", "VOIDED", "name_of", "parts_of", "voided_name",
-           "voided_has", "voided_in", "voided_among", "voided_lines"]
+__all__ = ["PREFIX", "PENDING", "VOID", "VOIDED", "cancelled", "name_of", "parts_of",
+           "voided_name", "voided_has", "voided_in", "voided_among", "voided_lines"]
 
 PREFIX = "added."
 #: Installed before a segment can appear. A writer and a recovering worker
@@ -63,6 +63,23 @@ _TORN = b"?\n"
 VOIDED_BLOCK = 1 << 20
 _ID = re.compile(r"[0-9A-Za-z_-]{1,128}\Z")
 _TAG = re.compile(r"[0-9A-Za-z]{1,64}\Z")
+
+
+def cancelled(held: bytes) -> bool:
+    """Whether what a receipt holds says that its publication was cancelled: it is
+    not empty, and it is not the reservation, whole.
+
+    Only a reservation that is whole can be published, so a receipt that holds
+    anything else and is not empty never will be. In a folder a cancellation writes
+    `VOID` over the beginning of the reservation and then cuts the file to that
+    length, which are two writes. A process that is killed between them leaves
+    `VOID` and the end of the reservation behind it, as long as a reservation; a
+    machine that loses power before both are on disk may leave the beginning of the
+    reservation, as long as `VOID`. Only a cancellation writes either. Read by its
+    length alone, the first was a reservation that nobody could publish and nobody
+    could cancel: whoever asked what became of the publication was told "it cannot
+    be told" every time, and a job stopped at that answer for good."""
+    return bool(held) and held != PENDING
 
 
 def name_of(segment_id: str, size: int, uid: Optional[str] = None) -> str:
