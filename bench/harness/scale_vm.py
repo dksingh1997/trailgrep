@@ -113,6 +113,7 @@ def controller(lab, args):
         volumes.extend(["--env-file", lab.root / "signing.env",
                         "--env-file", lab.root / "metrics.env"])
         cmd.extend(["--nodes", lab.nodes, "--revision", lab.image.split(":")[1],
+                    "--query-timeout", args.query_timeout,
                     "--clients", args.clients, "--mixed-clients", args.mixed_clients,
                     "--seconds", args.seconds, "--duration-seconds", args.duration_seconds,
                     "--targets", args.targets])
@@ -150,6 +151,8 @@ def main(argv=None):
         sub.add_argument("--timeout", type=float, default=7200)
         sub.add_argument("--allow-external-upload", action="store_true")
         if step.endswith("drive"):
+            sub.add_argument("--query-timeout", type=float, default=120,
+                             help="per-query budget in seconds for mixed, cold and warm searches")
             sub.add_argument("--clients", default="1,5,10,25,50,100")
             sub.add_argument("--mixed-clients", type=int, default=2)
             sub.add_argument("--seconds", type=float, default=60)

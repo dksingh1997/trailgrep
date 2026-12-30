@@ -30,12 +30,15 @@ def test_concurrency(bad):
 def test_require_activity():
     opts = args("--duration-seconds", "28800")
     assert opts.clients == [1, 5, 10, 25, 50, 100]
+    assert opts.query_timeout == 120
     with pytest.raises(scale.TrialError):
         scale.validate(opts, 480)
     scale.validate(opts, 481)
     for v in [float("nan"), -1, float("inf")]:
         with pytest.raises(scale.TrialError):
             scale.validate(args("--seconds", str(v)), 2)
+        with pytest.raises(scale.TrialError):
+            scale.validate(args("--query-timeout", str(v)), 2)
     with pytest.raises(scale.TrialError):
         scale.validate(args(), 1)
     p = scale.coverage([dict(elapsed=1, successes=1, max_seen=4),
@@ -86,12 +89,15 @@ def test_isolated_vm_commands(monkeypatch):
         calls.append(" ".join(str(x) for x in cmd))
     monkeypatch.setattr(three_vm, "docker", docker)
     monkeypatch.setattr(scale_vm, "docker", docker)
-    assert scale_vm.main(["prepare", "--gb", "1"]) == 0
-    assert "--network none" in calls[-1] and "env-file" not in calls[-1]
+    for size in ("1", "100", "1000"):
+        assert scale_vm.main(["prepare", "--gb", size, "--workers", "4"]) == 0
+        assert "--network none" in calls[-1] and "env-file" not in calls[-1]
+        assert "--gb " + size + ".0" in calls[-1] and "--workers 4" in calls[-1]
     assert scale_vm.main(["start"]) == 0
     assert all("tg-trial123/scale/index" in cmd for cmd in calls[-3:])
     assert all("--source custom:json --index scale" in cmd for cmd in calls[-2:])
-    assert scale_vm.main(["drive", "--targets", "bc"]) == 0
+    assert scale_vm.main(["drive", "--targets", "bc", "--query-timeout", "600"]) == 0
+    assert "--query-timeout 600.0" in calls[-1] and "--timeout 7200" in calls[-1]
     assert "signing.env" in calls[-1] and "--targets bc" in calls[-1]
     assert "--nodes " + NODES in calls[-1]
     assert scale_vm.main(["finish"]) == 0
@@ -133,6 +139,7 @@ def test_mock_mixed_load_and_stop(monkeypatch):
                         Memory() if mode == "a" else io.StringIO(log.getvalue()))
 
     def reader(*a, **kw):
+        assert kw["query_timeout"] == 120
         while not kw["stop"].is_set():
             kw["on_sample"](dict(successes=2, errors=0, partial=0, wrong=0,
                                  max_seen=len(seen), latest_success=1, completions=[1]))
@@ -147,7 +154,7 @@ def test_mock_mixed_load_and_stop(monkeypatch):
 
 
 def test_finish_and_compare_without_real_workload(monkeypatch):
-    options = args()
+    options = args("--query-timeout", "600")
     options.data, options.out, options.writers = Path("input"), Path("/fake"), 0
     manifest = dict(rows=5, files=[{}, {}], raw_bytes=1234, gzip_bytes=999,
                     origin="synthetic", manifest_sha256="a" * 64)
@@ -158,6 +165,8 @@ def test_finish_and_compare_without_real_workload(monkeypatch):
     monkeypatch.setattr(Path, "read_text", lambda *_: saved["report"])
 
     def phase(*a, **kw):
+        if kw["phase"] != "mixed":
+            assert kw["query_timeout"] == 600
         return dict(phase=kw["phase"], clients=kw["clients"], requests=5, successes=5,
                     qps=1.1, partial=0, wrong=0, errors=0, passed=True, p50_ms=1, p95_ms=2, p99_ms=3)
 
@@ -167,6 +176,7 @@ def test_finish_and_compare_without_real_workload(monkeypatch):
     monkeypatch.setattr(scale_load, "run_phase", phase)
     raw, index = "file:///trial/raw", "file:///trial/index"
     result = scale.drive(options, raw, index, "", "abcd123")
+    assert result["query_timeout_s"] == 600
     assert not scale_report.complete(result)
     monkeypatch.setattr(scale.scale_data, "run", lambda *a: dict(
         ok=True, verified_files=2, manifest_sha256=manifest["manifest_sha256"]))

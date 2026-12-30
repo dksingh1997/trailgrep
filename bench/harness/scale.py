@@ -97,6 +97,8 @@ def options(parser):
     parser.add_argument("--clients", type=clients, default="1,5,10,25,50,100")
     parser.add_argument("--mixed-clients", type=int, default=2)
     parser.add_argument("--seconds", type=float, default=60, help="seconds per warm concurrency")
+    parser.add_argument("--query-timeout", type=float, default=120,
+                        help="per-query budget in seconds for mixed, cold and warm searches")
     parser.add_argument("--duration-seconds", type=float, default=0,
                         help="spread source publication over this interval (0 = unpaced)")
     parser.add_argument("--timeout", type=float, default=7200,
@@ -106,7 +108,7 @@ def options(parser):
 
 def validate(args, files):
     require(1 <= args.mixed_clients <= 100, "Choose 1 to 100 mixed clients")
-    require(all(math.isfinite(v) and v > 0 for v in (args.seconds, args.timeout)),
+    require(all(math.isfinite(v) and v > 0 for v in (args.seconds, args.timeout, args.query_timeout)),
             "Use positive, finite durations")
     duration = args.duration_seconds
     require(math.isfinite(duration) and duration >= 0, "Invalid pacing duration")
@@ -173,6 +175,7 @@ def mixed(args, data, raw, index, nodes, out, manifest, children):
     interval = 5 if nodes else .5
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         reader = pool.submit(scale_load.run_phase, index, INDEX, nodes=nodes, phase="mixed",
+                             query_timeout=args.query_timeout,
                              clients=args.mixed_clients, seconds=None, expected=expected,
                              stop=stop, on_sample=record, sample_seconds=interval)
 
@@ -237,7 +240,8 @@ def drive(args, raw, index, nodes, revision):
                   trial=hashlib.sha256(index.encode()).hexdigest(),
                   provider=raw.partition(":")[0], input=config, clients=args.clients,
                   writers=6 if nodes else args.writers, readers=3 if nodes else 0,
-                  duration_seconds=args.duration_seconds, warm_seconds=args.seconds, phases=[])
+                  duration_seconds=args.duration_seconds, warm_seconds=args.seconds,
+                  query_timeout_s=args.query_timeout, phases=[])
     save(out / "run.json", report)
     monitor = scale_metrics.Monitor(out / "nodes.jsonl", nodes)
     with writers(raw, index, 0 if nodes else args.writers, out) as processes, monitor:
@@ -250,7 +254,7 @@ def drive(args, raw, index, nodes, revision):
         for phase, n in [("cold", 1)] + [("warm", n) for n in args.clients]:
             report["phases"].append(scale_load.run_phase(
                 index, INDEX, nodes=nodes, phase=phase, clients=n, seconds=args.seconds,
-                expected=manifest["rows"]))
+                expected=manifest["rows"], query_timeout=args.query_timeout))
             save(out / "run.json", report)
     report["telemetry"] = monitor.summary
     report["stage"] = "awaiting_audit"
