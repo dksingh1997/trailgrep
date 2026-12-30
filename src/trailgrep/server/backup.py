@@ -11,12 +11,23 @@ SQLite's online backup API, so it is a consistent snapshot of that database even
 the server is writing to it; a plain file copy is not. The copies are taken one after
 another, a moment apart: stop the server first when they must all be from one instant.
 
+A backup holds every database or it is not written. A database is recognised by its
+first bytes, and a file that has the name of a database (`DATABASE_NAMES`,
+`DATABASE_ENDINGS`) has to be one: a database whose header is damaged is not "another
+file" that a backup may leave out. Whatever cannot be copied stops the backup, with its
+name in the message. The data directory is listed again after the copies, so that a
+database that appeared meanwhile is taken too. The file is read back and checked
+(`verify`) before it gets its name, and a backup that is already under that name is
+replaced only by one that holds every database it holds.
+
 The manifest records the Trailgrep and SQLite versions, the schema version of the store,
-and the size, SHA-256 and integrity check of every database. Restore checks all of it,
-refuses a backup whose schema is newer than this build knows (upgrade Trailgrep first) and
-refuses to write into a data directory that holds anything, unless `force` is given;
-then what it replaces is moved into `replaced-<time>/` inside the data directory, not
-deleted.
+the databases the data directory held (`databases_found`), and the size, SHA-256 and
+integrity check of every database. `verify` and `restore` hold the file to all of it:
+the databases the manifest names, the ones the data directory held and the ones in the
+file have to be the same. Restore also refuses a backup whose schema is newer than this
+build knows (upgrade Trailgrep first) and refuses to write into a data directory that
+holds anything, unless `force` is given; then what it replaces is moved into
+`replaced-<time>/` inside the data directory, not deleted.
 
 The manifest also records the prefix the deployment puts before its index names in the
 engine (`TRAILGREP_ENGINE_INDEX_PREFIX`). The events are not in the backup: they stay in the
@@ -33,23 +44,74 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tarfile
 import tempfile
 import time
+import zlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 __all__ = ["BackupError", "backup", "restore", "verify", "read_manifest", "find_databases",
            "current_index_prefix", "prefix_difference", "FORMAT", "MANIFEST_NAME",
-           "STORE_FILE", "PREFIX_KEY"]
+           "STORE_FILE", "PREFIX_KEY", "FOUND_KEY", "DATABASE_NAMES", "DATABASE_ENDINGS",
+           "SETTLE_ROUNDS", "LEFTOVER_VARIABLE", "DEFAULT_LEFTOVER_SECONDS",
+           "LEFTOVER_SECONDS"]
 
 FORMAT = 1
 MANIFEST_NAME = "manifest.json"
 DATABASE_FOLDER = "databases"
 STORE_FILE = "trailgrep.db"
+#: The names Trailgrep gives its own databases: the store, the state of detection
+#: (`trailgrep.detect.state.FILE_NAME`), the run log of reports, the state of connections
+#: and the state of `trailgrep collect`. A file with one of these names, wherever it is
+#: in the data directory, has to be a database the backup can copy.
+DATABASE_NAMES = (STORE_FILE, "detect.db", "reports.db", "connections.db", "ingest.db")
+#: What the name of a database file ends in. A file named so directly in the data
+#: directory, where a service keeps its file, has to be a database as well. Deeper down
+#: are files Trailgrep did not name (collected objects, lookup tables), and there a name
+#: says nothing.
+DATABASE_ENDINGS = (".db", ".sqlite", ".sqlite3")
+#: The manifest key that holds the databases the data directory held when the backup was
+#: made. Backups made before it was recorded do not have it.
+FOUND_KEY = "databases_found"
+#: How many times `backup` lists the data directory again after its copies, to take a
+#: database that appeared meanwhile, before it gives up on a directory that keeps
+#: getting new ones.
+SETTLE_ROUNDS = 5
 _MAGIC = b"SQLite format 3\x00"
 _SIDE_FILES = ("-wal", "-shm", "-journal")
-_SKIP_FOLDERS = ("replaced-",)
+_WORK_PREFIX = ".trailgrep-backup-"
+_VERIFY_PREFIX = ".trailgrep-verify-"
+_RESTORE_PREFIX = ".trailgrep-restore-"
+#: Seconds after which the work folder of a backup that was killed part way (it is
+#: beside the backup file, and holds copies of the databases) is removed by the next
+#: backup into that folder. A backup that is still running touches its folder much more
+#: often than this.
+LEFTOVER_VARIABLE = "TRAILGREP_BACKUP_LEFTOVER_SECONDS"
+DEFAULT_LEFTOVER_SECONDS = 86400.0
+_LEFTOVER_LEAST = 60.0
+_LEFTOVER_MOST = 30 * 86400.0
+
+
+def _leftover_seconds() -> float:
+    """`TRAILGREP_BACKUP_LEFTOVER_SECONDS`, read once when the program starts: from a
+    minute to thirty days; the default when it is not set or is no number."""
+    text = os.environ.get(LEFTOVER_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_LEFTOVER_SECONDS
+    except ValueError:
+        found = DEFAULT_LEFTOVER_SECONDS
+    if found != found:
+        found = DEFAULT_LEFTOVER_SECONDS
+    return max(_LEFTOVER_LEAST, min(found, _LEFTOVER_MOST))
+
+
+LEFTOVER_SECONDS = _leftover_seconds()  # type: float
+#: Folders whose databases are no state of the server: what a restore replaced, and the
+#: work folders of this module. A backup may be written into the data directory itself,
+#: and the copies it has made there are not databases to copy again.
+_SKIP_FOLDERS = ("replaced-", _WORK_PREFIX, _VERIFY_PREFIX, _RESTORE_PREFIX)
 #: The folder a file system keeps for itself at the top of a volume. Only root reads it,
 #: and a data directory that is a volume has one.
 _SYSTEM_FOLDERS = ("lost+found",)
@@ -104,14 +166,43 @@ def _why(err: OSError) -> str:
     return err.strerror or type(err).__name__
 
 
-def find_databases(data_dir: str, unreadable: Optional[List[str]] = None
+def _named_like_a_database(relative: str) -> bool:
+    """Whether a file of the data directory has the name of a database: one of the
+    names Trailgrep gives its own, wherever the file is, or, directly in the data
+    directory, a name that ends as a database file's does."""
+    name = relative.rsplit("/", 1)[-1]
+    if name in DATABASE_NAMES:
+        return True
+    return "/" not in relative and name.lower().endswith(DATABASE_ENDINGS)
+
+
+def _not_a_database(path: str) -> str:
+    """Why a file that has the name of a database is not one, in a few words."""
+    try:
+        if os.path.getsize(path) == 0:
+            return "it is empty"
+    except OSError:
+        pass
+    return "it does not start as a SQLite database does"
+
+
+def find_databases(data_dir: str, unreadable: Optional[List[str]] = None,
+                   broken: Optional[List[str]] = None
                    ) -> Tuple[List[str], Dict[str, int]]:
     """`(relative paths of the SQLite databases, what else is there)`.
 
-    A database is recognised by its first bytes, not by its name. Links are not
-    followed, and the `-wal`, `-shm` and `-journal` files of a database belong to it and
-    are neither databases nor "something else". The second value counts the other files:
-    `{"files": n, "bytes": n}`.
+    A database is recognised by its first bytes. Links are not followed, and the `-wal`,
+    `-shm` and `-journal` files of a database belong to it and are neither databases nor
+    "something else". The second value counts the other files: `{"files": n, "bytes": n}`.
+
+    A file that has the name of a database (`DATABASE_NAMES`, `DATABASE_ENDINGS`) and
+    does not start as one is a database that is damaged, or was emptied, and not a file
+    to pass over. So is a `-wal`, `-shm` or `-journal` file whose database is not there:
+    it is what is left of one. And a link of that name is a database the server reads
+    and this function does not. Each is added to `broken` as `path (reason)` and is not
+    counted with the other files; `backup` gives the list and refuses to write a backup
+    that would leave one out. A caller that gives no list gets such a file counted with
+    the other files, and such a link passed over, as before.
 
     A file whose first bytes cannot be read may be a database, and a folder that cannot
     be listed may hold one. Each is added to `unreadable` as `path (reason)`, a folder
@@ -130,12 +221,23 @@ def find_databases(data_dir: str, unreadable: Optional[List[str]] = None
                          and name not in _SYSTEM_FOLDERS)
         for name in sorted(names):
             path = os.path.join(folder, name)
-            if os.path.islink(path) or not os.path.isfile(path):
-                continue
-            if name.endswith(_SIDE_FILES) and os.path.isfile(
-                    path[:-len([end for end in _SIDE_FILES if name.endswith(end)][0])]):
-                continue
             relative = os.path.relpath(path, data_dir).replace(os.sep, "/")
+            if os.path.islink(path):
+                if broken is not None and _named_like_a_database(relative):
+                    broken.append("%s (it is a link, and a backup does not follow links)"
+                                  % relative)
+                continue
+            if not os.path.isfile(path):
+                continue
+            side = [end for end in _SIDE_FILES if name.endswith(end)]
+            if side:
+                if os.path.isfile(path[:-len(side[0])]):
+                    continue
+                owner = relative[:-len(side[0])]
+                if broken is not None and _named_like_a_database(owner):
+                    broken.append("%s (%s, the database it belongs to, is not there)"
+                                  % (relative, owner))
+                    continue
             try:
                 database = _is_sqlite(path)
             except FileNotFoundError:
@@ -147,6 +249,8 @@ def find_databases(data_dir: str, unreadable: Optional[List[str]] = None
                 database = False
             if database:
                 found.append(relative)
+            elif broken is not None and not side and _named_like_a_database(relative):
+                broken.append("%s (%s)" % (relative, _not_a_database(path)))
             else:
                 other["files"] += 1
                 try:
@@ -160,6 +264,8 @@ def find_databases(data_dir: str, unreadable: Optional[List[str]] = None
             relative = os.path.relpath(str(err.filename), data_dir).replace(os.sep, "/")
             unreadable.append("%s/ (%s)" % (relative, _why(err)))
         unreadable.sort()
+    if broken is not None:
+        broken.sort()
     return found, other
 
 
@@ -224,16 +330,101 @@ def _mode(target: str) -> str:
     return "w" if target.endswith(".tar") else "w:gz"
 
 
+def _survey(data_dir: str) -> Tuple[List[str], Dict[str, int]]:
+    """`find_databases` for a backup: raises `BackupError` for whatever a backup would
+    leave out without a word, a file or folder that cannot be read and a file that has
+    the name of a database and is not one."""
+    blocked = []  # type: List[str]
+    broken = []  # type: List[str]
+    names, other = find_databases(data_dir, blocked, broken)
+    if blocked:
+        # Left out, such a file would be missing from a backup that verifies.
+        raise BackupError(
+            "%s in %s cannot be read: %s. A backup cannot tell whether %s a database, "
+            "and would leave %s out. Nothing was written. Make %s readable to the user "
+            "that runs the backup, or move %s out of the data directory, then run this "
+            "again." % (("This", data_dir, blocked[0], "it is or holds", "it", "it", "it")
+                        if len(blocked) == 1 else
+                        ("These", data_dir, ", ".join(blocked), "they are or hold", "them",
+                         "them", "them")))
+    if broken:
+        # A damaged database is not "another file": left out, the backup would verify
+        # without it and take the place of the last backup that has it.
+        raise BackupError(
+            "%s in %s %s the name of a database and cannot be copied as one: %s. A "
+            "backup would leave %s out. Nothing was written. If %s, stop the server and "
+            "restore the data directory from the last backup that passes `trailgrep "
+            "restore --check`. If %s something else, move %s out of the data directory. "
+            "Then run this again."
+            % (("This file", data_dir, "has", broken[0], "it", "it is a damaged database",
+                "it is", "it") if len(broken) == 1 else
+               ("These files", data_dir, "have", ", ".join(broken), "them",
+                "they are damaged databases", "they are", "them")))
+    return names, other
+
+
+def _earlier_databases(target: str) -> List[str]:
+    """The databases the backup that is under the name `target` now holds, by its
+    manifest. None when that file is not a backup that can be read: there is nothing a
+    new backup could lose by taking its place."""
+    try:
+        manifest = read_manifest(target)
+    except (BackupError, OSError, tarfile.TarError, EOFError, zlib.error):
+        return []
+    return [str(entry["path"]) for entry in manifest["databases"]]
+
+
+def _remove(path: str) -> None:
+    """Remove a file this module made, with what SQLite may have put beside it: a
+    journal left by a copy that failed would be replayed into the next copy of that
+    name."""
+    for suffix in ("",) + _SIDE_FILES:
+        try:
+            os.unlink(path + suffix)
+        except OSError:
+            pass
+
+
+def _clear_leftovers(folder: str, now: float) -> None:
+    """Remove the work folders that backups left in `folder` when they were killed part
+    way. A folder is only taken when nothing was put into it for `LEFTOVER_SECONDS`: a
+    backup that is running has put something into its folder much later than that."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        if not name.startswith(_WORK_PREFIX) or os.path.islink(path) \
+                or not os.path.isdir(path):
+            continue
+        try:
+            newest = os.lstat(path).st_mtime
+            for inner, folders, files in os.walk(path):
+                for entry in folders + files:
+                    newest = max(newest, os.lstat(os.path.join(inner, entry)).st_mtime)
+        except OSError:
+            continue
+        if now - newest > LEFTOVER_SECONDS:
+            _discard(path)
+
+
 def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool = False,
            version: Optional[str] = None, index_prefix: Optional[str] = None,
            verify_copy: bool = False) -> Dict[str, Any]:
     """Write a backup of `data_dir` to the file `target` and return its manifest.
 
-    Raises `BackupError` when the data directory holds no database, when a file or a
-    folder in it cannot be read (it may be or hold a database, and is never left out
-    quietly), when `target` exists (unless `force`) or cannot be written, and when a copy
-    fails its integrity check. The file appears under its name only when it is complete. `index_prefix` is
-    the deployment's prefix in the engine; without it, this process's own.
+    Raises `BackupError`, with nothing written and whatever is under the name `target`
+    left as it was, when the data directory holds no store, when a file or a folder in
+    it cannot be read (it may be or hold a database), when a file has the name of a
+    database and is not one (`find_databases`), when a database cannot be copied or its
+    copy fails the integrity check, when databases keep appearing while the copies are
+    made, when `target` exists (unless `force`) or cannot be written, when the backup
+    that is under that name holds a database this one would not, and when the file that
+    was written does not pass `verify`. The file gets its name only when it is complete,
+    was read back and is on the disk. `index_prefix` is the deployment's prefix in the
+    engine; without it, this process's own. `verify_copy` is kept for callers that pass
+    it: every backup is read back now.
     """
     data_dir = os.path.abspath(data_dir)
     target = os.path.abspath(target)
@@ -247,18 +438,7 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
     if os.path.exists(target) and not force:
         raise BackupError("%s exists already. Choose another name, or pass --force to "
                           "replace it." % target)
-    blocked = []  # type: List[str]
-    names, other = find_databases(data_dir, blocked)
-    if blocked:
-        # Left out, such a file would be missing from a backup that verifies.
-        raise BackupError(
-            "%s in %s cannot be read: %s. A backup cannot tell whether %s a database, "
-            "and would leave %s out. Nothing was written. Make %s readable to the user "
-            "that runs the backup, or move %s out of the data directory, then run this "
-            "again." % (("This", data_dir, blocked[0], "it is or holds", "it", "it", "it")
-                        if len(blocked) == 1 else
-                        ("These", data_dir, ", ".join(blocked), "they are or hold", "them",
-                         "them", "them")))
+    names, other = _survey(data_dir)
     if STORE_FILE not in names:
         raise BackupError("%s holds no %s, so there is nothing to back up. Is this the "
                           "data directory of a Trailgrep server?" % (data_dir, STORE_FILE))
@@ -268,37 +448,77 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
     folder = os.path.dirname(target) or "."
     if not os.path.isdir(folder):
         raise BackupError("The folder %s does not exist. Create it first." % folder)
-    entries = []  # type: List[Dict[str, Any]]
-    store_version = None  # type: Optional[int]
-    work = tempfile.mkdtemp(prefix=".trailgrep-backup-", dir=folder)
-    partial = os.path.join(work, "backup.partial")
+    held_before = _earlier_databases(target) if os.path.exists(target) else []
+    _clear_leftovers(folder, time.time())
+    entries = {}  # type: Dict[str, Dict[str, Any]]
     copies = []  # type: List[Tuple[str, str]]
+    work = tempfile.mkdtemp(prefix=_WORK_PREFIX, dir=folder)
+    partial = os.path.join(work, "backup.partial")
     try:
-        for position, name in enumerate(names):
-            copy = os.path.join(work, "db-%d" % position)
-            try:
-                _snapshot(os.path.join(data_dir, *name.split("/")), copy)
-                schema, user_version, integrity = _schema_versions(copy)
-            except sqlite3.Error as err:
-                raise BackupError("The database %s could not be copied: %s. Nothing was "
-                                  "written." % (name, err))
-            if integrity != "ok":
-                raise BackupError("The copy of %s fails SQLite's integrity check (%s). "
-                                  "Nothing was written. Check the disk, then run: sqlite3 "
-                                  "%s \"PRAGMA integrity_check;\""
-                                  % (name, integrity[:200], os.path.join(data_dir, name)))
-            if name == STORE_FILE:
-                store_version = schema
-            entries.append({"path": name, "bytes": os.path.getsize(copy),
-                            "sha256": _sha256(copy), "schema_version": schema,
-                            "user_version": user_version, "integrity": integrity})
-            copies.append((name, copy))
+        for _ in range(SETTLE_ROUNDS):
+            for name in names:
+                if name in entries:
+                    continue
+                source = os.path.join(data_dir, *name.split("/"))
+                copy = os.path.join(work, "db-%d" % len(copies))
+                _remove(copy)
+                try:
+                    _snapshot(source, copy)
+                    schema, user_version, integrity = _schema_versions(copy)
+                except sqlite3.Error as err:
+                    if not os.path.lexists(source):
+                        # It went since the directory was listed. The next look at the
+                        # directory says whether it is a database of it any more.
+                        continue
+                    raise BackupError("The database %s could not be copied: %s. Nothing was "
+                                      "written." % (name, err))
+                if integrity != "ok":
+                    raise BackupError("The copy of %s fails SQLite's integrity check (%s). "
+                                      "Nothing was written. Check the disk, then run: sqlite3 "
+                                      "%s \"PRAGMA integrity_check;\""
+                                      % (name, integrity[:200], os.path.join(data_dir, name)))
+                entries[name] = {"path": name, "bytes": os.path.getsize(copy),
+                                 "sha256": _sha256(copy), "schema_version": schema,
+                                 "user_version": user_version, "integrity": integrity}
+                copies.append((name, copy))
+            # What is there now decides what the backup has to hold: a database that
+            # appeared while the others were copied is one of them.
+            names, other = _survey(data_dir)
+            late = [name for name in names if name not in entries]
+            if not late:
+                break
+        else:
+            raise BackupError(
+                "Databases keep appearing in %s while it is backed up (now: %s), so a "
+                "backup of all of them could not be made in %d passes. Nothing was "
+                "written. Stop the server, or whatever makes them, then run this again."
+                % (data_dir, ", ".join(late), SETTLE_ROUNDS))
+        if STORE_FILE not in entries:
+            raise BackupError("%s was in %s when the backup began and is gone now. Nothing "
+                              "was written." % (STORE_FILE, data_dir))
+        lost = [name for name in held_before if name not in entries]
+        if lost:
+            # Without this, the last backup that holds a database is replaced by the
+            # first one that does not: a database that was removed, renamed, or damaged
+            # in a way its name does not show.
+            raise BackupError(
+                "The backup that is at %s holds %s, and %s holds no such database now. "
+                "This backup would take the place of the last one that has %s. Nothing "
+                "was written, and the backup at %s is as it was. If %s removed on "
+                "purpose, move the earlier backup to another name, or write this one to "
+                "another file. If not, stop the server and restore from the earlier "
+                "backup." % (target, ", ".join(lost), data_dir,
+                             "it" if len(lost) == 1 else "them", target,
+                             "it was" if len(lost) == 1 else "they were"))
         manifest = {
             "format": FORMAT, "product": "trailgrep", "created_at": _stamp(moment),
             "trailgrep_version": version, "sqlite_version": sqlite3.sqlite_version,
-            "store_schema_version": store_version,
+            "store_schema_version": entries[STORE_FILE]["schema_version"],
             "known_store_schema_version": known_schema_version(),
-            "databases": entries, "not_included": other,
+            "databases": [entries[name] for name, _ in copies],
+            # Said from the listing, not from what was copied: `verify` compares the two.
+            FOUND_KEY: sorted(set(names) | set(entries)),
+            "not_included": other,
             PREFIX_KEY: prefix,
             "secret_key": "not included: keep TRAILGREP_SECRET_KEY somewhere else; without "
                           "it the saved credentials in this backup cannot be read",
@@ -314,24 +534,22 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
                 with open(copy, "rb") as handle:
                     archive.addfile(info, handle)
         os.chmod(partial, 0o600)
-        if verify_copy:
-            # Reopen and check the actual archive before replacing a recovery
-            # point. Its format is detected from the contents, not the suffix.
-            try:
-                problems = verify(partial)
-            except (tarfile.TarError, EOFError) as err:
-                raise BackupError("Recovery snapshot is unreadable: %s" % err) from err
-            if problems:
-                raise BackupError("Recovery snapshot failed verification: %s" % problems[0])
-            with open(partial, "r+b") as handle:
-                os.fsync(handle.fileno())
+        for _, copy in copies:
+            _remove(copy)       # the file holds them now; the check below needs the room
+        # Read the file back before it gets its name and takes the place of an earlier
+        # backup. Its format is detected from the contents, not the suffix.
+        try:
+            problems = verify(partial)
+        except (tarfile.TarError, EOFError, zlib.error) as err:
+            raise BackupError("The backup that was written cannot be read back: %s. "
+                              "Nothing was replaced." % err) from err
+        if problems:
+            raise BackupError("The backup that was written does not pass its check: %s. "
+                              "Nothing was replaced." % problems[0])
+        with open(partial, "r+b") as handle:
+            os.fsync(handle.fileno())
         os.replace(partial, target)
-        if verify_copy and hasattr(os, "O_DIRECTORY"):
-            descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+        _sync_folder(folder)
         return manifest
     except OSError as err:
         raise BackupError("The backup could not be written to %s: %s." % (
@@ -340,17 +558,27 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
         _discard(work)
 
 
-def _discard(work: str) -> None:
-    """Remove a work folder this module made, and the files it put there."""
+def _sync_folder(folder: str) -> None:
+    """Have the folder itself written to disk, so that the file is still there under
+    its new name after the machine lost power. Nothing happens where the file system
+    cannot do that for a folder: the file is in its place either way."""
+    if not hasattr(os, "O_DIRECTORY"):
+        return
     try:
-        for name in os.listdir(work):
-            try:
-                os.unlink(os.path.join(work, name))
-            except OSError:
-                pass
-        os.rmdir(work)
+        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
     except OSError:
         pass
+    finally:
+        os.close(descriptor)
+
+
+def _discard(work: str) -> None:
+    """Remove a work folder this module made, with what it put there."""
+    shutil.rmtree(work, ignore_errors=True)
 
 
 def _open(target: str) -> Any:
@@ -432,13 +660,58 @@ def _extract(archive: Any, entry: Dict[str, Any], to: str, target: str) -> None:
                           % (target, entry["path"]))
 
 
+def _disagreements(archive: Any, manifest: Dict[str, Any]) -> List[str]:
+    """Where a backup does not agree with itself: the databases its manifest names,
+    the ones the manifest says the data directory held (`FOUND_KEY`, when it is there)
+    and the ones in the file have to be the same, each once. A database the manifest
+    names and the file lacks is not said here: reading it says so (`_extract`)."""
+    out = []  # type: List[str]
+    stated = [str(entry["path"]) for entry in manifest["databases"]]
+    for name in sorted(set(name for name in stated if stated.count(name) > 1)):
+        out.append("the manifest names %s more than once" % name)
+    found = manifest.get(FOUND_KEY)
+    if found is not None:
+        if not isinstance(found, list) or not all(isinstance(name, str) for name in found):
+            out.append("the manifest's list of the databases the data directory held "
+                       "(%s) is not a list of names" % FOUND_KEY)
+        else:
+            for name in sorted(set(found) - set(stated)):
+                out.append("the data directory held %s when the backup was made, and the "
+                           "backup does not hold it" % name)
+            for name in sorted(set(stated) - set(found)):
+                out.append("the backup holds %s, which is not among the databases the "
+                           "manifest says the data directory held" % name)
+    prefix = DATABASE_FOLDER + "/"
+    inside = [member.name[len(prefix):] for member in archive.getmembers()
+              if member.name.startswith(prefix) and not member.isdir()]
+    for name in sorted(set(inside)):
+        if inside.count(name) > 1:
+            out.append("the backup holds %s more than once" % name)
+        if name not in stated:
+            out.append("the backup holds %s, which its manifest does not name" % name)
+    return out
+
+
+def _scratch_for(target: str) -> Optional[str]:
+    """Where `verify` unpacks a backup: beside the file when the file is in a work
+    folder of `backup`, which checks what it wrote before it gives it its name and has
+    room there for the databases; else wherever temporary files go."""
+    folder = os.path.dirname(os.path.abspath(target))
+    return folder if os.path.basename(folder).startswith(_WORK_PREFIX) else None
+
+
 def verify(target: str) -> List[str]:
-    """Problems of a backup file: an empty list when every database is there, matches
-    its checksum and passes SQLite's integrity check."""
+    """Problems of a backup file: an empty list when it holds the store, when the
+    databases its manifest names, the ones the data directory held and the ones in the
+    file are the same, and when every one of them matches its checksum and passes
+    SQLite's integrity check."""
     problems = []  # type: List[str]
     with _open(target) as archive:
         manifest = _manifest_of(archive, target)
-        work = tempfile.mkdtemp(prefix=".trailgrep-verify-")
+        problems.extend(_disagreements(archive, manifest))
+        if STORE_FILE not in [entry["path"] for entry in manifest["databases"]]:
+            problems.append("the backup holds no %s, the store of a server" % STORE_FILE)
+        work = tempfile.mkdtemp(prefix=_VERIFY_PREFIX, dir=_scratch_for(target))
         try:
             for position, entry in enumerate(manifest["databases"]):
                 copy = os.path.join(work, "db-%d" % position)
@@ -453,6 +726,8 @@ def verify(target: str) -> List[str]:
                 except sqlite3.Error as err:
                     problems.append("%s cannot be opened as a database: %s"
                                     % (entry["path"], err))
+                finally:
+                    _remove(copy)       # one database's worth of room, not all of them
         finally:
             _discard(work)
     return problems
@@ -465,8 +740,9 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
     with `restored` (the paths written), `replaced_into` (where what was there went, or
     None) and `index_prefix_differs` (`prefix_difference`, or None).
 
-    Raises `BackupError`, with the data directory untouched, when the backup is damaged,
-    when its store schema is newer than this build knows, and, unless `force` is given,
+    Raises `BackupError`, with the data directory untouched, when the backup is damaged
+    or does not agree with itself (`_disagreements`), when its store schema is newer
+    than this build knows, and, unless `force` is given,
     when the data directory holds anything or the backup is from a deployment with
     another index prefix than this process has (`index_prefix`, default its own). Stop
     the server before restoring.
@@ -478,6 +754,12 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
         manifest = _manifest_of(archive, target)
         if not manifest["databases"]:
             raise BackupError("%s holds no database, so there is nothing to restore." % target)
+        wrong = _disagreements(archive, manifest)
+        if wrong:
+            # A data directory restored from it would lack a database, or get one that
+            # nothing vouches for.
+            raise BackupError("%s is damaged: %s. Nothing was restored. Use another copy "
+                              "of the backup." % (target, "; ".join(wrong)))
         stated = manifest.get("store_schema_version")
         if isinstance(stated, int) and stated > known:
             raise _newer(target, stated, known)
@@ -504,7 +786,7 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
                 % (data_dir, ", ".join(existing[:3]), " and more" if len(existing) > 3 else ""))
         try:
             os.makedirs(data_dir, exist_ok=True)
-            work = tempfile.mkdtemp(prefix=".trailgrep-restore-", dir=data_dir)
+            work = tempfile.mkdtemp(prefix=_RESTORE_PREFIX, dir=data_dir)
         except OSError as err:
             raise BackupError("The data directory %s cannot be written: %s."
                               % (data_dir, err.strerror or err))
