@@ -772,6 +772,23 @@ main: removed 1 segment of new events (6 events) that had no receipt
 > of one segment moved away by hand and the time of that segment's file set back
 > five minutes.
 
+A segment whose events the index holds already is not such a segment. The chunks of
+a segment say in which segment their events were first written. When a segment of
+new events is stored again after a merge or a deletion wrote its events into
+another segment (a copy that keeps what the index removed, see "Backup" below),
+the engine treats it as removed: no search reads it, the command does not count it,
+`--unacknowledged adopt` does not take it in, and the next sweep removes the file
+and its receipt. Until 30 December 2026 the command offered such a segment, and
+`adopt` stored its events a second time, those a deletion had removed included.
+
+`adopt` applies every deletion that was made after the segment was written, whether
+or not that deletion found the segment when it ran. A segment all of whose events
+were deleted leaves no trace in the index, so it is taken for one without a
+receipt, and comes back without the deleted events. The time is the one the writer
+of the segment had: a segment written after a deletion by a machine whose clock was
+behind loses the events that match that deletion, and the command reports how many
+events it excluded.
+
 ## Settings
 
 | Setting | Variable | Default | Meaning |
@@ -1197,6 +1214,30 @@ needs the `commit.` object and every segment it names. A copy made while ingest 
 can miss events: a merge that finishes during the copy deletes the segments it
 replaced after the grace period, and the copy may have listed those and not the new
 one. The cache is not part of a backup.
+
+A copy can also keep what the index removed: a folder that is copied in two passes
+without removing from the copy what the source removed, a replica that does not
+carry deletions, an old object that is put back. Such a copy holds a segment of new
+events, often with its receipt, beside the merged segment that holds the same
+events. The engine tells by the chunks of the merged segment, which say in which
+segment their events were first written, and treats the old segment as removed: a
+search of the copy counts every event once, `trailgrep engine verify` counts the
+same, and the next sweep removes the old segment. Until 30 December 2026 a search
+of such a copy counted these events twice and said the count was exact: a test
+copy of an index of 15 events answered 22, and `trailgrep engine verify --deep`
+said ok.
+
+Two things such a copy can still bring back, because nothing in it tells:
+
+- **A segment all of whose events were deleted or have expired.** No segment of the
+  index holds any of its events, so nothing says that it was ever replaced. With
+  its receipt in the copy, its events are searched again. Without the receipt it is
+  a segment without a receipt, which `trailgrep engine repair` counts.
+- **An older commit record without the newer one.** The copy is then the index as
+  it was at that record, when the segments the record names are in the copy too.
+
+Copy with the means that remove from the copy what the source removed (`rsync
+--delete`, replication that carries deletions), or copy into an empty place.
 
 ## Related pages
 

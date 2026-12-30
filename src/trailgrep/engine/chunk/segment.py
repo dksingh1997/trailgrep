@@ -514,6 +514,25 @@ class Segment(object):
         """A bitmap of the chunks that can hold an event with this `_type`."""
         return self._types.get(value, 0) | self._any_type
 
+    def origin_numbers(self) -> Any:
+        """The segments in which the events of this one were first written, each as
+        the number `identify_chunks` put into the numbers of its chunks, as far as
+        the chunks that hold rows say: a chunk from before chunks named their
+        segment names none. Worked out when it is first asked and kept, because a
+        segment never changes."""
+        found = getattr(self, "_origin_numbers", None)
+        if found is None:
+            low, mask = 1 << 112, (1 << _SEGMENT_ID_BITS) - 1
+            pieces = set()
+            for chunk in self.chunks:
+                if not chunk.rows:
+                    continue
+                for number in chunk.origins if chunk.origins is not None else (chunk.uid,):
+                    if type(number) is int and low <= number < low << _SEGMENT_ID_BITS:
+                        pieces.add(number & mask)
+            found = self._origin_numbers = frozenset(pieces)
+        return found
+
     def in_time(self, low: Optional[int], high: Optional[int]) -> int:
         """A bitmap of the chunks that can hold an event with `low <= _time < high`."""
         if low is None and high is None:

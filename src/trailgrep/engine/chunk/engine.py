@@ -1119,12 +1119,14 @@ class ChunkEngine(object):
         def mask_of(segment: Segment) -> int:
             active.clear()
             for task, need, matcher in plans:
-                # New deletions remember the specific unpublished inputs. Older
-                # records have only their timestamp and the segment's creation time.
-                if "unacknowledged" in task:
-                    if segment.id not in task["unacknowledged"]:
-                        continue
-                elif int(task.get("opstamp", 0)) < int(segment.created * 1000):
+                # A deletion remembers the segments it found without a receipt, so
+                # that it reaches them whatever the clocks of two writers say. One
+                # it does not name is passed over only when it was written after
+                # the deletion. A segment that was part of the index when the
+                # deletion ran, and is stored again without a receipt, is not named
+                # either: the deletion took its events out once, and has to again.
+                if segment.id not in (task.get("unacknowledged") or ()) \
+                        and int(task.get("opstamp", 0)) < int(segment.created * 1000):
                     continue
                 active.append((need, matcher))
             return (1 << len(segment.chunks)) - 1 if active or cutoff is not None else 0

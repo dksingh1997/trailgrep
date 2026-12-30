@@ -514,7 +514,9 @@ class Survey(object):
         receipt, or both of its requests failed and the upload arrived, or the receipt
         was lost: which, nothing that is stored says. They are kept for
         `UNACKED_SECONDS` and `repair` can take them in.
-    removed: the ids the commit record says are no longer part of the index.
+    removed: the ids the commit record says are no longer part of the index, and
+        those of the segments of new events that a segment of the index has taken
+        the place of since (`IndexFolder._merged`).
     record: the commit record the look went by; None when the index has none.
     records: the commit records that are stored, whatever index they are for, in the
         order of their numbers: `(number, name)`. `numbers` is their numbers.
@@ -1088,6 +1090,9 @@ class IndexFolder(object):
         mine = [segment for segment in every if segment.index_uid == uid]
         named: Dict[str, int] = record.segments if record is not None else {}
         removed: Any = record.removed if record is not None else frozenset()
+        # What a merge took in is out of the index like what the record says is
+        # removed, whatever is stored again beside it (`_merged`).
+        removed = removed | self._merged(mine, record, removed)
         own = tag_of(uid)
         acks: Dict[str, int] = {}
         names: Dict[str, str] = {}
@@ -1137,6 +1142,42 @@ class IndexFolder(object):
             [key for key, size in named.items() if key in sizes and sizes[key] != size]
             + [key for key, size in acks.items() if key in sizes and sizes[key] != size])
         return found
+
+    @staticmethod
+    def _merged(mine: Sequence[Segment], record: Optional[Commit], removed: Any) -> Any:
+        """The ids of the segments of new events that are stored although their events
+        are in a segment that took their place: one that names them in `replaces`,
+        or one that holds events first written in them (`Segment.origin_numbers`).
+        With a record, only a segment the record names is asked: an abandoned
+        rewrite proves nothing.
+
+        The index itself never keeps such a segment for long: it goes with the record
+        that takes it out, and its receipt before it. A copy that keeps what the index
+        removed does (a folder copied in two passes, a replica that does not carry
+        deletions, an old object put back), and two commits later the newest record
+        no longer says that the segment is removed. Its receipt then looked like one
+        that stands, and the segment was read beside the merged one, every event of
+        it twice; without a receipt it looked like a segment `repair` can take in.
+        A segment whose events are all gone from the index (deleted, or expired) has
+        no such witness, and nothing else that is stored is one."""
+        named = record.segments if record is not None else None
+        fresh = [segment.id for segment in mine if not segment.replaces
+                 and segment.id not in (named or ()) and segment.id not in removed]
+        if not fresh:
+            return frozenset()
+        rewrites = [segment for segment in mine if segment.replaces
+                    and (named is None or named.get(segment.id) == segment.size)]
+        replaced = set(name for segment in rewrites for name in segment.replaces)
+        merged = set()
+        for key in fresh:
+            try:
+                number = int(key.replace("-", ""), 16)    # as `identify_chunks` has it
+            except ValueError:
+                number = -1
+            if key in replaced or any(number in segment.origin_numbers()
+                                      for segment in rewrites):
+                merged.add(key)
+        return frozenset(merged)
 
     def _unlisted(self, found: Survey) -> List[str]:
         """The files that say a look which calls segments lost went by a listing that
