@@ -9,6 +9,16 @@
   against the clock, so a run that starts late covers the period it was meant to.
 - One part that fails is recorded with its reason and counted in `errors`; the others
   still run. The service decides what a failed part means for the run.
+- A part says what it does not hold. `incomplete`: the query could not read every
+  matching event (a scan limit, a read of the engine that stopped early, segments left
+  out because their publication could not be verified), so its figures are a lower
+  bound. Such a part is counted in `errors` too, and `first_failure` names it: a report
+  with one is not a success. `cut`: the query returned more rows than the section's
+  `limit` keeps. That is what the limit is for, and no failure; every format says it.
+- The limit of a section is applied once, to the result of its query, before anything
+  is drawn (`Held`). The chart, the number, the table on the page and the table behind
+  it are all built from the rows that were kept, so no chart type and no display
+  option (`rows`, `limit`, `series_limit`) can show a row past the limit.
 - A dashboard is run only when the account the run is made as may see it
   (`trailgrep.dashboards.sharing`). One that it may not see is left out: the section gets
   the status `skipped` and a `note`, and nothing of the dashboard, not even its name,
@@ -20,16 +30,25 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from trailgrep.api import ApiError
 from trailgrep.dashboards.model import resolve_range
-from trailgrep.dashboards.runner import describe_error
+from trailgrep.dashboards.runner import PANEL_ROWS, describe_error
 from trailgrep.dashboards.shape import shape
 from trailgrep.query import parse
 
 from . import schedule as schedules
-from .model import iso, section_kind
+from .model import DEFAULT_ROWS, MAX_ROWS, iso, section_kind
 
-__all__ = ["Runner", "Skipped", "table_of", "kept", "failures", "first_failure", "skipped"]
+__all__ = ["Runner", "Skipped", "Held", "table_of", "kept", "failures", "first_failure",
+           "skipped", "unfinished", "cuts", "section_limit", "incomplete_of",
+           "INCOMPLETE", "UNVERIFIED", "LOWER_BOUND"]
 
-_META = ("exact", "approximate", "partial", "matched", "scanned", "notes")
+_META = ("exact", "approximate", "partial", "more", "matched", "scanned", "notes")
+#: The codes of a part that does not hold every matching event (`block["incomplete"]`).
+INCOMPLETE, UNVERIFIED, LOWER_BOUND = "partial_result", "unverified_publication", "lower_bound"
+#: The most characters of the query's own notes that go into the reason of such a part.
+_REASON_CHARS = 600
+#: Words of a query note that say why a read did not cover everything.
+_STOPPED = ("scan limit", "stopped", "omitted", "no receipt", "cut", "covers", "incomplete",
+            "one page", "no progress", "missing")
 #: Series kept apart in a chart before the rest are added up as "Other".
 _SERIES = 7
 
@@ -87,6 +106,78 @@ def kept(table: Mapping[str, Any], limit: int) -> Dict[str, Any]:
     return out
 
 
+def _whole(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 \
+        else None
+
+
+def section_limit(section: Mapping[str, Any]) -> int:
+    """The most rows a query section keeps: its `limit`, never more than `MAX_ROWS`,
+    and `DEFAULT_ROWS` when it has none that is a whole number of 1 or more."""
+    value = _whole(section.get("limit"))
+    return min(value, MAX_ROWS) if value else DEFAULT_ROWS
+
+
+class Held(object):
+    """The result of a section's query, cut to the rows the section keeps.
+
+    It stands in for the result wherever the section is built (`columns`, `rows`,
+    `events`, `meta`), so nothing that is drawn or written can hold a row past `limit`.
+    `cut` is None when every row the query returned is kept, else
+
+        {"kept": 10, "of": 250, "at_least": False, "limit": 10, "figure": True}
+
+    `of` is how many rows the query returned: the rows of a table, or for events the
+    number that match (`meta.matched`, which the engine counted) when more match than
+    the limit let the query return (`meta.more`). `at_least` says that `of` is a lower
+    bound: the engine could not count the matches on its own, or the read stopped early.
+    `figure` says that what the part draws (its chart, its number) was built from the
+    kept rows alone; it is False for events, whose count is the engine's own."""
+
+    def __init__(self, result: Any, limit: int):
+        meta = getattr(result, "meta", None) or {}
+        self.meta = meta
+        self.columns = getattr(result, "columns", None)
+        self.cursor = None
+        self.cut = None  # type: Optional[Dict[str, Any]]
+        stopped = bool(meta.get("partial"))
+        if self.columns is not None:
+            rows = list(getattr(result, "rows", None) or [])
+            self.rows = rows[:limit]  # type: Optional[List[Any]]
+            self.events = None  # type: Optional[List[Any]]
+            kept_rows, returned, at_least = len(self.rows), len(rows), stopped
+        else:
+            events = list(getattr(result, "events", None) or [])
+            self.rows = None
+            self.events = events[:limit]
+            kept_rows, returned, at_least = len(self.events), len(events), stopped
+            if meta.get("more") or meta.get("truncated"):
+                matched = _whole(meta.get("matched")) or 0
+                counted = meta.get("exact") is True and not stopped and matched > kept_rows
+                returned = max(returned, matched if counted else max(matched, kept_rows + 1))
+                at_least = not counted
+        if returned > kept_rows:
+            self.cut = {"kept": kept_rows, "of": returned, "at_least": bool(at_least),
+                        "limit": limit, "figure": self.columns is not None}
+
+
+def incomplete_of(meta: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Why a result does not cover every matching event, as `{"code", "message"}`, or
+    None when it does. The reason is the query's own (`meta.notes`)."""
+    meta = meta or {}
+    if not (meta.get("partial") or meta.get("unacknowledged")):
+        return None
+    notes = [" ".join(str(note).split()) for note in meta.get("notes") or [] if note]
+    said = [note for note in notes if any(word in note.lower() for word in _STOPPED)] or notes
+    reason = " ".join(said) or "A read of the engine stopped before it had read every " \
+                                "matching event."
+    if len(reason) > _REASON_CHARS:
+        reason = reason[:_REASON_CHARS - 1] + "\u2026"
+    return {"code": UNVERIFIED if meta.get("unacknowledged") else INCOMPLETE,
+            "message": "The result does not cover every matching event, so its figures "
+                       "are a lower bound. %s" % reason}
+
+
 class Skipped(Exception):
     """A section that is left out on purpose. The message is the note printed in its
     place."""
@@ -113,25 +204,41 @@ class Runner(object):
         kind = section_kind(section.get("kind") or "table")
         block = {"id": section["id"], "title": "", "kind": kind, "query": section["query"],
                  "status": "ok", "error": None, "data": None, "table": None,
-                 "meta": None}  # type: Dict[str, Any]
+                 "meta": None, "incomplete": None, "cut": None}  # type: Dict[str, Any]
         try:
-            limit = int(section.get("limit") or 100)
+            limit = section_limit(section)
             parsed = parse(section["query"])
-            result = self.app.query(request, section["query"], start=start, end=end,
-                                    limit=limit, source="report")
+            # The one place the limit is applied: everything below reads `held`.
+            held = Held(self.app.query(request, section["query"], start=start, end=end,
+                                       limit=limit, source="report"), limit)
             options = dict(section.get("options") or {})
-            options.setdefault("rows", limit)
+            shown = _whole(options.get("rows"))
+            options["rows"] = min(shown, limit) if shown else limit
             if kind in ("line", "area", "bar"):
                 options.setdefault("limit", _SERIES)
-            block["data"] = shape(kind, result, parsed, options, start, end)
-            if getattr(result, "columns", None) is not None:
-                block["table"] = {"columns": list(result.columns),
-                                  "rows": [list(row) for row in (result.rows or [])]}
+            # A time axis is filled from the start of the period to its end. Rows that
+            # were cut would be drawn as buckets with nothing in them, so the axis of a
+            # cut result covers the buckets that were kept and no more.
+            first, last = (None, None) if held.cut and held.cut["figure"] else (start, end)
+            data = shape(kind, held, parsed, options, first, last)
+            if held.columns is not None:
+                table = {"columns": list(held.columns),
+                         "rows": [list(row) for row in held.rows or []]}
             else:
-                block["table"] = table_of(shape("table", result, parsed, options, start, end))
-            block["table"] = kept(block["table"], limit)
-            meta = getattr(result, "meta", None) or {}
-            block["meta"] = {key: meta.get(key) for key in _META}
+                table = table_of(shape("table", held, parsed, dict(options, rows=limit),
+                                       start, end))
+            if held.cut is not None:
+                said = {"total_rows": held.cut["of"], "truncated": True}
+                if held.cut["at_least"]:
+                    said["at_least"] = True
+                table.update(said)
+                if data.get("kind") == "table":
+                    data.update(said)
+                # A chart keeps `truncated` for what it means there (it drew the largest
+                # groups only); that it was made from the kept rows is in `cut`.
+            block["data"], block["table"], block["cut"] = data, table, held.cut
+            block["meta"] = {key: held.meta.get(key) for key in _META}
+            block["incomplete"] = incomplete_of(held.meta) or _lower_bound(data, held)
         except Exception as err:  # noqa: BLE001 - the reason goes into the report
             block["status"] = "error"
             block["error"] = self._error(err)
@@ -158,9 +265,11 @@ class Runner(object):
                      "title": panel.get("title") or "", "kind": panel.get("render"),
                      "query": panel.get("resolved_query") or panel.get("query"),
                      "status": panel.get("status"), "error": panel.get("error"),
-                     "data": panel.get("data"), "table": None, "meta": panel.get("meta")}
+                     "data": panel.get("data"), "table": None, "meta": panel.get("meta"),
+                     "incomplete": None, "cut": None}
             if block["status"] == "ok" and block["data"] is not None:
                 block["table"] = table_of(block["data"])
+                _panel_said(block, panel)
             out["blocks"].append(block)
 
     def _pack(self, request: Any, section: Mapping[str, Any], start: int, end: int,
@@ -228,8 +337,71 @@ class Runner(object):
             "ran_as": ran_as,
             "sections": sections,
             "errors": failures(sections),
+            "incomplete": len(unfinished(sections)),
+            "cut": len(cuts(sections)),
             "skipped": len(skipped(sections)),
         }
+
+
+def _lower_bound(data: Mapping[str, Any], held: Held) -> Optional[Dict[str, Any]]:
+    """A single number over events that the engine could not count on its own: the
+    number is how many events were read, and more match. None for every other part."""
+    if data.get("kind") != "stat" or held.columns is not None or held.cut is None \
+            or not held.cut["at_least"]:
+        return None
+    return {"code": LOWER_BOUND,
+            "message": "This number counts the events that were read, and more match: the "
+                       "engine cannot count the matches of this filter on its own. Count "
+                       "them in the query, with `| count`, so that every matching event is "
+                       "counted."}
+
+
+def _panel_said(block: Dict[str, Any], panel: Mapping[str, Any]) -> None:
+    """What the panel of a dashboard does not hold, on its block: `incomplete` when the
+    panel's query reported a result that does not cover everything, and `cut` when the
+    panel drew or listed fewer rows than its query returned."""
+    meta = dict(panel.get("meta") or {})
+    if panel.get("partial") is True:
+        meta["partial"] = True
+    if not meta.get("notes") and panel.get("notes"):
+        meta["notes"] = list(panel.get("notes") or [])
+    block["incomplete"] = incomplete_of(meta)
+    data, table = block["data"] or {}, block["table"] or {}
+    rows = len(table.get("rows") or [])
+    total = _whole(data.get("total_rows"))
+    cut = None  # type: Optional[Dict[str, Any]]
+    if data.get("kind") == "table":
+        matched = _whole(meta.get("matched")) or 0
+        events = False
+        try:
+            events = bool(block.get("query")) and not parse(block["query"]).stages
+        except Exception:  # noqa: BLE001 - a query that no longer parses says nothing
+            events = False
+        exact = meta.get("exact") is True and not meta.get("partial")
+        if events and total is not None and matched > total:
+            # The panel read the most events one panel reads, and more match.
+            cut = {"kept": rows, "of": matched, "at_least": not exact}
+        elif events and total is not None and total >= PANEL_ROWS and not exact:
+            # As many events as one panel reads, of a filter the engine cannot count.
+            cut = {"kept": rows, "of": max(total, rows) + 1, "at_least": True}
+        elif total is not None and total > rows:
+            cut = {"kept": rows, "of": total, "at_least": bool(meta.get("partial"))}
+        elif data.get("truncated"):
+            cut = {"kept": rows, "of": rows + 1, "at_least": True}
+    elif data.get("truncated"):
+        # A chart that drew the largest groups only: how many it left out is not kept.
+        cut = {"kept": rows, "of": rows + 1, "at_least": True}
+    if cut is not None:
+        listed = data.get("kind") == "table"
+        cut.update({"limit": None, "figure": listed})
+        said = {"total_rows": cut["of"], "truncated": True}  # type: Dict[str, Any]
+        if cut["at_least"]:
+            said["at_least"] = True
+        table.update(said)
+        if listed:
+            # A copy: the panel's own data may be held by the dashboards service.
+            block["data"] = dict(data, **said)
+        block["cut"] = cut
 
 
 def skipped(sections: List[Mapping[str, Any]]) -> List[Dict[str, Any]]:
@@ -239,19 +411,89 @@ def skipped(sections: List[Mapping[str, Any]]) -> List[Dict[str, Any]]:
             for section in sections if section.get("status") == "skipped"]
 
 
+def _problem(block: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """Why a block that ran does not hold every matching event, or None. A block that
+    carries only the query's own word for it (`meta.partial`) counts as well, so a
+    document put together elsewhere is held to the same rule."""
+    found = block.get("incomplete")
+    if isinstance(found, Mapping):
+        return found
+    if block.get("status") == "ok":
+        return incomplete_of(block.get("meta") if isinstance(block.get("meta"), Mapping)
+                             else None)
+    return None
+
+
+def _where(section: Mapping[str, Any], block: Mapping[str, Any]) -> Any:
+    return block.get("title") or section.get("title") or block.get("id")
+
+
+def _evidence_gaps(section: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The items of a compliance pack whose query did not read every matching event.
+    The pack prints its own note beside such an item; the run must not pass it over."""
+    evidence = section.get("evidence")
+    out = []  # type: List[Dict[str, Any]]
+    if section.get("status") != "ok" or not isinstance(evidence, Mapping):
+        return out
+    for control in evidence.get("controls") or []:
+        if not isinstance(control, Mapping):
+            continue
+        for item in control.get("items") or []:
+            meta = item.get("meta") if isinstance(item, Mapping) else None
+            problem = incomplete_of(meta if isinstance(meta, Mapping) else None)
+            if problem is not None:
+                out.append({"id": "%s.%s" % (section.get("id"), item.get("id")),
+                            "title": "%s, %s" % (section.get("title") or section.get("id"),
+                                                 item.get("title") or item.get("id")),
+                            "code": problem["code"], "message": problem["message"]})
+    return out
+
+
+def unfinished(sections: List[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The parts that ran and do not hold every matching event:
+    `[{"id", "title", "code", "message"}]`. An item of a compliance pack counts as a
+    part here."""
+    out = []  # type: List[Dict[str, Any]]
+    for section in sections:
+        for block in section.get("blocks") or []:
+            problem = _problem(block) if block.get("status") == "ok" else None
+            if problem is not None:
+                out.append({"id": block.get("id"), "title": _where(section, block),
+                            "code": problem.get("code"), "message": problem.get("message")})
+        out.extend(_evidence_gaps(section))
+    return out
+
+
+def cuts(sections: List[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The parts that keep fewer rows than their query returned:
+    `[{"id", "title", "kept", "of", "at_least", "limit"}]`."""
+    out = []  # type: List[Dict[str, Any]]
+    for section in sections:
+        for block in section.get("blocks") or []:
+            cut = block.get("cut")
+            if block.get("status") == "ok" and isinstance(cut, Mapping):
+                out.append({"id": block.get("id"), "title": _where(section, block),
+                            "kept": cut.get("kept"), "of": cut.get("of"),
+                            "at_least": bool(cut.get("at_least")), "limit": cut.get("limit")})
+    return out
+
+
 def failures(sections: List[Mapping[str, Any]]) -> int:
-    """How many parts of a document failed: sections and the blocks inside them. A
-    section that was left out on purpose is not a failure."""
+    """How many parts of a document are not what the report asked for: sections and
+    blocks that failed, and blocks that ran and do not hold every matching event
+    (`unfinished`). A section that was left out on purpose is not a failure, and neither
+    is a part that keeps its limit of rows."""
     count = 0
     for section in sections:
         if section.get("status") not in ("ok", "skipped"):
             count += 1
         count += sum(1 for block in section.get("blocks") or [] if block.get("status") != "ok")
-    return count
+    return count + len(unfinished(sections))
 
 
 def first_failure(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """The first failed part: `{"where", "message", "status"}`, or None."""
+    """The first part that failed or does not hold every matching event:
+    `{"where", "message", "status", "code"}`, or None."""
     for section in document.get("sections") or []:
         if section.get("status") not in ("ok", "skipped"):
             error = section.get("error") or {}
@@ -261,7 +503,14 @@ def first_failure(document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         for block in section.get("blocks") or []:
             if block.get("status") != "ok":
                 error = block.get("error") or {}
-                return {"where": block.get("title") or section.get("title") or block.get("id"),
+                return {"where": _where(section, block),
                         "message": error.get("message"), "status": error.get("status"),
                         "code": error.get("code")}
+            problem = _problem(block)
+            if problem is not None:
+                return {"where": _where(section, block), "message": problem.get("message"),
+                        "status": None, "code": problem.get("code")}
+        for gap in _evidence_gaps(section):
+            return {"where": gap["title"], "message": gap["message"], "status": None,
+                    "code": gap["code"]}
     return None

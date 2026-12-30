@@ -173,6 +173,9 @@ report in between, the call answers 409 and changes nothing.
   "bytes": 5740,
   "delivery": null,
   "skipped": [],
+  "incomplete": [],
+  "cut": [],
+  "complete": true,
   "run_id": "rrun_01mac7j3g0kc5v1hnq497bj0qp",
   "readable": true,
   "download": "/v1/reports/rep_01mak7n9js70stks58tr0aeay1/runs/rrun_01mac7j3g0kc5v1hnq497bj0qp/download"
@@ -189,7 +192,10 @@ report in between, the call answers 409 and changes nothing.
 | `readable` | `true` when you may download the output. `false` when your data scope is limited and the run was made under another scope, or when the run holds a dashboard that is not shared with you; `download` is then null and `not_readable_reason` says why |
 | `period` | The times the run covered |
 | `range` | The one-off `range` sent with "Run now"; null when the run used the report's own period |
-| `errors` | How many sections failed |
+| `errors` | How many parts failed, counting the parts that are incomplete |
+| `incomplete` | The parts whose query did not read every matching event: `id`, `title`, `code` (`partial_result`, `unverified_publication` or `lower_bound`) and `message` for each. A run with one is `failed` and is not delivered; its output is kept and marked. See "Results that are not complete" in [Scheduled reports](index.md) |
+| `cut` | The parts that keep fewer rows than their query returned: `id`, `title`, `kept`, `of`, `at_least` (true when `of` is a lower bound) and `limit` for each. Such a run is not a failure |
+| `complete` | `true` only when no part failed, none is incomplete, none is cut and no section was left out. A run made before this field existed does not have it |
 | `skipped` | The sections that were left out of this run because their dashboard is not shared with the account the run was made as: `id`, `title` and `note` for each. Empty when nothing was left out. A section that was left out is not an error |
 | `run_id` | The same value as `id` |
 | `delivery` | What happened to the delivery; null when the report has none or the run was not sent |
@@ -243,7 +249,9 @@ out to run the report's own period.
 `POST /v1/reports/preview` takes a report object that is not saved and answers with the
 files it would produce, without keeping a run and without delivering anything. It needs
 `query:run` as well, because it runs whatever queries you send. The body is the report
-object itself, or `{"report": {...}}` with nothing beside it.
+object itself, or `{"report": {...}}` with nothing beside it. The answer carries
+`errors`, `error`, `incomplete`, `cut` and `complete` with the meaning they have on a
+run, so a preview shows that a result is not complete before the report is saved.
 
 ## Downloading
 
