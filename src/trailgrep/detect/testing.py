@@ -7,8 +7,9 @@
 A test feeds `events` to the rule as if they had been ingested and evaluates the rule
 once at `now` over `[now - window, now)` (docs/spec/detections.md, section 1).
 
-- A plain query rule is evaluated in memory: filter, then stages. This is the same
-  computation as `trailgrep.rulepacks.check`, so the two always agree.
+- A plain query rule is evaluated in memory: filter, then stages over the events newest
+  first by their instant. This is the same computation as `trailgrep.rulepacks.check`,
+  so the two always agree.
 - A rule whose query has `let`, a subquery or a set runs through `trailgrep.query.execute`
   against a `FakeEngine` that holds the test's events. A test may add `lookups:
   {table: [rows]}` and an event may say which index it is in with `_index`.
@@ -27,6 +28,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from trailgrep.core.timeutil import epoch_seconds, parse_rfc3339
 from trailgrep.query import ast, compile_predicate, run_stages
+from trailgrep.query.stages import newest_first_key
 
 from .alerting import epoch, group_records, group_text
 from .correlation import correlate
@@ -159,7 +161,9 @@ def _in_memory(rule: Rule, events: Sequence[Dict[str, Any]], now: float,
         stamp = parse_rfc3339(str(when)).timestamp()
         if now - rule.window <= stamp < now and predicate(event):
             kept.append(event)
-    kept.sort(key=lambda item: str(item.get("_time")), reverse=True)
+    # Newest first, as a search hands the events to the stages: by the instant, not by
+    # the text of `_time` (`newest_first_key`). `trailgrep.rulepacks.check` does the same.
+    kept.sort(key=newest_first_key, reverse=True)
     result = run_stages(kept, rule.parsed.stages, lookups, now)
     return result.records(), result.is_table
 

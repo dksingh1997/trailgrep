@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from trailgrep.core.flatten import iter_leaves
 from trailgrep.core.timeutil import TimeError, parse_duration, parse_rfc3339
+from trailgrep.query.stages import newest_first_key, oldest_first_key
 
 from .common import (END, INDEX, START, bounded, field_ref, index_term, looks_wrong, quote,
                      records)
@@ -43,6 +44,20 @@ def _event_rows(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The lead fields of each event as a flat row, for the column summary."""
     return [{name: (event.get(name) if name.startswith("_") else _first_leaf(event, name))
              for name in _EVENT_SUMMARY} for event in events]
+
+
+def _event_span(events: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+    """The `_time` of the first and of the last of these events, as each is written;
+    None when none of them names an instant. First and last are by the instant
+    (`oldest_first_key`), not by the text: a whole second reads later than its own
+    fractions, and a value that is no time at all reads later than a year."""
+    timed = [event for event in events if newest_first_key(event)[0]]
+    if not timed:
+        return None
+    # Of several events of one millisecond: the one that came first, both times.
+    first = min(timed, key=oldest_first_key)
+    last = max(timed, key=newest_first_key)
+    return {"first": str(first.get("_time")), "last": str(last.get("_time"))}
 
 
 def _table_rows(rows: List[Dict[str, Any]], columns: List[str]) -> List[List[Any]]:
@@ -171,10 +186,9 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                            % (matched, kept))
         out.update(_left_out(False, stored, kept))
         out["column_summary"] = summarize_columns(_event_rows(rows), _EVENT_SUMMARY)
-        if rows:
-            times = [str(event.get("_time")) for event in rows if event.get("_time")]
-            if times:
-                out["event_span"] = {"first": min(times), "last": max(times)}
+        found = _event_span(rows)
+        if found:
+            out["event_span"] = found
         out["events"] = [event_line(event) for event in rows[:shown]]
         key = "events"
     if not rows:
@@ -684,7 +698,9 @@ def surrounding_events(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             continue
         seen.add(key)
         ordered.append(event)
-    ordered.sort(key=lambda event: str(event.get("_time")))
+    # Oldest first by the instant, not by the text of `_time` (`oldest_first_key`): the
+    # anchor of a whole second comes before what followed it within that second.
+    ordered.sort(key=oldest_first_key)
     lines = [(">> " if event.get("_id") == anchor_id else "   ") + event_line(event)
              for event in ordered]
     out = {"anchor": {"id": anchor_id, "time": anchor.get("_time")},
