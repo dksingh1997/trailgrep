@@ -269,6 +269,12 @@ tool that reads events.
 - **Masked fields.** A query that names a masked field, or a field glob that could reach
   one, is refused with 403 `masked_field`, so a value cannot leak through a filter or a
   group-by. Masked fields are removed from every event and result table.
+- **Values that a query moves.** A mask is a path in the stored event. The executor
+  applies it to the events as they are read (`execute`'s `mask`): always to the events of
+  a subquery (a `join`, a `let`, a set, `toscalar`), and to the events of the main query
+  before `rename`, the one stage that moves an object with everything in it. So
+  `rename user as u` moves `user` without the masked `user.email`. Every other stage
+  reads only the leaves of the fields it names, and those names are checked.
 - **Normalised values.** Every source writes an `ecs` object computed from the vendor's
   fields, so a masked value may be stored a second time (`ecs.source.ip` from CloudTrail's
   `sourceIPAddress`, `ecs.user.target.name` from `requestParameters.userName`). For a

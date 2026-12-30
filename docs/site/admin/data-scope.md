@@ -129,6 +129,14 @@ An event that lacks the field a filter names does not pass. A role restricted to
 - A bare word searches every field, masked ones included. For a caller with masks,
   Trailgrep checks each hit again after the masked fields are gone and keeps only the
   events that still match. The count it reports is the count of what was kept.
+- A mask is a path in the stored event, so it is applied before a query can move a
+  value to another path. `rename` is the one stage that moves a whole object. A role
+  that masks `user.email` may write `rename user as u`, because the query names only
+  `user`. The object is moved without the masked field, so `u.email` is empty for that
+  caller in every later stage. A subquery hands on its events in the same way: a `join`,
+  a `let`, a set (`in {{ ... }}`) and `toscalar` get the events without the masked
+  fields. Every other stage reads only the fields it names, and naming a masked field
+  is refused.
 
 Casey filters on the masked field:
 
