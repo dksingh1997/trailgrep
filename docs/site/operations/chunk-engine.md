@@ -265,6 +265,12 @@ works.
   set). On a disk that is smaller than the cache may be, the parts used longest ago
   make room for new ones, and an ingest node that is short of room for its next batch
   takes it from the cache.
+- Processes of one user that read the same bucket share the folder, unless each is
+  given a `TRAILGREP_CHUNK_CACHE_DIR` of its own. One that has its cache off keeps
+  nothing there and removes nothing: an ingest node started with
+  `TRAILGREP_CHUNK_CACHE_BYTES=0` that is short of disk waits for room, and what a
+  search node on the same machine has read stays. Parts are also never removed from a
+  folder that belongs to another user or that others can write to.
 - Keep it off memory. A cache folder on a disk that is held in memory (a Docker
   `tmpfs` mount, a Kubernetes `emptyDir` with `medium: Memory`) counts against the
   memory limit of the container, and the kernel cannot give those pages back. A node

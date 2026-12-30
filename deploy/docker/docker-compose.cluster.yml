@@ -85,7 +85,8 @@ services:
       # What a node read from a bucket is kept in the container's own volume.
       TRAILGREP_CHUNK_CACHE_DIR: /var/lib/trailgrep/cache
       TRAILGREP_CHUNK_CACHE_BYTES: ${SEARCH_CACHE_BYTES:-8GiB}
-      # Read by the health check of the image, which asks GET /healthz there.
+      # The health check of the image asks GET /healthz where `--listen` above says.
+      # This is what it asks when it cannot read the command of the container.
       TRAILGREP_LISTEN: 0.0.0.0:8291
     volumes:
       - index-data:/srv/trailgrep-index

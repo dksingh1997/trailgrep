@@ -204,6 +204,12 @@ key set is probed over HTTPS on the loopback address. When a wrapper script star
 the node, name the role: `python /opt/trailgrep/healthcheck.py reader`. The roles
 are `planner`, `reader` and `writer`.
 
+A reader is probed where `--listen` of its command says, and on `127.0.0.1:8291`
+without one. It does not read `TRAILGREP_LISTEN`, which the image sets to the
+address of the API server. The check asks that variable for a reader only when the
+command does not show the address, as behind a wrapper script: set it to the
+reader's address there.
+
 Set `TRAILGREP_CLUSTER_REQUIRE_TLS=1` on every planner to reject plaintext reader
 addresses. Use `https://` in `TRAILGREP_CHUNK_SEARCH_NODES`. For a private CA,
 set `SSL_CERT_FILE` on the planner to a bundle containing the private CA and the

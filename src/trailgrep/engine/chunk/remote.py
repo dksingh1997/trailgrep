@@ -435,6 +435,12 @@ class Cache(object):
     is not kept when they cannot make that room, which is when something else has
     filled the disk. `release` gives room back to a program that asks for it: all the
     cache holds is a copy of what the bucket has.
+
+    Parts are removed for room, or for the limit, only by a process that keeps parts
+    there itself (`_mine`). One whose cache is off keeps none, so the folder holds what
+    the processes it shares it with have read: a limit of 0 is not a size to bring
+    their folder down to. And the folder has to be this user's own, as it has to be
+    for a part to be written into it.
     """
 
     def __init__(self, directory: str, limit: int, reserve: Optional[Any] = None) -> None:
@@ -457,18 +463,37 @@ class Cache(object):
             return True
         try:
             os.makedirs(self.directory, mode=0o700, exist_ok=True)
-            if hasattr(os, "geteuid"):
-                found = os.lstat(self.directory)
-                if found.st_uid != os.geteuid() or found.st_mode & 0o022:
-                    # Somebody else could put parts there for this process to read.
-                    raise EngineError(
-                        "chunk engine: the cache folder %s belongs to another user or can "
-                        "be written by others; set %s to a folder of your own"
-                        % (self.directory, CACHE_DIR_VARIABLE))
+            if not self._own(os.lstat(self.directory)):
+                # Somebody else could put parts there for this process to read.
+                raise EngineError(
+                    "chunk engine: the cache folder %s belongs to another user or can "
+                    "be written by others; set %s to a folder of your own"
+                    % (self.directory, CACHE_DIR_VARIABLE))
         except OSError:
             return False
         self._ready = True
         return True
+
+    @staticmethod
+    def _own(found: Any) -> bool:
+        """Whether a folder with that status is this user's and nobody else can write
+        to it. Always, where the system has no users to tell apart."""
+        return not hasattr(os, "geteuid") \
+            or (found.st_uid == os.geteuid() and not found.st_mode & 0o022)
+
+    def _mine(self) -> bool:
+        """Whether the parts in the folder are this process's to remove: its cache is
+        on, and the folder is one it writes to, or would (it is not made for the
+        question). Removing is not reading: with the cache off this process has kept
+        nothing there, and what is there belongs to those that share the folder."""
+        if self.limit <= 0:
+            return False
+        if self._ready:
+            return True
+        try:
+            return self._own(os.lstat(self.directory))
+        except OSError:
+            return False                 # no folder: nothing to remove
 
     def path(self, group: str, segment: str, part: str) -> str:
         return os.path.join(self.directory, group, segment, part)
@@ -574,7 +599,11 @@ class Cache(object):
         """Give room back: remove the parts used longest ago until the disk of the
         cache has `wanted` bytes free. True when it has them, or cannot say; False when
         all the cache holds would not make that much room, and it then keeps what it
-        holds. For a writer that is short of room for its next batch."""
+        holds. For a writer that is short of room for its next batch.
+
+        A cache that is off has nothing to give, and neither has one whose folder is
+        not this user's own (`_mine`): it removes nothing and says whether the disk
+        has the room as it is."""
         return self._reclaim(int(wanted))
 
     def _reclaim(self, wanted: int, full: bool = False) -> bool:
@@ -589,6 +618,8 @@ class Cache(object):
             wanted = max(wanted, free + 1)
         elif free >= wanted:
             return True
+        if not self._mine():
+            return False
         with self._room_lock:
             if not full:
                 free = self.free()
@@ -611,7 +642,12 @@ class Cache(object):
         """Bring the cache under its limit and return the bytes it holds. With
         `wanted`, the parts used longest ago also go until the disk has that many
         bytes free, and a fifth of the cache more so that the next parts fit without
-        another walk; none go for that when all of them would not make the room."""
+        another walk; none go for that when all of them would not make the room.
+
+        Nothing goes, and the folder is not walked, when its parts are not this
+        process's to remove (`_mine`): it holds none of them, which is 0."""
+        if not self._mine():
+            return 0
         found: List[Tuple[float, int, str]] = []
         total = 0
         now = time.time()

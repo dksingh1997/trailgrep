@@ -1,8 +1,7 @@
-"""Container health check: GET /healthz on the address the server listens on.
+"""Container health check: GET /healthz on the address the container's process listens on.
 
-Exits 0 when the server answers 200, 1 otherwise. Standard library only, so the image
-needs no curl. The address comes from TRAILGREP_LISTEN (default 127.0.0.1:8280); a wildcard
-bind address is replaced by the loopback address.
+Exits 0 when it answers 200, 1 otherwise. Standard library only, so the image needs no
+curl. A wildcard bind address is replaced by the loopback address.
 
 The API and the two node roles have separate TLS settings. A complete certificate
 and key pair selects HTTPS for the corresponding service. It does not verify the certificate: the check talks to its own container over
@@ -20,22 +19,37 @@ process (`/proc/1/cmdline`): `node search` is a reader and `node ingest` a write
 other command, and one that cannot be read, is the API server, or a writer when
 TRAILGREP_NODE_METRICS_LISTEN is set. The image's own HEALTHCHECK passes no argument,
 so a search node started from the image with the node certificate pair is probed over
-HTTPS, as it listens. A writer has no listener of its own: it is probed on
-TRAILGREP_NODE_METRICS_LISTEN and is unhealthy without one.
+HTTPS, as it listens.
+
+Where it is probed is the address that process took, which is not one variable for all:
+
+    reader    `--listen` of its command, 127.0.0.1:8291 without one. A search node does
+              not read TRAILGREP_LISTEN, and the image sets that to the API server's
+              address, so the variable is asked only when the command does not say:
+              it cannot be read, a wrapper script hides it, or a shell fills the
+              address in. With neither, the default of a search node.
+    planner   `--listen` of its command, which wins over the setting in the server
+              too; else TRAILGREP_LISTEN (default 127.0.0.1:8280).
+    writer    TRAILGREP_NODE_METRICS_LISTEN. A writer has no listener of its own and is
+              unhealthy without one.
 """
 
 import os
 import ssl
 import sys
 import urllib.request
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 DEFAULT_LISTEN = "127.0.0.1:8280"
+#: Where `trailgrep node search` listens when its command gives no `--listen`.
+READER_LISTEN = "127.0.0.1:8291"
 WILDCARDS = ("", "0.0.0.0", "::", "[::]", "*")
 ROLES = ("planner", "reader", "writer")
 #: The command line of the process the container was started for.
 COMMAND = "/proc/1/cmdline"
 _NODE_ROLES = {"search": "reader", "ingest": "writer"}
+#: The words of the command that has a listener of its own, and takes `--listen` for it.
+_LISTENERS = {"reader": ("node", "search"), "planner": ("serve",)}
 
 
 def tls_on(environ: Dict[str, str], role: str = "planner") -> bool:
@@ -57,17 +71,63 @@ def command_line(path: Optional[str] = None) -> Optional[bytes]:
         return None
 
 
+def _words(command: Optional[bytes]) -> List[str]:
+    """An init process or a shell in front keeps the words of the command, a shell that
+    was given one string keeps them inside it."""
+    if not command:
+        return []
+    return command.replace(b"\0", b" ").decode("utf-8", "replace").split()
+
+
 def role_of(command: Optional[bytes]) -> Optional[str]:
     """`reader` for `... node search ...`, `writer` for `... node ingest ...`, None for
-    any other command. An init process or a shell in front keeps the words, a shell
-    that was given one string keeps them inside it."""
-    if not command:
-        return None
-    words = command.replace(b"\0", b" ").decode("utf-8", "replace").split()
+    any other command."""
+    words = _words(command)
     for at, word in enumerate(words[:-1]):
         if word == "node" and words[at + 1] in _NODE_ROLES:
             return _NODE_ROLES[words[at + 1]]
     return None
+
+
+def _address(text: str) -> Optional[str]:
+    """`text` when it is a `host:port` written out, None for anything else: a name a
+    shell has yet to fill in tells the check nothing."""
+    text = text.rstrip(";").strip("'\"")
+    host, _, port = text.rpartition(":")
+    if not port.isdigit() or int(port) > 65535 or any(sign in host for sign in "$`'\"\\"):
+        return None
+    return text
+
+
+def listen_of(command: Optional[bytes], role: str) -> Optional[str]:
+    """Where the command of the container says the listener of `role` is; None when it
+    does not say.
+
+    `trailgrep node search --listen HOST:PORT` and `trailgrep serve --listen HOST:PORT`
+    say it (`--listen=HOST:PORT` as well; the last one given counts, as in the command).
+    A search node without `--listen` is on READER_LISTEN and reads no variable, so its
+    command says that. The API server without it reads TRAILGREP_LISTEN, so its command
+    says nothing. Neither does a command of another role (a writer takes no `--listen`),
+    one that cannot be read, or an address that is not written out in it."""
+    name = _LISTENERS.get(role)
+    words = _words(command)
+    if not name or not words:
+        return None
+    for at in range(len(words) - len(name) + 1):
+        if tuple(words[at:at + len(name)]) == name:
+            options = words[at + len(name):]
+            break
+    else:
+        return None
+    given = None  # type: Optional[str]
+    for at, word in enumerate(options):
+        if word == "--listen":
+            given = options[at + 1] if at + 1 < len(options) else ""
+        elif word.startswith("--listen="):
+            given = word[len("--listen="):]
+    if given is None:
+        return READER_LISTEN if role == "reader" else None
+    return _address(given)
 
 
 def health_url(listen: Optional[str], tls: bool = False) -> str:
@@ -118,14 +178,21 @@ def main(environ: Optional[Dict[str, str]] = None,
     environ = os.environ if environ is None else environ
     try:
         metrics = environ.get("TRAILGREP_NODE_METRICS_LISTEN")
+        # A caller that passes its own environment and no command asks about that
+        # environment alone, not about the machine the check happens to run on.
+        if command is None and not explicit:
+            command = command_line()
         if role is None:
-            # A caller that passes its own environment and no command asks about that
-            # environment alone, not about the machine the check happens to run on.
-            found = role_of(command if command is not None or explicit else command_line())
-            role = found or ("writer" if metrics else "planner")
-        listen = metrics if role == "writer" else environ.get("TRAILGREP_LISTEN")
-        if role == "writer" and not listen:
-            return 1
+            role = role_of(command) or ("writer" if metrics else "planner")
+        if role == "writer":
+            listen = metrics
+            if not listen:
+                return 1
+        else:
+            # The address the process took: the one its command gives it before the
+            # variable, which a search node does not read at all (see the module).
+            listen = listen_of(command, role) or environ.get("TRAILGREP_LISTEN") \
+                or (READER_LISTEN if role == "reader" else DEFAULT_LISTEN)
         url = health_url(listen, tls_on(environ, role))
     except ValueError as error:
         sys.stderr.write("%s\n" % error)

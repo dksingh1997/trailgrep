@@ -25,7 +25,14 @@ def _limit(variable: str, default: int, least: int, most: int) -> int:
 
 
 class ReaderPool:
-    """FIFO admission to shared chunk workers. Control requests bypass this queue."""
+    """FIFO admission to shared chunk workers. Control requests bypass this queue.
+
+    A request that waited starts under the rules of one that did not: when a place
+    comes free, the first of the queue is started only if the node would take new work
+    then (`_may_start`). While the node is under pressure, or one of its requests is
+    stuck, the queue waits, and a request whose wait runs out is told to go elsewhere.
+    Pressure that ends is seen without a notice: a request with a caller to watch wakes
+    four times a second (`searchguard.wait_time`)."""
 
     def __init__(self) -> None:
         self.capacity = _limit("TRAILGREP_READER_MAX_INFLIGHT", 8, 1, 256)
@@ -43,12 +50,27 @@ class ReaderPool:
         self._totals = dict.fromkeys(("completed_total", "failed_total", "rejected_total",
                                      "timed_out_total", "cancelled_total"), 0)
 
+    def _places(self, pressure: bool) -> int:
+        """How many requests may run at once: half as many while the node is under
+        pressure, and never fewer than one."""
+        return max(1, self.capacity // 2) if pressure else self.capacity
+
+    def _stuck(self) -> bool:
+        """Whether a request has run for longer than any request may."""
+        return bool(self._active) and \
+            time.monotonic() - min(self._active.values()) >= self.timeout
+
+    def _may_start(self, pressure: bool) -> bool:
+        """Whether work may begin now. The one rule for a request that just arrived
+        and for the first of the queue when a place comes free."""
+        return not self._stuck() and len(self._active) < self._places(pressure)
+
     def _available(self, size: int, pressure: bool) -> bool:
         if self.closing.is_set() or self._bytes + self._queued_bytes + size > self.byte_capacity:
             return False
-        if self._active and time.monotonic() - min(self._active.values()) >= self.timeout:
+        if self._stuck():
             return False
-        if pressure and len(self._active) >= max(1, self.capacity // 2):
+        if pressure and len(self._active) >= self._places(True):
             return False
         return ((not self._queue and len(self._active) < self.capacity)
                 or len(self._queue) < self.queue_capacity)
@@ -81,7 +103,12 @@ class ReaderPool:
                         left = started + self.queue_seconds - time.monotonic()
                         if self.closing.is_set() or left <= 0:
                             raise Busy
-                        if self._queue[0] == waiting and len(self._active) < self.capacity:
+                        # Looked at again now, and not as it was on arrival: under
+                        # pressure the queue must not fill the places that a request
+                        # which just arrived is refused. The deadline and the caller
+                        # were checked after the wait below, with nothing in between.
+                        if self._queue[0] == waiting and \
+                                self._may_start(telemetry.pressure()):
                             break
                         self._cv.wait(searchguard.wait_time(left))
                         searchguard.check()

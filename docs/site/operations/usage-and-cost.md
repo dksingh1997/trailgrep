@@ -141,9 +141,12 @@ counted in the usage counters and not written to the audit log.
 `bytes_scanned` is an estimate unless the query executor reports the bytes it read,
 which the built-in executor does not do today. The estimate is the number of events
 scanned times the average size of an event in each index, taken from the engine's
-index statistics and remembered for a while. When the engine gives no statistics for
-an index, the field is left out and nothing is invented. Treat it as a guide to which
-queries are heavy, not as a bill.
+index statistics and remembered for a while. The statistics are read apart from the
+query, so a slow store does not hold an answer back: a size that is remembered is
+used while it is read again, and the first query of an index waits for its statistics
+only until the search deadline (`TRAILGREP_SEARCH_TIMEOUT_SECONDS`). When they are
+not there by then, or the engine gives none for an index, the field is left out and
+nothing is invented. Treat it as a guide to which queries are heavy, not as a bill.
 
 A refused query is recorded too, as `access.denied` with the query text. In the tests
 a query over two indexes of 250-byte events recorded `events_scanned` times 250 as
@@ -579,4 +582,5 @@ full. These are planning figures built on the assumptions above. See
 - The hosted service does not exist. The Startup price is a proposal, and the Enterprise
   plan has no price to quote.
 - `bytes_scanned` of a query is an estimate from index statistics, and is missing when
-  the engine gives none. No price is attached to it.
+  the engine gives none or they are not there before the search deadline. No price is
+  attached to it.

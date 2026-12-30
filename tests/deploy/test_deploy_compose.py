@@ -368,8 +368,10 @@ def test_healthcheck_role_argument_wins_and_a_writer_needs_its_listener():
     assert module.main(dict(environ), opener=healthy, role="planner", command=reader) == 0
     assert module.main(dict(environ), opener=healthy, command=writer) == 0
     assert module.main(dict(environ), opener=healthy, command=reader) == 0
+    # The search node is on its own default: it does not read TRAILGREP_LISTEN, which
+    # the image sets to the address of the API server.
     assert seen == ["http://127.0.0.1:8280/healthz", "http://127.0.0.1:8292/healthz",
-                    "http://127.0.0.1:8280/healthz"]
+                    "http://127.0.0.1:8291/healthz"]
     # An ingest node listens nowhere unless it serves its metrics.
     del seen[:]
     assert module.main({"TRAILGREP_LISTEN": "0.0.0.0:8280"}, opener=healthy, command=writer) == 1

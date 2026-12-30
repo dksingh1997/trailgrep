@@ -158,6 +158,9 @@ class App(object):
                             "last_success_at": None}  # type: Dict[str, Any]
         self._query_seen = threading.local()
         self._event_sizes = {}  # type: Dict[str, Any]
+        #: The reads of index statistics that are under way, by index (`_event_size`).
+        self._event_reads = {}  # type: Dict[str, Any]
+        self._event_lock = threading.Lock()
         #: `query` leaves out the events of pending deletions for every caller, so the
         #: query endpoints must not do it a second time (`trailgrep.lifecycle.guard`).
         self.applies_pending_exclusions = True
@@ -402,17 +405,51 @@ class App(object):
                 "a search could not be worked out, so the query was not run. Try again in "
                 "a moment.", "deletions_unavailable")
 
-    def _event_size(self, index: str) -> Optional[float]:
+    def _event_size(self, index: str, until: Optional[float] = None) -> Optional[float]:
         """Mean bytes of one event of an engine index, from the engine's own statistics,
-        remembered for a few minutes. None when the engine does not say."""
+        remembered for a few minutes. None when the engine does not say.
+
+        The statistics are a call to the engine, which on a slow store can take longer
+        than the query that asks, so the caller never makes it: it is made in a thread
+        of its own, one at a time for an index. A size that is remembered answers at
+        once, also when it is old, and is then read again behind the caller's back. An
+        index asked about for the first time is waited for until `until` (on the clock
+        of `time.monotonic`; None: not at all) and is None for this caller when the
+        read is not done by then. The next caller has it."""
         now = self.now()
-        kept = self._event_sizes.get(index)
-        if kept is not None and 0 <= now - kept[0] < EVENT_SIZE_SECONDS:
+        with self._event_lock:
+            kept = self._event_sizes.get(index)
+            if kept is not None and 0 <= now - kept[0] < EVENT_SIZE_SECONDS:
+                return kept[1]
+            done = self._event_reads.get(index)
+            if done is None:
+                done = threading.Event()
+                reader = threading.Thread(target=self._read_event_size, args=(index, done),
+                                          name="trailgrep-event-size", daemon=True)
+                try:
+                    reader.start()
+                except RuntimeError:  # no thread to be had: no new size this time
+                    return kept[1] if kept is not None else None
+                # The reader takes this lock before it is done, so it cannot have
+                # removed the entry that is made here.
+                self._event_reads[index] = done
+        if kept is not None:
             return kept[1]
+        if until is not None:
+            done.wait(max(0.0, until - time.monotonic()))
+        with self._event_lock:
+            kept = self._event_sizes.get(index)
+        return kept[1] if kept is not None else None
+
+    def _read_event_size(self, index: str, done: Any) -> None:
+        """Ask the engine for the statistics of an index and remember the mean size of
+        its events. A read that fails keeps the size it had: what an event weighs does
+        not change because the store did not answer once."""
         size = None  # type: Optional[float]
-        describe = getattr(self.engine, "describe", None)
-        if callable(describe):
-            try:
+        failed = False
+        try:
+            describe = getattr(self.engine, "describe", None)
+            if callable(describe):
                 found = describe(index)
                 events = found.get("num_published_docs", found.get("events"))
                 stored = None
@@ -423,22 +460,31 @@ class App(object):
                         break
                 if stored and isinstance(events, (int, float)) and events > 0:
                     size = float(stored) / float(events)
-            except Exception:  # noqa: BLE001 - an estimate that is missing is not an error
-                size = None
-        self._event_sizes[index] = (now, size)
-        return size
+        except Exception:  # noqa: BLE001 - an estimate that is missing is not an error
+            failed = True
+        finally:
+            with self._event_lock:
+                kept = self._event_sizes.get(index)
+                if failed and kept is not None:
+                    size = kept[1]
+                self._event_sizes[index] = (self.now(), size)
+                self._event_reads.pop(index, None)
+            done.set()
 
     def _bytes_scanned(self, meta: Mapping[str, Any], indexes: Sequence[str],
-                       scanned: int) -> Any:
+                       scanned: int, until: Optional[float] = None) -> Any:
         """`(bytes, estimated)` read by a query. The executor's own figure when it gives
         one; otherwise the events it read times the mean event size of the indexes it
-        read. `(None, False)` when neither is known."""
+        read. `(None, False)` when neither is known, or when the sizes could not be had
+        by `until` (see `_event_size`)."""
         given = meta.get("bytes_scanned")
         if isinstance(given, (int, float)) and not isinstance(given, bool) and given >= 0:
             return int(given), False
         if scanned <= 0 or not indexes:
             return None, False
-        sizes = [size for size in (self._event_size(name) for name in indexes)
+        for name in indexes:
+            self._event_size(name)      # every read that is due starts now, side by side
+        sizes = [size for size in (self._event_size(name, until) for name in indexes)
                  if size is not None]
         if not sizes:
             return None, False
@@ -483,7 +529,10 @@ class App(object):
         is known, `bytes_scanned`; and (not for the system principal) a `query.run`
         audit event with the text, the time range, the indexes read, the rows returned,
         the events and bytes scanned and the duration. `bytes_scanned` is the executor's
-        own figure when it gives one, else an estimate (see `_bytes_scanned`).
+        own figure when it gives one, else an estimate (see `_bytes_scanned`). The
+        estimate needs the statistics of the indexes that were read; the answer does
+        not wait for them past the search deadline, and is recorded without bytes when
+        they are not there by then.
         """
         from trailgrep.query import parse
         is_request = isinstance(request, Request)
@@ -581,7 +630,11 @@ class App(object):
         scanned = int(meta.get("scanned") or 0)
         if scanned > 0:
             self.record_usage("events_scanned", scanned, actor=actor, source=source)
-        size, estimated = self._bytes_scanned(meta, sorted(read), scanned)
+        # The search is over and its deadline no longer guards anything, so the one call
+        # to the engine that is left is bounded by hand: the answer does not wait for
+        # index statistics past the moment the search itself would have been given up.
+        size, estimated = self._bytes_scanned(
+            meta, sorted(read), scanned, began + float(self.config["search_timeout_seconds"]))
         if size:
             self.record_usage("bytes_scanned", size, actor=actor, source=source)
         if not system:

@@ -570,6 +570,10 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   A writer that lacks room for a batch asks the cache for it (`Cache.release`). It
   holds nothing that is not in the bucket: it can be deleted at any time. The engine refuses a cache folder that another user
   can write to, since what is in it is trusted after the checksum.
+  Parts are removed for the limit or for room only by a process that keeps parts in
+  the folder itself (`Cache._mine`): one whose cache is off (a limit of 0) shares the
+  folder with those that have it on and removes none of theirs, and no process
+  removes parts from a folder it would refuse to write to.
 - **One query, one look.** The query layer makes several calls for one query: the index
   names, the settings, the kinds of the fields, a search to see what can be counted and
   the search. `Engine.snapshot`, an optional method of the contract, lets the engine

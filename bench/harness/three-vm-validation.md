@@ -568,7 +568,7 @@ done
 
 Require both verdicts to pass. Independently require zero replayed events and objects, no unresolved receipts and identical event totals in both audits. Verify the replay separately because the client checker consumes only the oracle, queries, intervals and audit. If the logs show too few complete query cycles, repeat with a longer post-ingest hold. A pass requires the final count and repeated stable ID and word pages from both clients. Never repair the index or reset checkpoints to turn a failed test into a pass.
 
-Run the following final check on A. It reads only the saved JSON files. Run it after a successful crash round. For an experiment with different fault windows, change the expected number of windows to match that round. Keep explicit-error outage experiments separate.
+Run the following final check on A. It reads only the saved JSON files. Run it after a successful crash round. For a round with other fault windows, set `windows` at the top of the script to the number of that round: `1` for a single fault, `0` for a [control round](#run-a-control-round-without-a-fault). The check requires that many windows in both verdicts, and a control verdict only when there are none. Keep explicit-error outage experiments separate.
 
 ```bash
 python3 - "$E" <<'PY' | tee "$E/summary.json"
@@ -582,6 +582,7 @@ def require(ok, reason):
         raise SystemExit(reason)
 source = load("source-check")
 n = 19392070
+windows = 2  # failure windows of this round: 2 for the crash round, 1 for one fault, 0 for a control round
 require(source["ok"] and source["verified_files"] == 200 and
         source["rows"] == n and source["raw_bytes"] == 23892234520, "Source check failed")
 status = load("status")
@@ -598,7 +599,9 @@ for stage in ("before", "after"):
     require(audit["events"] == audit["expected"] == n and
             all(audit[k] == 0 for k in ("missing","extra","changed")), "Event mismatch")
     require(result["passed"] and len(result["clients"]) == 2 and
-            len(result["failures"]) == 2 and result["counts"]["ok"] > 0, "Client checks failed")
+            len(result["failures"]) == windows and
+            result.get("control", False) == (windows == 0) and
+            result["counts"]["ok"] > 0, "Client checks failed")
 duration = float((e/"complete").read_text()) - float((e/"start").read_text())
 require(duration > 0, "Invalid timing")
 size = load("inventory-postcompact")["total"]
@@ -628,7 +631,7 @@ Check the same event count, zero unresolved receipts, zero missing, extra or cha
 
 ## 9. Run the remaining faults on fresh prefixes
 
-Follow step 10 for the previous run before changing its configuration. Repeat steps 4 through 8 for each fault. Reuse the authorized raw source on A. Skip the rsync and multiplier blocks when the same files are already present. Prepare a new oracle and fresh prefix for each trial. Change the run ID on all hosts, issue fresh credentials if needed and check clocks. Use only hosts dedicated to the current exercise. Save the start and end times from A. For a different kind of fault, replace the two `--failure` arguments with the observed windows. For a control run omit them. Require independent proof of the fault in addition to the client verdict.
+Follow step 10 for the previous run before changing its configuration. Repeat steps 4 through 8 for each fault. Reuse the authorized raw source on A. Skip the rsync and multiplier blocks when the same files are already present. Prepare a new oracle and fresh prefix for each trial. Change the run ID on all hosts, issue fresh credentials if needed and check clocks. Use only hosts dedicated to the current exercise. Save the start and end times from A. For a different kind of fault, replace the two `--failure` arguments with the observed windows. A run without a fault is a [control round](#run-a-control-round-without-a-fault): it passes `--control` in their place. The checker fails a run that gives neither. Require independent proof of the fault in addition to the client verdict.
 
 | Exercise | Procedure | Required result |
 |---|---|---|
@@ -643,6 +646,30 @@ Follow step 10 for the previous run before changing its configuration. Repeat st
 | Resource retention | Run the [native soak](#repeat-the-native-eight-hour-soak-on-an-idle-vm) on an idle lab host with a fresh output directory. Also leave the distributed readers serving traffic for eight hours in a separate run. | Require a completed report, no violations and stable idle memory, process handles, threads and scratch storage. Record distributed metrics separately. |
 
 If a cloud firewall is stateful, an existing connection can remain established. Confirm actual impairment through measurements. Never report a proposed fault as observed. For a lost SSH session, reconnect and re-create the shell functions and variables in step 5. Inspect the lab before resuming. Do not blindly repeat a partially completed start or crash.
+
+### Run a control round without a fault
+
+A control round is the same deployment and load with nothing injected. Use it as the clean side of a comparison and to tell what a fault changed. Keep steps 1–6 unchanged and skip step 7. When `check_nodes` has passed in step 6, save the restart count and the start time of the nine containers from the session on A.
+
+```bash
+states() { { lab inspect; remote b inspect; remote c inspect; } | awk '{print $1, $3, $4}'; }
+states > "$E/control.before"
+test "$(wc -l < "$E/control.before")" -eq 9
+```
+
+Step 8 has no `b.window` and `c.window` to read in this round. Run its block as it is up to `wait "$SCRAPER" || true`. In place of the two `read -r` lines and the loop that follow, run this. `cmp` is the proof that the round was clean, as a fault round needs proof of its fault: no container restarted, and each has the start time it began with. `--control` tells the checker that the run has no failure window.
+
+```bash
+states > "$E/control.after"
+cmp "$E/control.before" "$E/control.after"
+for phase in before after; do
+  python3 -m bench.harness.cloud_check --oracle "$E/oracle" \
+    --logs "$E/client1.jsonl" "$E/client2.jsonl" --complete "$(cat "$E/complete")" \
+    --control --audit "$E/audit-$phase.json" --out "$E/verdict-$phase.json"
+done
+```
+
+Require both verdicts to pass with `"control": true` and nothing under `failures`. Set `windows = 0` in the final check of step 8. Everything else is required as in the crash round: the audits, the replay, the deep checks, and from both clients the final count and the repeated ID and word pages. The checker refuses `--control` together with `--failure`, and it fails a run that names neither, so a fault round whose windows were lost cannot pass as a control round.
 
 ### Run one additional fault per fresh deployment
 
@@ -688,7 +715,7 @@ check_nodes
 lab status | tee "$E/after-b.json"
 ```
 
-These rounds produce only one window. Remove the line reading `c.window` and the `--failure "$C0" "$C1"` pair in step 8. Set the summary's expected failure count to one. Confirm the observed CPU throttling or failed scrapes in the interval. If the overlay was not applied or no requests completed in the window, label the drill inconclusive and repeat it. CPU pressure does not require a restart. For an actual VM interruption, use the same B window markers with the cloud operation between them. Stop only B, leave it down for 90 seconds, start it and wait for all three roles to be ready. Ensure its original private address and disk are retained.
+These rounds produce only one window. Remove the line reading `c.window` and the `--failure "$C0" "$C1"` pair in step 8. Set `windows = 1` in the final check of step 8. Confirm the observed CPU throttling or failed scrapes in the interval. If the overlay was not applied or no requests completed in the window, label the drill inconclusive and repeat it. CPU pressure does not require a restart. For an actual VM interruption, use the same B window markers with the cloud operation between them. Stop only B, leave it down for 90 seconds, start it and wait for all three roles to be ready. Ensure its original private address and disk are retained.
 
 | Provider | Where to operate on B | What to verify |
 |---|---|---|
