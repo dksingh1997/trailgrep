@@ -194,7 +194,9 @@ def test_a_report_runs_once_at_its_time_and_covers_the_period_before_it():
     assert service.tick() == [] and service.tick(clock.now + 3600) == []
     state = service.state(service.get(record.id))
     assert state == {"last_run_at": "2026-12-22T08:00:30Z", "last_status": "succeeded",
-                     "last_run_id": run["id"], "next_run_at": "2026-12-23T08:00:00Z"}
+                     "last_run_id": run["id"], "next_run_at": "2026-12-23T08:00:00Z",
+                     "last_complete": True, "last_cut": 0, "last_incomplete": 0,
+                     "last_skipped": 0}
     assert [entry["action"] for entry in app.audit_log] == ["report.run"]
     assert app.audit_log[0]["detail"]["run_id"] == run["id"]
 
