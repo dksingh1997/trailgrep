@@ -247,3 +247,18 @@ def test_the_route_takes_the_selection_and_the_audit_event_says_what_was_asked(e
     assert sorted(detail["rule_ids"]) == sorted([KEY_RULE, BAD])
     assert everything["summary"]["engine_queries"] >= 2
     env.refused("POST", URL, dict(RANGE, selection="all"), role="hunter", status=400)
+
+
+def test_a_check_the_system_started_is_for_who_reads_the_built_in_indexes_its_rules_name():
+    """The result of a check holds what its rules read. `*` reaches no built-in index,
+    so a rule reads `_audit` only by naming it."""
+    from trailgrep.detect.rules import validate_rule
+    from trailgrep.detect.service import _made_as
+
+    def rule(ident, query):
+        return validate_rule({"id": ident, "name": ident, "severity": "low", "query": query})
+    plain = rule("rule.one", "_index=prod eventName=ConsoleLogin")
+    every = rule("rule.two", "eventName=ConsoleLogin")
+    audit = rule("rule.three", "_index=_audit action=auth.login")
+    assert _made_as([plain, every]) == "open+"
+    assert _made_as([plain, audit]) == "open+_audit"

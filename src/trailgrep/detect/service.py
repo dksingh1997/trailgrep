@@ -131,6 +131,26 @@ def record_runs(app: Any, runs: Dict[str, Dict[str, Any]]) -> int:
         state.close()
 
 
+def _made_as(rules: Sequence[Any]) -> str:
+    """The name of the data scope a check of past data ran under when the system
+    started it (`Visibility.fingerprint`): not limited, and of the built-in indexes
+    (`_audit`, `_usage`, `_detections`) the ones its rules name. No pattern reaches a
+    built-in index, `*` neither, so a rule reads one only by naming it, and what the
+    check found holds nothing of an index no rule named. A correlation rule reads what
+    its members read, which are not all among `rules`: it stands for all three."""
+    from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+    from trailgrep.server.visibility import OPEN
+
+    from .alerting import named_indexes
+    read = set()
+    for rule in rules:
+        if getattr(rule, "is_correlation", False):
+            read.update(SYSTEM_INDEX_PERMISSIONS)
+            continue
+        read.update(name for name in named_indexes(rule) if name in SYSTEM_INDEX_PERMISSIONS)
+    return "%s+%s" % (OPEN, ",".join(sorted(read)))
+
+
 class DetectService(object):
     """app: the server app (`store`, `engine`, `services`, `now`, `log`, `config`).
     transport, sleep: passed to `trailgrep.sinks` (tests inject fakes).
@@ -936,9 +956,9 @@ class DetectService(object):
         """Start a check of the past `days` against the active and staging rules that
         read threat-intelligence tables (`tables`, default all of them). It runs as the
         system, over all of the data, so its result is shown to callers whose data scope
-        is not limited. Returns the job, or None when no rule reads those tables.
+        is not limited and who read every built-in index its rules name (`_made_as`).
+        Returns the job, or None when no rule reads those tables.
         Raises `hunt.HuntError` when too many checks are running."""
-        from trailgrep.server.visibility import OPEN
 
         from . import hunt
         from .store import _actor_name
@@ -981,7 +1001,7 @@ class DetectService(object):
         asked = {"start": iso(start), "end": iso(end), "index": None, "open_alerts": opening,
                  "notify": False, "rules": len(rules), "selection": "threat_intel",
                  "threat_tables": names, "trigger": dict(trigger or {"manual": True})}
-        job = self.hunts.start(work, len(rules), _actor_name(actor), OPEN, asked)
+        job = self.hunts.start(work, len(rules), _actor_name(actor), _made_as(rules), asked)
         try:
             self.app.audit(None, "rule.backtest_all", {"kind": "backtests", "id": job.id},
                            dict(asked, job_id=job.id, by=_actor_name(actor),
