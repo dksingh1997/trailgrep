@@ -386,12 +386,21 @@ class _JsonText(object):
             raise self.failure
 
 
-def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any]:
+def _json_values(buf: _JsonText, stats: ParseStats, array: bool,
+                 whole: bool = False) -> Iterator[Any]:
     """Yield JSON values from `buf`, one at a time.
 
     With `array` the values are the elements of an array whose `[` was already consumed,
     and the generator stops after the closing `]`. Otherwise they are values that follow
     one another with optional whitespace between, until the input ends.
+
+    With `whole` as well, that array opened the input and the input is read to its end:
+    the closing `]` ends the array and not the reading. What follows is read the same
+    way, be it another array (pages saved one after another, a second file appended),
+    objects on lines of their own, or text that is neither, which is counted as bad
+    records. A `]` can also be met early, on the line the reader resumes at after a
+    damaged record; the records after it are then still read. A byte order mark between
+    two values (the start of an appended file) is skipped.
 
     A syntax error counts one bad record, and decoding resumes on the next line.
     """
@@ -399,6 +408,7 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
     skip_space = _WHITESPACE.match
     lookahead = buf.lookahead
     resync = False
+    inside = True   # with `whole`: between the `[` and the `]` of an array
     while True:
         text = buf.text
         size = len(text)
@@ -428,7 +438,17 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
                 continue
             if lead == "]":
                 buf.pos = pos + 1
-                return
+                if not whole:
+                    return
+                inside = False
+                continue
+            if whole and (lead == "\ufeff" or (lead == "[" and not inside)):
+                # Between two values of the input: the mark an appended file starts
+                # with, or the next array. Inside an array a `[` opens an element
+                # that is an array, which is one value that is not an object.
+                inside = inside or lead == "["
+                buf.pos = pos + 1
+                continue
         try:
             value, end = scan(text, pos)
         except (StopIteration, ValueError, RecursionError) as err:
@@ -534,7 +554,8 @@ def _wrapped(buf: _JsonText, stats: ParseStats, keys: Tuple[str, ...]) -> Iterat
     start = _WHITESPACE.match(buf.text, buf.pos).end()
     if buf.text[start:start + 1] == "[":
         buf.pos = start + 1
-        for record in _unwrap(_json_values(buf, stats, array=True), keys, stats):
+        for record in _unwrap(_json_values(buf, stats, array=True, whole=True), keys,
+                              stats):
             yield record
         return
     opening = _wrapper_opening(keys)
@@ -640,8 +661,9 @@ def parse_json_array(stream: BinaryIO, stats: ParseStats,
     array = buf.text[start:start + 1] == "["
     if array:
         buf.pos = start + 1
-    # Without the opening bracket, read whatever objects are there.
-    for value in _json_values(buf, stats, array=array):
+    # Without the opening bracket, read whatever objects are there. With it, read what
+    # follows the array as well: the file is not done at the first `]`.
+    for value in _json_values(buf, stats, array=array, whole=array):
         if type(value) is dict:
             yield value
         else:

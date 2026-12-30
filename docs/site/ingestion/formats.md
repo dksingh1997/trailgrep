@@ -98,6 +98,12 @@ kept with the reason, the line and the start of each one; see
 | Any JSON format | A single record larger than 64 MiB |
 | Any JSON format | A record nested more than about a thousand levels deep |
 
+A file that opens with a JSON array is read to its end, not to the `]` that closes the
+array. What follows is read the same way: another array (the pages of an API saved one
+after another, or a second file appended to the first), objects on lines of their own,
+or text that is neither, which is counted as bad records. A file is never marked done
+while a part of it was neither ingested nor counted.
+
 Three more rules apply to every format:
 
 - `NaN` and `Infinity` are not JSON. They are stored as `null`. So is a number too
