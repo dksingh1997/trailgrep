@@ -2263,10 +2263,17 @@ class IndexFolder(object):
         if mine and own is not None and self._base == own[0] and looked.record is not None \
                 and looked.record.index == own[1] and looked.record.number < own[0]:
             lacks.append("the commit record %d it has read or written" % (own[0],))
-        before = set(name for segment in looked.found if segment.id not in pending
-                     for name in segment.replaces)
+        # Out of the index by something other than what this holder wrote and has not
+        # committed: the record says so, or a segment that is not one of those took it
+        # in or replaces it. `looked.removed` does not say that: in an index without a
+        # record it holds what the holder's own new segment replaces (`_merged`), and
+        # a rewrite that is correct read exactly those.
+        settled = [segment for segment in looked.found if segment.id not in pending]
+        said = looked.record.removed if looked.record is not None else frozenset()
+        gone = said | self._merged(settled, looked.record, said)
+        before = set(name for segment in settled for name in segment.replaces)
         out = sorted(segment.id for segment in removing
-                     if segment.id in looked.removed or segment.id in before)
+                     if segment.id in gone or segment.id in before)
         if out and pending and not lacks:
             return out, True
         lacks += ["the segment %s it read" % (segment.id,) for segment in removing
