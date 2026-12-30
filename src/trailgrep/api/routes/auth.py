@@ -184,7 +184,8 @@ def _caller_place(app: Any, request: Request) -> Dict[str, Any]:
     the address the server binds, and whether addresses are taken from a proxy."""
     config = app.config
     return {"remote_ip": request.remote_ip, "listen": config.get("listen"),
-            "trust_proxy": bool(config.get("trust_proxy"))}
+            "trust_proxy": bool(config.get("trust_proxy")),
+            "host": request.header("host"), "public_url": config.get("public_url")}
 
 
 # --------------------------------------------------------------------------- handlers

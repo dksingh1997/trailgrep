@@ -90,6 +90,13 @@ install.
 "On the machine" means that the request comes from a loopback address (`127.0.0.1` or
 `::1`), or that the server listens on a loopback address only, which is the default.
 
+The request must also be sent to a name of this server: `localhost`, a loopback
+address, the host the server listens on when that is one host, or the host of
+`public_url`. Open the page as `http://localhost:8280` or `http://127.0.0.1:8280`. A
+web page of another site can point a name of its own at `127.0.0.1`, and a browser on
+the server's machine then sends that page's requests from a loopback address; they
+carry the other site's name as `Host`, and setup refuses them.
+
 > **Warning** A reverse proxy on the same machine makes every request look local. Set
 > `TRAILGREP_ADMIN_API_KEY` before you put a new install behind a proxy or bind it to another
 > address, and leave `TRAILGREP_SETUP_FROM_ANYWHERE` unset unless the network is yours alone.
@@ -136,7 +143,7 @@ The server answered 201, set the session cookie, and returned the same body as
 |---|---|---|
 | 403 | `bootstrap_key_required` | The install has an admin API key and the request sent none |
 | 403 | `bootstrap_key_invalid` | The key sent is not the one the server was started with |
-| 403 | `setup_not_local` | The install has no admin API key and the request came from another machine |
+| 403 | `setup_not_local` | The install has no admin API key and the request came from another machine, or was sent to a host name that is not this server's |
 | 403 | `csrf_failed` | A browser sent the request from another site |
 | 409 | `username_taken` | The name belongs to a service account |
 | 409 | `setup_done` | Somebody can already sign in |

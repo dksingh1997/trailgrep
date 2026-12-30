@@ -63,7 +63,8 @@ from .apikeys import is_key_shaped, key_hash
 from .errors import Forbidden, LastAdministrator
 
 __all__ = ["FirstRun", "SetupRefused", "ADMIN_KEY_ENV", "ANYWHERE_ENV", "is_loopback",
-           "listens_on_loopback", "bearer_key", "ADMINISTRATOR", "PERSON", "SETUP"]
+           "listens_on_loopback", "names_this_server", "bearer_key", "ADMINISTRATOR",
+           "PERSON", "SETUP"]
 
 ADMIN_KEY_ENV = "TRAILGREP_ADMIN_API_KEY"
 ANYWHERE_ENV = "TRAILGREP_SETUP_FROM_ANYWHERE"
@@ -122,6 +123,56 @@ def is_loopback(address: Any) -> bool:
         return False
     mapped = getattr(found, "ipv4_mapped", None)
     return bool((mapped or found).is_loopback)
+
+
+def _host_of(text: Any) -> Optional[str]:
+    """The host of a `Host` header, of a listen address or of a URL's authority, in
+    lower case and without the port, the brackets of an IPv6 address and a final dot.
+    None for text that is not one host: empty, with a path, a user, a comma, a space."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip().lower()
+    if not text or any(mark in text for mark in "/@,\\ \t?#"):
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0 or (text[end + 1:] and not text[end + 1:].startswith(":")):
+            return None
+        host, port = text[1:end], text[end + 2:]
+    elif text.count(":") == 1:
+        host, port = text.split(":")
+    else:
+        host, port = text, ""           # a name, an IPv4 address, or a bare IPv6 address
+    if port and not port.isdigit():
+        return None
+    host = host[:-1] if host.endswith(".") else host
+    return host or None
+
+
+def names_this_server(host: Any, listen: Any = None, public_url: Any = None) -> bool:
+    """True when the `Host` a request was sent to is a name of this server, as far as
+    the server can know its names: `localhost`, a loopback address, the host it listens
+    on when that is one host and not every address, and the host of its public URL.
+
+    A browser sends the request of a page to whatever name the page was opened under.
+    A page of another site can point a name of its own at 127.0.0.1, and its requests
+    then come from this machine with an `Origin` that equals their `Host`: the caller's
+    address and the same-site check both pass. The name does not: it is the other
+    site's. A request without the header is not a browser's, and passes."""
+    if host is None:
+        return True
+    sent = _host_of(host)
+    if sent is None:
+        return False
+    if sent == "localhost" or is_loopback(sent):
+        return True
+    names = []
+    bound = _host_of(listen)
+    if bound and bound not in ("0.0.0.0", "::", "*"):
+        names.append(bound)
+    if isinstance(public_url, str) and "://" in public_url:
+        names.append(_host_of(public_url.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1]))
+    return sent in [name for name in names if name]
 
 
 def listens_on_loopback(listen: Any) -> bool:
@@ -391,7 +442,8 @@ class FirstRun(object):
         return listens_on_loopback(listen) and not trust_proxy
 
     def status(self, remote_ip: Any = None, listen: Any = None,
-               trust_proxy: bool = False) -> Dict[str, Any]:
+               trust_proxy: bool = False, host: Any = None,
+               public_url: Any = None) -> Dict[str, Any]:
         """What the sign-in page is told: whether setup is required, the proof it needs,
         and whether a request from this address could pass."""
         required = self.required()
@@ -400,12 +452,16 @@ class FirstRun(object):
         return {"required": required, "needs_bootstrap_key": needs_key,
                 "local_only": local_only,
                 "allowed_from_this_address": required and (
-                    not local_only or self._local(remote_ip, listen, trust_proxy))}
+                    not local_only or (self._local(remote_ip, listen, trust_proxy)
+                                       and names_this_server(host, listen, public_url)))}
 
     def check(self, presented_key: Any = None, remote_ip: Any = None, listen: Any = None,
-              trust_proxy: bool = False) -> str:
+              trust_proxy: bool = False, host: Any = None, public_url: Any = None) -> str:
         """Refuse a setup request that lacks the proof this install needs. Returns the
-        proof that was accepted: `bootstrap_key`, `local` or `anywhere`."""
+        proof that was accepted: `bootstrap_key`, `local` or `anywhere`.
+
+        host: the `Host` header of the request. Being on the machine is a proof only
+        for a request that was sent to a name of this server (`names_this_server`)."""
         wanted = self._admin_key_hash()
         if wanted is not None:
             if not isinstance(presented_key, str) or not presented_key.strip():
@@ -429,4 +485,12 @@ class FirstRun(object):
                 "use that key here, or with %s=true if this network is trusted."
                 % (ADMIN_KEY_ENV, ANYWHERE_ENV),
                 "setup_not_local", "setup was asked for from another machine")
+        if not names_this_server(host, listen, public_url):
+            raise SetupRefused(
+                "The first administrator can only be created under a name of this "
+                "server. Open this page as http://localhost or http://127.0.0.1 with the "
+                "server's port, on the machine the server runs on; or restart the "
+                "server with %s set and use that key here." % ADMIN_KEY_ENV,
+                "setup_not_local", "setup was asked for under a host name that is not "
+                                   "this server's")
         return "local"

@@ -68,7 +68,10 @@ ALLOWED_LAZY: Dict[str, Set[str]] = {
     # `streams.connection` is the run of a connection that reads a stream. The
     # connections worker calls it, and it takes the worker's buffer and the ids of the
     # events already in files from there, at the moment of the run.
-    "streams": {"aws", "connections"},
+    # A stream writes a line of a buffer object the way the buffer does
+    # (`ingest.push.encode_event`) and reads the state names of a file from
+    # `ingest.state`, so that there is one form of a line and one set of names.
+    "streams": {"aws", "connections", "ingest"},
     "sdk": {"api", "auth"},
     # A threat feed reads the variable a `${NAME}` names the way a secret reference
     # `env:NAME` is read, by the store's own rule (`store.secrets.SecretPolicy`), so
@@ -76,7 +79,10 @@ ALLOWED_LAZY: Dict[str, Set[str]] = {
     "enrich": {"query", "store"},
     "translate": {"detect", "sources"},
     # The health page says the engine's name as people write it (`provider_title`).
-    "health": {"engine"},
+    # It also asks the caller's data scope (`server.visibility.Visibility`) before it
+    # shows a figure counted from alerts or names an index: one rule for what a caller
+    # sees, kept where the other routes ask it.
+    "health": {"engine", "server"},
     # The chunk engine keeps its indexes in a folder or in a bucket; it opens the object
     # store when its address names a bucket, and not before. And it hands the chunks of a
     # search to the search nodes of `cluster` when it is given their addresses.

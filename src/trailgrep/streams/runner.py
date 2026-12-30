@@ -70,8 +70,6 @@ import time
 from collections import deque
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
-from trailgrep.ingest.push import NotWritable, encode_event
-
 from .state import StreamBatch
 
 log = logging.getLogger("trailgrep.streams")
@@ -839,6 +837,10 @@ class StreamRunner(object):
 
     def _drain(self) -> int:
         """Hand backlog events to the buffer. Stops at the first store failure."""
+        # The line of a buffer object is made as the buffer makes it, by the one function
+        # that does: reached for here, where it is needed, because `ingest` is the layer
+        # above this one.
+        from trailgrep.ingest.push import NotWritable, encode_event
         added = 0
         event_id = _names()[0] if self._noting else None
         add_line = getattr(self.buffer, "add_line", None)
