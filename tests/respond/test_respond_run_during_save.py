@@ -150,19 +150,30 @@ def test_the_saved_limit_of_runs_per_hour_is_the_one_a_run_of_the_saved_version_
 
 
 def test_a_run_the_timer_starts_during_a_save_is_whole_too():
-    """The other way into `run`: the timer, for an alert. Whatever the timer starts
-    during the save, it is never a run of the saved version with the approvals of the
-    version before."""
+    """The other way into `run`: the timer, for an alert. The save arrives when the
+    timer has read the playbook and is asking for the run. Whatever the timer then
+    starts, it is never a run of the saved version with the approvals of the version
+    before."""
     app, service, clock, wire = make()
     dana, erin = person(app, "dana", "admin"), person(app, "erin", "admin")
     record = service.create(playbook(note_step(), okta_step(), trigger="alert",
                                      match={"severity": ["high"]}), actor=dana)
     found = alert(app, time=timestamp(NOW + 60))
     clock.now = NOW + 120
-    saved = save_at_the_read(app, service, record.id, {"approvals_required": 2}, dana)
+    real = service._alert
+    saved = []
+
+    def alert_then_the_save(*args, **kwargs):
+        if not saved:
+            saved.append(service.update(record.id, {"approvals_required": 2}, actor=dana,
+                                        partial=True))
+        return real(*args, **kwargs)
+
+    service._alert = alert_then_the_save
     service.tick(clock.now)
+    service._alert = real
     stored = service.get(record.id)
-    assert saved and stored.body["approvals_required"] == 2
+    assert saved and stored.version == 2 and stored.body["approvals_required"] == 2
     for run in service.runs(alert_id=found.id)["items"]:
         if run["playbook_version"] != stored.version or run["status"] != "pending_approval":
             continue
@@ -170,6 +181,7 @@ def test_a_run_the_timer_starts_during_a_save_is_whole_too():
         assert after["status"] == "pending_approval" and wire.requests == [], (
             "the timer started a run of version %d, which asks for 2 approvals; one "
             "person approved it and this was sent: %r" % (stored.version, wire.urls()))
+    assert wire.requests == []
 
 
 def test_a_save_by_another_process_while_the_run_is_asked_for(tmp_path):

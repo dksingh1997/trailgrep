@@ -21,6 +21,9 @@ On every tick the service:
 3. starts each enabled playbook with `trigger: alert` once for every open alert that
    matches it, was raised after the playbook was last saved, and is at most an hour
    old. Such a run is requested by the system, so its high-risk steps wait for a person.
+   The match, the moment of the save and the steps of the run are those of one version
+   of the playbook: a playbook that is saved during the pass starts nothing more in
+   that pass, and the next pass decides on the saved one.
 
 See docs/spec/server.md, section 4, and docs/site/respond/.
 """
@@ -295,10 +298,19 @@ class RespondService(RunsMixin):
                                                  "alert_id": alert.get("id")}):
                     continue
                 try:
-                    self.run(system, playbook.id, alert.get("id"), None, trigger="alert")
+                    # Of the version this pass read: the match and the moment of the
+                    # save above were taken from it, and the run takes its steps from
+                    # the same record or is not created.
+                    self.run(system, playbook.id, alert.get("id"), None, trigger="alert",
+                             version=playbook.version)
                     out["started"] += 1
                     self._held.discard(pair)
                 except (ApiError, StoreError) as err:
+                    if getattr(err, "code", None) == "playbook_changed":
+                        # Saved during this pass. Nothing more is started for what was
+                        # read before the save; the next pass reads the saved playbook
+                        # and decides again, for the alerts raised after the save.
+                        break
                     # Held back, for example by the rate limit. It is tried again on the
                     # next tick while the alert is still recent; the log says so once.
                     out["held"] += 1

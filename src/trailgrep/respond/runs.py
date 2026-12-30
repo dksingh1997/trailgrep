@@ -258,7 +258,7 @@ class RunsMixin(object):
                 "steps": steps}
 
     def run(self, request: Any, playbook_id: str, alert_id: Any = None, inputs: Any = None,
-            trigger: str = "manual") -> Dict[str, Any]:
+            trigger: str = "manual", version: Optional[int] = None) -> Dict[str, Any]:
         """Ask for a run. Low-risk steps start at once, in order; the run stops at the
         first step that needs approval. Returns the run as it stands when this returns.
 
@@ -268,7 +268,12 @@ class RunsMixin(object):
         while a run is being asked for is either before the run, which is then a run of
         the saved playbook in every respect, or after it, and then the save cancels the
         run. Every later decision (an approval, a rejection, the start of a step) is
-        taken on what the run recorded here."""
+        taken on what the run recorded here.
+
+        `version` is for a caller that has decided something on a copy of the playbook
+        it read earlier, as the timer does with the match: the run is created only if
+        that version is still the stored one, and refused with `playbook_changed`
+        otherwise, so the decision and the run are about one record."""
         principal = principal_of(request)
         store = self.app.store
         inputs = self._inputs(inputs)
@@ -280,7 +285,7 @@ class RunsMixin(object):
         try:
             with store.transaction():
                 record, body, bad = self._create_run(principal, playbook_id, alert, inputs,
-                                                     trigger, requester)
+                                                     trigger, requester, version)
         except _Refused as refused:
             self.app.audit(request, "playbook_run.request", refused.target, refused.detail,
                            "denied")
@@ -294,14 +299,19 @@ class RunsMixin(object):
         return self.run_view(record)
 
     def _create_run(self, principal: Any, playbook_id: str, alert: Optional[Dict[str, Any]],
-                    inputs: Dict[str, Any], trigger: str,
-                    requester: Dict[str, Any]) -> Tuple[Any, Dict[str, Any], Any]:
+                    inputs: Dict[str, Any], trigger: str, requester: Dict[str, Any],
+                    version: Optional[int] = None) -> Tuple[Any, Dict[str, Any], Any]:
         """The part of `run` that is one transaction: read the playbook, decide, create.
         Returns the run record, the body it was created with and the step that could not
         be built, if any. `playbook` below is the only read of the playbook."""
         store = self.app.store
         playbook = self._revealed(playbook_id)
         target = {"kind": "playbook", "id": playbook.id, "name": playbook.body.get("name")}
+        if version is not None and playbook.version != version:
+            raise ApiError.conflict(
+                "The playbook was changed since it was read: version %s was read and "
+                "version %s is stored. No run was started." % (version, playbook.version),
+                code="playbook_changed")
         if not self.engine.switched_on():
             raise _Refused(ApiError.conflict(OFF_MESSAGE, code="respond_disabled"), target,
                            {"reason": "respond_disabled"})

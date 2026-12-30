@@ -226,7 +226,10 @@ alert must fit all the keys you give:
 `rule_id`, `tags` and `source_type` accept `*` as a wildcard. An alert that keeps no
 sample events fits no `source_type`. Trailgrep looks for new alerts every 30 seconds. It
 runs the playbook once per alert, only for alerts raised after the playbook was last
-saved and within the last hour, so saving a playbook never acts on old alerts.
+saved and within the last hour, so saving a playbook never acts on old alerts. That
+holds for a save made while Trailgrep is working through the alerts as well: it starts
+nothing more for the playbook as it was, and looks again 30 seconds later with the
+saved match and steps.
 
 Such a run is requested by `system`. Its low-risk steps run at once; its high-risk steps
 still wait for a person to approve them.
