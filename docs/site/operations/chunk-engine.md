@@ -207,6 +207,20 @@ What the engine does about it:
   deleted, and an ingest that asks what became of a batch is told that it cannot be
   told yet, so the batch is not sent again. With the index in a bucket the settings
   object is read in the same way, with a listing of its key as the second opinion.
+- **The first settings of an index never replace settings.** Two processes that
+  create one index at the same moment are kept apart by the lock of the folder, and
+  in a bucket by the lease. The first settings do not rely on that alone. In a
+  folder they are linked into place, which the folder does only when no file has
+  the name; in a bucket they are written only when none are there. A creator that
+  finds settings in place takes back the commit record it wrote, leaves every other
+  file alone and goes on with the index that is there: its call answers as it does
+  for an index that exists, and what it stores next is stored in that index. A
+  store that cannot write on a condition (none of the built-in ones) is looked at
+  before the write instead, which is a check and not a guarantee.
+- **"No such file" for the lock of an index is checked against its settings.** The
+  lock is a file in the folder of the index, so that answer means that the folder
+  is gone. When the settings are there all the same, the call fails with an error
+  that is not "no such index", and changes nothing.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, from 0 to
 60 seconds. With `0` a writer looks once and a look at the index is taken twice,
@@ -249,6 +263,20 @@ anything; two in a row made `create_index` create the index again over itself,
 empty. In a bucket one "not there" for the settings object did the same to the
 question about a batch and to `delete_index`. All of this was found by tests that
 give one wrong answer at each look in turn. It was not seen on a real disk.
+
+Until 30 December 2026 the first settings of an index in a folder were also written
+over whatever had the name, and a creator removed the commit records it found before
+it wrote them. On a local disk the lock keeps two creators apart, and nothing
+followed. Where the second one did not see the lock of the first (a folder that two
+machines mount), or held a lease the first one still counted as its own, the index
+ended with the identity of the creator that wrote last. An event the other one had
+stored and confirmed was no longer found, or the index had settings and no commit
+record and every search ended with `the index ... is damaged`. In a bucket the
+creator that came second was also told `created by another writer at the same
+moment`, an error for something it could not have avoided. And a merge, a repair, a
+change of retention and a deletion of events answered "no such index" when only the
+lock file was said not to be there. This was found by tests that put the second
+creator between the steps of the first. It was not seen on a real deployment.
 
 Measured on 30 December 2026 on one laptop with Docker Desktop on macOS, with
 writers and readers that call one index without a pause. Before the changes, with
