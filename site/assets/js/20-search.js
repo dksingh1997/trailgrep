@@ -26,7 +26,8 @@
   /* A text in lower case, without what is joined to a word with an apostrophe: "what's" is
      "what", "the server's" is "the server" and "don't" is "don". */
   function lowerCase(text) {
-    return String(text || "").toLowerCase().replace(/([a-z0-9])['\u2019][a-z]*/g, "$1");
+    return String(text || "").toLowerCase()
+      .replace(/([a-z0-9])['\u2019][a-z]*/g, function (all, before) { return before; });
   }
 
   /* The words of a query. It is cut where the text of a page is cut (see hay): at spaces
