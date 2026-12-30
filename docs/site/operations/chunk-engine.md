@@ -240,10 +240,48 @@ What the engine does about it:
   deleted, and an ingest that asks what became of a batch is told that it cannot be
   told yet, so the batch is not sent again. With the index in a bucket the settings
   object is read in the same way, with a listing of its key as the second opinion.
+- **A name that is listed twice is one file.** A folder can list a name twice while
+  files are added and removed. A segment that was listed twice was read twice: a
+  count gave 15 for 12 events and called the number exact. Now it is read once.
+- **A writer knows what it wrote.** A merge or a deletion writes its new segment,
+  looks at the index and writes the commit record from that look. A look that did
+  not show the new segment yet gave a record without it and without the segments it
+  replaced, which were then removed: the call answered, and every event of the
+  merge was gone. Now the segments a writer wrote and has not committed are part
+  of its look whether the listing shows them or not. The look a commit record is
+  written from is also compared with the rest of what its writer knows: the commit
+  record it read first or wrote last, and the segments it is about to take away. A
+  look that lacks one of them is taken again, with the same pauses for the same
+  time. After that the call fails with `the listing of the index ... does not show
+  what this rewrite knows is stored`, no record is written and nothing is removed.
+  A merge that read its segments from a listing of the index as it had been, after
+  another merge of the same call had replaced them, is refused at once with `read
+  segments that are not part of it any more`: committed, it put every event into
+  the index a second time. Run the call again.
+- **A receipt is asked for by its name.** A segment that is listed without a
+  receipt is asked for its receipt, by the name that receipt has, before it is
+  taken to have none. Before, a search left the events of such a segment out and
+  called its answer exact, a deletion passed them over, and a sweep removed the
+  segment once it was an hour old, as one that nobody had published. And a receipt
+  that reads as a reservation beside its segment is read itself: a shared folder
+  can give the size a file had before its last write, and a reservation and a
+  receipt differ by their size alone.
+- **A sweep removes nothing as abandoned while a newer commit record is stored.**
+  A segment that was written in the place of others and that no commit record names
+  is removed once it is an hour old. A sweep whose listing left out the newest
+  commit record took the segment that record names for such a leftover. Now it asks
+  for the record after the one it went by, by its name, before it removes one.
 
-`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, from 0 to
-60 seconds. With `0` a writer looks once and a look at the index is taken twice,
-which is what they did before.
+The last four hold for an index in a bucket as well, whose listing can show an
+object late or as it was a moment before: there the receipt, the commit record and
+the size of a segment its writer has just stored are asked for by their keys or
+known from the write.
+
+`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two and for the
+look a commit record is written from, from 0 to 60 seconds. With `0` a writer looks
+once, a look at the index is taken twice, which is what they did before, and a
+commit record is written from the first look that holds what its writer knows or
+not at all.
 
 `TRAILGREP_CHUNK_SETTINGS_LOOKS` sets how many times the settings are asked for,
 from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PAUSE`
@@ -292,6 +330,13 @@ anything; two in a row made `create_index` create the index again over itself,
 empty. In a bucket one "not there" for the settings object did the same to the
 question about a batch and to `delete_index`. All of this was found by tests that
 give one wrong answer at each look in turn. It was not seen on a real disk.
+
+The last four changes of the list were made after tests that change what a folder
+or a bucket lists: one listing that shows a name twice, does not show a segment or a
+commit record that was written a moment before, leaves out a receipt, or gives a
+receipt as it was before it was published. None of that was met in the runs below,
+which did not look for it: a merge whose record misses its own segment ends without
+an error, and the events are gone from the searches that follow.
 
 Measured on 30 December 2026 on one laptop with Docker Desktop on macOS, with
 writers and readers that call one index without a pause. Before the changes, with
@@ -793,7 +838,9 @@ been deleted could come back.
 ### A segment without a receipt
 
 A search that finds a segment in its time range without a receipt or a commit
-record naming it checks the receipt again before answering. A pending or
+record naming it checks the receipt again before answering. The receipt is asked
+for by its name: one that the listing of the folder or the bucket left out counts
+like one it showed, and its segment is searched. A pending or
 cancelled reservation already explains an unpublished segment. If the gap remains, the search omits that segment, sets
 `partial=true` and `exact=false`, and includes a warning in `meta.notes`. Retry the
 query. If the warning persists, check whether one of these happened.
