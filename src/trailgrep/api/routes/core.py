@@ -12,6 +12,7 @@ docs/spec/api.md and docs/spec/product.md section 4.
 """
 
 import json
+import os
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
@@ -25,10 +26,31 @@ METRICS_PERMISSION = "settings:read"
 SECRETS_PERMISSION = "settings:write"
 
 
-#: How long `GET /readyz` waits for the database and for the engine, each. These are
-#: not settings: the answer has to come well inside the timeout of the probe that asks.
-READY_DATABASE_SECONDS = 2.0
-READY_ENGINE_SECONDS = 2.0
+#: How long `GET /readyz` waits for the database and for the engine, each, in seconds.
+#: The answer has to come inside the timeout of the probe that asks, so the two
+#: together must stay below that timeout (the Helm chart's probe waits 5 seconds).
+READY_DATABASE_VARIABLE = "TRAILGREP_READY_DATABASE_SECONDS"
+READY_ENGINE_VARIABLE = "TRAILGREP_READY_ENGINE_SECONDS"
+DEFAULT_READY_SECONDS = 2.0
+READY_SECONDS_LEAST, READY_SECONDS_MOST = 0.05, 30.0
+
+
+def _ready_seconds(variable: str) -> float:
+    """A bound of `GET /readyz` from the environment, read once when the program
+    starts: from `READY_SECONDS_LEAST` to `READY_SECONDS_MOST`; the default when the
+    variable is not set or is no number."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_READY_SECONDS
+    except ValueError:
+        found = DEFAULT_READY_SECONDS
+    if found != found:
+        found = DEFAULT_READY_SECONDS
+    return max(READY_SECONDS_LEAST, min(found, READY_SECONDS_MOST))
+
+
+READY_DATABASE_SECONDS: float = _ready_seconds(READY_DATABASE_VARIABLE)
+READY_ENGINE_SECONDS: float = _ready_seconds(READY_ENGINE_VARIABLE)
 #: The setting `GET /readyz` reads to see that the database opens. Nothing writes it.
 READY_SETTING = "readyz"
 _READY_LOCK = threading.Lock()
@@ -118,9 +140,11 @@ def _engine_answers(app: Any) -> bool:
 
 def readyz(app: Any, request: Request) -> Any:
     """Readiness for load balancers and container probes. Ready when the database opens
-    and the search engine answers its health call, each within two seconds. Otherwise
-    the answer is 503 with one word, `database` or `engine`. It needs no sign-in and
-    says nothing else, and a hung engine holds it no longer than those two seconds."""
+    and the search engine answers its health call, each within its bound: two seconds,
+    or what `TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`
+    say. Otherwise the answer is 503 with one word, `database` or `engine`. It needs
+    no sign-in and says nothing else, a hung engine holds it no longer than the bound,
+    and a process of every role answers it, a worker too."""
     checks = _ready_checks(app)
     for part, check in (("database", _database_answers), ("engine", _engine_answers)):
         if not checks[part].ok(lambda check=check: check(app)):

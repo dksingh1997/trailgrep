@@ -8,7 +8,10 @@ database and asks the engine, each inside a bound, and says one word about it.
 
 import http.client
 import json
+import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 
@@ -243,3 +246,68 @@ def test_a_worker_still_answers_nothing_but_health(serve):
         assert status == 503 and body["error"]["code"] == "worker_only", path
     # The probe is a GET of that one path: nothing under it is answered as ready.
     assert served.get("/readyz/anything")[1] != {"status": "ready"}
+
+
+# -- the bounds are variables ------------------------------------------------------------
+
+def test_the_bounds_have_names_defaults_and_a_range():
+    assert core.READY_DATABASE_VARIABLE == "TRAILGREP_READY_DATABASE_SECONDS"
+    assert core.READY_ENGINE_VARIABLE == "TRAILGREP_READY_ENGINE_SECONDS"
+    assert core.DEFAULT_READY_SECONDS == 2.0
+    assert (core.READY_SECONDS_LEAST, core.READY_SECONDS_MOST) == (0.05, 30.0)
+
+
+def test_a_bound_is_read_from_the_environment_within_its_range(monkeypatch):
+    name = "TRAILGREP_READY_TEST_SECONDS"
+    monkeypatch.delenv(name, raising=False)
+    assert core._ready_seconds(name) == 2.0
+    for text, expected in (("0.5", 0.5), ("7", 7.0), (" 3.5 ", 3.5), ("0", 0.05), ("-1", 0.05),
+                           ("0.001", 0.05), ("600", 30.0), ("inf", 30.0), ("nan", 2.0),
+                           ("soon", 2.0), ("", 2.0)):
+        monkeypatch.setenv(name, text)
+        assert core._ready_seconds(name) == expected, text
+
+
+def test_the_server_reads_the_bounds_when_it_starts():
+    """In a process of its own, as the server reads them: once, at import."""
+    import trailgrep
+    source = os.path.dirname(os.path.dirname(os.path.abspath(trailgrep.__file__)))
+    environment = dict(os.environ, PYTHONPATH=source, PYTHONDONTWRITEBYTECODE="1",
+                       TRAILGREP_READY_DATABASE_SECONDS="0.5",
+                       TRAILGREP_READY_ENGINE_SECONDS="100")
+    program = ("from trailgrep.api.routes import core; "
+               "print(core.READY_DATABASE_SECONDS, core.READY_ENGINE_SECONDS)")
+    done = subprocess.run([sys.executable, "-B", "-c", program], env=environment,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert done.stdout.decode("utf-8").split() == ["0.5", "30.0"]
+
+
+def test_a_hung_database_holds_the_answer_no_longer_than_its_bound(app, monkeypatch):
+    monkeypatch.setattr(core, "READY_DATABASE_SECONDS", 0.3)
+    release, calls = threading.Event(), []
+
+    def hung(name, default=None):
+        calls.append(name)
+        release.wait(30)
+        return default
+    monkeypatch.setattr(app.store, "get_setting", hung)
+    try:
+        for _ in range(3):
+            start = time.monotonic()
+            assert ask(app) == (503, {"status": "not ready", "reason": "database"})
+            assert time.monotonic() - start < 2.0
+        assert calls == [core.READY_SETTING], "one read hangs, however often it is asked"
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while ask(app)[0] != 200 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ask(app) == (200, {"status": "ready"})
+
+
+def test_each_check_is_waited_for_its_own_bound(app, monkeypatch):
+    monkeypatch.setattr(core, "READY_DATABASE_SECONDS", 5.0)
+    monkeypatch.setattr(core, "READY_ENGINE_SECONDS", 0.2)
+    checks = core._ready_checks(app)
+    assert (checks["database"].seconds, checks["engine"].seconds) == (5.0, 0.2)
