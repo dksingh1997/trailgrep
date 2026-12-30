@@ -45,7 +45,10 @@ Counters (since the listener was created in this process):
     dropped           by reason: too_large, not_allowed, buffer_full, malformed,
                       connection_limit (also a connection no thread could be
                       started for), no_receiver (the receiver was deleted),
-                      not_stored (storage refused them until the listener stopped)
+                      not_stored (storage refused them until the listener stopped),
+                      not_writable (a line that can never be written to storage, such
+                      as JSON with half a surrogate pair; it is in the connection's
+                      rejected records, and the reason is listed once it happened)
     last_message_at   when the last message arrived
 """
 
@@ -706,16 +709,22 @@ class Listener(object):
     def flush(self, store: Callable[[List[Dict[str, Any]], int], Any]) -> int:
         """Hand the oldest buffered lines to `store(records, size)`. They leave the
         buffer only when `store` returns; when it raises they stay for the next try.
-        Returns how many were stored."""
+        `store` may return how many of the lines can never be written: those leave
+        the buffer too, counted as dropped (`not_writable`), so that one such line
+        does not hold up every line behind it. Returns how many were stored."""
         with self._flushing:
             items = self.buffer.peek(FLUSH_LINES, FLUSH_BYTES)
             if not items:
                 return 0
             records = [self.record(line, peer, at) for line, peer, at, _ in items]
-            store(records, sum(size for _, _, _, size in items))
+            refused = store(records, sum(size for _, _, _, size in items))
+            if type(refused) is not int or not 0 < refused <= len(items):
+                refused = 0
             self.buffer.drop(len(items))
-            self.counters.kept(len(items))
-            return len(items)
+            self.counters.kept(len(items) - refused)
+            if refused:
+                self.counters.drop("not_writable", refused)
+            return len(items) - refused
 
     def discard(self, reason: str) -> int:
         """Throw away what is buffered and count it under `reason`. Waits for a

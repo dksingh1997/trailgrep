@@ -134,10 +134,14 @@ A gzip body is accepted with the header `Content-Encoding: gzip`. Any other enco
 answers 415.
 
 Each item is checked on its own. An item that is not a JSON object, is larger than the
-event limit or is nested deeper than the limit, is rejected and reported in `errors`
-with its position; the other items are accepted. `accepted` events are written to
-storage before the answer is sent, so a 200 means the events are safe even if the server
-stops right after.
+event limit, is nested deeper than the limit or can never be written to storage, is
+rejected and reported in `errors` with its position; the other items are accepted. An
+item can never be written when its text is not valid Unicode: half of a surrogate pair
+such as `"\ud83d"`, which is what is left of an emoji that was cut in the middle.
+`accepted` and `rejected` say how many items were stored and how many were not. Such an
+item is never a reason for a 503: the same request would fail the same way, so it is
+not asked for again. `accepted` events are written to storage before the answer is
+sent, so a 200 means the events are safe even if the server stops right after.
 
 A rejected item is also kept, with its position and the start of its text, in the
 connection's list of [rejected records](rejected-records.md).
@@ -224,7 +228,7 @@ HEC answers use the HEC codes, so the sender's own retry logic works:
 |---|---|---|---|
 | 401 | `unauthenticated` | No token in a header | Send the token in `Authorization: Bearer` or `X-Trailgrep-Token` |
 | 403 | `invalid_token` | The token does not belong to this receiver, was rotated away, or its connection was deleted | Use the current token, or rotate to get a new one |
-| 400 | `invalid_request` | The body is empty or holds no event | Send at least one JSON object |
+| 400 | `invalid_request` | The body is empty or holds no event, or none of its events can be written to storage | Send at least one JSON object whose text is valid Unicode |
 | 413 | `payload_too_large` | The body is over 32 MiB or holds more than 50,000 events | Send smaller batches |
 | 415 | `unsupported_encoding` | A `Content-Encoding` other than gzip | Send the body as it is, or gzip it |
 | 503 | `paused` | The connection is paused, by a person or because the monthly budget was reached | Resume the connection, or raise the budget. Senders should retry |
@@ -253,6 +257,16 @@ What is still to be written down is held in the server's memory only, so a resta
 before the connection's next request loses it, and the count then stays short by those
 events. The events are not lost in either case: they are in storage, and they are
 indexed.
+
+An event that can never be written to storage is handled the same way at every door:
+it is left out, kept in the connection's [rejected records](rejected-records.md) as
+`record_not_writable`, and the other events of the request are stored. The
+Elasticsearch-compatible endpoint answers 400 for that one document, the OpenTelemetry
+endpoint counts it in its partial success, and a syslog listener counts the line as
+`dropped.not_writable` and goes on storing the lines behind it. A Splunk HEC request
+succeeds with the other events, because HEC's answer has no place for counts; when not
+one event of the request can be written, it is answered 400 with code 6 and the number
+of the event.
 
 ## Limits
 

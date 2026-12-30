@@ -96,7 +96,7 @@ variable is read once, when the server starts.
 | Ingest | `GET /v1/health/ingest` | A source indexed its live data later than is normal for it in two measured windows in a row | Never |
 | Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing`; a syslog listener is `failed`; or the thread that stores syslog lines is not running | Every source that is not paused is `failing` |
 | Detection rules | `GET /v1/health/rules` | A rule has errors or is slow | Every rule has errors |
-| Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed | Every destination that delivered anything is failing |
+| Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed, or a case message has waited longer than 15 minutes to be sent | Every destination that delivered anything is failing |
 | Storage | `GET /v1/health/storage` | Less than 10% or 5 GB is free | Less than 3% or 1 GB is free |
 
 A service that was to start and did not is not `unknown`: without the connections
@@ -242,6 +242,21 @@ Counts the deliveries of the last 24 hours for each destination: delivered, fail
 retried and skipped, with the last error. A destination is `failing` when its last
 delivery failed and at least half of its deliveries failed. See
 [Alert destinations](../detections/sinks.md).
+
+The check also reads the case messages that wait to be sent. The answer has them under
+`case_events`: how many wait, how long the oldest has waited, how many were sent, failed
+or were removed. "Case messages" in [Alert destinations](../detections/sinks.md)
+describes each figure. A case message normally leaves within seconds. When the oldest
+has waited longer than 15 minutes, the check warns, and its summary ends like this:
+
+```text
+1 delivering; 2 case messages wait to be sent, the oldest for 23 minutes
+```
+
+`TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from 30 to 86400 seconds. It is read
+when the server starts. Case messages are sent by the process that does the background
+work, in its job `housekeeping.cases`. See that this process runs, and read the last
+error of the job in `GET /v1/status` and in the server log.
 
 ### Storage
 
@@ -470,6 +485,7 @@ nothing. Add `?refresh=true` to run the checks now.
 | `store.schema_version` | The version of the metadata database, to compare before and after an upgrade |
 | `store.audit_backlog` | Audit events not yet written to the `_audit` index. A number that keeps growing means the engine refuses them |
 | `store.secret_key_set` | Whether a secret key is configured. Without one, inline secrets cannot be stored |
+| `case_events` | The case messages that wait to be sent to the alert destinations: `waiting`, `begun`, `oldest_seconds`, `late`, `sent`, `failed` and `removed`. A `waiting` number that keeps growing means they are not being sent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
 | `store.secrets_unreadable` | Stored secrets that are encrypted with a key the server was not started with, so it cannot read them. More than 0 after a restore means the server runs with another secret key than the one the backup was made with |
 | `services.missing` | Services that are not running in this process |
 | `services.failed` | Services that were to start and did not, each with the error. What such a service does is not done: without `connections` nothing is ingested, without `reports` no report is sent |
