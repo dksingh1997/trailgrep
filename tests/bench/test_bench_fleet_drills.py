@@ -2822,6 +2822,69 @@ def test_a_node_killed_for_its_memory_while_squeezed_is_a_note_and_no_failure(tm
     assert report["summary"]["shortage"]["squeezed"][0]["restarts"] == 1
 
 
+def a_watched_squeeze(killed, restarts, at_the_end):
+    """A run that watches its nodes and squeezes reader1 once: whether the squeeze wrote
+    down that the node was killed for its memory, how often it says Docker restarted
+    the node meanwhile, and how many restarts Docker counts for it when the run is over."""
+    events, answers, limits = short_run("squeeze")
+    seen = {name: dict(up=True, ready=True) for name in ("writer1", "reader1")}
+    writer = dict(running=False, exit=0, restarts=0, oom_killed=False)
+    for line in events:
+        if line["action"] == "writers_stopped":
+            line["states"] = {"writer1": dict(writer)}
+        elif line["action"] == "stopped":
+            line["states"] = {"writer1": dict(writer), "reader1": _healthy(at_the_end),
+                              "store": _healthy(0)}
+        elif line["action"] == "drill_end":
+            line.update(states={"reader1": _healthy(restarts)},
+                        recovered={"reader1": dict(up=True, ready=True)})
+        elif line["action"] == "shortage":
+            line["proof"]["nodes"]["reader1"].update(oom_killed=killed, restarts=restarts,
+                                                     times_at_the_limit=None)
+    events += [dict(t=t, action="node_sample", rc=0, nodes=json.loads(json.dumps(seen)))
+               for t in (105, 205, 285, 305)]
+    events.sort(key=lambda line: line["t"])
+    return events, answers, limits
+
+
+def watched_squeeze_judged(tmp_path, killed, restarts, at_the_end):
+    events, answers, limits = a_watched_squeeze(killed, restarts, at_the_end)
+    return judged(tmp_path, events, answers, plan="shortage-smoke", only="squeeze",
+                  limits=limits, monitor=True)
+
+
+RESTARTED = "unexpected restart count for reader1"
+
+
+def test_the_restarts_of_a_node_killed_while_squeezed_do_not_count_against_it(tmp_path):
+    # A reader whose cache is in memory, squeezed to less than the cache holds, is
+    # killed over and over until the drill gives the memory back: four times in a
+    # round of 24 GB. The drill wrote each restart down, and the run is not failed
+    # for what the drill did.
+    report = watched_squeeze_judged(tmp_path, True, 4, 4)
+    assert report["hard_failures"] == [] and report["passed"] is True
+    assert report["notes"] == ["reader1 was killed for its memory while it was squeezed to 1g"]
+    assert report["summary"]["shortage"]["squeezed"][0]["restarts"] == 4
+
+
+def test_a_node_may_restart_three_times_of_its_own_beside_those_of_a_squeeze(tmp_path):
+    assert watched_squeeze_judged(tmp_path / "a", True, 4, 7)["passed"] is True
+    report = watched_squeeze_judged(tmp_path / "b", True, 4, 8)
+    assert report["passed"] is False and report["hard_failures"] == [RESTARTED]
+
+
+@pytest.mark.parametrize("killed, restarts, at_the_end", [
+    (False, 0, 4),      # no squeeze explains them
+    (False, 4, 4),      # restarted while it was squeezed, and not for its memory
+    (True, 5, 4),       # the drill wrote down more restarts than Docker counted
+    (True, True, 4),    # not a count
+    (True, None, 4)])
+def test_restarts_that_no_kill_for_memory_explains_fail_the_run(tmp_path, killed, restarts,
+                                                                at_the_end):
+    report = watched_squeeze_judged(tmp_path, killed, restarts, at_the_end)
+    assert report["passed"] is False and RESTARTED in report["hard_failures"]
+
+
 def proof_of(events, number=0):
     return [line for line in events if line["action"] == "shortage"][number]
 

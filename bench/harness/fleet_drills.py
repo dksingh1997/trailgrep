@@ -87,7 +87,8 @@ which come with a kill, a freeze and a cut-off network in between:
 Each of these writes down what shows that it happened (a write to the store that is
 timed or refused, the write that found no room, the limit the kernel had), and the
 report has it with the drill; a drill without it was not done, and says why. A node
-that was killed for its memory while it was squeezed is a note in the report. What is
+that was killed for its memory while it was squeezed is a note in the report, and the
+restarts Docker made of it then are not counted against it at the end. What is
 checked is what is checked of every run, and nothing less. Limits other than the
 usual ones are in `plan.json` and in the summary of the report. `--only` takes the
 new kinds as well: `--plan shortage --only squeeze,kill,pause,disconnect` is a round
@@ -2593,6 +2594,17 @@ def _fleet_health(plan, events, hard):
     shutdown = events["writers_stopped"][0]
     if set(shutdown["states"]) != writers:
         hard.append("missing or unexpected writers at shutdown")
+    # Docker restarts a node that was killed for its memory while it was squeezed. The
+    # drill wrote those restarts down and the report has a note of the kill: they are
+    # the drill's doing and do not count against the node. A restart that a squeeze
+    # saw without a kill for memory is not explained by it, and counts.
+    squeezed: Dict[str, int] = {}
+    for said in events["shortage"]:
+        if said.get("kind") != "squeeze":
+            continue
+        for name, node in sorted(said["proof"]["nodes"].items()):
+            if node.get("oom_killed") is True and type(node.get("restarts")) is int:
+                squeezed[name] = squeezed.get(name, 0) + max(0, node["restarts"])
     for name in readers | writers:
         state = stopped.get(name, {})
         if name in readers:
@@ -2605,7 +2617,7 @@ def _fleet_health(plan, events, hard):
                 hard.append("writer did not exit cleanly " + name)
             end = (events["writers_stopping"] or [shutdown])[0]["t"]
         restarts = state.get("restarts")
-        if type(restarts) is not int or not 0 <= restarts <= 3:
+        if type(restarts) is not int or not 0 <= restarts - squeezed.get(name, 0) <= 3:
             hard.append("unexpected restart count for " + name)
         recent = [point for point in samples if end - 30 <= point["t"] <= end]
         if not recent or not _ready(recent[-1]["nodes"].get(name, {})):
