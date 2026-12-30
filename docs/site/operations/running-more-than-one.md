@@ -252,6 +252,14 @@ Two processes that start at the same moment on a new data directory, or on one o
 earlier release that has to be brought up to date, both come up with their connections
 service.
 
+When a process stops, or loses the lease, it starts no further run. Runs that were
+waiting for a free thread are dropped; the process that runs the connections next does
+them. Runs and backfills that are under way get 20 seconds in all to end, so that the
+lease is given up in time. The environment variable `TRAILGREP_CONNECTIONS_STOP_SECONDS`
+sets that time, from 0 (do not wait) to 600. A run that takes longer is left to end by
+itself and the log says how many there were. Nothing of it is lost: a run that is cut
+off continues from what it saved, as after a crash.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
