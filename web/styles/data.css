@@ -35,6 +35,19 @@
   padding-inline: var(--s-2);
 }
 
+/* The first column starts where every table and card starts its words, narrow or not.
+   A column that is only a tick box keeps its own small inset. */
+.table .table-narrow:first-child:not(:has(input)) {
+  padding-left: var(--s-4);
+}
+
+/* A pill never grows past its cell: the cell cuts it at its own edge, not at the
+   next column's words. */
+.table td > .badge {
+  max-width: 100%;
+  overflow: hidden;
+}
+
 .table td.mono {
   font-size: var(--fs-sm);
 }
@@ -508,6 +521,9 @@ button.json-value:hover {
 
 .qe-input::placeholder {
   color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .qe-input::selection {

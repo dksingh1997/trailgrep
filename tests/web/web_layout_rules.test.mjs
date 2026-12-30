@@ -233,3 +233,68 @@ test("Home's activity link opens that entry in the audit log", async () => {
   assert.equal(findByText(drawer, "req_7") !== null, true);
   assert.deepEqual(a11yProblems(document), []);
 });
+
+// --- Alignment rules: boxes in a row end on one line, numbers in a row stand on one
+// line, a filter bar starts its labels on one line, and card grids share one gutter.
+
+test("cards in one row share a height, the tiles of a card share their rows, card grids one gutter", () => {
+  const pages = css("pages.css");
+  // Two cards side by side end on one line.
+  assert.match(rule(pages, ".home-grid"), /align-items: stretch/);
+  // The tiles of a card borrow one set of rows, so a label that needs two lines moves
+  // every number down with it, and the last row is the one that grows.
+  const start = pages.indexOf("@supports (grid-template-rows: subgrid)");
+  assert.ok(start > 0, "the tiles' shared rows are behind a check for subgrid");
+  const shared = pages.slice(start, pages.indexOf("\n}\n", start));
+  assert.match(shared, /\.home-tiles \{[^}]*grid-template-rows: auto auto 1fr/);
+  assert.match(shared, /\.home-tiles > \.stat \{[^}]*grid-row: span 3;[^}]*grid-template-rows: subgrid/);
+  assert.match(shared, /\.home-tiles > \.stat > \.stat-label \{[^}]*align-self: end/);
+  // One gutter for every grid of cards.
+  assert.match(rule(pages, ".home-grid"), /gap: var\(--s-4\)/);
+  assert.match(rule(css("pages-settings.css"), ".settings-cards,\n.settings-gallery"), /gap: var\(--s-4\)/);
+  assert.match(rule(css("pages-reports.css"), ".compliance-packs"), /gap: var\(--s-4\)/);
+  // Blocks of the Account page are parted like the blocks of every other page.
+  assert.match(rule(pages, ".account-page .alerts-kit-section + .alerts-kit-section"), /margin-top: 0/);
+});
+
+test("a filter bar starts every label and every input on one line", () => {
+  const entities = css("pages-entities.css");
+  // Help under the first input does not push the other fields down: the row is laid
+  // from the top, and a control without a label drops by one label.
+  assert.match(rule(entities, ".entities-search"), /align-items: flex-start/);
+  assert.match(rule(entities, ".entities-search"), /--label-drop: calc\(var\(--fs-sm\) \* 1\.45 \+ var\(--s-1\)\)/);
+  assert.match(rule(entities, ".entities-search > .btn"), /margin-top: var\(--label-drop\)/);
+  assert.match(rule(entities, ".entities-search > .field:has(> .check:first-child)"), /margin-top: calc\(var\(--label-drop\) \+ /);
+  // A bar with nothing in it takes no room, so the list is not pushed down by a gap.
+  assert.match(rule(entities, ".entities-notes-bar:empty"), /display: none/);
+  // Alerts: the status switch has its own line, so no filter is left alone under it.
+  assert.match(rule(css("pages-alerts.css"), ".alerts-filter-status"), /flex: 0 0 100%/);
+  // The page starts at one distance under a row of tabs on every page.
+  assert.doesNotMatch(rule(css("pages-library.css"), ".library-nav"), /margin-bottom: var\(/);
+});
+
+test("words are not cut where there is room: the query example, headings of a list, pills", () => {
+  const data = css("data.css");
+  // The example in the empty query box stays on its one line.
+  assert.match(rule(data, ".qe-input::placeholder"), /white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis/);
+  // A pill stays in its cell, and a narrow first column keeps the inset of every table.
+  assert.match(rule(data, ".table td > .badge"), /max-width: 100%;\n  overflow: hidden/);
+  assert.match(rule(data, ".table .table-narrow:first-child:not(:has(input))"), /padding-left: var\(--s-4\)/);
+  // A fixed column is at least as wide as its heading: 8px a letter is generous for
+  // the headings, and a cell spends 24px on its two insets.
+  const source = readFileSync(join(WEB, "pages", "library", "queries.js"), "utf8");
+  const fixed = [...source.matchAll(/label: "([^"]+)", (?:optional: \d, )?width: (\d+)/g)];
+  assert.ok(fixed.length >= 6, "the saved queries list declares its fixed columns");
+  for (const [, label, width] of fixed) assert.ok(Number(width) >= label.length * 8 + 24, label + " is cut in a column of " + width + "px");
+});
+
+test("the sign-in art follows the theme and the tab icon has the dark colours of the mark", () => {
+  const tokens = css("tokens.css");
+  assert.match(tokens, /--art-filter: none;\n  --art-blend: normal;\n  --art-opacity: 1;/);
+  assert.equal((tokens.match(/--art-filter: invert\(1\) hue-rotate\(180deg\) brightness\(0\.9\);\n\s+--art-blend: screen;\n\s+--art-opacity: 0\.8;/g) || []).length, 2, "both copies of the dark theme");
+  const art = css("pages.css").split(".auth-brand::before {", 2)[1].split("}", 1)[0];
+  assert.match(art, /filter: var\(--art-filter\);\n  mix-blend-mode: var\(--art-blend\);\n  opacity: var\(--art-opacity\);/);
+  const favicon = readFileSync(join(WEB, "favicon.svg"), "utf8");
+  const dark = favicon.split("@media (prefers-color-scheme: dark)", 2)[1] || "";
+  for (const part of ["logo-wing", "logo-body", "logo-eye"]) assert.match(dark.split("</style>", 1)[0], new RegExp("\\." + part + " \\{ fill: #[0-9a-f]{6} \\}"));
+});
