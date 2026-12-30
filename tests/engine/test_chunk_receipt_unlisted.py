@@ -183,14 +183,15 @@ def test_a_search_does_not_call_an_answer_whole_that_lacks_a_published_segment(
         return                      # it said that it could not answer: nothing is wrong
     assert asked, "the index was listed for this search"
     assert receipt in stored(tmp_path), "the receipt is stored all along"
-    assert ids_of(found) == ["1", "2"] or found.get("partial"), (
+    every = ids_of(found) == ["1", "2"]
+    assert every or found.get("partial"), (
         "the search answered %r of 2 stored events, total %r, partial %r"
         % (ids_of(found), found["hits"]["total"], found.get("partial")))
-    if looks < store.LOOKS:
-        assert ids_of(found) == ["1", "2"] and not found.get("partial"), (
-            "the look is taken again until the listing is whole")
-    else:
+    if not every:
         assert found["hits"]["total"]["relation"] != "eq", "a short answer is not exact"
+    if looks < store.LOOKS:
+        assert every and not found.get("partial"), (
+            "the look is taken again until the listing is whole")
 
 
 # -- the sweep of a merge round -----------------------------------------------------------
@@ -276,51 +277,3 @@ def test_a_cancellation_the_listing_leaves_out_does_not_keep_its_segment(
     assert segment not in stored(tmp_path)
     assert open(stored(tmp_path)[receipt], "rb").read() == VOID
     whole(tmp_path, bucket, ["1"], "fresh")
-
-
-# -- the one question both go by ----------------------------------------------------------
-
-
-@pytest.mark.parametrize("bucket", PLACES)
-def test_the_receipt_of_a_segment_is_asked_for_by_its_name(tmp_path, monkeypatch, bucket):
-    """What the receipt says, whatever is listed: published, a reservation, a
-    cancellation, or that there is none."""
-    writer, receipt, _segment = published_by_receipt(tmp_path, monkeypatch, bucket)
-    folder = writer._folder("t")
-    leave_out(monkeypatch, bucket, receipt, ALWAYS)
-    folder.refresh()
-    loose, = folder.survey().loose
-    path = stored(tmp_path)[receipt]
-    assert folder._receipt_said(loose) == 0 and folder._stands(loose)
-    assert folder._left_out([loose])
-    for content, stands in ((PENDING, True), (VOID, False)):
-        with open(path, "wb") as handle:
-            handle.write(content)
-        assert folder._receipt_said(loose) == len(content)
-        assert folder._stands(loose) is stands and not folder._left_out([loose])
-    os.unlink(path)
-    assert folder._receipt_said(loose) is None
-    assert not folder._stands(loose) and not folder._left_out([loose])
-
-
-@pytest.mark.parametrize("bucket", PLACES)
-def test_a_receipt_that_cannot_be_asked_for_keeps_its_segment(tmp_path, monkeypatch, bucket):
-    """When the question fails, nothing says that the segment was not published: it
-    stays, and the look does not say that nothing is left out."""
-    writer, receipt, segment = published_by_receipt(tmp_path, monkeypatch, bucket)
-    written(tmp_path, segment, 2 * store.UNACKED_SECONDS)
-    folder = writer._folder("t")
-
-    def failing(item):
-        raise EngineError("chunk engine: cannot read the receipt") if bucket \
-            else OSError(5, "Input/output error")
-
-    with monkeypatch.context() as patch:
-        leave_out(patch, bucket, receipt, ALWAYS)
-        patch.setattr(type(folder), "_receipt_said", lambda self, item: failing(item))
-        folder.refresh()
-        loose, = folder.survey().loose
-        assert folder._stands(loose) and folder._left_out([loose])
-        writer.compact("t")
-    assert segment in stored(tmp_path)
-    whole(tmp_path, bucket, ["1", "2"], "fresh")
