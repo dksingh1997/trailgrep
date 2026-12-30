@@ -211,6 +211,13 @@ class Tuning(object):
     or dedup it alerts with, silences or re-routes alerts just as pausing or editing it
     would. So `can_promote` is needed whenever the rule, or one rule of the pack, is
     active; rules in staging or paused raise no alerts and `rules:write` is enough.
+
+    Whether the rule is active is read inside one transaction of the metadata store,
+    and the override or the window is written before that transaction ends. Nothing
+    changes a rule in between, in this process or in another one on the same data
+    directory: a promotion that is answered first is seen and the change is refused, and
+    one that comes second finds the override or the window there. A pack upgrade that
+    is about to delete the rule waits in the same way (`trailgrep.rulepacks.packs`).
     """
 
     def __init__(self, state: Any, store: Any, now: Any, on_change: Any = None) -> None:
@@ -246,6 +253,14 @@ class Tuning(object):
         the pack exists at all is for the caller to check."""
         return self.pack_rules(pack_id)
 
+    def _active(self, scope: str, target: str) -> bool:
+        """Whether the rule, or one rule of the pack, is active as it is stored now.
+        404 for a rule that is not there."""
+        if scope == "rule":
+            return (self._rule_body(target).get("status") or "active") == "active"
+        return any((record.body.get("status") or "active") == "active"
+                   for record in self._pack(target))
+
     @staticmethod
     def _need_promote(active: bool, can_promote: bool, what: str) -> None:
         if active and not can_promote:
@@ -262,14 +277,17 @@ class Tuning(object):
                      can_promote: bool = False) -> Optional[Dict[str, Any]]:
         """Replace the overrides of a rule with the ones in `raw`; `{}` removes them."""
         from .store import _actor_name
-        body = self._rule_body(rule_id)
+        self._rule_body(rule_id)                # 404 before the body is looked at
         try:
             values = check_override(raw)
         except TuningError as err:
             raise self._error(err, "invalid_override")
-        self._need_promote((body.get("status") or "active") == "active", can_promote,
-                           "Overriding the severity or dedup of an active rule")
-        found = self.state.set_override(rule_id, values, iso(self.now()), _actor_name(actor))
+        with self.store.transaction():
+            # The rule as it is stored now, and the write before anyone changes it.
+            self._need_promote(self._active("rule", rule_id), can_promote,
+                               "Overriding the severity or dedup of an active rule")
+            found = self.state.set_override(rule_id, values, iso(self.now()),
+                                            _actor_name(actor))
         self._changed()
         return found
 
@@ -291,18 +309,18 @@ class Tuning(object):
                    can_promote: bool = False) -> Dict[str, Any]:
         from .store import _actor_name
         if scope == "rule":
-            active = (self._rule_body(target).get("status") or "active") == "active"
-        else:
-            active = any((record.body.get("status") or "active") == "active"
-                         for record in self._pack(target))
+            self._rule_body(target)             # 404 before the body is looked at
         try:
             start, end, reason = check_window(raw, self.now())
         except TuningError as err:
             raise self._error(err, "invalid_maintenance_window")
-        self._need_promote(active, can_promote, "Muting an active rule" if scope == "rule"
-                           else "Muting a pack with active rules")
-        window = self.state.add_window(scope, target, start, end, reason, _actor_name(actor),
-                                       iso(self.now()))
+        with self.store.transaction():
+            # The rule, or the rules of the pack, as they are stored now.
+            self._need_promote(self._active(scope, target), can_promote,
+                               "Muting an active rule" if scope == "rule"
+                               else "Muting a pack with active rules")
+            window = self.state.add_window(scope, target, start, end, reason,
+                                           _actor_name(actor), iso(self.now()))
         self._changed()
         return window
 
@@ -313,22 +331,21 @@ class Tuning(object):
         (the returned window has `ended: True`), so the matches it covered are not
         raised by the next evaluation."""
         from trailgrep.api.http import ApiError
-        if scope == "rule":
-            active = (self._rule_body(target).get("status") or "active") == "active"
-        else:
-            active = any((record.body.get("status") or "active") == "active"
-                         for record in self._pack(target))
-        window = self.state.window(window_id)
-        if window is None or window["scope"] != scope or window["target"] != target:
-            raise ApiError.not_found("maintenance window")
-        self._need_promote(active, can_promote, "Ending the maintenance window of an active "
-                                                "rule")
-        now = float(self.now())
-        if window["start"] <= now < window["end"]:
-            self.state.end_window(window_id, now)
-            window = dict(window, end=now, ended=True)
-        else:
-            self.state.delete_window(window_id)
-            window = dict(window, ended=False)
+        with self.store.transaction():
+            # The rule and the window as they are stored now. Two requests for one
+            # window take turns, and the second finds what the first left of it.
+            active = self._active(scope, target)
+            window = self.state.window(window_id)
+            if window is None or window["scope"] != scope or window["target"] != target:
+                raise ApiError.not_found("maintenance window")
+            self._need_promote(active, can_promote, "Ending the maintenance window of an "
+                                                    "active rule")
+            now = float(self.now())
+            if window["start"] <= now < window["end"]:
+                self.state.end_window(window_id, now)
+                window = dict(window, end=now, ended=True)
+            else:
+                self.state.delete_window(window_id)
+                window = dict(window, ended=False)
         self._changed()
         return window

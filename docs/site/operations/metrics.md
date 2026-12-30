@@ -126,6 +126,8 @@ Detections:
 | `trailgrep_case_events_oldest_seconds` | gauge | | How long the oldest waiting case message has waited; 0 when none waits |
 | `trailgrep_case_events_sent_total`, `trailgrep_case_events_failed_total` | counter | | Case messages this process sent, and case messages a destination did not get |
 | `trailgrep_case_events_removed_total` | counter | | Case messages removed unsent because more than 10,000 waited. Read from the store, so it keeps its count across restarts |
+| `trailgrep_alert_delivery_worker_running`, `trailgrep_alert_delivery_worker_expected` | gauge | | 1 when the thread that sends alerts to the destinations is alive, and 1 when this process is meant to send them: it holds the worker lease. A standby has both at 0 |
+| `trailgrep_alert_delivery_worker_start_failures_total` | counter | | Starts of that thread that the system refused. The server asks again until it runs |
 
 The server itself:
 
@@ -181,6 +183,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
 | `trailgrep_case_events_oldest_seconds` above a few minutes, or `trailgrep_case_events_removed_total` rising | Case messages are not being sent to the destinations, or were removed unsent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
+| `trailgrep_alert_delivery_worker_running == 0` where `trailgrep_alert_delivery_worker_expected == 1` | Alerts are accepted and none is sent: the system gave no thread for the delivery work. The alerts wait in the metadata store and are sent when the thread runs |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
 

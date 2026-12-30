@@ -233,6 +233,26 @@ def register_collectors(app: Any) -> None:
     case_events = _Cached(app, lambda: casenotify.figures(app))
     metrics.add_collector(lambda: casenotify.samples(case_events()), "case_events")
 
+    def delivery() -> List[Sample]:
+        # The worker that sends alerts to the sinks (`trailgrep.detect.delivery`).
+        found = getattr(app.services.get("detect"), "deliverer", None)
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_alert_delivery_worker_running", "gauge",
+                   "1 when the thread that sends alerts to the sinks is alive.",
+                   [({}, 1 if getattr(found, "running", False) else 0)]),
+            Sample("trailgrep_alert_delivery_worker_expected", "gauge",
+                   "1 when this process is meant to send alerts: it holds the worker "
+                   "lease.", [({}, 1 if getattr(found, "expected", False) else 0)]),
+            Sample("trailgrep_alert_delivery_worker_start_failures_total", "counter",
+                   "Starts of the thread that sends alerts that the system refused. It "
+                   "is asked for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
+        ]
+
+    metrics.add_collector(delivery, "delivery")
+
     engine_state = _Cached(app, lambda: _engine_up(app))
 
     def engine() -> List[Sample]:
