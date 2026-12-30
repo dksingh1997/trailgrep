@@ -235,8 +235,34 @@ What the engine does about it:
   and the engine is asked again before anything is sent a second time. In a folder
   the call reads the commit records and removes its segment with the lock of the
   index held, so that no record can come to name the segment between the two; it
-  does not wait for the lock, and removes nothing when another writer has it. In a
-  bucket a writer of new events takes no lease, and this last step is not closed.
+  does not wait for the lock, and removes nothing when another writer has it. A
+  segment that is no longer there counts as taken back only in a folder that holds
+  no commit record: where there is one, a merge may have taken the segment in.
+- **In a bucket that writer deletes nothing while the index may be there.** A lock
+  does not close this in a bucket, because a request can be carried out after its
+  sender gave up: the one that deletes the segment, and another machine's commit
+  record. So the call takes its index for deleted only from an answer that came:
+  `index.json` holds the mark a deletion leaves, or the settings of another index.
+  Then it removes what it wrote and says "send them again". When it is told that
+  there is no `index.json`, it takes the lease of the index, without waiting for
+  it, and writes that mark with a write the bucket carries out only when nothing
+  has the name. Carried out, there were no settings: the index is gone. Refused,
+  the settings are there, whatever the reads said: the call deletes nothing and
+  says that it does not know, with status 503. It says the same when another
+  machine holds the lease. A store that cannot write on a condition leaves no mark
+  when an index is deleted. There the call takes the lease, reads the commit
+  records and removes what none of them names, and a segment that is no longer
+  there counts as taken back only when no commit record is left. That is a check
+  and not a guarantee, as the lease is on such a store.
+- **Asked about an index that is not there, the engine takes back before it
+  answers.** `trailgrep collect`, a connection and an ingest node ask what became
+  of a batch whose call did not know. When the index is not there, the engine takes
+  back what that call wrote, as the two entries above say, and answers "not stored"
+  only when nothing is left. Until then it answers that it does not know. That can
+  last where a deleted index left a commit record behind and no mark: in a folder
+  that was not removed with its index, and on a store that cannot write on a
+  condition. Create the index again, or remove what is left of it, and the answer
+  is "not stored".
 - **A segment whose rename answers with an error is looked for.** A segment is
   written under a temporary name and renamed. When the rename answers with an error,
   the files say what happened. The segment is stored when the file that was written
@@ -246,6 +272,16 @@ What the engine does about it:
   are stored. With receipts the reservation keeps such a segment out of the index,
   and the call fails plainly. With the index in a bucket, a segment without a
   receipt whose request failed is asked for in the same way.
+- **"Not stored" is said of such a segment on a proof, and not because it is not
+  there.** Asked again, the engine says "stored" when the segment is part of the
+  index. It says "not stored" in two cases. In a folder, the temporary file of the
+  write is still there: a rename that was carried out leaves none, and the engine
+  removes the file so that nothing can be renamed later. In a folder and in a
+  bucket, no commit record was written since the writer last read or wrote one: a
+  segment leaves an index only by a merge, a deletion or retention, and each of
+  them writes a record. The engine asks for the next record by its name before it
+  believes that. Without such a proof it goes on answering that it does not know.
+  "Limits" at the end of this page says what you see then.
 - **"No such file" for the settings of an index is asked again before it is
   believed.** The file `index.json` is what makes a folder an index. When the
   engine is told that it is not there, or that the folder of the index or the
@@ -368,6 +404,17 @@ segment it had just stored, which another writer had named in the commit record 
 moment before. And in an index without receipts, a segment whose rename was carried
 out and answered with an error was reported as not written: the batch was sent again
 and its events were there twice.
+
+Two more were found in a bucket, by tests that let a second machine act between two
+requests of the writer, and were not seen to happen. A writer that was told that the
+settings were not there deleted its segment after the other machine had named it in
+a commit record, and every search of the index failed with `the index ... is
+damaged` until `trailgrep engine repair` was run. And a segment that two merges of
+the other machine had taken in and removed counted as taken back, because a request
+to delete does not say whether the object was there: the batch was sent again and
+its events were there twice. Until then, too, the engine never answered "not stored"
+about a write into an index without receipts that could not see what became of its
+segment, and that batch stayed pending for as long as the index was there.
 
 Until 30 December 2026 one "no such file" for `index.json` was also taken as it
 came, as "there is no such index" or as "the index is empty". A search of an index
@@ -1532,10 +1579,20 @@ printed `No indexes to verify.` for such a copy, with status 0.
   A write that was carried out before its call got an error is found by the call
   itself, which then answers that the events are stored; only one that is carried
   out after the call has looked is read late.
-  When such a call could not see whether its segment was stored, and it was not, the
-  engine keeps answering that it does not know for as long as the index exists: a
-  segment that is not there now may still arrive, so nothing says that the events
-  are not stored, and the batch stays pending until you decide. And a store that
+  When such a call could not see whether its segment was stored, the engine is asked
+  again and answers "not stored" on a proof only: in a folder the temporary file of
+  the write is still there, or, in a folder and in a bucket, no commit record was
+  written since the writer last read or wrote one. The file is there for an hour;
+  after that a sweep removes it. A bucket has no such file, an index that takes in
+  events gets a new commit record every minute or so there, and the first call of a
+  process has read no record. With neither proof the engine keeps answering that it
+  does not know for as long as the index exists. A segment that is not there may
+  never have been stored, or it was stored, merged into another segment and emptied
+  since by retention or a deletion, and nothing that is stored tells the two apart:
+  sent again, events that were deleted would be back. `trailgrep collect` then
+  stops at that file with `pending receipt for ... is still unresolved` and sends
+  none of its events, and an ingest node leaves the file pending. What you can do
+  is under "A publication whose events were all removed" below. And a store that
   answers a write with success without carrying it out loses those events without
   an error. None of this can be closed for such an index, because nothing but the
   segment itself says that it counts. An index with receipts, which is what you get
@@ -1578,7 +1635,10 @@ printed `No indexes to verify.` for such a copy, with status 0.
   again. You decide which it is.
 - **A deleted index leaves one small object in a bucket.** `index.json`, 25 bytes
   that say the index is deleted, stays until an index of that name is created
-  again. On a store that cannot write on a condition the settings are deleted as
+  again. An ingest call that finds no `index.json` after its events were stored
+  writes the same object. What else is under the name then, the lease object
+  included, goes when an index of that name is created.
+  On a store that cannot write on a condition the settings are deleted as
   before, and a delete request that is carried out late can still take the settings
   of an index made again.
 - **A delayed duplicate receipt from a legacy writer can look like damage.** A client that gets no answer sends its request again, and a bucket can

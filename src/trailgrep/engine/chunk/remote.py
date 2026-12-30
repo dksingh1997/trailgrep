@@ -3116,7 +3116,8 @@ class IndexBucket(IndexFolder):
             except EngineError:
                 if not replaces:
                     err.unknown = True
-                    err.pending = {"kind": "index", "segments": [segment_id]}
+                    err.pending = {"kind": "index", "segments": [segment_id],
+                                   "unseen": True}
                 raise err
             if not stored:
                 raise
@@ -3199,12 +3200,106 @@ class IndexBucket(IndexFolder):
         finally:
             self._forget()
 
-    def take_back(self, segment_ids: Sequence[str]) -> List[str]:
-        """`discard`, without the lease of the index: a writer of new events takes
-        none, and taking one here would write a lease for an index that may be gone.
-        So a commit record can still come to name a segment between the look at the
-        records and the deletion, which a folder keeps out with its lock."""
-        return self.discard(segment_ids)
+    def take_back(self, segment_ids: Sequence[str], uid: Any = CURRENT) -> List[str]:
+        """What a writer of new events does with what it wrote when it found the
+        index `uid` gone (`IndexFolder.take_back`). Returns the ids that may still be
+        part of an index: none when the index is gone, and every one when that
+        cannot be told, and then nothing was deleted.
+
+        A folder reads the commit records and removes the segments with its lock
+        held. A lease does not do that for a bucket. A request can be carried out
+        after its sender gave up: a commit record that another machine sent before,
+        or the request that deletes the segment, may arrive when the lease is
+        somebody else's. So nothing is deleted while the index may be there, and
+        that it is gone is taken only from an answer that came: what has the name of
+        the settings is the mark of a deleted index (`destroy`), or the settings of
+        another index. No record that anybody reads names a segment of an index that
+        is gone, then or later, so nothing has to be held to delete it.
+
+        "Not there" is no such answer. The deletion of an index leaves its mark, so
+        settings that are not there were taken away by something else, or are there
+        and the store answered wrongly. With the lease held, so that nobody is
+        creating the index meanwhile, the mark is written by a write that is done
+        only when nothing has the name: done, there were none; refused, something is
+        there, and it is read once more. A store that cannot write on a condition
+        leaves no mark when an index is deleted and cannot be asked this way: there
+        the lease and the look at the commit records (`discard`) are all there is, a
+        check and not a guarantee, as the lease is on such a store. A segment that is
+        not there counts as taken back only where no commit record is left, as in a
+        folder (`IndexFolder.discard`)."""
+        wanted = sorted(set(segment_ids))
+        try:
+            gone = self._index_gone(uid)
+            if gone is None:
+                with self.locked(wait=False) as held:
+                    if not held:
+                        return wanted
+                    self._renew()
+                    done = self.bucket.put_if_absent(self.prefix + META_FILE, gone_mark())
+                    if done is None:
+                        # A request to delete does not say whether the object was
+                        # there. One that is not, in an index that still has a commit
+                        # record, may have been merged away: it is not taken back.
+                        missing = [key for key in wanted
+                                   if not self.bucket.exists(self.prefix + key + SUFFIX)]
+                        left = self.discard(wanted)
+                        if missing and self._listing()[4]:
+                            left = sorted(set(left).union(missing))
+                        return left
+                    gone = done or self._index_gone(uid)
+        except EngineError:
+            return wanted
+        if not gone:
+            return wanted
+        # What cannot be deleted now is part of nothing. It goes when an index of
+        # the name is created (`create`).
+        self.discard(wanted)
+        return []
+
+    def _index_gone(self, uid: Any) -> Optional[bool]:
+        """For `take_back`: what the name of the settings says of the index `uid`.
+        True: it holds the mark of a deleted index (`destroy`) or the settings of
+        another index, so that one is gone. False: it holds the settings of that
+        index, or something that cannot be read. None: nothing has the name."""
+        try:
+            data = self.bucket.get(self.prefix + META_FILE)
+        except FileNotFoundError:
+            return None
+        if is_gone(data):
+            return True
+        try:
+            found = json.loads(data.decode("utf-8"))
+        except ValueError:
+            return False
+        return isinstance(found, dict) and uid is not CURRENT and uid_of(found) != uid
+
+    def unwritten(self, segment_ids: Sequence[str], found: Survey, since: Any = None) -> bool:
+        """`IndexFolder.unwritten` in a bucket, where a request that failed leaves no
+        temporary object behind. So there is one proof: no commit was made since the
+        writer began (`_newest_still`). Each segment is asked for by its key first,
+        and is not there only when that is said each time and no listing shows it
+        (`store.asked`). A request that the bucket carries out after that is not
+        seen: such a segment is read late, as after any write that failed in an index
+        without receipts, where nothing but a receipt would keep it out."""
+        def look(key: str) -> bool:
+            if not self.bucket.exists(key):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), key)
+            return True
+
+        def listed(key: str) -> bool:
+            return any(info.key == key for info in self.bucket.list(key))
+
+        try:
+            for segment_id in segment_ids:
+                key = self.prefix + segment_id + SUFFIX
+                try:
+                    asked(key, look, "the segment %s cannot be looked at" % (key,), listed)
+                    return False
+                except FileNotFoundError:
+                    pass
+            return bool(segment_ids) and self._newest_still(found, since)
+        except EngineError:
+            return False
 
     def discard(self, segment_ids: Sequence[str]) -> List[str]:
         """`IndexFolder.discard`: nothing a stored commit record speaks for is
