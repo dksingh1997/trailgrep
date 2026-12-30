@@ -4,6 +4,14 @@ The database records which migrations ran in `schema_version`. Opening a store a
 every migration newer than the recorded version, each in the same transaction as its
 version row, so a failure leaves the database exactly as it was. Migrations are never
 edited after release; a schema change is a new migration with the next number.
+
+The version is also what keeps an older build out: it refuses a database with a version
+it does not know. Some tables are made when they are first used and not here
+(`trailgrep.store.outbox`, `trailgrep.store.lease`, `trailgrep.detect.held`). A store has
+applied every migration before anything can use it, so they are made at the newest
+version, and a release that keeps something new in one of them adds a migration too,
+if only to raise the version: an older build would open the database and leave what was
+kept for it unhandled. `tests/store/test_store_going_back.py` holds that.
 """
 
 import re
@@ -139,6 +147,10 @@ MIGRATIONS = [
     Migration(3, "usage counters", _m3_usage),
     Migration(4, "single sign-on and SCIM tables", _m4_sso_scim),
     Migration(5, "connections, cases, entities, exceptions, reports, playbooks", _m5_product),
+    # Version 6 is also the one the build before is refused by, for everything its
+    # release keeps in tables made at first use: the `started` column and the topics
+    # `sysindex.kept.*` and `sysindex.sent.*` of `server_outbox`, `detect_held` and
+    # `detect_claimants`. Do not take this step out without putting another in its place.
     Migration(6, "order of the audit outbox", _m6_audit_outbox_place),
 ]  # type: List[Migration]
 
