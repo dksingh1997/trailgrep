@@ -45,8 +45,11 @@ def make_app(argv):
     first_run = "--first-run" in argv
     if "--demo" in argv:
         # A fixed moment in the past, so that every run of a test sees the same data.
+        # The tests are written against the demo package's data: when it cannot be
+        # loaded, or the server comes up without a route module, this process ends at
+        # once with the reason, and the test that started it fails with that reason.
         from mockgen import realapp
-        return dev_server.App(demo=dev_server.make_demo(first_run=first_run, now=realapp.TEST_NOW))
+        return dev_server.App(demo=dev_server.make_demo(first_run=first_run, now=realapp.TEST_NOW, fallback=False))
     return dev_server.App(mock=MockApi(os.path.join(WEB, "mock"), first_run=first_run))
 
 

@@ -332,7 +332,10 @@ Trailgrep shows such a value only when it can point at a sample the caller is al
 see that still carries it. This applies only to callers whose role masks something.
 
 A caller whose roles read every index with no filter and no masks sees alerts exactly
-as stored.
+as stored. Whether that is so is read from the roles themselves: one of them must hold
+the index pattern `*`. A narrower pattern, such as `v*` or `*-index`, reads a part of
+the indexes however many names it matches, and its holder is limited in every row of
+the table below.
 
 | Where | What a caller with a limited scope gets |
 |---|---|
@@ -342,6 +345,10 @@ as stored.
 | Searching `_detections` | Refused. A detection carries text and sample events from any index, so a caller with a limited scope reads alerts through the alert list |
 | [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
 | Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted |
+| Numbers beside a rule: the rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` | Alerts in seven days, alerts per day, the last time the rule fired and the false-positive share count only the alerts the caller may see. A rule whose alerts are all hidden reads as one that has not fired |
+| [Audit log](audit.md), `GET /v1/audit` and a search of `_audit` | Needs `audit:read`. The audit event of an alert names it by its rule and its id and says what was done to it. It never holds the title, the group values, the summary fields, the sample events or the notes, for any reader. The audit event of a case leaves out the events pinned to it |
+| Index list, `GET /v1/indexes` | For an index the role reads through a restriction filter, `events`, `earliest_at` and `latest_at` are counted by searches run as the caller, `size_bytes` is null and `pending_deletion_events` is 0. The engine's own figures are for the whole index |
+| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 when the roles hide an event the filter matches. The refusal gives no number of the hidden events, and `already_pending` in a preview is 0 for a caller whose roles hide rows or fields of the index |
 | [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
 | [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
 | [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
@@ -386,6 +393,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | The filter cannot judge a sample event | The alert is not shown |
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
 | A caller whose scope cannot be read | Reads no index |
+| A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
 | A report run that does not say what scope it was made with | Readable only by callers who are not limited |
 | Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
