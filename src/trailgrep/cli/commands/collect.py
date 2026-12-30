@@ -6,7 +6,7 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .. import output
-from ..context import Context, engine_index_prefix, interactive
+from ..context import LIST_CAP, Context, engine_index_prefix, interactive
 from ..errors import CliError, UsageError
 from ..parser import group, leaf
 from ..times import TIME_HELP, epoch_of, resolve_time
@@ -502,6 +502,9 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
 
 # -- backfill ----------------------------------------------------------------------------
 
+#: The most backfills `backfill status` prints. A list that stops here with more to
+#: list says so.
+BACKFILL_CAP = 500
 BACKFILL_COLUMNS = [
     ("id", "id"), ("index rule", "index_rule_id"), ("index", "index"), ("status", "status"),
     ("done", lambda row: "%s%%" % (row.get("progress") or {}).get("percent", 0)),
@@ -555,9 +558,11 @@ def backfill_status(ctx: Context) -> None:
         found = client.backfills.get(ctx.args.id)
         ctx.emit_record(found, _backfill_pairs(found))
         return
-    ctx.emit_list(list(client.backfills.iter(limit=500)), BACKFILL_COLUMNS,
+    ctx.emit_list(list(client.backfills.iter(limit=BACKFILL_CAP + 1)), BACKFILL_COLUMNS,
                   "No backfill yet. Start one with: trailgrep backfill start --rule <index "
-                  "rule id> --from -30d --to now")
+                  "rule id> --from -30d --to now", cap=BACKFILL_CAP,
+                  more="These are the first %d backfills; there are more. GET /v1/backfills "
+                       "lists them all, page by page." % BACKFILL_CAP)
 
 
 def backfill_cancel(ctx: Context) -> None:
@@ -615,11 +620,14 @@ CONNECTION_COLUMNS = [
 
 
 def connections_list(ctx: Context) -> None:
-    items = list(ctx.client().connections.iter(limit=1000, source_type=ctx.args.source_type,
+    items = list(ctx.client().connections.iter(limit=LIST_CAP + 1,
+                                               source_type=ctx.args.source_type,
                                                status=ctx.args.status))
     ctx.emit_list(items, CONNECTION_COLUMNS,
                   "No connection yet. Add one in the web app under Sources, or with POST "
-                  "/v1/connections.")
+                  "/v1/connections.", cap=LIST_CAP,
+                  more="These are the first %d connections; there are more. Narrow with "
+                       "--source-type or --status." % LIST_CAP)
 
 
 def _connection_pairs(found: Dict[str, Any], health: Optional[Dict[str, Any]]) -> List[Any]:

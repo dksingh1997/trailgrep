@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "cli"))
 
 from cli_testlib import NOW, Cli  # noqa: E402
 
-from trailgrep.ingest.formats import (ParseStats, open_decompressed,  # noqa: E402
-                                      parse_json_array, parse_records)
+from trailgrep.ingest.formats import (REJECT_TEXT_CHARS, ParseStats,  # noqa: E402
+                                      open_decompressed, parse_json_array, parse_records)
 
 ARRAY_FORMATS = ["json_array", "auto", "cloudtrail"]
 TWO_ARRAYS = '[{"n": 1}, {"n": 2}]\n[{"n": 3}, {"n": 4}]\n'
@@ -102,6 +102,34 @@ def test_a_run_that_keeps_the_rejected_text_reads_the_file_to_its_end_too():
                                  "events.json", stats))
     assert [record["n"] for record in records] == [1, 3, 4, 5]
     assert stats.bad_records == 2 and len(told) == 2 and told[1] == "end of export"
+
+
+def told_of(text, fmt):
+    """Read `text` as a connection's run does, which is told of every bad record:
+    `(numbers, bad records, how often it was told)`."""
+    told = []
+    stats = ParseStats()
+    stats.on_reject = lambda *said: told.append(said[1])
+    records = list(parse_records(io.BytesIO(text.encode("utf-8")), fmt, "events.json", stats))
+    return [record.get("n") for record in records], stats.bad_records, len(told)
+
+
+@pytest.mark.parametrize("fmt", ARRAY_FORMATS)
+def test_a_damaged_record_on_a_long_line_does_not_end_the_file_in_such_a_run(fmt):
+    """The text kept of a bad record ends at the end of its line or at a limit. Which
+    of the two it was has no say in where the array ends."""
+    pad = "x" * (REJECT_TEXT_CHARS + 500)
+    text = ('[\n{"n": 1},\n{"n": 2, "tags": oops, "pad": "%s"},\n{"n": 3}\n]\n'
+            '[{"n": 4}]\n' % (pad,))
+    assert told_of(text, fmt) == ([1, 3, 4], 1, 1)
+
+
+def test_the_array_of_a_wrapper_ends_at_its_bracket_in_such_a_run_too():
+    """After a bad record that such a run was told of, the `]` of a wrapper's array is
+    still its end: the wrapper that follows is opened, not taken for one event."""
+    text = ('{"Records": [\n{"n": 1},\n{"n": 2, "tags": oops},\n{"n": 3}\n]}\n'
+            '{"Records": [{"n": 4}]}\n')
+    assert told_of(text, "cloudtrail") == ([1, 3, 4], 1, 1)
 
 
 def test_what_was_one_bad_record_or_none_still_is():
