@@ -648,6 +648,72 @@ depend on, with what to do about each. The fix each one belongs to is described 
   settings, where a look at such a folder came back empty. Code that uses the engine as
   a library and took the empty look for an empty index has to expect the 404.
 
+- First-run setup without an admin API key is taken from the machine only when the
+  request names the server: `localhost`, a loopback address, the host the server
+  listens on, or the host of `public_url`. A page of another site that points a name of
+  its own at `127.0.0.1` could otherwise create the first administrator through a
+  browser on that machine. Open the page as `http://localhost:8280` or
+  `http://127.0.0.1:8280`.
+- `trailgrep mcp --http` now answers only requests whose `Host` names the bridge and
+  whose `Origin`, if any, names it too, so a web page can no longer use the key the
+  bridge was started with. It refuses to listen on an address that is not loopback
+  unless `TRAILGREP_MCP_HTTP_FROM_ANYWHERE=true`; list extra names in
+  `TRAILGREP_MCP_ALLOWED_HOSTS`.
+- A `${NAME}` placeholder in a threat feed now reads only environment variables that a
+  secret reference may read (`TRAILGREP_SECRET_*` by default, never the server's own
+  keys). A saved feed that names another variable stops being fetched until the name is
+  allowed with `TRAILGREP_SECRET_ENV_ALLOW`. A threat feed whose stored secret
+  reference cannot be read is shown as `invalid` and skipped; the other feeds, the list
+  and the delete keep working.
+- `trailgrep restore` no longer lets back in what was taken away after the backup: over
+  the workspace's own store, revoked keys, deleted or disabled users and narrowed roles
+  stay so and are listed, and every session is ended. Into an empty directory or with
+  `--credentials-as-of-backup` they are as of the backup, and the status is `degraded`
+  until an administrator acknowledges it (`trailgrep admin acknowledge-restore`,
+  `POST /v1/admin/restore/acknowledge`). Each restore writes one audit event,
+  `workspace.restored`.
+- After a restore no event is removed on the word of the restored store. A legal hold
+  placed after the backup is put back from a mark the built-in engine keeps with the
+  index (Quickwit keeps none: place those holds again). A retention period that was
+  made longer after the backup stays as the engine holds it, and the shorter one needs
+  `confirm`. A deletion the backup holds as pending waits for an administrator, who
+  sends it again or ends it. `GET /v1/health` names what is open (`restore_unsettled`,
+  `retention_restored`, `deletion_waiting`). Releasing a hold now needs the engine to
+  take the mark off; when it cannot, the release answers 503 `hold_unknown` and the
+  hold stays.
+- A kept report run, and the kept result of a check of past data, is read only by a
+  caller who reads every built-in index (`_audit`, `_usage`, `_detections`) the account
+  that made it could read, or by a caller with that very data scope. A role with `*`
+  and without `audit:read` no longer reads a run an administrator made. A check the
+  system starts after a feed refresh is kept under the built-in indexes its rules name,
+  so analysts keep reading it.
+- A caller whose data scope is limited gets 403 from `/metrics` and from the list of
+  deletions of an index they do not read whole, and the rule figures of the health page
+  are counted over the alerts they may see.
+- An alert names every index its rule read (`provenance.indexes`), not only those of
+  its sample events, and says what holds for the events it only counted
+  (`provenance.events`). An alert stored before this release has neither: a reader
+  whose role has a restriction filter no longer sees it. For a caller with masks, an
+  object emptied by masking is left out instead of shown as `{}`, and a search for a
+  bare word or `field=*` above a mask is evaluated by the server, so it reads more and
+  reaches the scan limit sooner.
+- A maintenance window records whether its maker held `rules:promote`. One made without
+  it never mutes an active rule. Windows stored before this release keep muting as they
+  did. A caller without `rules:promote` can no longer change `pack` or `tags` of an
+  active rule, nor set a pack with active rules to staging: both answer 403.
+- The store schema is version 7 (every stored alert has a `time`). A database this
+  release has opened is not opened by an earlier build.
+- A whole number of more than 309 digits in a request body is refused with 400, in JSON
+  and in YAML, before it is read. In an ingested event such a number is still kept as
+  null.
+- A disabled owner who asks for their own API key gets 401, not 400. The budget, the
+  playbook settings and the price table carry a `version` and are saved from the
+  version that was read: a save over someone else's save answers 409.
+- A look of the built-in engine asks by name for the commit record after the one it
+  went by. When that record is stored and the listing leaves it out, search, verify,
+  repair, merge, deletion and sweep fail and name the record, where verify said
+  `unresolved` before. In a bucket this costs two requests by key for each look.
+
 ### Fixed
 
 Found by failure drills on a fleet in containers with 24 GB of logs on 28 December
@@ -1555,6 +1621,141 @@ the default, and the code or the field an answer has now.
   against days of events, the evidence of a pack) had 1.1 to 4.6 times the time they
   need, and one test slept 60 ms where it had to wait for a result. The ten now share
   one limit of two minutes, and that test waits for the result.
+
+- A changed connection runs once, its cursor changes in one transaction, stop waits a
+  set time and a state file opens beside another process.
+- Dashboard panels draw or name every row, and four dashboard and home limits are
+  settings.
+- A stream stopped after a refused write stores nothing twice, a new Kafka partition is
+  read from its start, and a gap or a lost file is said.
+- A masked field stays masked after a rename and in subqueries, and an alert says how
+  its samples were made.
+- The audit page reads on from the cursor, report runs show what was cut, and pages say
+  what the server calls partial.
+- The caller is asked again inside the write, a role is deleted only when nobody holds
+  it, and alert targets carry a version.
+- The search page says how many events it shows without calling the filter's count the
+  result's.
+- Repair and verify ask the files before they believe a listing, and a segment stored
+  again after a merge is not read twice.
+- A first-seen rule keeps its alert when the record was refused, and backtests, the MCP
+  tool, the CLI and the demo replay say what they did not evaluate.
+- A report counts what its query returns behind a stage, and a run a reader may not
+  open tells only an allowed list of fields.
+- An alert opened just before a kill is sent, two deliverers never send one row, and
+  the alerts of a deleted destination are recorded as failed.
+- Doctor and the engine commands wait a set time for the engine, and the status text
+  names failed services and the watchdog.
+- A playbook run takes its steps and its approvals from one read, the timer starts one
+  run for an alert, and a step has one runner.
+- The logic of a rule covers its fields, scope, baseline and learning, a rule is
+  removed in one step, and a pack rule is upgraded again.
+- An event nested too deep or with a number too long is handled the same on every
+  Python and silences no rule.
+- A CSV heading that reads as a formula is made safe, context finds the closest events,
+  a broken export can be told, and head N says no more than it has.
+- Two ingest runs claim a file once, and input that was given up is not called
+  ingested.
+- An open syslog connection follows the allow list and a rotated token, a full buffer
+  does not spin, and a line end split across two reads is one.
+- An ingest after a move stores nothing twice, a replaced index stops the run, and a
+  stopped service starts no listener.
+- A write made from a stale copy is refused, and a case id set on an alert reaches the
+  case.
+- A stored whole number beyond a float is left out of a sum and said, not turned into
+  an error.
+- The second pass on alert and case lists that were cut without a word.
+- A refused push leaves nothing half taken in, and buffered events are stored once.
+- An audit event with half a surrogate pair is indexed, and only what was sent is taken
+  out of the outbox.
+- The last administrator who can act stays, and a SCIM write reads what it decides on
+  inside its transaction.
+- Deleting events and previewing a deletion need sight of the whole index.
+- The retention of a built-in index is not changed through the API, and a deletion
+  refused for a legal hold is in the audit log.
+- A case event with long texts reaches the outbox, and merging two cases does not send
+  the other case's past again.
+- The claim of an ingest run holds beside the index identity change.
+- One line that cannot be written stops no listener, and a JSON file is read past its
+  first array.
+- Closing an alert tells the destinations that were told of it, through the same
+  journal an alert goes.
+- The proof that a publication was cancelled is kept at any age, and a published
+  segment whose receipt a listing leaves out stays in the index.
+- Two creators of one index end with one index, and the lock file answers 404 only when
+  the settings are gone.
+- A merge or a deletion on an index without a commit record is not refused for its own
+  new segment.
+- The listener test takes no order of events from their times, and four more tests for
+  a run that keeps rejected text.
+- 57 tests that two administrators removed at the same moment leave one, by threads and
+  by two processes.
+- List_alerts reads an alert that has no time of its own again, and says when it
+  stopped at its scan limit.
+- A list of the command line says when it stopped at its limit.
+- The console says when a history count, a context list or a report run is not whole,
+  and acts on the query that gave the result on screen.
+- A scheduled report is sent once, a reader who may not read a run gets none of its
+  figures, and the audit event of a run names what failed as one word.
+- A look at a bucket that a commit crossed is taken again, and what its listing lacks
+  is asked for by key.
+- A buffer file that was put back is read on, a failed store read is no attempt of a
+  backfill, and a polled event that cannot be written is kept as rejected.
+- A restore leaves a note in the store it restored, and health names the parts that
+  have not settled since.
+- A lookup table writer gives up after a bounded wait, a rollback undoes only the
+  version it names, and the folder and the record of a table cannot stay apart.
+- A playbook step says who holds it and is kept alive by a heartbeat, and a stored run
+  is held to the approvals its version asks.
+- A verified engine move hands the copy its origin and counts the source again at the
+  end.
+- An MCP tool finds the oldest events of a range wherever they lie in it.
+- A pie or map table is made from every row and only of counts and sums, and a chart
+  says whether its series add up.
+- Health counts the engine as reachable only when its listing answered in time, and is
+  never ok while the watchdog is expected and not running.
+- An alert's close and its journal row are one write, and a resolve waits for a sink
+  that cannot take it yet.
+- Every alert of a digest that was not delivered has its own record, and a stop or a
+  fault in one delivery loses no alert.
+- A segment whose cancellation was cut short is not taken for a sealed one.
+- A report run over the built-in indexes is read only by those who may read them.
+- Lists, figures and metrics show a limited caller only what its scope holds.
+- An alert names every index its rule read, not only those of its samples.
+- A screened backtest leaves out no alert at a cut of its requests.
+- The MCP bridge answers only requests that name it.
+- A case change fails when its event cannot be written.
+- SCIM and single sign-on cannot remove the last administrator.
+- A threat feed placeholder reads only what a secret reference may read, and one
+  unreadable feed stops no other.
+- Case and entity figures say when they are cut, and every stored alert has a time.
+- Administration writes ask the caller again, and settings are saved from the version
+  read.
+- A change made on a stale copy is refused.
+- Stream connections lose and repeat nothing at their faults.
+- The site search puts the how-to page first.
+- Faults at the commit record of the engine.
+- Repair refuses what it cannot decide and says what a copy stored again.
+- Creating an index starts over at a deletion and writes on its own mark only.
+- A segment is counted once whichever line a process dies at.
+- A run under way at a stop ends at its next page.
+- Masks and filters hold in aggregates, case pins and presence.
+- After a restore an audit event is asked for in the index before it is sent.
+- A restore lets back in nothing that was taken away after the backup.
+- A pushed buffer file the restored database does not name is found and indexed once.
+- No whole number of more than 309 digits is read from a request.
+- A look that an older commit record or a late receipt crossed is taken again.
+- After a restore no held event is removed and no finished deletion is sent again.
+- Pack status, pack marks and mute windows hold for a rule promoted later.
+- The audit log is read to its end, and a start that finds its database locked says so.
+- First-run setup is taken from the machine itself only under a name of this server: a
+  request that reaches the loopback address under another host name (a page in a
+  browser on the same machine, by DNS rebinding) is refused with `setup_not_local`, and
+  the status call says so. The names that count are `localhost`, a loopback address,
+  the listen host when it is one address, and the host of `public_url`.
+- A threat-intelligence check the system starts by itself after a feed refresh is kept
+  under the built-in indexes its rules name, so its alerts are shown to the roles that
+  may read those indexes and to no others.
 
 ### Known limits
 

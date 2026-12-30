@@ -8,6 +8,7 @@
  "errors": 0,
  "incomplete": [],
  "cut": [],
+ "skipped": [],
  "complete": true,
  "error": null,
  "files": [

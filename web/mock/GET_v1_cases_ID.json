@@ -258,7 +258,7 @@
    "id": "pin_0001",
    "kind": "event",
    "event_id": "841eb30f653aba57",
-   "index": null,
+   "index": "demo-cloud",
    "note": "The first call from the unfamiliar address.",
    "at": "2026-12-24T12:01:12.000000Z",
    "pinned_by": "admin@example.com",
@@ -331,7 +331,8 @@
    "sha256": "token_0005",
    "origin": {
     "event_id": "841eb30f653aba57",
-    "file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz"
+    "file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+    "index": "demo-cloud"
    }
   },
   {

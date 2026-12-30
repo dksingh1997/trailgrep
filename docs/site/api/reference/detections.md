@@ -329,7 +329,7 @@ curl \
 
 ## GET /v1/rules/backtest
 
-The checks of past data that are kept, newest first: each with its progress, its request and, once it is over, its `summary` (the lines of the rules are in `GET /v1/rules/backtest/{id}`). A caller sees the checks whose result they may read: all of them when their role is not limited, else the ones made under the very data scope they have.
+The checks of past data that are kept, newest first: each with its progress, its request and, once it is over, its `summary` (the lines of the rules are in `GET /v1/rules/backtest/{id}`). A caller sees the checks whose result they may read: the ones made under the very data scope they have, and, when their role is not limited, the ones made by an account that could read no built-in index (`_audit`, `_usage`, `_detections`) that they do not read themselves.
 
 - Permission: `rules:write`.
 
@@ -664,6 +664,7 @@ The same change on several alerts. Alerts that cannot be changed are listed in `
 |---|---|---|---|
 | `ids` | body | JSON | Read by the handler |
 | `action` | body | JSON | Read by the handler |
+| `case_id` | body | JSON | Read by the handler |
 
 ```bash
 curl \
@@ -701,6 +702,7 @@ Change one alert: status, assignee, note, verdict or case.
 |---|---|---|---|
 | `id` | path | text | Required. For example `alr_01jf3q8z6m4k2v9x7c5b1n0d8a` |
 | `action` | body | JSON | Read by the handler |
+| `case_id` | body | JSON | Read by the handler |
 
 ```bash
 curl \

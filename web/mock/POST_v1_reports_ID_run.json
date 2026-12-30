@@ -30,6 +30,7 @@
  "incomplete": [],
  "cut": [],
  "complete": true,
+ "next_try": null,
  "run_id": "rrun_0001",
  "readable": true,
  "download": "/v1/reports/rep_0002/runs/rrun_0001/download"

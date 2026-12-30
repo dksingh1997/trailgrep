@@ -7,5 +7,6 @@
  "reason": "The identity provider is being moved.",
  "author": "admin@example.com",
  "created_at": "2026-12-24T12:04:25.000Z",
+ "mutes_active": true,
  "state": "active"
 }

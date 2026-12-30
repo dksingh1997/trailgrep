@@ -9,6 +9,7 @@
   "budget_sink_id": null,
   "connection_caps": []
  },
+ "version": 1,
  "month": "2026-12",
  "month_to_date_gb": 0.002151,
  "projected_gb": 0.0,

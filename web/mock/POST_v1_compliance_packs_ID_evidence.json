@@ -28,6 +28,7 @@
    "summary": {
     "collected": 3,
     "empty": 3,
+    "partial": 0,
     "not_collected": 0,
     "error": 0
    },
@@ -142,9 +143,15 @@
       ]
      ],
      "truncated": false,
+     "total_rows": 13,
      "meta": {
       "partial": false,
-      "approximate": true
+      "approximate": true,
+      "exact": true,
+      "more": false,
+      "matched": 15,
+      "scanned": 0,
+      "notes": []
      },
      "coverage": "connected",
      "sources": [
@@ -185,9 +192,15 @@
      ],
      "rows": [],
      "truncated": false,
+     "total_rows": 0,
      "meta": {
       "partial": false,
-      "approximate": false
+      "approximate": false,
+      "exact": true,
+      "more": false,
+      "matched": 0,
+      "scanned": 0,
+      "notes": []
      },
      "coverage": "connected",
      "sources": [
@@ -221,9 +234,15 @@
      ],
      "rows": [],
      "truncated": false,
+     "total_rows": 0,
      "meta": {
       "partial": false,
-      "approximate": false
+      "approximate": false,
+      "exact": true,
+      "more": false,
+      "matched": 0,
+      "scanned": 0,
+      "notes": []
      },
      "coverage": "partly_connected",
      "sources": [
@@ -289,9 +308,15 @@
      ],
      "rows": [],
      "truncated": false,
+     "total_rows": 0,
      "meta": {
       "partial": false,
-      "approximate": false
+      "approximate": false,
+      "exact": true,
+      "more": false,
+      "matched": 0,
+      "scanned": 0,
+      "notes": []
      },
      "coverage": "partly_connected",
      "sources": [
@@ -404,6 +429,7 @@
       ]
      ],
      "truncated": false,
+     "total_rows": 6,
      "meta": null,
      "coverage": null,
      "sources": null
@@ -1950,6 +1976,7 @@
       ]
      ],
      "truncated": false,
+     "total_rows": 254,
      "meta": null,
      "coverage": null,
      "sources": null
@@ -1962,6 +1989,7 @@
   "items": 6,
   "collected": 3,
   "empty": 3,
+  "partial": 0,
   "not_collected": 0,
   "error": 0,
   "no_source": 0

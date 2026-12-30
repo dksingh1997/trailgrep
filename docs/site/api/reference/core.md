@@ -6,7 +6,7 @@ order: 31
 
 # Status and Home
 
-This page lists the 8 endpoints that `trailgrep/api/routes/core.py` registers. It is generated from the router by `trailgrep.api.docgen`; do not edit it by hand.
+This page lists the 9 endpoints that `trailgrep/api/routes/core.py` registers. It is generated from the router by `trailgrep.api.docgen`; do not edit it by hand.
 
 What these endpoints are for is explained in [Health and self-monitoring](../../operations/health.md). [Authentication](../authentication.md), [errors](../errors.md) and [paging](../paging.md) work the same on every endpoint.
 
@@ -24,6 +24,7 @@ What these endpoints are for is explained in [Health and self-monitoring](../../
 | `GET` | `/v1/openapi.json` | Any signed-in caller | This API as an OpenAPI 3 document: every path and method the server registers, with its permission as `x-permission`. |
 | `GET` | `/v1/admin/secrets` | `settings:write` | Which encryption key each stored secret is under: the id of the current key, the ids of the earlier keys the server was started with, how many stored values are under each, and the values that still wait for a rotation (`items`, at most `limit`, 500 unless given). |
 | `POST` | `/v1/admin/secrets/rotate` | `settings:write` | Re-encrypt every stored secret with the current key (`TRAILGREP_SECRET_KEY`). |
+| `POST` | `/v1/admin/restore/acknowledge` | `settings:write` | Say that the API keys, users and roles of this workspace were looked at after a restore that left them as of the backup (`trailgrep restore` into a data directory without the store of that workspace, or with `--credentials-as-of-backup`). |
 
 ## GET /healthz
 
@@ -120,6 +121,24 @@ The handler passes the whole body to the service. The guide page linked above li
 curl \
   -X POST \
   "http://127.0.0.1:8280/v1/admin/secrets/rotate" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d @body.json
+```
+
+## POST /v1/admin/restore/acknowledge
+
+Say that the API keys, users and roles of this workspace were looked at after a restore that left them as of the backup (`trailgrep restore` into a data directory without the store of that workspace, or with `--credentials-as-of-backup`). Until then `GET /v1/status` is `degraded` with the reason `restore.access`, and health lists the part `credentials` as not settled. The body is empty. Answers `acknowledged` (false, with nothing changed, when nothing waited, so the call is safe to repeat) and `restore`: what the last restore did with access, or null on a workspace that was not restored. The audit log gets `workspace.restore_acknowledged`.
+
+- Permission: `settings:write`.
+- Audit action: `workspace.restore_acknowledged`.
+
+The handler passes the whole body to the service. The guide page linked above lists its fields.
+
+```bash
+curl \
+  -X POST \
+  "http://127.0.0.1:8280/v1/admin/restore/acknowledge" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d @body.json
