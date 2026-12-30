@@ -107,6 +107,12 @@ A variable is a value the reader chooses at the top of the dashboard. Panels use
 | `list` | Picks from fixed values | `values`: up to 500 |
 | `query` | Picks from the result of a query | `query`: its first column gives the options, at most 500 |
 
+The run answer says when the choices of a `query` variable are a part of the values.
+`truncated: true` with `total_options` means the query returned more than 500 values
+and the first 500 are listed. `partial: true` with `notes` means the query was stopped
+by a limit, so values may be missing. The dashboard page prints both next to the list.
+Choosing "All" does not depend on the list: it takes the term out of the query.
+
 | Key | Meaning |
 |---|---|
 | `name` | The name used in queries. Letters, digits and underscores |

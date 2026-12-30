@@ -444,6 +444,44 @@ def test_a_deletion_of_events_that_cannot_get_the_gate_hides_and_sends_nothing(
     assert counted["rows"][0][0] == 10          # nothing is hidden by a deletion not made
 
 
+def test_a_check_that_waited_for_the_gate_sends_nothing_for_a_deletion_that_gave_up(
+        api, app, life, monkeypatch):
+    """A request stored its deletion and could not get the gate in time: it answers
+    503 and the deletion says that no delete request was sent. The periodic check had
+    read the list while that deletion was pending and waits for the same gate. When it
+    gets the gate it must not send the delete request after all."""
+    body = {"query": "user.name=alice"}
+    preview = data(api("POST", DELETIONS, dict(body, dry_run=True)))
+    real = holds.gate
+    requesting = threading.current_thread()
+    at_the_gate, go_on = threading.Event(), threading.Event()
+    checked = []
+    checking = threading.Thread(target=lambda: checked.append(life.deletions.tick()))
+
+    def gate(found, name):
+        if threading.current_thread() is requesting:
+            checking.start()                    # it reads the list: the deletion is pending
+            assert at_the_gate.wait(10)
+            raise holds.busy(name)              # the request did not get the gate in time
+        at_the_gate.set()
+        assert go_on.wait(10)
+        return real(found, name)
+
+    monkeypatch.setattr(holds, "gate", gate)
+    refused = api("POST", DELETIONS, dict(body, reason="Erasure request 7",
+                                          confirm=preview["count"]))
+    assert refused.status == 503 and error(refused)["code"] == "index_busy"
+    go_on.set()
+    checking.join(20)
+    assert not checking.is_alive()
+    assert app.engine.delete_tasks("main") == [], (
+        "a delete request left for a deletion whose request was told that none was sent")
+    [item] = data(api("GET", DELETIONS))["items"]
+    assert item["state"] == "failed" and item["opstamp"] is None
+    assert checked == [{"applied": 0, "requeued": 0, "pending": 0}]
+    assert len(app.engine.events("main")) == 30
+
+
 def test_the_gate_is_one_for_each_index_and_can_be_taken_again_inside(app):
     main, other = holds.gate(app, "main"), holds.gate(app, "other")
     assert main is holds.gate(app, "main") and main is not other

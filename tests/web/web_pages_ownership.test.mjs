@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { installDom, textOf, tick, findByText, fire } from "./fakedom.mjs";
 import { WEB, a11yProblems, fixture } from "./helpers.mjs";
 import { mount, overlays, toasts } from "./payloads/alerts/pagekit.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const { document } = installDom();
 const dashboard = await import(join(WEB, "pages", "dashboards", "view.js"));
@@ -80,7 +80,7 @@ test("a saved query that is not the caller's to change can be taken over from it
 
 test("against the real server: an analyst takes over the administrator's dashboard", async (t) => {
   const app = await boot(t, { hash: "#/dashboards", role: "detection_engineer" });
-  await app.until(() => app.sent("GET", "/v1/dashboards").some((r) => r.status === 200), "the list");
+  await app.until(() => app.sent("GET", "/v1/dashboards").some((r) => r.status === 200), "the list", SERVER_WORK_WAIT_MS);
   const list = JSON.parse(app.sent("GET", "/v1/dashboards").at(-1).reply).items;
   const theirs = list.find((item) => item.can_edit === false);
   if (!theirs) {
@@ -88,7 +88,7 @@ test("against the real server: an analyst takes over the administrator's dashboa
     return;
   }
   app.go("#/dashboards/" + theirs.id);
-  const take = await app.until(() => findByText(app.main(), "Take ownership", "button"), "Take ownership");
+  const take = await app.until(() => findByText(app.main(), "Take ownership", "button"), "Take ownership", SERVER_WORK_WAIT_MS);
   assert.equal(findByText(app.main().querySelector(".page-actions"), "Edit", "a"), null);
   fire(take, "click");
   await tick(20);

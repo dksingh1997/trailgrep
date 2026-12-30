@@ -372,6 +372,8 @@ class RevokeRoleSessions(_Aws):
     about = ("Puts the inline policy AWSRevokeOlderSessions on a role: it denies every "
              "action to credentials issued before the moment the step runs, which is how "
              "AWS documents revoking a role's sessions. Sessions started afterwards work. "
+             "A step that is tried again, or repeated after the server was restarted, "
+             "keeps the moment of its first start. "
              "To take it back, delete that inline policy from the role.")
     params = _Aws.credentials + (
         Param("role_name", "template", True, "the IAM role, for example "
@@ -383,7 +385,11 @@ class RevokeRoleSessions(_Aws):
         if not re.match(r"^[\w+=,.@-]{1,64}\Z", role):
             raise ActionError("`role_name` is %r for this run, which is not the name of an "
                               "IAM role." % role)
-        moment = datetime.fromtimestamp(env.now, timezone.utc).strftime(
+        # The moment the step was first started, not the clock of this attempt: the
+        # action is repeated after a failure that can pass and after a restart, and a
+        # repeat with a later moment would revoke the sessions started in between,
+        # which the first request left working. (The signature below has its own time.)
+        moment = datetime.fromtimestamp(env.started, timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%S.000Z")
         policy = {"Version": "2012-10-17", "Statement": [{
             "Effect": "Deny", "Action": ["*"], "Resource": ["*"],

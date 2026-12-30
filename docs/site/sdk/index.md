@@ -180,6 +180,13 @@ for event in client.query.follow("eventName=ConsoleLogin", index="cloudtrail", p
     print(event["_time"], event.get("sourceIPAddress"))
 ```
 
+A tail can leave events out: more arrived in one second than one call reads, or the tail
+fell too far behind and began again at the newest events. The answer says so (`skipped`,
+`reset`), and `follow` does not go on as if nothing were missing. It raises `ApiError`
+with the code `incomplete_result` before the events of that answer are yielded, because
+the hole lies before them. A search finds what was left out. Pass `allow_partial=True`
+for a tail that goes on through such answers, as a tail on a screen does.
+
 ## Groups of methods
 
 Every operation of the API is a method on a group of the client. The names follow the
@@ -272,10 +279,36 @@ newest = list(client.rules.iter(limit=10, status="active"))
 `iter(limit=N)` stops after `N` items. `client.paginate(path, query)` does the same for
 any list endpoint.
 
+An `iter` method yields the items and keeps nothing else of an answer, so it does not
+end quietly on a list that is not whole. It reads on for as long as the server gives a
+cursor, also from a page that holds no item, and it raises `ApiError` with the code
+`incomplete_result` in three cases:
+
+| The server says | What it means | When the error is raised |
+|---|---|---|
+| `partial` on a page | The page was made from part of the data: a read stopped at a limit, or a field held more values than the list reads | Before an item of that page is yielded |
+| `truncated`, `more`, `incomplete` or `cut` on the last page | Items are missing and there is no cursor to read them with | After the last item |
+| A cursor it gave before | The list cannot be read to its end | After the items of that page |
+
+`limit=N` reached is your own cut and raises nothing. `client.paginate`,
+`client.entities.iter`, `client.entities.iter_timeline` and `client.audit.iter` take
+`allow_partial=True` to yield what there is and end without an error. A `list` method
+returns the page as the API sends it, with these keys in it, and checks nothing.
+
+`client.audit.iter(...)` reads the audit log to its end in this way. The server looks at
+a limited number of waiting events in one read, so a page can hold no event and still
+have a `next`. An empty `items` from `client.audit.list(...)` says that the log has no
+such event only when `truncated` is false.
+
 `client.entities.search(...)` is such a list. It takes `kind`, `q`, `sort` (`events`,
 `alerts` or `risk`), `min_risk`, `limit` and `cursor`, and `client.entities.iter(...)`
 follows the pages. `client.entities.kinds()` lists the kinds the server knows. Each item
 has `risk` when the key may read alerts: a score from 0 to 100, a level and the reasons.
+The list marks itself `partial` when entities can be missing from it or its figures
+were made from part of the data, and `capped` and `notes` say what was cut.
+`client.entities.iter(...)` raises for such a list; shorten the time range, type a search
+text, or pass `allow_partial=True`. `client.entities.iter_timeline(kind, value)` yields
+an entity's events and raises in the same way when the read stopped at the scan limit.
 
 ```python
 from trailgrep.sdk import Client

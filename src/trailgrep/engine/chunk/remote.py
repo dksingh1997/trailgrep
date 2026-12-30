@@ -123,7 +123,8 @@ from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
 from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
-                    IndexFolder, Survey, _others, by_receipt, by_record, uid_of)
+                    IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
+                    uid_of)
 
 try:
     import fcntl
@@ -1996,8 +1997,8 @@ class IndexBucket(IndexFolder):
             # asked then.
             path = os.path.join(self.bucket.folder, self.group, META_FILE)
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    text = handle.read()
+                text = asked(path, settings_text, "the settings of the index %s cannot be "
+                             "read" % (self.name,))
             except FileNotFoundError:
                 raise self._missing()
             except (OSError, ValueError) as err:
@@ -2055,9 +2056,15 @@ class IndexBucket(IndexFolder):
 
     def _settings_text(self, read: Callable[[str], bytes]) -> str:
         """The settings as text, read with `read`. A 404 when there are none, or what
-        is there is the mark of an index that was deleted (`destroy`)."""
+        is there is the mark of an index that was deleted (`destroy`).
+
+        "Not there" is the answer of one request. It is asked again, and is taken for
+        "no such index" only when no listing shows the settings either
+        (`store.asked`): one such answer once made `resolve` say that stored events
+        are not stored, and `delete_index` answer without deleting."""
         try:
-            data = read(self.prefix + META_FILE)
+            data = asked(self.prefix + META_FILE, read, "the settings of the index %s "
+                         "cannot be read" % (self.name,), self._lists_settings)
             if is_gone(data):
                 raise self._missing()
             return data.decode("utf-8")
@@ -2066,6 +2073,12 @@ class IndexBucket(IndexFolder):
         except UnicodeDecodeError as err:
             raise EngineError("chunk engine: the settings of the index %s cannot be "
                               "read: %s" % (self.name, err))
+
+    def _lists_settings(self, key: str) -> bool:
+        """For `store.asked`: whether a listing shows the settings object, and not the
+        mark of an index that was deleted."""
+        return any(info.key == key and int(info.size) != GONE_SIZE
+                   for info in self.bucket.list(key))
 
     def destroy(self, uid: Any = CURRENT) -> None:
         """Delete the index: the one with the identity `uid` when that is given, and
@@ -2116,6 +2129,8 @@ class IndexBucket(IndexFolder):
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
+                if self._lists_settings(key):
+                    continue             # listed, and answered "not there": read again
                 return True
             if is_gone(data):
                 return True              # a deletion that did not get further
