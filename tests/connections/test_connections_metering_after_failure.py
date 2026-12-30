@@ -391,20 +391,29 @@ class Unsure(RecordingEngine):
 
 
 class Meter(object):
-    """What `on_batch` was told, and the requests that were claimed (`first_time`)."""
+    """What `on_batch` was told, counted as the product counts it. With `named`, a
+    batch that has a name is counted only while the name is written down, and the
+    name goes with the count (`intend` writes it down, as `metering.write_down`
+    does); several meters over one `Meter` are several processes over one usage
+    record. Without it every batch that is told is counted, as by a caller that
+    keeps nothing."""
 
-    def __init__(self):
+    def __init__(self, named=False):
         self.told = []
-        self.claimed = []
+        self.owed = {} if named else None
+        self.gone = 0           # named batches whose name was not there any more
+
+    def intend(self, key, entry):
+        self.owed.setdefault(key, entry)
+        return ()
 
     def __call__(self, batch):
-        self.told.append((batch.events, batch.bytes, batch.rejected))
-
-    def first_time(self, request):
-        if request in self.claimed:
-            return False
-        self.claimed.append(request)
-        return True
+        if self.owed is not None and batch.key is not None:
+            if self.owed.pop(batch.key, None) is None:
+                self.gone += 1
+                return
+        if not batch.void:
+            self.told.append((batch.events, batch.bytes, batch.rejected))
 
     @property
     def events(self):
@@ -424,30 +433,32 @@ def test_a_request_of_two_files_is_metered_once_when_each_file_asks(store, tmp_p
     put(store, "a", range(0, 4))
     put(store, "b", range(4, 8))
     state = SqliteFileState(str(tmp_path / "files.db"))
-    inner, meter = Unsure(), Meter()
+    inner, meter = Unsure(), Meter(named=True)
     with pytest.raises(RunAborted):
-        IngestRunner(store, MeteredEngine(inner, meter, first_time=meter.first_time),
+        IngestRunner(store, MeteredEngine(inner, meter, intend=meter.intend),
                      [rule()], state).run_once()
     assert sequences(inner) == list(range(8)) and meter.told == []
+    assert len(meter.owed) == 1, "what is in question is written down, once"
     records = [state.get("r1", info.key, info.etag) for info in store.list("trail/")]
     assert all(record.pending is not None for record in records)
 
     # The next process: a new meter over the same state. The first file asks and is
     # told "stored"; then the process ends, before the second file has asked.
     inner.knows = True
-    second = MeteredEngine(inner, meter, first_time=meter.first_time)
+    second = MeteredEngine(inner, meter, intend=meter.intend)
     runner = IngestRunner(store, second, [rule()], state)
     assert runner._resume(runner.plans[0], records[0]) == 4
     assert meter.events == 8, "the request is counted when its first file is told"
+    assert meter.owed == {}
 
     # The third process asks for the second file, with what was written down for it.
-    third = MeteredEngine(inner, meter, first_time=meter.first_time)
+    third = MeteredEngine(inner, meter, intend=meter.intend)
     totals = IngestRunner(store, third, [rule()], state).run_once()
     assert totals.events == 0 and sequences(inner) == list(range(8))
     assert all(state.get("r1", info.key, info.etag).status == DONE
                for info in store.list("trail/"))
     assert meter.events == 8, "%r" % (meter.told,)
-    assert len(meter.claimed) == 1
+    assert meter.gone == 1, "the second file was told of a name that was counted"
     # The engine was asked with its own words every time.
     assert all(asked == {"kind": "index", "segments": ["s1"], "index": "trail",
                          "accepted": 8, "rejected": 0} for asked in inner.asked)
@@ -455,8 +466,8 @@ def test_a_request_of_two_files_is_metered_once_when_each_file_asks(store, tmp_p
 
 def test_a_request_of_two_files_is_metered_once_by_one_meter_without_a_ledger(store,
                                                                               monkeypatch):
-    """Without `first_time` (a backfill's chunk) the meter itself remembers which
-    requests it counted."""
+    """Without anything that writes names down (a meter by itself) the meter
+    remembers which names it has told, and tells each once."""
     monkeypatch.setattr("trailgrep.ingest.runner.RESOLVE_SECONDS", 0.0)
     put(store, "a", range(0, 4))
     put(store, "b", range(4, 8))
@@ -664,21 +675,48 @@ def test_a_request_the_engine_still_cannot_tell_of_is_counted_when_it_can():
     assert meter.told == [(5, size(EVENTS), 0)]
 
 
-def test_a_ledger_that_cannot_be_written_keeps_the_verdict_and_says_what_was_not_counted():
+def test_a_count_that_fails_keeps_the_verdict_and_says_what_was_not_counted():
     said = []
 
-    def away(request):
+    def away(batch):
         raise OSError("the state of the connection cannot be written")
 
-    meter = Meter()
-    engine = MeteredEngine(Failing(failed(pending={"accepted": 5, "rejected": 0})), meter,
-                           on_failure=lambda err, index, batch: said.append((err, batch)),
-                           first_time=away)
+    engine = MeteredEngine(Failing(failed(pending={"accepted": 5, "rejected": 0})), away,
+                           on_failure=lambda err, index, batch: said.append((err, batch)))
     with pytest.raises(EngineError) as raised:
         engine.ingest("trail", list(EVENTS))
     assert engine.resolve("trail", raised.value.pending) is True
-    assert meter.told == [] and engine.failures == 1
+    assert engine.failures == 1
     assert isinstance(said[0][0], OSError) and said[0][1].events == 5
+    # The name stays written down, and the next question about it is told again.
+    assert said[0][1].key == raised.value.pending[metering.TOKEN_KEY]["id"]
+    assert engine.resolve("trail", raised.value.pending) is True
+    assert engine.failures == 2
+
+
+def test_a_part_that_cannot_be_written_down_is_counted_by_the_meter_that_sent_it():
+    """Nothing can be written down when the engine fails without knowing: the part
+    in question gets no name. The meter that sent the request counts it when the
+    engine says "stored", once; a meter that finds it later leaves it out, because
+    it cannot know whether the first one counted."""
+    def away(key, entry):
+        raise OSError("the store is away")
+
+    meter = Meter(named=True)
+    inner = Failing(failed(pending={"accepted": 5, "rejected": 0}))
+    engine = MeteredEngine(inner, meter, intend=away)
+    with pytest.raises(EngineError) as raised:
+        engine.ingest("trail", list(EVENTS))
+    token = raised.value.pending
+    assert token[metering.TOKEN_KEY]["loose"] is True and engine.unnamed == 1
+    for _ in range(2):
+        assert engine.resolve("trail", token) is True
+    assert meter.told == [(5, size(EVENTS), 0)] and meter.owed == {}
+    later = Meter(named=True)
+    import json
+    other = MeteredEngine(inner, later, intend=later.intend)
+    assert other.resolve("trail", json.loads(json.dumps(token))) is True
+    assert later.told == [] and engine.failures == 0 and other.failures == 0
 
 
 def test_what_the_meter_writes_down_holds_no_event_data():
@@ -728,21 +766,79 @@ def test_the_chunk_engine_is_asked_with_its_own_words_and_metered_when_it_can_te
     assert sorted(hit["_source"]["n"] for hit in found["hits"]["hits"]) == [0, 1, 2]
 
 
-def test_the_ledger_of_a_connection_knows_a_request_once(tmp_path):
+def test_a_name_is_taken_once_from_the_store_and_from_the_state_of_a_connection(tmp_path):
+    """What is written down for a named part (`metering.write_down`) is taken by the
+    first that counts it, in the usage record and in the state of the connection
+    each, also by another process over the same files."""
+    from trailgrep.connections.metering import Batch
     from trailgrep.connections.state import RuntimeState
+    from trailgrep.store import Store
+    store = Store(str(tmp_path / "trailgrep.db"))
     state = RuntimeState(str(tmp_path / "connections.db"))
-    assert metering.first_time(state, "con_1", "a1") is True
-    assert metering.first_time(state, "con_1", "a1") is False
-    assert metering.first_time(state, "con_2", "a1") is True
-    # Another process over the same file.
+    entry = {"index": "trail", "events": 3, "bytes": 30, "rejected": 0, "newest": None,
+             "words": {"kind": "receipt", "segment": "s1"}}
+    assert metering.write_down(store, state, "con_1", "a1", entry, 100.0) == ()
+    assert metering.write_down(store, state, "con_1", "a1", entry, 101.0) == ()
+    assert state.get("con_1")[metering.OWED_KEY] == ["a1"]
+    waiting = metering.owed(store)
+    assert metering.owed(store) is waiting
+    assert [(key, found["events"]) for key, found in waiting.waiting()] == [("a1", 3)]
+    assert waiting.waiting(99.0) == [], "written down after that moment"
+
+    batch = Batch("trail", 3, 30, 0, None, [], key="a1")
+    counted = []
+    state.mutate("con_1", lambda body: counted.append(metering.taken(body, batch)))
+    state.mutate("con_2", lambda body: counted.append(metering.taken(body, batch)))
+    # Another process over the same files.
     again = RuntimeState(str(tmp_path / "connections.db"))
-    assert metering.first_time(again, "con_1", "a1") is False
-    # It is bounded: the oldest are forgotten, the newest are known.
-    for number in range(metering.REQUESTS_KEPT + 5):
-        assert metering.first_time(state, "con_1", "n%d" % number) is True
-    kept = state.get("con_1")[metering.STATE_KEY]
-    assert len(kept) == metering.REQUESTS_KEPT
-    assert metering.first_time(state, "con_1", "n%d" % (metering.REQUESTS_KEPT + 4)) is False
+    again.mutate("con_1", lambda body: counted.append(metering.taken(body, batch)))
+    assert counted == [True, False, False]
+    assert metering.OWED_KEY not in again.get("con_1")
+
+    seen = []
+    assert waiting.take("a1", seen.append)["events"] == 3
+    assert seen[0]["words"] == {"kind": "receipt", "segment": "s1"}
+    other = metering.Owed(Store(str(tmp_path / "trailgrep.db")))
+    assert other.take("a1", seen.append) is None and len(seen) == 1
+    assert waiting.waiting() == []
+    # A batch without a name is counted as it comes, and one whose name could not be
+    # written into the state is counted there by the meter that knows it.
+    assert metering.taken({}, Batch("trail", 1, 1, 0, None, [])) is True
+    assert metering.taken({}, Batch("trail", 1, 1, 0, None, [], key="b2",
+                                    loose=(metering.STATE,))) is True
+
+
+def test_a_count_that_fails_leaves_the_name_written_down(tmp_path):
+    """The name is taken out in the transaction that counts: a count that raises
+    leaves it, for the next one that asks."""
+    from trailgrep.store import Store
+    waiting = metering.Owed(Store(str(tmp_path / "trailgrep.db")))
+    waiting.add("a1", {"index": "trail", "events": 3, "bytes": 30, "rejected": 0,
+                       "newest": None, "words": {}}, 100.0)
+
+    def fails(entry):
+        raise OSError("the counters cannot be written")
+
+    with pytest.raises(OSError):
+        waiting.take("a1", fails)
+    assert [key for key, _entry in waiting.waiting()] == ["a1"]
+    assert waiting.take("a1")["bytes"] == 30 and waiting.waiting() == []
+
+
+def test_a_state_that_cannot_be_written_leaves_the_name_in_the_store_alone(tmp_path):
+    from trailgrep.store import Store
+
+    class Away(object):
+        def mutate(self, connection_id, change):
+            raise OSError("the state of the connection cannot be written")
+
+    store = Store(str(tmp_path / "trailgrep.db"))
+    entry = {"index": "trail", "events": 3, "bytes": 30, "rejected": 0, "newest": None,
+             "words": {}}
+    assert metering.write_down(store, Away(), "con_1", "a1", entry, 100.0) == (metering.STATE,)
+    assert [key for key, _entry in metering.owed(store).waiting()] == ["a1"]
+    # A part of an index rule that no connection uses has no state to write to.
+    assert metering.write_down(store, Away(), None, "b2", entry, 100.0) == ()
 
 
 # ------------------------------------------------------- a bucket connection, two files

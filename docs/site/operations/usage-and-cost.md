@@ -594,16 +594,22 @@ full. These are planning figures built on the assumptions above. See
   over the `_usage` index.
 - Usage is counted for each index and source type. Per-connection figures are exact
   only in the `_usage` index.
-- Before it counts a request that has a receipt, the server writes down that it
-  does, so that a receipt left behind is not counted a second time. A server process
-  that is killed in the moment between that note and the usage being written leaves
-  the events of that one request stored and not counted: at most 2,000 events for a
-  connection, and for a backfill the requests one worker finished since it last
-  wrote a position down. With an engine that gives no receipt (Quickwit, or an index
-  of the built-in engine that was created before segments had receipts) the events
-  of a request that was on its way when the process was killed are sent again by the
-  next run and counted with that request. A request that fails, or whose outcome the
-  engine can only tell later, is counted as described under "What is metered".
+- With the built-in engine the server writes down what a part of a request is billed
+  before the engine stores it, and counts it by taking that note out, in one change
+  with the count. A server process that is killed at any moment leaves either the
+  note or the count: the next run of the connection or of the backfill, or the server
+  itself once the note is `TRAILGREP_METERING_SETTLE_SECONDS` old (5 minutes unless
+  set), asks the engine and counts what is stored, once. This also holds when the
+  files of the request are gone by then, when the connection was deleted, and when
+  the count failed while the events were stored. Events of an index that was deleted
+  before they were counted are not counted. With an engine that gives no receipt
+  (Quickwit, or an index of the built-in engine that was created before segments had
+  receipts) the events of a request that was on its way when the process was killed
+  are sent again by the next run and counted with that request. A request that
+  fails, or whose outcome the engine can only tell later, is counted as described
+  under "What is metered".
+- `trailgrep ingest` and the ingest nodes of a cluster (`trailgrep node ingest`) do
+  not count what they store: it is in the index and not in these figures.
 - Usage cannot be attributed to a team except through the index or the source type. Give
   each team its own index when you need chargeback.
 - The estimate rounds each index to cents and adds the rounded amounts and the base

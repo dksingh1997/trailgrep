@@ -496,6 +496,12 @@ class ConnectionsService(object):
         for gone in [key for key in list(self.worker._lives) if key not in seen]:
             self.worker.forget(gone)
         ran_backfills = self._run_backfills(threaded)
+        # What a process that is gone did not live to count (`Worker.settle_due`):
+        # also on a server that ingests nothing now.
+        if threaded:
+            self._submit(self.worker.settle_due, now)
+        else:
+            self.worker.settle_due(now)
         changes = 0
         if now >= self._next_monitor:
             self._next_monitor = now + MONITOR_SECONDS
