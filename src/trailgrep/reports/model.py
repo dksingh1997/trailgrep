@@ -58,6 +58,10 @@ _READ_ONLY = ("id", "version", "created_at", "updated_at", "created_by", "owner"
               "owner_id", "owner_key_id", "scheduled_from", "schedule_text", "last_run_at",
               "last_status", "next_run_at", "last_run_id", "section_count",
               "last_complete", "last_cut", "last_incomplete", "last_skipped")
+#: What a report says of its last run beyond when it was and how it ended. It is made
+#: from the data that run read, so `ReportService.state` leaves it out for a caller who
+#: may not read the run's output, and it is then no key of the report either.
+LAST_RUN_HOLDS = ("last_complete", "last_cut", "last_incomplete", "last_skipped")
 _SECTION_KEYS = ("id", "title", "query", "kind", "limit", "options", "dashboard_id", "pack")
 
 
@@ -337,7 +341,8 @@ def brief(record: Any, state: Optional[Mapping[str, Any]] = None) -> Dict[str, A
     `last_run_id` and `next_run_at` from the run log and the schedule, and what the
     last run does not hold: `last_complete`, and how many of its parts were cut
     (`last_cut`), are incomplete (`last_incomplete`) or were left out (`last_skipped`).
-    A status alone would give a run that was sent with rows left out as a whole one."""
+    A status alone would give a run that was sent with rows left out as a whole one.
+    These four (`LAST_RUN_HOLDS`) are keys of the report only when `state` holds them."""
     body = record.body
     state = state or {}
     sections = body.get("sections") or []
@@ -348,7 +353,7 @@ def brief(record: Any, state: Optional[Mapping[str, Any]] = None) -> Dict[str, A
                                   body.get("timezone") or "UTC")
     except schedules.ScheduleError:
         text = str(body.get("schedule") or "")
-    return {
+    out = {
         "id": record.id, "name": body.get("name"),
         "description": body.get("description") or "",
         "schedule": body.get("schedule"), "timezone": body.get("timezone") or "UTC",
@@ -362,11 +367,10 @@ def brief(record: Any, state: Optional[Mapping[str, Any]] = None) -> Dict[str, A
         "owner": body.get("owner"), "created_by": body.get("owner"),
         "last_run_at": state.get("last_run_at"), "last_status": state.get("last_status"),
         "last_run_id": state.get("last_run_id"), "next_run_at": state.get("next_run_at"),
-        "last_complete": state.get("last_complete"), "last_cut": state.get("last_cut"),
-        "last_incomplete": state.get("last_incomplete"),
-        "last_skipped": state.get("last_skipped"),
-        "created_at": record.created_at, "updated_at": record.updated_at,
     }
+    out.update({key: state[key] for key in LAST_RUN_HOLDS if key in state})
+    out.update({"created_at": record.created_at, "updated_at": record.updated_at})
+    return out
 
 
 def view(record: Any, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:

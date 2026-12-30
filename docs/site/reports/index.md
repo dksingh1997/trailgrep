@@ -460,7 +460,9 @@ A reader for whom `readable` is `false` is told that the run exists, what starte
 when, as which account and how it ended. Nothing that was made from its data is on the
 record they get, in the list of runs or in a single run: no `cut`, `incomplete`,
 `skipped`, `error`, `errors`, `complete`, `files`, `bytes` or `delivery`. `withheld`
-lists the fields that were left out.
+lists the fields that were left out. The report says no more of that run either: for
+this reader it comes without `last_complete`, `last_cut`, `last_incomplete` and
+`last_skipped`, in the list of reports and on the report itself.
 
 Give a report an owner whose data scope fits everyone who should read it, and put only
 dashboards in it that those readers may see. The rules for data scope are in
@@ -479,15 +481,6 @@ A section that is left out because its dashboard is not shared with the account 
 run is made as does not fail the run. See "Dashboards in a report" above.
 
 ### Results that are not complete
-
-A scheduled run goes out once for its due time. The run is recorded before it is sent,
-as a run whose outcome is not known, and what happened is written over that record. If
-the server stops in between, or cannot write the outcome, the record keeps saying that
-the outcome is not known, and the report is not sent again for that due time. A second
-server process that reads the same schedule finds the due time taken and sends nothing.
-When the run cannot be recorded at all, as on a full disk, nothing is sent until it can.
-A run that failed is made once for its due time, not again every minute: `next_try` on
-the run is the next due time, when the report is made again.
 
 A query does not always read every matching event. The scan limit stops a search that
 has to check too many events one by one. A read of the engine can stop early or come

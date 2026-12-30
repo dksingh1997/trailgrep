@@ -289,14 +289,21 @@ class ReportService(object):
         self.store.delete("reports", report_id, actor=actor)
         self.log.forget(report_id)
 
-    def state(self, record: Any, now: Optional[float] = None) -> Dict[str, Any]:
+    def state(self, record: Any, now: Optional[float] = None,
+              request: Any = None) -> Dict[str, Any]:
         """What the list shows beside the definition: the last run and the next time.
 
         `last_status` alone does not say whether the last run holds all of what the
         report asks for: a run with rows or a part left out is `succeeded` or
         `delivered`. So the state carries `last_complete` and how many parts were cut,
         are incomplete or were left out. All four are None when there is no run, or
-        when the run was recorded before runs said this."""
+        when the run was recorded before runs said this.
+
+        The four are made from the data the run read, like `complete`, `cut`,
+        `incomplete` and `skipped` on the run itself. `request` is the caller the state
+        is for: one who may not read the last run's output (`not_readable`) is told
+        when the run was and how it ended, and the four are not in the state at all.
+        No caller is the server itself."""
         moment = float(self.app.now() if now is None else now)
         last = self.log.last(record.id) or {}
         upcoming = None
@@ -307,19 +314,23 @@ class ReportService(object):
                     schedules.time_zone(record.body.get("timezone")), moment)
             except schedules.ScheduleError:
                 upcoming = None
-        said = isinstance(last.get("complete"), bool)
-        return {"last_run_at": last.get("finished_at"), "last_status": last.get("status"),
-                "last_run_id": last.get("id"), "next_run_at": model.iso(upcoming),
-                "last_complete": last["complete"] if said else None,
-                "last_cut": len(last.get("cut") or []) if said else None,
-                "last_incomplete": len(last.get("incomplete") or []) if said else None,
-                "last_skipped": len(last.get("skipped") or []) if said else None}
+        out = {"last_run_at": last.get("finished_at"), "last_status": last.get("status"),
+               "last_run_id": last.get("id"), "next_run_at": model.iso(upcoming)}
+        if request is None or not last or self.not_readable(request, last) is None:
+            said = isinstance(last.get("complete"), bool)
+            out.update({"last_complete": last["complete"] if said else None,
+                        "last_cut": len(last.get("cut") or []) if said else None,
+                        "last_incomplete": len(last.get("incomplete") or []) if said else None,
+                        "last_skipped": len(last.get("skipped") or []) if said else None})
+        return out
 
-    def view(self, record: Any) -> Dict[str, Any]:
-        return model.view(record, self.state(record))
+    def view(self, record: Any, request: Any = None) -> Dict[str, Any]:
+        """A report in full, as `request`'s caller may see it: see `state`."""
+        return model.view(record, self.state(record, request=request))
 
-    def brief(self, record: Any) -> Dict[str, Any]:
-        return model.brief(record, self.state(record))
+    def brief(self, record: Any, request: Any = None) -> Dict[str, Any]:
+        """A report as a row of the list, as `request`'s caller may see it."""
+        return model.brief(record, self.state(record, request=request))
 
     # -- who a run is for -----------------------------------------------------------------
 

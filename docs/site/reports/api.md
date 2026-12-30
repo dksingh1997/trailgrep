@@ -160,6 +160,12 @@ together with these four, in the list and on the report:
 All four are null when the report has not run, and when its last run was recorded
 before runs said this: whether such a run is complete is not known.
 
+The four are made from the data the last run read. A caller who may not read the output
+of that run (its `readable` is `false`, see below) gets the report without them, in the
+list and on the report: `last_status`, `last_run_at` and `last_run_id` are all it says
+of the run. A field that is absent was withheld; it does not mean that the run is
+complete.
+
 `PUT` and `PATCH` accept `version`, the version you read. When someone else changed the
 report in between, the call answers 409 and changes nothing.
 

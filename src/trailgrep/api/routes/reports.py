@@ -42,7 +42,8 @@ less than its report asks for: parts that kept their limit of rows (`cut`) and p
 that were left out (`skipped`). Every answer that carries a status carries `complete`
 beside it: a run, the list of runs, and a report (`last_complete`, with `last_cut`,
 `last_incomplete` and `last_skipped`). A download says it in its headers, because the
-file may be all a caller keeps.
+file may be all a caller keeps. A caller who may not read the output of a report's last
+run gets a report without these four: they are made from that run's data.
 
 Nothing a caller sends is dropped without a word: a query parameter or a body field a
 route does not read is a 400 that names it and lists what the route accepts.
@@ -121,20 +122,20 @@ def list_reports(app: Any, request: Any) -> Any:
     service = app.service("reports")
     records, total = service.list(q=request.str_query("q", ""), enabled=enabled,
                                   limit=limit, offset=offset)
-    return _listing([service.brief(record) for record in records], total, offset)
+    return _listing([service.brief(record, request) for record in records], total, offset)
 
 
 def create_report(app: Any, request: Any) -> Any:
     _only_query(request)
     service = app.service("reports")
     record = service.create(request.json_object(), actor=request.principal)
-    return Response.created(service.view(record), "/v1/reports/%s" % record.id)
+    return Response.created(service.view(record, request), "/v1/reports/%s" % record.id)
 
 
 def get_report(app: Any, request: Any) -> Any:
     _only_query(request)
     service = app.service("reports")
-    return service.view(service.get(request.params["id"]))
+    return service.view(service.get(request.params["id"]), request)
 
 
 def _update(app: Any, request: Any, partial: bool) -> Any:
@@ -143,7 +144,7 @@ def _update(app: Any, request: Any, partial: bool) -> Any:
     service = app.service("reports")
     record = service.update(request.params["id"], body, actor=request.principal,
                             version=_version(body), partial=partial)
-    return service.view(record)
+    return service.view(record, request)
 
 
 def replace_report(app: Any, request: Any) -> Any:
@@ -166,7 +167,8 @@ def take_ownership(app: Any, request: Any) -> Any:
     _only_query(request)
     _only_body(request)
     service = app.service("reports")
-    return service.view(service.take_ownership(request.params["id"], request.principal))
+    return service.view(service.take_ownership(request.params["id"], request.principal),
+                        request)
 
 
 #: On a download: the status of the run the file is of, whether that run holds all of
