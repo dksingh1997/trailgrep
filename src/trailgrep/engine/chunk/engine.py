@@ -32,9 +32,11 @@ import os
 import re
 import threading
 import time
+import traceback
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
+from ... import measurements
 from ..contract import exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
@@ -45,7 +47,9 @@ from .segment import KIND_BITS, ChunkInfo, Segment
 from .store import COMMITS, Formats, IndexFolder, META_FILE, uid_of
 
 __all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS",
-           "MAINTENANCE_VARIABLE", "background_maintenance"]
+           "MAINTENANCE_VARIABLE", "MAINTENANCE_FAILURES", "background_maintenance"]
+
+log = logging.getLogger(__name__)
 
 DEFAULT_URL = "trailgrep-data/chunks"
 META_VERSION = 1
@@ -67,6 +71,9 @@ DEFAULT_CHECK_SECONDS = 8.0
 #: own, after the call that stored the events has answered (`_Maintenance`): `1` (the
 #: default) or `0`, which tidies before the call answers, as every other writer does.
 MAINTENANCE_VARIABLE = "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE"
+#: Counts the rounds of maintenance that failed (`ChunkEngine._round_failed`), as
+#: `trailgrep_writer_maintenance_failures_total`.
+MAINTENANCE_FAILURES = "writer_maintenance_failures_total"
 #: The first pause between two such questions; each one after it is twice as long, up
 #: to `_CHECK_LONGEST`.
 _CHECK_PAUSE = 0.05
@@ -104,6 +111,19 @@ def _pending(err: BaseException, name: str, uid: Optional[str], accepted: int,
     pending = getattr(err, "pending", None)
     if getattr(err, "unknown", False) and isinstance(pending, dict):
         pending.update(index=name, uid=uid, accepted=accepted, rejected=rejected)
+
+
+def _said(err: BaseException) -> str:
+    """An error as a log gets it: its kind and what it says, without anything that
+    looks like a credential. A store names its requests in its errors, signed ones
+    too."""
+    text = "%s: %s" % (type(err).__name__, err)
+    try:
+        from ...server.logs import scrub
+
+        return scrub(text)
+    except Exception:  # noqa: BLE001 - what cannot be cleaned is not written
+        return type(err).__name__
 
 
 def _root_of(url: Any) -> str:
@@ -270,6 +290,9 @@ class ChunkEngine(object):
         self._folders: Dict[str, IndexFolder] = {}
         #: Per index, what the writer remembers between two `ingest` calls.
         self._places: Dict[str, Dict[str, List[int]]] = {}
+        #: Per index whose last round of maintenance failed, the kind of failure: a
+        #: round that fails the same way is not said again (`_round_failed`).
+        self._failing: Dict[str, Tuple[Any, ...]] = {}
         #: In a bucket, the names of the indexes as they were last listed, and when.
         self._names: Optional[Tuple[float, List[str], Any]] = None
 
@@ -328,6 +351,7 @@ class ChunkEngine(object):
         self._fan = None
         self._folders = {}
         self._places = {}
+        self._failing = {}
         self._names = None
 
     # -- folders -----------------------------------------------------------------
@@ -756,7 +780,8 @@ class ChunkEngine(object):
         """Write the events as one or more new segments. They can be searched when this
         returns, whatever `commit` says. When it raises, the error says how many of
         the events are settled, and whether the others may be stored all the same
-        (`EngineError.accepted`, `EngineError.unknown`)."""
+        (`EngineError.accepted`, `EngineError.unknown`). The index is tidied after the
+        events are stored, and a tidy that fails is no error of the call (`_maintain`)."""
         if commit not in ("auto", "wait_for", "force"):
             raise EngineError("commit must be auto, wait_for or force")
         folder = self._folder(name)
@@ -815,15 +840,71 @@ class ChunkEngine(object):
                 raise
             if self._maintenance is None \
                     or not self._maintenance.offer(name, self._background_tidy):
-                self._tidy(folder)
+                try:
+                    self._maintain(name, folder)
+                except BaseException as err:
+                    # No tidy that failed, which `_maintain` keeps: the call was
+                    # interrupted. Its events are stored, and it says so as it leaves.
+                    _settled(err, totals["ingested"] + totals["rejected"], totals["rejected"])
+                    raise
         return totals
 
     def _background_tidy(self, name: str) -> None:
-        # Never hand off the writer's mutable listing or lock state. _tidy still
-        # acquires the normal cross-node maintenance lock before changing anything.
-        folder = (IndexFolder(self.root, name, self.formats) if self.bucket is None
-                  else remote.IndexBucket(self.bucket, name, self.formats))
-        self._tidy(folder)
+        self._maintain(name)
+
+    def _maintain(self, name: str, folder: Optional[IndexFolder] = None) -> None:
+        """Tidy an index after events were stored in it (`_tidy`): in the call that
+        stored them, or on the thread of a worker (`_Maintenance`), which gives no
+        folder.
+
+        Whatever the round fails with ends here. The events are stored, and a call
+        that raised now would tell its caller that they are not: every caller sends
+        the events of a failed call again, and they would be stored twice. So the
+        call answers with what it stored. The round is counted and said
+        (`_round_failed`), and the next one, after the next events or when retention
+        is applied, tries again."""
+        try:
+            if folder is None:
+                # Never hand off the writer's mutable listing or lock state. _tidy still
+                # acquires the normal cross-node maintenance lock before changing anything.
+                folder = (IndexFolder(self.root, name, self.formats) if self.bucket is None
+                          else remote.IndexBucket(self.bucket, name, self.formats))
+            done = self._tidy(folder)
+        except Exception as err:  # noqa: BLE001 - the events are stored whatever it is
+            self._round_failed(name, err)
+        else:
+            if done is True:
+                self._round_worked(name)
+
+    def _round_failed(self, name: str, err: BaseException) -> None:
+        """Count a round of maintenance that failed with something the engine does
+        not give up on by itself (`_tidy`), and say it.
+
+        Every such round is counted (`MAINTENANCE_FAILURES`). It is said when it is
+        the first, or of another kind than the round before it (the class of the
+        error, and its number where it has one): a failure that stays, such as a disk
+        without room for a merge, would otherwise write one entry for every request
+        into a log on that disk. `_round_worked` says when it is over. The entry
+        names the frames the error came from, which hold no value, and not the
+        traceback, whose last line is the error as it was raised."""
+        measurements.inc(MAINTENANCE_FAILURES)
+        kind = (type(err).__name__, getattr(err, "errno", None), getattr(err, "status", None))
+        if self._failing.get(name) == kind:
+            return
+        self._failing[name] = kind
+        log.error("Maintenance of the index %s failed (%s). The events are stored, and "
+                  "the next round tries again. Until one goes through, the segments of "
+                  "new events gather and searches open more of them; trailgrep_%s counts "
+                  "the rounds that failed. It came from:\n%s", name, _said(err),
+                  MAINTENANCE_FAILURES,
+                  "".join(traceback.format_tb(err.__traceback__)).rstrip())
+
+    def _round_worked(self, name: str) -> None:
+        """After a round of maintenance that did what was due: say so when one before
+        it had failed (`_round_failed`). A round that found nothing due, or the lock
+        taken, shows nothing either way."""
+        if self._failing.pop(name, None) is not None:
+            log.warning("Maintenance of the index %s works again.", name)
 
     def resolve(self, name: str, pending: Any) -> Optional[bool]:
         """Find out what became of the events of an `ingest` that failed without
@@ -916,12 +997,19 @@ class ChunkEngine(object):
         _settled(error, 0, 0)
         raise error
 
-    def _tidy(self, folder: IndexFolder) -> None:
+    def _tidy(self, folder: IndexFolder) -> bool:
         """Merge small segments when enough have gathered and nobody else is at it,
         and name the segments of new events in the commit record of the index when
         they are old enough (`IndexFolder.seal`). In a bucket, also delete the segments
         a merge replaced a while ago, and write the object that holds the footers of
-        the segments when it is due."""
+        the segments when it is due.
+
+        True when it had the lock of the index and did what was due. False when
+        nothing was due, when another writer had the lock, and when the engine gave
+        the round up (`EngineError`: other writers kept changing the segments, a
+        store did not answer, a lease was taken). That is no error of whoever asked,
+        and the next round tries again. Anything else is raised, and `_maintain`
+        keeps it from a call that stored events."""
         try:
             looked = folder.survey()
             found = looked.found
@@ -932,7 +1020,7 @@ class ChunkEngine(object):
             overdue = folder.overdue(found)
             if not merge and not overdue and not folder.seal_due(looked) \
                     and not folder.footers_due(found):
-                return
+                return False
             with folder.locked(wait=False) as held:
                 if held and merge:
                     maintain.compact(folder, leaving=self.leaving)      # sweeps first
@@ -943,8 +1031,9 @@ class ChunkEngine(object):
                     # commit record: from then on the loss of one is noticed.
                     folder.seal()
                     folder.write_footers()
+                return bool(held)
         except EngineError:
-            pass  # the events are stored; the next call tries the merge again
+            return False  # the events are stored; the next call tries the merge again
 
     def compact(self, name: str) -> int:
         """Merge the index's small segments and chunks now, and return the number of

@@ -405,6 +405,11 @@ object that is written from memory has to leave within it as a whole.
   the index. Its commit record is refused, because another machine wrote one
   meanwhile, and its merge, deletion or retention run fails. Run again, it starts
   from the index as it is now. The section "The commit record" below has the message.
+- A merge that fails does not fail the request that set it off. The events of the
+  request are stored before the index is tidied, so the request answers with what it
+  stored and nothing is sent again. The failed round is counted in
+  `trailgrep_writer_maintenance_failures_total` and said once in the log, and the next
+  round tries again. [Metrics](metrics.md) says what a rising count means.
 - [Run on several machines](several-machines.md) covers the two commands made for
   this: `trailgrep node ingest`, which lets many machines ingest the files of a source
   without reading one twice, and `trailgrep node search`, which reads chunks for the

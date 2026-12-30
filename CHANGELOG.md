@@ -64,6 +64,19 @@ First public version. Everything below is new.
   out, and `TRAILGREP_INGEST_CHECK_FILES` (1000, from 1 to 10000) is how many file
   names one question holds. A value that cannot be read stops the node when it
   starts.
+- A merge that fails no longer fails the request that set it off. The built-in engine
+  tidies an index after a request has stored its events: it merges small segments,
+  removes replaced ones, writes the commit record and the footers object. A tidy that
+  failed with anything the engine did not expect (a disk without room for the merged
+  segment, a chunk that cannot be read, a merge that ran out of memory) came out of
+  the request, and whoever had sent the events sent them again: a file run, a pulled
+  or pushed connection, a stream, a backfill and the built-in indexes stored them
+  twice, and an ingest node that tidies before its requests answer stored one request
+  five times and gave up. The request now answers with what it stored. The failed
+  round is
+  counted in `trailgrep_writer_maintenance_failures_total`, which ingest nodes and
+  the server report from zero and the dashboard charts, the log says it once for each
+  kind of failure and once when it is over, and the next round tries again.
 - A node of an earlier release that was still running during the upgrade can write to
   a part afterwards. The nodes of this release then stop at that part, and nothing was
   lost. With the writers stopped, delete the part's `*.checkpoint.*` objects and the

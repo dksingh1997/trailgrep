@@ -329,6 +329,12 @@ merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
 in the environment of a node to have its workers tidy before each request answers, as
 the server does. A value other than `1` or `0` stops the node when it starts.
 
+A round of this tidying that fails does not fail the request, on the thread of the
+worker or before the request answers: the request has stored its events and says so,
+and nothing is sent again. The round is counted in
+`trailgrep_writer_maintenance_failures_total`, the log of the worker says it once, and
+the next round tries again. See [Metrics](metrics.md).
+
 Every node of a job has to be started with the same path, source type, index and
 number of parts. A node that is started with other ones under the same job name stops
 with a message that says which one differs. `--all-files` is not one of them: nodes
@@ -463,6 +469,7 @@ request is in the index twice, as it would have been before.
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
 | What a job wrote down is lost while the index holds its events: the job folder, its `parts/` or its `job.json` | The nodes ingest nothing and end with status 1. A job of this release on a chunk index with receipts says `ingest checkpoint does not match the index` or `missing job for established ingest checkpoint`, by the record its parts keep inside the index. Any other job says that the index `already holds` events of files it has `nothing written down about`: a worker asks the index before it reads the first file of such a part (`TRAILGREP_INGEST_CHECK_INDEX`). Put the folder back as it was when the index was last written. `--forget` starts over, and stores the events the index still holds a second time |
 | The job folder or the index is put back from a copy that is older than the other | The nodes ingest nothing for that part. The command prints `The node stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the job and index from the same snapshot.` and ends with status 1. Under `Restart=on-failure` the unit starts again every 5 seconds and stops the same way, so stop it. Restore the job and the index from the same snapshot and start the nodes again. `--forget` is not the way back: the nodes would read every file again and every event in the index would be stored a second time |
+| A merge or another part of the tidying fails after a request stored its events, for example on a disk without room for the merged segment | The request answers with what it stored, and nothing is sent again. The round is counted in `trailgrep_writer_maintenance_failures_total` and the log says it once. The next round tries again. Until one goes through, small segments gather and searches open more of them |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter. Startup and incompatible job errors still stop the worker |
 | A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
