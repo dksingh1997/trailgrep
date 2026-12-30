@@ -41,6 +41,15 @@ has to be started again for any of them. A row that is taken up:
   delivery record and the end of its journal rows are one transaction: when the record
   is there, it is not sent again.
 
+**A message that stands for several alerts.** A digest, and a rate-limit summary, has
+a delivery record of its own, which names no alert. When it is not delivered after its
+retries it is not sent later, as an alert that fails is not, and every alert it stood
+for gets a record `failed` with the reason `digest_failed` (`summary_failed`) and the
+error of the message: no alert stays `queued` for a digest that never arrived. With a
+journal those records, the record of the message and the end of its rows are one
+transaction. A digest of one alert goes out as that alert and is recorded on it. An
+alert that fills a digest is recorded as held before the record of that digest.
+
 **One deliverer for every row.** At a hand-over of the worker lease two processes
 deliver for a while. Every row has one holder (`held.Claimant`, one per deliverer), a
 claim is one write transaction, and a deliverer asks the journal before it sends: a
@@ -207,28 +216,43 @@ def _sink_id(sink: Dict[str, Any]) -> str:
 
 
 def _write(store: Any, record: Dict[str, Any], journal: Any = None,
-           batch: Optional[str] = None) -> Dict[str, Any]:
+           batch: Optional[str] = None,
+           others: Sequence[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """Write a delivery record. For a digest or summary whose alerts a journal held
     (`batch`), the record and the end of those rows are one transaction: after a kill
-    there is the record and nothing held, or no record and the alerts still held. A
-    record that cannot be written does not lose the result (`store_error`), and what
-    went out is then taken from the journal on its own, so that it is not sent again."""
+    there is the record and nothing held, or no record and the alerts still held.
+
+    others: the records of the alerts a message stood for that was not delivered
+    (`_alert_records`). They are written with it, in that transaction when there is one.
+
+    A record that cannot be written does not lose the result (`store_error`). What went
+    out is then taken from the journal on its own, so that it is not sent again. What
+    did not go out stays there: nothing says yet what became of its alerts, and whoever
+    delivers next sends it again."""
     try:
         if journal is not None and batch:
             with journal.transaction():
                 written = store.record_delivery(record)
+                for other in others:
+                    store.record_delivery(other)
                 journal.settle(batch)
             return written
-        return store.record_delivery(record)
+        written = store.record_delivery(record)
     except Exception as err:  # noqa: BLE001 - a full disk must not lose the result
         record = dict(record)
         record["store_error"] = "%s: %s" % (type(err).__name__, err)
-        if journal is not None and batch:
+        if journal is not None and batch and record.get("status") != "failed":
             try:
                 journal.settle(batch)
             except Exception:  # noqa: BLE001 - then a restart sends it again
                 pass
         return record
+    for other in others:
+        try:
+            store.record_delivery(other)
+        except Exception:  # noqa: BLE001 - the others are still recorded
+            pass
+    return written
 
 
 def _moment_of(now: Any) -> Optional[float]:
@@ -254,23 +278,52 @@ def _chosen(detection: Dict[str, Any], rule: Optional[Dict[str, Any]], sinks: Se
 
 def _results(sink: Dict[str, Any], detection: Dict[str, Any], rule: Optional[Dict[str, Any]],
              transport: Any, sleep: Any, now: Any, action: str,
-             options: Dict[str, Any]) -> List[Any]:
-    """What one sink says of one detection, in the order it is recorded: a digest or a
-    summary that went out before it, then its own result. A name with no sink and a
+             options: Dict[str, Any]) -> Tuple[List[Any], Any, List[Any]]:
+    """What one sink says of one detection, in the order it is recorded: the digests
+    and summaries that went out before it, its own result, and the digest that went out
+    with it in it because it filled it. So an alert is said to be held for a digest
+    before the record that says what became of that digest. A name with no sink and a
     sink that raised have a result too."""
     if sink.get("missing"):
-        return [{"status": "failed", "sink_name": sink.get("name"), "reason": "unknown_sink",
-                 "error": "No sink is named %s." % sink.get("name"), "action": action,
-                 "attempts": []}]
+        return [], {"status": "failed", "sink_name": sink.get("name"),
+                    "reason": "unknown_sink", "action": action, "attempts": [],
+                    "error": "No sink is named %s." % sink.get("name")}, []
     from trailgrep import sinks as sink_api
     try:
         result = sink_api.deliver(detection, sink, transport, sleep, now, rule=rule,
                                   action=action, **options)
     except Exception as err:  # noqa: BLE001 - deliver() should not raise; be sure
-        return [{"status": "failed", "sink_id": sink.get("id"), "sink_name": sink.get("name"),
-                 "sink_type": sink.get("type"), "reason": "internal_error",
-                 "error": type(err).__name__, "action": action, "attempts": []}]
-    return list(getattr(result, "flushed", None) or []) + [result]
+        return [], {"status": "failed", "sink_id": sink.get("id"),
+                    "sink_name": sink.get("name"), "sink_type": sink.get("type"),
+                    "reason": "internal_error", "error": type(err).__name__,
+                    "action": action, "attempts": []}, []
+    flushed = list(getattr(result, "flushed", None) or [])
+    filled = getattr(result, "filled", None)
+    return ([one for one in flushed if one is not filled], result,
+            [one for one in flushed if one is filled])
+
+
+def _alert_records(alerts: Sequence[Dict[str, Any]], sink: Dict[str, Any], reason: str,
+                   error: str, moment: Optional[float] = None,
+                   when: Optional[str] = None) -> List[Dict[str, Any]]:
+    """One failed delivery for every alert of a digest or a summary that did not reach
+    its sink, as records. `sink`: `sink_id`, `sink_name`, `sink_type` and `http_status`
+    as the record of that message has them. `when`: the time the message failed, for a
+    caller that has no clock of its own (`moment`)."""
+    records = []
+    for detection in alerts:
+        record = delivery_record(
+            {"status": "failed", "reason": reason, "action": "trigger",
+             "sink_id": sink.get("sink_id"), "sink_name": sink.get("sink_name"),
+             "sink_type": sink.get("sink_type"), "http_status": sink.get("http_status"),
+             "attempts": [], "error": error},
+            detection, detection.get("alert_id"), moment)
+        if moment is None:
+            # A held alert has the time of its detection; what is recorded here
+            # happened when the message failed.
+            record["time"] = when or record.get("time") or detection.get("time") or None
+        records.append(record)
+    return records
 
 
 def _lost_alerts(store: Any, alerts: Sequence[Dict[str, Any]], sink: Dict[str, Any],
@@ -279,21 +332,44 @@ def _lost_alerts(store: Any, alerts: Sequence[Dict[str, Any]], sink: Dict[str, A
     delivery of that alert. `sink`: `sink_id`, `sink_name` and `sink_type` as the
     records have them. Returns how many were written."""
     count = 0
-    for detection in alerts:
+    for record in _alert_records(alerts, sink, reason, error, moment):
         try:
-            store.record_delivery(delivery_record(
-                {"status": "failed", "reason": reason, "action": "trigger",
-                 "sink_id": sink.get("sink_id"), "sink_name": sink.get("sink_name"),
-                 "sink_type": sink.get("sink_type"), "attempts": [], "error": error},
-                detection, detection.get("alert_id"), moment))
+            store.record_delivery(record)
             count += 1
         except Exception:  # noqa: BLE001 - the others are still recorded
             pass
     return count
 
 
-#: What the record of an alert says whose digest was on its way when the server stopped.
+#: What the record of an alert says whose digest (or whose rate-limit summary) was on
+#: its way when the server stopped.
 DIGEST_STOPPED = "The server stopped before the digest with this alert was sent."
+SUMMARY_STOPPED = "The server stopped before the summary that names this alert was sent."
+#: The reason in the record of an alert whose digest, or whose rate-limit summary, was
+#: not delivered after its retries. The alert was held for that message, and nothing
+#: else is sent for it.
+DIGEST_FAILED = "digest_failed"
+SUMMARY_FAILED = "summary_failed"
+#: What such a record says: this, and the error of the message.
+_FAILED = {DIGEST: (DIGEST_FAILED, "The digest with this alert was not delivered: %s"),
+           SUMMARY: (SUMMARY_FAILED,
+                     "The rate-limit summary that names this alert was not delivered: %s")}
+_STOPPED = {DIGEST: DIGEST_STOPPED, SUMMARY: SUMMARY_STOPPED}
+
+
+def _stood_for(alerts: Sequence[Dict[str, Any]], kind: str, journal: Any,
+               batch: Optional[str]) -> List[Dict[str, Any]]:
+    """The alerts a digest or a summary stood for. A summary remembers the first of
+    them by name; a journal has every one."""
+    read = getattr(journal, "alerts", None)
+    if kind != SUMMARY or not batch or not callable(read):
+        return list(alerts)
+    try:
+        found = list(read(batch))
+    except Exception:  # noqa: BLE001 - then the ones the summary named
+        return list(alerts)
+    seen = {item.get("detection_id") for item in found}
+    return found + [item for item in alerts if item.get("detection_id") not in seen]
 
 
 def _keep(result: Any, detection: Dict[str, Any], alert_id: Optional[str],
@@ -302,6 +378,12 @@ def _keep(result: Any, detection: Dict[str, Any], alert_id: Optional[str],
     or summary whose alerts a journal held, the record and the end of those rows are
     one transaction (`_write`).
 
+    A digest, and a rate-limit summary, stands for several alerts and is the record of
+    none of them: it names no alert and no rule. When it was not delivered, every
+    alert it stood for gets a failed record of its own, written with it, so that no
+    alert stays `queued` or `rate_limited` for a message that never arrived. A digest
+    of one alert went out as that alert, and its record is that alert's own.
+
     None for a result that gets no record. That is a digest or summary whose send a
     stop cut short while a journal has its alerts: they stay there as they were, and
     whoever delivers next sends the same message again. And it is one that the stop
@@ -309,16 +391,29 @@ def _keep(result: Any, detection: Dict[str, Any], alert_id: Optional[str],
     alerts were recorded then."""
     batch = getattr(result, "batch", None)
     alerts = getattr(result, "alerts", None)
+    kind = getattr(result, "kind", None)
     status, cut = _fact(result, "status"), _fact(result, "reason") == "shutdown"
     if getattr(result, "lost", False) and status != "delivered":
         return None
     if cut and alerts is not None and journal is not None and batch:
         return None
+    several = kind in _FAILED and alerts is not None
+    if several and kind == DIGEST and len(alerts) == 1:
+        several, detection, alert_id = False, alerts[0], alerts[0].get("alert_id")
+    elif several:
+        detection, alert_id = {}, None
     record = delivery_record(result, detection, alert_id, moment)
+    others: List[Dict[str, Any]] = []
+    if several and status == "failed":
+        tried = _fact(result, "attempts") or []
+        reason, text = _FAILED[kind]
+        others = _alert_records(
+            _stood_for(alerts or [], kind, journal, batch), record,
+            "shutdown" if cut else reason,
+            _STOPPED[kind] if cut else text % (record.get("error") or record.get("reason")),
+            moment, tried[-1].get("time") if tried else None)
     if store is not None:
-        record = _write(store, record, journal, batch)
-        if cut and getattr(result, "kind", None) == DIGEST and alerts:
-            _lost_alerts(store, alerts, record, "shutdown", DIGEST_STOPPED)
+        record = _write(store, record, journal, batch, others)
     elif journal is not None and batch:
         try:
             journal.settle(batch)
@@ -348,8 +443,9 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
     journal = getattr(options.get("state"), "journal", None)
     records: List[Dict[str, Any]] = []
     for sink in _chosen(detection, rule_dict, sinks, handled):
-        for result in _results(sink, detection, rule_dict, transport, sleep, now, action,
-                               options):
+        before, own, after = _results(sink, detection, rule_dict, transport, sleep, now,
+                                      action, options)
+        for result in before + [own] + after:
             record = _keep(result, detection, alert_id, moment, store, journal)
             if record is not None:
                 records.append(record)
@@ -922,13 +1018,14 @@ class Deliverer(object):
             if record is not None:
                 records.append(record)
 
-        def ask(sink: Dict[str, Any]) -> List[Any]:
+        def ask(sink: Dict[str, Any]) -> Tuple[List[Any], Any, List[Any]]:
             return _results(sink, detection, rule_dict, self.transport, sleeper, self.now,
                             action, options)
 
         if hand is None:
             for sink in chosen:
-                for result in ask(sink):
+                before, own, after = ask(sink)
+                for result in before + [own] + after:
                     keep(result)
             return records, True
         options["log"] = hand.heard
@@ -946,25 +1043,34 @@ class Deliverer(object):
                         self._shutdown(hand, index, False)
                     return records, False
                 hand.at, hand.attempts = index, []
-            results = ask(sink)
+            before, own, after = ask(sink)
             with hand.lock:
-                for result in results[:-1]:
+                for result in before:
                     keep(result)            # a digest or summary that went out before it
+                cut = _fact(own, "reason") == "shutdown"
                 if hand.given_up:
-                    # The stop has accounted for this sink and the ones behind it.
-                    # What comes now is recorded when the alert arrived after all.
-                    if _fact(results[-1], "status") == "delivered":
-                        keep(results[-1])
+                    # The stop took the alert over. Without a journal it has written a
+                    # record for this sink and the ones behind it, and what comes now
+                    # is recorded when the alert arrived after all. With a journal it
+                    # recorded nothing, and what this sink said stands: with its record
+                    # whoever delivers next leaves this sink out.
+                    if _fact(own, "status") == "delivered" or \
+                            (self.journal is not None and not cut):
+                        keep(own)
+                    for result in after:
+                        keep(result)
                     return records, False
-                if _fact(results[-1], "reason") == "shutdown":
+                if cut:
                     # No further attempt was made, because the time of a stop is over.
                     hand.done = True
                     if self.journal is None:
-                        keep(results[-1])
+                        keep(own)
                         self.dropped += 1
                         self._shutdown(hand, index + 1, False)
                     return records, False
-                keep(results[-1])
+                keep(own)
+                for result in after:
+                    keep(result)            # the digest this alert filled
                 hand.at = index + 1
         with hand.lock:
             hand.done = True
@@ -979,7 +1085,7 @@ class Deliverer(object):
         # still on the queue.
         for index, sink in enumerate([{}] if hand.sinks is None else hand.sinks[start:]):
             if sink.get("missing"):
-                result = _results(sink, {}, None, None, None, None, hand.action, {})[0]
+                result = _results(sink, {}, None, None, None, None, hand.action, {})[1]
             else:
                 tried = trying and index == 0 and hand.sinks is not None
                 attempts = list(hand.attempts) if tried else []

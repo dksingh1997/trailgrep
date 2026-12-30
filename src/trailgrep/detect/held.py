@@ -431,6 +431,14 @@ class Journal(object):
                 self._seen(conn, owner, now)
         return [body for body in (_body(text[0]) for text in texts) if body], total
 
+    def alerts(self, batch: str) -> List[Dict[str, Any]]:
+        """Every alert of a batch, oldest first, whoever holds it: for the one that
+        records what became of the batch and so of each alert in it."""
+        with self._changing() as conn:
+            texts = conn.execute("SELECT body FROM detect_held WHERE batch = ? ORDER BY seq",
+                                 (str(batch),)).fetchall()
+        return [body for body in (_body(text[0]) for text in texts) if body]
+
     def free(self, seqs: Sequence[int], owner: Optional[Claimant] = None) -> int:
         """Give rows back by number: whoever claims next takes them. With `owner`, only
         the ones that are still that claimant's: a row another one took over meanwhile

@@ -81,6 +81,11 @@ class DeliveryResult(object):
     #: (`DeliveryState.give_up`): its alerts were accounted for then, so whoever
     #: records this result records it only when it was delivered after all.
     lost: bool = False
+    #: For an alert that filled a digest (`digest_max`): the result of that digest,
+    #: which went out with this alert in it. It is the last of `flushed` as well.
+    #: Whoever records the results records the alert's own first, then this one: what
+    #: became of the digest is said after the alert was said to be held for it.
+    filled: Optional["DeliveryResult"] = None
 
     @property
     def ok(self) -> bool:
@@ -744,10 +749,20 @@ def _on_its_way(run: _Run, kind: str, batch: Optional[str], alerts: List[Dict[st
     return result
 
 
+#: What a held alert carries for whoever records it and that no message lists: the id
+#: of its alert in Trailgrep.
+PRIVATE = ("alert_id",)
+
+
+def _listed(held: Dict[str, Any]) -> Dict[str, Any]:
+    """An alert that was held back for a summary, as the summary lists it."""
+    return {key: value for key, value in held.items() if key not in PRIVATE}
+
+
 def _send_summary(run: _Run, held: List[Dict[str, Any]], total: int,
                   batch: Optional[str]) -> DeliveryResult:
     """One rate-limit summary. `batch` is the journal's name for the alerts in it."""
-    bundle = _bundle(run, held, "summary", total)
+    bundle = _bundle(run, [_listed(item) for item in held], "summary", total)
     return _on_its_way(run, "summary", batch, held, total, lambda: _send(
         run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger")))
 
@@ -772,6 +787,10 @@ def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
             rate["sent"] += 1
             return False
         compact = _compact(detection, run.base_url)
+        if detection.get("alert_id"):
+            # Not sent (`PRIVATE`): the records of this alert name it, also the one
+            # that says what became of the summary.
+            compact["alert_id"] = detection["alert_id"]
         # Written before it is counted. When it cannot be written it is counted all the
         # same: sending it would break the limit, and the count is right while the
         # process lives. Such a one is remembered apart (`loose`), because the summary
@@ -932,12 +951,13 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
                     digest["items"].append(detection)
                     full = len(digest["items"]) >= sink.digest_max
             if held:
-                if full:
-                    done = _flush_digest(run, force=True)
-                    if done is not None:
-                        flushed.append(done)
-                return run.note("queued", detection, action, "digest", idempotency_key=key,
-                                flushed=flushed)
+                filled = _flush_digest(run, force=True) if full else None
+                if filled is not None:
+                    flushed.append(filled)
+                result = run.note("queued", detection, action, "digest",
+                                  idempotency_key=key, flushed=flushed)
+                result.filled = filled
+                return result
             # The journal could not write it. Held in memory only, a kill would lose
             # it, so it is not held: it goes out now, on its own.
         if _rate_limited(run, detection):

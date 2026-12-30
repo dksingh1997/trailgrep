@@ -243,6 +243,19 @@ For three alerts below `critical`, the digest of this sink reads:
 A sink that sends records to a machine, such as the webhook sink, sends the full records
 of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.digest`.
 
+The digest has a delivery record of its own. That record names no alert, because the
+digest stands for several. Each alert keeps its own records:
+
+- An alert that is held gets the status `queued`. An alert that fills a digest gets it
+  before the record of that digest is written.
+- When the digest arrives, the alerts get no further record. The record of the digest
+  says `delivered`.
+- When the digest is not delivered after its retries, it is not sent later. Every alert
+  in it gets a delivery record with the status `failed` and the reason `digest_failed`,
+  with the error of the digest. So no alert stays `queued` for a digest that never
+  arrived. These records count as failed deliveries of the sink on the health page.
+- A window that held one alert is recorded on that alert, as `delivered` or `failed`.
+
 A held alert does not depend on the process staying alive. It is written to the metadata
 store before its delivery status becomes `queued`, and a process that starts after a
 restart or a kill goes on with the same window. See [After a restart](#after-a-restart).
@@ -282,6 +295,11 @@ This sink allows a limited number of messages per minute. These alerts were reco
 
 Alerts that were held back are still recorded as detections. The limit changes what is
 sent, not what is detected.
+
+When the summary is not delivered after its retries, it is not sent later. Every alert
+that was held back for it gets a delivery record with the status `failed` and the reason
+`summary_failed`, with the error of the summary. The server writes that record for
+every held alert, also for the ones the summary had no room to name.
 
 ## After a restart
 
@@ -552,6 +570,11 @@ a `reason`:
 A failed delivery that was attempted has one of these reasons: `http_<status>`,
 `transport_error` (nothing came back), `transport_refused` (retrying cannot help),
 `url_not_allowed`, `retry_after_too_long` or `internal_error`.
+
+An alert that was held for a digest, or held back for a rate-limit summary, was not
+attempted on its own. When that message is not delivered, the alert gets a record with
+the status `failed` and the reason `digest_failed` or `summary_failed`. See
+[Digests](#digests) and [Rate limits](#rate-limits).
 
 The reason `shutdown` says that the program stopped before the alert was delivered, and
 that no further attempt was made. The server does not write it for an alert: it keeps
