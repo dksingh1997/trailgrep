@@ -122,6 +122,7 @@ together:
   "indexes": 1,
   "system_indexes": 0,
   "per_index": [{"name": "okta-system", "events": null, "size_bytes": null}],
+  "indexes_listed": 1,
   "ingest_lag_seconds": 7900
 }
 ```
@@ -136,12 +137,22 @@ stopped answering for one, is `fail` like an engine that refuses: the summary re
 engine part of `GET /v1/status`, of Home, of the metric `trailgrep_engine_up` and of
 the engine alert below.
 
+`indexes` counts every index. `per_index` has a row for the first 200 by name and no
+more, with any engine. `indexes_listed` says how many rows that is, so when it is less
+than `indexes` the engine holds indexes that have no row.
+
 `events` and `size_bytes` at the top are sums over the indexes. With an engine that
-describes its indexes one call at a time (Quickwit), at most 200 indexes are asked
-about. When the sums do not cover every index, because there are more than 200 or
-because one could not be described, `partial` is `true`, `indexes_counted` says how many
-indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB (counted
-in 200 of them)". The built-in engine sums every index; `per_index` lists the first 200.
+describes its indexes one call at a time (Quickwit), the first 200 are the ones that
+are asked about. When the sums do not cover every index, because there are more than
+200 or because one could not be described, `partial` is `true`, `indexes_counted` says
+how many indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB
+(counted in 200 of them)". The built-in engine sums every index, however many there
+are.
+
+`TRAILGREP_HEALTH_INDEXES_DESCRIBED` sets the 200 (from 1 to 10,000; read when the
+server starts). With Quickwit each index that is asked about is one more call inside
+the time a check may take. If the engine check then ends as `unknown`, raise
+`TRAILGREP_HEALTH_CHECK_SECONDS` as well.
 
 ### Ingest
 
