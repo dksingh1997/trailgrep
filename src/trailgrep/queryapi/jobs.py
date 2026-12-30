@@ -115,8 +115,8 @@ import queue
 import secrets
 import socket
 import threading
-import time
 import traceback
+from time import monotonic
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import searchguard
@@ -132,7 +132,8 @@ from .timerange import rfc3339
 
 __all__ = ["JobManager", "time_slices", "weigh", "KIND", "ACTIVE", "DEFAULT_ROWS", "MAX_PAGE",
            "BEAT_VARIABLE", "BEAT_SECONDS", "HOLDER_SILENT_VARIABLE", "HOLDER_SILENT_SECONDS",
-           "STORE_PATIENCE_VARIABLE", "STORE_PATIENCE_SECONDS"]
+           "STORE_PATIENCE_VARIABLE", "STORE_PATIENCE_SECONDS", "STOP_VARIABLE",
+           "STOP_SECONDS"]
 
 KIND = "query_jobs"
 ACTIVE = ("queued", "running")
@@ -200,6 +201,14 @@ STORE_PATIENCE_SECONDS = _seconds(STORE_PATIENCE_VARIABLE, DEFAULT_STORE_PATIENC
 #: The wait before the second try, doubled before each later one up to the longest.
 STORE_FIRST_PAUSE_SECONDS = 0.05
 STORE_LONGEST_PAUSE_SECONDS = 0.5
+#: How long `JobManager.stop` waits for the workers to end, all of them together. Their
+#: searches were told to stop; one that does not look is left to end with the process.
+#: `TRAILGREP_QUERY_JOB_STOP_SECONDS`, up to a minute. `0`: no waiting.
+STOP_VARIABLE = "TRAILGREP_QUERY_JOB_STOP_SECONDS"
+DEFAULT_STOP_SECONDS = 2.0
+STOP_SECONDS_MOST = 60.0
+STOP_SECONDS = _seconds(STOP_VARIABLE, DEFAULT_STOP_SECONDS, 0.0,
+                        STOP_SECONDS_MOST)  # type: float
 #: A job has no deadline of its own: the server gives each query a job runs the deadline
 #: every search has. The budget a worker opens only carries the job's cancel signal to
 #: the running search, and a budget needs a time: this one, which no search reaches.
@@ -544,13 +553,13 @@ class JobManager(object):
         `STORE_PATIENCE_SECONDS`) or the server is stopping; then the last error is
         raised. Every try that fails is counted."""
         pause = STORE_FIRST_PAUSE_SECONDS
-        until = time.monotonic() + (STORE_PATIENCE_SECONDS if seconds is None else seconds)
+        until = monotonic() + (STORE_PATIENCE_SECONDS if seconds is None else seconds)
         while True:
             try:
                 return call()
             except Exception:  # noqa: BLE001 - whatever the store raises
                 self._count("store_errors")
-                left = until - time.monotonic()
+                left = until - monotonic()
                 # The wait ends at once when the manager stops.
                 if left <= 0 or self._beats.wait(min(pause, left)):
                     raise
@@ -703,8 +712,11 @@ class JobManager(object):
         self._beats.set()
         for _ in threads:
             self._queue.put(None)
+        # One time for all of them, and not one for each: the searches were told to
+        # stop together, and a server that stops has other things to close.
+        until = monotonic() + STOP_SECONDS
         for thread in threads:
-            thread.join(2.0)
+            thread.join(max(0.0, until - monotonic()))
 
         # The rows go with this process. Its jobs are given up, so that the next
         # process to see one ends it as lost at once and does not wait for a silence.
