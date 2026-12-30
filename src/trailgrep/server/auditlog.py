@@ -34,7 +34,11 @@ The page after it is made of the events after that place:
   it returned may be there in part only, and what is missing of it may come before what
   is there. No event of that millisecond is shown then, and none that is older, from
   either place: it comes with a later page. Where that leaves the page short, the
-  search is made again for more events, up to the most one search returns.
+  search is made again for more events, up to the most one search returns. Where even
+  that does not reach the end of the millisecond, the search goes on from its last
+  event (`after`), `SEARCH_READS` times at most: a millisecond holds more than a search
+  returns when its events are in the index more than once, which a sending that was
+  made twice leaves behind.
 - The same holds for the outbox: no event after the place where the look at it stopped
   is shown yet.
 - Times are read as whole numbers of nanoseconds. An engine gives a time back without
@@ -48,9 +52,9 @@ of the last event shown or, when the page holds every event that could be placed
 place the read stopped at, so a page may hold no event and still have a `next`. `next`
 is null with `truncated` only when the index is why the read cannot go on (a search
 that stopped at its scan limit before it reached an event that was not shown, or more
-events in one millisecond than one search returns): `note` says so then, which a client
-must not take for the end of the log. A client reads the whole log by following `next`
-until `truncated` is false.
+events in one millisecond than the searches of one read return together): `note` says
+so then, which a client must not take for the end of the log. A client reads the whole
+log by following `next` until `truncated` is false.
 """
 
 import base64
@@ -85,6 +89,12 @@ BACKLOG_COUNT_TIMES = 5
 #: return; that many where its setting cannot be read.
 SEARCH_GROWTH = 4
 SEARCH_MOST = 10000
+#: How many times a search that returned the most it may and still ended inside a
+#: millisecond is gone on with, from its last event. With them one read gets through a
+#: millisecond that holds nine times what one search returns: 90,000 events as a rule,
+#: copies of an event counted each. More than that in one millisecond is where a read
+#: stops and says so.
+SEARCH_READS = 8
 #: The longest id a cursor names. A longer one stands in a cursor, and in the order,
 #: as its start and a digest of the whole: a cursor has one size whatever an event is
 #: called.
@@ -431,19 +441,20 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
         # names comes back once more.
         ask = limit + 1 + (1 if top is not None and top[1] else 0)
         most = max(ask, _search_most(app))
+        query = " ".join(terms)
         while True:
-            result = app.query(request, " ".join(terms), first, last, limit=ask,
-                               record=record)
+            result = app.query(request, query, first, last, limit=ask, record=record)
             meta = result.meta or {}
             returned = result.events or []
             beyond = bool(meta.get("more"))
-            front = None
-            if beyond:
-                # The index returns its newest matches. What it did not return is in the
-                # oldest millisecond it returned or older, so only the events of the
-                # milliseconds after that one have their place for certain.
-                oldest = min([_millis(event) for event in returned] or [_LATEST])
-                front = (oldest + 1, "")
+            # The milliseconds the search returned events of, from the newest to the
+            # oldest.
+            newest = max([_millis(event) for event in returned] or [-1])
+            oldest = min([_millis(event) for event in returned] or [_LATEST])
+            # The index returns its newest matches. What it did not return is in the
+            # oldest millisecond it returned or older, so only the events of the
+            # milliseconds after that one have their place for certain.
+            front = (oldest + 1, "") if beyond else None
             merged = dict(found)
             for event in returned:
                 if not shown(event):
@@ -455,6 +466,30 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
             # The page is short because the search was cut inside a millisecond: more
             # of the same search reaches the end of it.
             ask = min(most, ask * SEARCH_GROWTH)
+        reads = 0
+        while (beyond and not enough and returned and not meta.get("partial")
+               and result.cursor is not None and reads < SEARCH_READS
+               and not (cut is not None and cut > front)):
+            # The most one search returns did not reach the end of that millisecond: it
+            # holds more, as it does when its events are in the index more than once.
+            # The search goes on from its last event, which loses and repeats none.
+            result = app.query(request, query, first, last, limit=most, record=record,
+                               after=result.cursor)
+            reads += 1
+            meta = result.meta or {}
+            returned = result.events or []
+            beyond = bool(meta.get("more"))
+            oldest = min([_millis(event) for event in returned] + [oldest])
+            front = (oldest + 1, "") if beyond else None
+            for event in returned:
+                if not shown(event):
+                    merged.setdefault(_event_key(event), event)
+            # A page holds the first events of the log after its cursor, so the first
+            # of what was read is all that is kept, and one more that says a page
+            # follows: what a read holds does not grow with the millisecond.
+            kept = sorted(merged.values(), key=_place, reverse=True)[:limit + 1]
+            merged = {_event_key(event): event for event in kept}
+            enough = len(placed(kept)) >= limit
         found = merged
         sources.append("index")
         if meta.get("partial"):
@@ -462,10 +497,9 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
             stopped = str(notes[-1]) if notes else "the search stopped early"
         if beyond:
             # Whether a read from `front` on would get further than this one did: not
-            # when every event the search returned is in one millisecond.
-            newest = max([_millis(event) for event in returned] or [-1])
+            # when every event the searches returned is in one millisecond.
             start_of_read = top if top is not None else (newest + 1, "")
-            stuck = not returned or not front < start_of_read
+            stuck = newest < 0 or not front < start_of_read
     elif note is None and "outbox" not in sources:
         note = "The audit index has no events yet."
 
