@@ -146,6 +146,7 @@ The server itself:
 | `trailgrep_sysindex_held_events` | gauge | `index` | Events of requests the engine cannot say the outcome of; they are held and not sent again |
 | `trailgrep_sysindex_request_seconds` | gauge | `index` | How long the engine request of a built-in index that is out now has been out; 0 when none is |
 | `trailgrep_sysindex_stalls_total` | counter | `index` | Times the writer stopped waiting for a request the engine did not answer within `TRAILGREP_SYSINDEX_REQUEST_SECONDS` |
+| `trailgrep_sysindex_timeouts_total` | counter | `index` | Times a pass ran out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS` before everything of a built-in index was written. The writing goes on behind the pass, and nothing is lost or written twice |
 | `trailgrep_sysindex_dropped_events_total` | counter | `index` | Events dropped because the buffer of a built-in index was full |
 | `trailgrep_usage_events_lost_total` | counter | | Usage events that could not be recorded |
 | `trailgrep_data_dir_free_bytes`, `trailgrep_data_dir_total_bytes` | gauge | | The disk that holds the data directory |
@@ -166,6 +167,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
 | `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
 | `trailgrep_sysindex_request_seconds` above the request limit, or `trailgrep_sysindex_stalls_total` that grows | The engine does not answer the writer of the built-in indexes |
+| `trailgrep_sysindex_timeouts_total` that grows | The engine answers, but too slowly for what waits to be written to a built-in index |
 | `trailgrep_sysindex_held_events > 0` for long | The engine cannot say whether a batch of a built-in index is stored |
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |

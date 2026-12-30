@@ -97,7 +97,8 @@ The variables are read once, when the server starts. The server log says when a 
 is not answered, when a pass ran out of time, when a batch is held, and when writes work
 again. The
 [metrics page](../operations/metrics.md) shows it as `trailgrep_sysindex_request_seconds`,
-`trailgrep_sysindex_stalls_total` and `trailgrep_sysindex_held_events`.
+`trailgrep_sysindex_stalls_total`, `trailgrep_sysindex_timeouts_total` (a pass that ran
+out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
 
 ## Limits
 
