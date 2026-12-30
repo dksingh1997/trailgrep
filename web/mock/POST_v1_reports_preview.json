@@ -6,6 +6,9 @@
  },
  "ran_as": "admin@example.com",
  "errors": 0,
+ "incomplete": [],
+ "cut": [],
+ "complete": true,
  "error": null,
  "files": [
   {

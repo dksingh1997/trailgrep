@@ -24,6 +24,7 @@ Rules:
 
 import copy
 import json
+import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from trailgrep.core.timeutil import TimeError, parse_rfc3339
@@ -55,6 +56,25 @@ PIN_KINDS = ("event", "query", "saved_query")
 #: The fields that give away the kind of a pin that does not name it.
 _PIN_HINTS = (("event", ("event", "event_id")), ("query", ("query",)),
               ("saved_query", ("saved_query_id",)))
+#: The most alerts one call for suggestions looks through, of those that fired around the
+#: case: `TRAILGREP_CASES_SUGGEST_SCAN`, from 100 to 1,000,000. When the time around a
+#: case holds more, the answer says so (`partial` and `note`).
+SUGGEST_SCAN_VARIABLE = "TRAILGREP_CASES_SUGGEST_SCAN"
+DEFAULT_SUGGEST_SCAN = 10000
+
+
+def _suggest_scan() -> int:
+    """`TRAILGREP_CASES_SUGGEST_SCAN`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(SUGGEST_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_SUGGEST_SCAN
+    except ValueError:
+        found = DEFAULT_SUGGEST_SCAN
+    return max(100, min(found, 1000000))
+
+
+SUGGEST_SCAN = _suggest_scan()
 _EDITABLE = ("title", "description", "severity", "owner", "status", "resolution", "tags")
 _CREATE = _EDITABLE + ("alerts",)
 _TRACKED = ("title", "severity", "owner")
@@ -769,27 +789,59 @@ class CaseManager(object):
             return self.store.count("cases", filters)
         return sum(1 for record in self.store.list_all("cases", filters) if keep(record))
 
+    def count_seen(self, only: Callable[[Any], bool], scan: int,
+                   status: Sequence[str] = (), severity: Sequence[str] = (),
+                   owner: Optional[str] = None, tag: Optional[str] = None,
+                   q: Optional[str] = None, alert_id: Optional[str] = None
+                   ) -> Tuple[int, bool]:
+        """`(count, whole)`: how many of the matching cases pass `only`, a test the
+        store cannot make (what a caller's data scope lets them see), read newest first.
+        At most `scan` matching cases are read; `whole` is False when there are more,
+        and the count is then of the ones read and no more than that."""
+        filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
+        count, cursor, read = 0, None, 0
+        while True:
+            page = self.store.list("cases", filters, max(1, min(1000, scan - read)), cursor,
+                                   order="desc")
+            count += sum(1 for record in page.items
+                         if (keep is None or keep(record)) and only(record))
+            read += len(page.items)
+            cursor = page.next_cursor
+            if cursor is None or read >= scan:
+                return count, cursor is None
+
     def list(self, status: Sequence[str] = (), severity: Sequence[str] = (),
              owner: Optional[str] = None, tag: Optional[str] = None,
              q: Optional[str] = None, alert_id: Optional[str] = None, limit: int = 50,
-             cursor: Optional[str] = None) -> Tuple[List[Any], Optional[str]]:
+             cursor: Optional[str] = None, only: Optional[Callable[[Any], bool]] = None,
+             scan: Optional[int] = None) -> Tuple[List[Any], Optional[str]]:
         """Case records, newest first, and the cursor of the next page (or None).
 
         status, severity: any of these values. owner: exactly this owner. tag: has this
         tag. q: the title or description contains this text. alert_id: holds this alert.
+
+        only: a further test, case by case, that the store cannot make (what a caller's
+        data scope lets them see). scan: the most records one call reads to fill its
+        page. When that is not enough the page is short, or empty, and its cursor goes
+        on from the last record read: only a cursor of None says that the list was read
+        to its end. The cursor is a position in the order of the store, so a case that
+        is deleted or leaves the filter between two pages moves no other.
         """
         filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
-        if keep is None:
+        if keep is None and only is None:
             page = self.store.list("cases", filters, limit, cursor, order="desc")
             return page.items, page.next_cursor
         # The store cannot test these in SQL, so pages are read and filtered here. The
         # cursor handed back must point just after the last record returned.
         found = []  # type: List[Any]
         step = min(max(limit * 2, 100), 1000)
+        read = 0
         while True:
-            page = self.store.list("cases", filters, step, cursor, order="desc")
+            size = step if scan is None else max(1, min(step, scan - read))
+            page = self.store.list("cases", filters, size, cursor, order="desc")
             for position, record in enumerate(page.items):
-                if not keep(record):
+                if (keep is not None and not keep(record)) \
+                        or (only is not None and not only(record)):
                     continue
                 found.append(record)
                 if len(found) == limit:
@@ -798,9 +850,10 @@ class CaseManager(object):
                     exact = self.store.list("cases", filters, position + 1, cursor,
                                             order="desc")
                     return found, exact.next_cursor
+            read += len(page.items)
             cursor = page.next_cursor
-            if cursor is None:
-                return found, None
+            if cursor is None or (scan is not None and read >= scan):
+                return found, cursor
 
     def _alerts(self, body: Dict[str, Any]) -> Dict[str, Any]:
         found = {}
@@ -893,11 +946,24 @@ class CaseManager(object):
         return found
 
     def suggest_alerts(self, case_id: str, window_seconds: float = 86400.0,
-                       limit: int = 20, scan: int = 1000) -> Dict[str, Any]:
+                       limit: int = 20, scan: Optional[int] = None,
+                       only: Optional[Callable[[Any], bool]] = None) -> Dict[str, Any]:
         """Alerts that probably belong to this case: they name an entity the case is
         about and fired within `window_seconds` of the case's own alerts and pinned
         events. Best first: most shared entities, then newest.
+
+        The store picks the alerts by their time, so the alerts opened since, however
+        many, do not push the ones around the case out of sight. `scan` (default
+        `SUGGEST_SCAN`) is the most alerts of that time one call looks through, newest
+        first; when there are more the answer has `partial: true` and a `note`, and
+        the suggestions are those found among the ones read. `total` is how many were
+        found; `items` holds the best `limit` of them.
+
+        only: a further test of an alert record (whether the caller may see it). It is
+        applied before `limit`, so an alert the caller may not see takes no place of
+        one they may.
         """
+        scan = SUGGEST_SCAN if scan is None else max(1, int(scan))
         record = self.store.get("cases", case_id)
         body = record.body
         alerts = self._alerts(body)
@@ -911,23 +977,64 @@ class CaseManager(object):
             moments = [opened if opened is not None else self.now()]
         low, high = min(moments) - window_seconds, max(moments) + window_seconds
         found = []
+        read, cut = 0, False
         if wanted:
             linked = set(body.get("alerts") or [])
-            for alert in self.store.list("alerts", limit=scan, order="desc").items:
-                if alert.id in linked:
-                    continue
-                shared = wanted & alert_entities(alert.body)
-                moment = _epoch(alert_time(alert))
-                if not shared or moment is None or not low <= moment <= high:
-                    continue
-                found.append((len(shared), moment, alert, shared))
+            # The store picks the alerts by the text of `time`: by the day, and a day
+            # more on each side. An offset moves the date a time is written with by
+            # less than a day, and the date reads the same whatever follows it ("T",
+            # "t" or a blank); the instant is checked below. An alert whose `time` is
+            # no such text (absent, empty, a number, a list) keeps its time under
+            # another name: those are read as well, when the store counts any.
+            reads = [{"time": {"gte": _day(low - 86400), "lte": _day(high + 86400) + "~"}}]
+            other = {"absent": {"time": None}, "before": {"time": {"lt": "0"}},
+                     "past": {"time": {"gte": ":"}}}
+            counted = list(self.store.count_by("alerts", "status", tallies=other).values())
+            reads += [other[name] for name in sorted(other)
+                      if any(row[name] for row in counted)]
+            for filters in reads:
+                cursor = None
+                while not cut:
+                    page = self.store.list("alerts", filters,
+                                           limit=max(1, min(1000, scan - read)),
+                                           cursor=cursor, order="desc")
+                    for alert in page.items:
+                        if alert.id in linked:
+                            continue
+                        shared = wanted & alert_entities(alert.body)
+                        moment = _epoch(alert_time(alert))
+                        if not shared or moment is None or not low <= moment <= high:
+                            continue
+                        if only is not None and not only(alert):
+                            continue
+                        found.append((len(shared), moment, alert, shared))
+                    read += len(page.items)
+                    cursor = page.next_cursor
+                    if cursor is None:
+                        break
+                    cut = read >= scan
             found.sort(key=lambda item: (-item[0], -item[1], item[2].id))
-        return {
+        out = {
             "items": [{"alert": alert_summary(alert), "shared": sorted_entities(shared),
                        "score": score} for score, _, alert, shared in found[:limit]],
             "entities": sorted_entities(wanted),
             "window": {"start": timestamp(low)[:19] + "Z", "end": timestamp(high)[:19] + "Z"},
-        }
+            "total": len(found),
+            "partial": cut,
+            "note": ("More than %s alerts fired around this case; the newest %s of them "
+                     "were looked through, so an older alert that belongs here may be "
+                     "missing. Ask for a shorter window."
+                     % (format(scan, ","), format(read, ","))) if cut else None,
+        }  # type: Dict[str, Any]
+        return out
+
+
+def _day(epoch: float) -> str:
+    """The date of an instant in UTC: the ten characters a time begins with."""
+    try:
+        return timestamp(epoch)[:10]
+    except (OverflowError, OSError, ValueError):
+        return "0000-00-00" if epoch < 0 else "9999-99-99"
 
 
 def _epoch(text: Any) -> Optional[float]:

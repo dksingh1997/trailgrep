@@ -45,7 +45,8 @@ from . import fanout, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
 from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
-from .store import COMMITS, Formats, IndexFolder, META_FILE, by_receipt, uid_of
+from .store import (COMMITS, Formats, IndexFolder, META_FILE, asked, by_receipt,
+                    settings_stored, uid_of)
 
 __all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS",
            "MAINTENANCE_VARIABLE", "MAINTENANCE_FAILURES", "background_maintenance"]
@@ -527,17 +528,18 @@ class ChunkEngine(object):
             if view is not None:
                 view.names = list(names)
             return list(names)
+        # "No such folder" and "no settings" are asked again before they are taken
+        # for "no index" (`store.asked`): one such answer, or one error, once left
+        # indexes out of a search over a pattern, which then called its count exact.
         try:
-            entries = os.listdir(self.root)
+            entries = asked(self.root, os.listdir, "cannot list %s" % (self.root,))
         except FileNotFoundError:
             return []
-        except OSError as err:
-            raise EngineError("chunk engine: cannot list %s: %s" % (self.root, err))
         found = []
         for entry in entries:
             name = entry[len(prefix):]
             if entry.startswith(prefix) and INDEX_NAME.match(name) \
-                    and os.path.isfile(os.path.join(self.root, entry, META_FILE)):
+                    and settings_stored(os.path.join(self.root, entry, META_FILE), name):
                 found.append(name)
         return sorted(found)
 
@@ -583,7 +585,7 @@ class ChunkEngine(object):
             # The settings are asked for by their name: a folder can list its files
             # late, and an index that is whole must not be called one without them.
             if META_FILE not in stored and any(item.endswith(SUFFIX) for item in stored) \
-                    and not os.path.isfile(os.path.join(self.root, entry, META_FILE)):
+                    and not settings_stored(os.path.join(self.root, entry, META_FILE), name):
                 holds[name] = False
         return sorted(holds)
 
@@ -794,6 +796,13 @@ class ChunkEngine(object):
             if err.status != 404:
                 raise
             # Deleted by someone else meanwhile: it is gone, which is what was asked.
+            # That is taken from the settings and from nothing else: when they are
+            # still there, something else was answered "not there" (its lock, its
+            # listing), and the index was not deleted.
+            if folder.exists():
+                raise EngineError("chunk engine: the index %r was not deleted: the store "
+                                  "said that it is not there (%s), and its settings are. "
+                                  "Run the call again." % (name, err), status=503)
 
     @staticmethod
     def _still(folder: IndexFolder, uid: Optional[str]) -> bool:

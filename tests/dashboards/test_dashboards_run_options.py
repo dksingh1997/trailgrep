@@ -147,8 +147,8 @@ def test_a_partial_result_is_marked_on_the_panel_with_its_note():
     # the meta the query reported is passed on as it was
     assert marked["meta"]["partial"] is True and marked["meta"]["approximate"] is True
     assert marked["meta"]["scanned"] == 50000 and marked["meta"]["notes"] == [note]
-    assert set(marked["meta"]) == {"exact", "approximate", "partial", "matched", "scanned",
-                                   "notes"}
+    assert set(marked["meta"]) == {"exact", "approximate", "partial", "more", "matched",
+                                   "scanned", "notes"}
     assert plain["partial"] is False and plain["notes"] == []
     # a panel that failed is not "partial"; it has its error
     app.query = real

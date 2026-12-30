@@ -81,7 +81,8 @@ def test_run_shape():
     assert first["data"]["value"] == 30 and first["error"] is None
     assert first["range"] == {"start": "2026-12-21T11:00:00Z", "end": "2026-12-21T12:00:00Z",
                               "inherited": True}
-    assert set(first["meta"]) == {"exact", "approximate", "partial", "matched", "scanned", "notes"}
+    assert set(first["meta"]) == {"exact", "approximate", "partial", "more", "matched",
+                                  "scanned", "notes"}
     # `timechart` is stored as written and drawn as a line
     assert second["chart"] == "timechart" and second["render"] == "line"
     assert second["data"]["series"][0]["values"] == [30, 0]
@@ -153,7 +154,11 @@ def test_variables_from_a_query_a_list_and_text():
     runner = Runner(app)
     out = runner.run(request(), body)
     account, user, event = out["variables"]
-    assert set(account) == {"name", "label", "type", "multi", "all", "options", "value", "error"}
+    assert set(account) == {"name", "label", "type", "multi", "all", "options", "value", "error",
+                            "partial", "truncated", "notes"}
+    # every choice is listed, and the variable says so
+    assert account["partial"] is False and account["truncated"] is False
+    assert account["notes"] == []
     assert account["options"] == [{"value": "111122223333", "label": "111122223333"},
                                   {"value": "444455556666", "label": "444455556666"}]
     assert account["value"] == {"all": True} and account["error"] is None

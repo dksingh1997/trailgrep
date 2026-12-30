@@ -130,6 +130,9 @@ values, the `panels`, and `errors`, the number of panels that failed.
   page need not look inside: `partial: true` means a query hit a limit and the chart
   shows a lower bound, and `notes` holds the notes of the query. See
   [Limits](../overview/limits.md).
+- A panel never shows a part of its result as the whole. A number is counted over
+  everything, and a table, a chart or a list of choices that leaves something out says
+  `truncated`. See [Panels and chart types](panels.md).
 - An empty panel can carry `needs`: what the server lacks for it to show data. Today
   that is a GeoIP database for a panel that reads location fields. See
   [Panels and chart types](panels.md).

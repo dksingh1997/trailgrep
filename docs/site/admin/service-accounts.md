@@ -150,6 +150,13 @@ typing mistake such as `role` cannot quietly create an account with no roles.
 cleared. `enabled` that you leave out keeps its value, so a change of roles never turns a
 stopped account back on by accident.
 
+The value that is kept is the one the account has at the moment the change is written,
+not the one it had when the request was sent. An account that someone turned off a
+moment earlier stays off, and its keys stay stopped, whatever else is changed at the same
+time. The same goes for the roles and the scope: what counts as newly given is measured
+against the account as it is when the change is written, so roles that were taken away
+a moment earlier cannot be sent back by someone who could not give them.
+
 Turning an account off keeps its keys. Turn it on again and the same keys work. To end a
 key for good, revoke it. A key cannot turn off or delete the account it belongs to; that
 answers 409 `self_change`.

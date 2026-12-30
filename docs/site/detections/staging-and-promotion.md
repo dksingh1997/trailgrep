@@ -143,6 +143,39 @@ A caller without the permission gets 403 and a message that names it:
 }
 ```
 
+### Two requests at the same moment
+
+The table holds for two requests that arrive together as well, on one server or on
+several servers that share a data directory. A change, a deletion and a new exception
+are decided on the rule as it is stored at the moment they are written, not on what the
+request read a moment earlier:
+
+- A reviewer promotes a rule while its author deletes it. If the promotion is first, the
+  deletion is refused with 403, because the rule is active by then. If the deletion is
+  first, the promotion answers 404.
+- A reviewer promotes or pauses a rule while its author renames it. The rename keeps the
+  status that the reviewer set. An author who sends `status: active` for a rule that a
+  reviewer has just paused gets `staging`, as for any rule that is not active.
+- A revert keeps the status the rule has when the revert is written.
+
+A promotion runs the tests first, which takes a moment. If the rule is changed in that
+moment, what would become active is not what was tested. The promotion is then refused
+with 409 and the rule is left as it is:
+
+```json
+{
+  "error": {
+    "code": "rule_changed",
+    "message": "The rule docs.okta.failed-sign-ins-by-address was changed by another request at the same moment. It was not promoted by this one. Read the rule again and repeat the request if it is still wanted.",
+    "rule": "docs.okta.failed-sign-ins-by-address"
+  }
+}
+```
+
+Read the rule again and promote it again if the change is what you want to alert on.
+Two promotions of the same rule at the same moment are both answered with the active
+rule.
+
 ## Version history and revert
 
 Every change to a rule is kept as a version: who made it, when, and what changed. The

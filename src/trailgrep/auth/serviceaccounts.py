@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from trailgrep.store import NotFoundError, ValidationError
 from trailgrep.store.errors import VersionConflictError
 
+from .errors import GrantExceedsOwn
 from .permissions import role_problem
 from .rbac import USER, Access, Principal, account_scope, is_service
 from .scope import DataScope
@@ -183,7 +184,30 @@ class ServiceAccounts:
 
         The ceiling is checked on the result as a whole when the roles or the scope
         change: widening the scope under roles the caller could not grant is as much a
-        grant as adding a role."""
+        grant as adding a role.
+
+        The account is read, the change is decided and the account is written in one
+        store transaction. What is "kept" and what counts as "changed" is taken from
+        the account as it is at the moment of the write: an account that was turned off
+        a moment ago stays off, and roles or a scope that were taken away a moment ago
+        are a grant again, with the ceiling over them. The roles are looked up in the
+        same transaction, so none of them can be deleted in between."""
+        refused = None  # type: Optional[GrantExceedsOwn]
+        updated = None  # type: Any
+        with self.store.transaction():
+            try:
+                updated = self._update(ident, changes, actor, version)
+            except GrantExceedsOwn as err:
+                # Nothing was written but the audit event of the refusal. The
+                # transaction ends here without an error, so that the event stays.
+                refused = err
+        if refused is not None:
+            raise refused
+        return updated
+
+    def _update(self, ident: str, changes: Mapping[str, Any], actor: Any,
+                version: Optional[int]) -> Any:
+        """`update`, inside its transaction: every read here is of what is stored now."""
         record = self.get(ident)
         if "name" in changes and changes["name"] != record.body.get("username"):
             raise ValidationError("a service account cannot be renamed, because its name "
@@ -216,19 +240,18 @@ class ServiceAccounts:
                 else:
                     body[key] = value
 
-        with self.store.transaction():
-            if version is not None:
-                current = self.get(ident).version
-                if isinstance(version, bool) or not isinstance(version, int):
-                    raise ValidationError("version must be an integer", field="version")
-                if version != current:
-                    raise VersionConflictError(
-                        "service account %s was changed by someone else: you sent version "
-                        "%d, the current version is %d; read it again and retry"
-                        % (record.id, version, current), expected=version, actual=current)
-            updated = self.store.mutate("users", record.id, change, actor=actor)
-            if not enabled:
-                self.auth.mfa.end_challenges(record.id)
+        if version is not None:
+            current = record.version
+            if isinstance(version, bool) or not isinstance(version, int):
+                raise ValidationError("version must be an integer", field="version")
+            if version != current:
+                raise VersionConflictError(
+                    "service account %s was changed by someone else: you sent version "
+                    "%d, the current version is %d; read it again and retry"
+                    % (record.id, version, current), expected=version, actual=current)
+        updated = self.store.mutate("users", record.id, change, actor=actor)
+        if not enabled:
+            self.auth.mfa.end_challenges(record.id)
         return updated
 
     def delete(self, ident: str, actor: Any = None) -> None:
