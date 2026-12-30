@@ -54,6 +54,12 @@ LIFECYCLE_PERMISSIONS = {
     "deletion_stuck": ("indexes:read",),
 }
 _ITEM_KEYS = ("kind", "severity", "title", "detail", "count", "since", "link", "action")
+#: Kinds that are about one index: they name it and say something of its events (how
+#: many a deletion left). Beside the permission, such an item is for a caller whose data
+#: scope shows them the whole index. The lifecycle service says which index in `index`;
+#: it is kept under `_INDEX` and is not a part of the answer.
+INDEX_KINDS = ("deletion_stuck",)
+_INDEX = "_index"
 
 
 def _stamp(now: float) -> str:
@@ -216,8 +222,9 @@ class HealthService(object):
     def _brief(check: Mapping[str, Any]) -> Dict[str, Any]:
         return {key: check.get(key) for key in _BRIEF_KEYS}
 
-    def overall(self, refresh: bool = False) -> Dict[str, Any]:
-        """The whole system: status, the reason in words, and each part in brief."""
+    def overall(self, refresh: bool = False, request: Any = None) -> Dict[str, Any]:
+        """The whole system: status, the reason in words, and each part in brief. With a
+        `request`, the lifecycle items are the ones its caller may see."""
         self._fresh(refresh)
         with self._lock:
             out = dict(self._overall or {})
@@ -225,7 +232,7 @@ class HealthService(object):
             out["history"] = self.history(limit=50)
             out["platform"] = self.platform.status()
             out["processes"] = self.processes()
-            out["lifecycle"] = {"items": self.lifecycle_items(refresh=refresh)}
+            out["lifecycle"] = {"items": self.lifecycle_items(request, refresh=refresh)}
             return out
 
     def lifecycle_items(self, request: Any = None, refresh: bool = False
@@ -235,18 +242,36 @@ class HealthService(object):
         is in the shape of `attention`. Empty when that service is not there, has no
         `health_items`, or fails; a failure is logged and health still answers.
 
-        With a `request`, only what its caller may see. Like the checks, a reading is
-        kept for `max_age` seconds."""
+        With a `request`, only what its caller may see: by their permissions, and an
+        item about one index (`INDEX_KINDS`) only when their data scope shows them the
+        whole index. Like the checks, a reading is kept for `max_age` seconds."""
         now = float(self.app.now())
         with self._lock:
             held = self._lifecycle
             if refresh or held is None or not 0 <= now - held[0] < self.max_age:
                 held = self._lifecycle = (now, self._read_lifecycle())
             items = [dict(item) for item in held[1]]
-        if request is None:
-            return items
-        return [item for item in items if self._may(
-            request, "health:read", *LIFECYCLE_PERMISSIONS.get(item.get("kind"), ()))]
+        if request is not None:
+            items = [item for item in items if self._may(
+                request, "health:read", *LIFECYCLE_PERMISSIONS.get(item.get("kind"), ()))
+                and self._reads(request, item)]
+        for item in items:
+            item.pop(_INDEX, None)
+        return items
+
+    @staticmethod
+    def _reads(request: Any, item: Mapping[str, Any]) -> bool:
+        """False for an item about one index when the caller's data scope hides a part
+        of that index: rows, fields or all of it. An item that does not say which index
+        it is about is for a caller whose scope is not limited."""
+        if item.get("kind") not in INDEX_KINDS:
+            return True
+        from trailgrep.server.visibility import Visibility
+        view = Visibility.of(request)
+        index = item.get(_INDEX)
+        if isinstance(index, str) and index:
+            return view.every_event(index, whole=True)
+        return bool(view.unrestricted)
 
     def _read_lifecycle(self) -> List[Dict[str, Any]]:
         services = getattr(self.app, "services", None)
@@ -267,6 +292,8 @@ class HealthService(object):
             if isinstance(item, Mapping) and item.get("kind") and item.get("title"):
                 shown = {key: item.get(key) for key in _ITEM_KEYS}
                 shown["count"] = shown["count"] if isinstance(shown["count"], int) else 1
+                if shown["kind"] in INDEX_KINDS:
+                    shown[_INDEX] = item.get("index")
                 items.append(shown)
         return items
 

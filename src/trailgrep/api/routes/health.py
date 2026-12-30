@@ -51,7 +51,7 @@ def _refresh(request: Any) -> bool:
 
 
 def get_health(app: Any, request: Any) -> Dict[str, Any]:
-    return _service(app).overall(refresh=_refresh(request))
+    return _service(app).overall(refresh=_refresh(request), request=request)
 
 
 def get_history(app: Any, request: Any) -> Dict[str, Any]:

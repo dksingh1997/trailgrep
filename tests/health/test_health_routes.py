@@ -4,6 +4,7 @@ from trailgrep.api import Router
 from trailgrep.api.routes import health as routes
 from trailgrep.api.testing import FakeApp, call
 from trailgrep.auth import Principal
+from trailgrep.auth.scope import DataScope, Grant
 from trailgrep.health import service as health_service
 
 T0 = 1797854400.0   # 2026-12-21T12:00:00Z
@@ -484,6 +485,10 @@ def test_home_lists_the_lifecycle_items_the_caller_may_see():
                 expected.append("connection_cap")
             if allowed("indexes:read"):
                 expected.append("deletion_stuck")
+        if roles == ["ingest"] and "deletion_stuck" in expected:
+            # A stuck deletion names an index and says how many of its events are left:
+            # it is for a caller who reads that index whole, and `ingest` reads none.
+            expected.remove("deletion_stuck")
         found = [item["kind"] for item in health.lifecycle_items(seen)]
         assert found == expected, roles
     nobody = type("R", (), {"access": None})()
@@ -496,7 +501,9 @@ def test_a_caller_with_one_permission_sees_only_that_kind():
     app.services["lifecycle"] = Lifecycle([BUDGET_ITEM, CAP_ITEM, STUCK_ITEM])
 
     def may(*granted):
-        access = type("A", (), {"allowed": staticmethod(lambda name: name in granted)})()
+        # The permissions are what is tested here; the data scope reads every index.
+        access = type("A", (), {"allowed": staticmethod(lambda name: name in granted),
+                                "scope": DataScope([Grant("all", ["*"])])})()
         return type("R", (), {"access": access})()
 
     kinds = lambda request: [item["kind"] for item in health.lifecycle_items(request)]  # noqa: E731

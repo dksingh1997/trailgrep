@@ -365,6 +365,10 @@ and 1.5 GB ingested, the answer held:
 | `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
 | `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
 
+A `deletion_stuck` item names its index and says how many events are left, so beside
+the permission it is listed, here and on Home, only for a caller whose
+[data scope](../admin/data-scope.md) reads that whole index.
+
 The same items are on Home under "needs attention". They do not change the status of
 the health answer: with the budget used up and everything else in order, the status
 stays `ok`. The list is empty when nothing is close, and it is read again every 15

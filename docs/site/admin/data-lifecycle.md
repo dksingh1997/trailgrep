@@ -411,8 +411,8 @@ every matching event out. The events are never shown again on a guess:
 - `attempts` counts the requests in a row that the engine did not confirm, and `note`
   has the last reason.
 - After 5 such requests the deletion has `stuck: true`. It stays hidden, the health
-  answer and Home list it as `deletion_stuck`, and the request is sent again once an
-  hour.
+  answer and Home list it as `deletion_stuck` for a caller who reads the whole index,
+  and the request is sent again once an hour.
 
 The built-in engine does not confirm a deletion in three cases, and its message says
 which: the index is damaged, another writer rewrote the index while the deletion ran,
@@ -571,7 +571,8 @@ nothing.
 
 | Request | Permission |
 |---|---|
-| `GET /v1/indexes`, `GET /v1/indexes/{name}/deletions` | `indexes:read` |
+| `GET /v1/indexes` | `indexes:read` |
+| `GET /v1/indexes/{name}/deletions` | `indexes:read`, and the caller must be able to read the whole index |
 | `PATCH /v1/indexes/{name}` (retention) | `settings:write` |
 | `POST` and `DELETE /v1/indexes/{name}/legal-hold` | `indexes:hold` |
 | `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete`, and the caller must be able to read the whole index |
@@ -594,6 +595,13 @@ The preview is refused for that caller in the same way. Both are refused before
 anything is counted, and the answer is the same whatever the filter matches: a count,
 or a refusal only where hidden events match, would tell the caller that those events
 exist.
+
+The list of an index's deletions follows the same rule, because a deletion keeps its
+filter and how many events of the whole index it matched:
+`GET /v1/indexes/{name}/deletions` answers 403 for a caller whose roles hide rows or
+fields of the index, whether or not anything was deleted. A deletion that does not
+finish (`deletion_stuck`) is listed in the health answer and on Home only for a
+caller who reads the whole index it was made in.
 
 The same caller sees the index in `GET /v1/indexes` with figures of their own. Under a
 restriction filter `events`, `earliest_at` and `latest_at` are counted by searches run
