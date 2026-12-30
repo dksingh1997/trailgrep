@@ -327,6 +327,13 @@ and proposes a prefix:
 }
 ```
 
+`scanned.truncated` is `true` when discovery did not see everything: the budget of list
+calls ran out, the folders go deeper than eight levels, or one level holds more than one
+read of it returns. Amazon S3 returns 1,000 entries of a level. A store that cannot list
+one level at a time, such as Azure Blob Storage, is read for its first 2,000 keys, so a
+folder that sorts after them is not in the answer. When `truncated` is `true`, a prefix
+that is missing from the answer may still exist: enter it yourself.
+
 `POST /v1/connections/preview` parses the newest files, or the first events of a pull
 source, with the same code that ingest uses. For a push or stream source, put one event
 in `samples` to see how it parses. For each sample event it returns the raw record, the
