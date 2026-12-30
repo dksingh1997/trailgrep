@@ -10,10 +10,22 @@ function overlayRoot() {
   return doc.getElementById("overlays") || doc.body;
 }
 
+// What is open, each as the function that closes it the way Escape does.
+const openOverlays = new Set();
+
+// Close every dialog and drawer that may be dismissed. The app calls this when the
+// address moves to another page: a dialog belongs to the page it was opened on, and
+// it used to stay on top of the next page (the Back button with a dialog open).
+// A dialog that is not dismissable stays, as it does on Escape.
+export function closeOverlays() {
+  for (const close of Array.from(openOverlays)) close();
+}
+
 function wireDialog(surface, onClose, initialFocus) {
   const doc = globalThis.document;
   const previous = doc.activeElement;
   const offTrap = trapFocus(surface);
+  openOverlays.add(onClose);
   const onKey = (event) => {
     if (event.key === "Escape" && !event.defaultPrevented) {
       event.stopPropagation();
@@ -24,6 +36,7 @@ function wireDialog(surface, onClose, initialFocus) {
   const target = initialFocus || focusable(surface.querySelector(".modal-body, .drawer-body") || surface)[0] || focusable(surface)[0] || surface;
   target.focus();
   return () => {
+    openOverlays.delete(onClose);
     offTrap();
     surface.removeEventListener("keydown", onKey);
     if (previous && typeof previous.focus === "function" && doc.contains(previous)) previous.focus();

@@ -6,7 +6,7 @@ export { input, secretInput, textarea, select, checkbox, form } from "./forms.js
 export { combobox, filterOptions } from "./combobox.js";
 export { tabs, pagination, stepper, columnPicker } from "./navigation.js";
 export { table } from "./table.js";
-export { modal, drawer, confirmDialog, confirmByTyping } from "./overlay.js";
+export { modal, drawer, confirmDialog, confirmByTyping, closeOverlays } from "./overlay.js";
 export { popover, menu, menuButton } from "./popover.js";
 export { toast, tooltip, copyButton, copyText } from "./feedback.js";
 export { badge, severityPill, statusDot, statusInfo, chip, SEVERITIES } from "./badges.js";

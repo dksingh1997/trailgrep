@@ -260,6 +260,23 @@ test("a modal takes focus, traps Tab, closes on Escape and gives focus back", ()
   assert.equal(overlays().children.length, 0);
 });
 
+test("closeOverlays closes what Escape would close, and leaves a dialog that is not dismissable", () => {
+  reset();
+  let closed = 0;
+  C.modal({ title: "Invite a user", body: h("p", null, "x"), onClose: () => (closed += 1) });
+  C.drawer({ title: "Event", body: h("p", null, "x"), onClose: () => (closed += 1) });
+  const sticky = C.modal({ title: "Working", body: h("p", null, "Wait."), dismissable: false });
+  C.closeOverlays();
+  assert.equal(closed, 2, "the modal and the drawer are closed, each once");
+  assert.equal(overlays().querySelectorAll('[role="dialog"]').length, 1, "the one that is not dismissable stays");
+  C.closeOverlays();
+  assert.equal(closed, 2, "what is closed is not closed again");
+  sticky.close();
+  assert.equal(overlays().children.length, 0);
+  C.closeOverlays();
+  assert.equal(overlays().children.length, 0, "with nothing open nothing happens");
+});
+
 test("a drawer opens beside the page, updates and closes", () => {
   reset();
   const opener = mount(C.button({ label: "Row" }));

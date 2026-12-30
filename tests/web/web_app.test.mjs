@@ -104,6 +104,35 @@ test("an administrator opens the app: shell, Home, navigation and the global sea
   await app.close();
 });
 
+test("a dialog goes with the page it was opened on, and stays through a change of the query", async (t) => {
+  const app = await boot(t);
+  const { document } = app;
+  await app.until(() => document.querySelector("section[data-panel]"), "the Home panels");
+  const { modal, drawer } = await import(join(WEB, "components", "overlay.js"));
+  const overlays = () => document.getElementById("overlays");
+
+  app.go("#/settings/usage");
+  await app.until(() => app.title().startsWith("Usage"), "the Usage page");
+  let closed = 0;
+  modal({ title: "Invite a user", body: document.createElement("p"), onClose: () => (closed += 1) });
+  drawer({ title: "Details", body: document.createElement("p"), onClose: () => (closed += 1) });
+  assert.equal(overlays().querySelectorAll('[role="dialog"]').length, 2);
+
+  // The same page with another query string: nothing closes.
+  app.go("#/settings/usage?period=30d");
+  await tick();
+  await tick();
+  assert.equal(closed, 0);
+  assert.equal(overlays().querySelectorAll('[role="dialog"]').length, 2);
+
+  // Another page, as the Back button would bring it: both are gone, each closed once.
+  app.go("#/");
+  await app.until(() => app.title().startsWith("Home"), "Home again");
+  assert.equal(closed, 2);
+  assert.equal(overlays().children.length, 0, "no dialog is left on top of the next page");
+  assert.deepEqual(app.errors, []);
+});
+
 test("Search runs against the real engine: results, click-to-filter, errors, table results, Back", async (t) => {
   const app = await boot(t, { hash: "#/search" });
   const { document } = app;

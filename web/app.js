@@ -10,6 +10,7 @@ import { ROUTES } from "./routes.js";
 import { createShell } from "./shell/shell.js";
 import { notFoundPage, forbiddenPage, crashedPage } from "./shell/syspages.js";
 import { errorPanel } from "./components/states.js";
+import { closeOverlays } from "./components/overlay.js";
 
 const appRoot = document.getElementById("app");
 let shell = null;
@@ -83,6 +84,9 @@ function show(target, page, title, navId) {
 async function onRoute(match) {
   const route = match.route;
   const paramsKey = JSON.stringify(match.params);
+  // A dialog or a drawer belongs to the page it was opened on. A change of the query
+  // string alone is the same page (a drawer may write its own state there).
+  if (match.previous && match.previous.path !== match.path) closeOverlays();
   // A page may set its own query string while it renders (Search writes its defaults to
   // the URL). That is the page talking, not a navigation: keep the newest match and hand
   // it to the page once it is mounted, instead of rendering the page a second time.
