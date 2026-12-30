@@ -21,6 +21,8 @@ MIN_FREE = "TRAILGREP_INGEST_MIN_FREE_BYTES"
 STALL = "TRAILGREP_INGEST_STALL_SECONDS"
 MERGE_MEMORY = "TRAILGREP_MERGE_MEMORY_FACTOR"
 MERGE_FORCE = "TRAILGREP_MERGE_FORCE_SEGMENTS"
+CHECK_INDEX = "TRAILGREP_INGEST_CHECK_INDEX"
+CHECK_FILES = "TRAILGREP_INGEST_CHECK_FILES"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -37,6 +39,19 @@ def pressure_wait() -> int:
 
 def reserve() -> int:
     return _number(MIN_FREE, 128 << 20, 0, 1 << 50)
+
+
+def check_index() -> bool:
+    """Whether the holder of a part that the job has nothing written down about asks
+    the index for events of its files before it reads them
+    (`ingestnode.Claimer._not_in_index`). 1, the default: it asks, and ingests
+    nothing of a part whose files the index already holds. 0: it does not ask."""
+    return _number(CHECK_INDEX, 1, 0, 1) == 1
+
+
+def check_files() -> int:
+    """How many file names one such question to the index holds."""
+    return _number(CHECK_FILES, 1000, 1, 10000)
 
 
 def _locations(destination: Any, state: Any) -> Iterable[str]:

@@ -223,6 +223,7 @@ _ingest/<job>/job.json                          the settings of the job, and the
 _ingest/<job>/parts/p0007.lease.0000000003      who holds part 7 (generation 3)
 _ingest/<job>/parts/p0007.g<number>.state.json  progress of part 7 at this generation
 _ingest/<job>/parts/p0007.g<number>.checkpoint.<epoch>  witness for the saved state
+_ingest/<job>/forgotten.json                    when the job was last forgotten (`--forget`), if ever
 ```
 
 A holder writes its own state object. Its generation is normally the lease number.
@@ -286,9 +287,33 @@ next holder takes up the same publication when the checkpoint still says what th
 first holder read, and stops with `StaleJob` when it does not: the job was then put
 back from an older copy than the index. A part whose checkpoint has no finished
 file, no counted event and no request the engine may have stored is not bound: it
-has published nothing. A loss before this release has opened the job once is not
-covered: a job folder of an earlier release that is lost before the upgrade looks
-like a new job.
+has published nothing.
+
+A loss before this release has opened the job once leaves no record to go by: a job
+folder of an earlier release that is lost before the upgrade looks like a new job.
+So does the lost state of a job on a chunk index without receipts, whose records
+never name a publication, and of a job on another engine, which keeps none. The
+holder of a part that has no state object of the job therefore asks the index itself
+before it reads a file (`Claimer._not_in_index`): a search for the events whose
+`_file` is one of the part's files, `TRAILGREP_INGEST_CHECK_FILES` (1000) names at a
+time, with a count that has to be exact. An event is a `StaleJob`, and the node
+ingests nothing more. With none, the holder writes the first checkpoint of the part
+before its first request (`_PartState.begin`): it names no file, and with the chunk
+engine it comes after the record `-` and before the witness, like every first
+checkpoint of a generation. A part without a state object is therefore one of which
+nothing was sent, and a part is asked about once. An answer for a part of the index,
+or none, fails the pass as any error does. `forget_job` writes
+`_ingest/<job>/forgotten.json` (`{"at": seconds}`) before it removes anything. The
+next `job.json` keeps it as `forgotten`, and the question then counts only events
+whose `_ingest_time` is at least the first whole second that is more than the allowed
+difference of two clocks (5 s) after it: the earlier ones are ingested again on
+purpose. `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out; a name of 255
+bytes or more, which no engine holds as one word, is not asked about. A node that
+is told to stop while it asks writes nothing and leaves the part as it found it.
+Not covered: a part of an earlier release, of an index without receipts or of
+another engine whose state was put back from an older copy and still names files.
+It cannot be told from a part whose holder was killed between a request and the
+write that follows it, and that one goes on.
 
 The version does not hold off a node of an earlier release that was running when
 this release first opened the job: it read `job.json` before. When such a node

@@ -378,7 +378,10 @@ The [production checklist](production-checklist.md) and the
   [Cloud storage](../ingestion/storage/index.md).
 - Some parts of the product read further environment variables that are not in this
   table and that the server does not validate at start. This page lists what
-  `src/trailgrep/server/config.py` defines.
+  `src/trailgrep/server/config.py` defines. The variables of an ingest node, such as
+  `TRAILGREP_INGEST_CHECK_INDEX` and `TRAILGREP_INGEST_CHECK_FILES`, are in the table
+  under "Writer readiness and resource limits" on
+  [Several machines](several-machines.md). A node checks them when it starts.
 - There is no setting for the number of worker threads.
 - A wait counted in seconds (`request_timeout`, `search_timeout_seconds`,
   `commit_timeout_secs`, `lease_timeout`) cannot be more than 31536000, a year. A longer

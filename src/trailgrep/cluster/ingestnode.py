@@ -68,6 +68,18 @@ not from the same point in time. A part that a release before these records wrot
 has none. Its first holder of this release writes one, and a checkpoint that names
 it, before it ingests anything more (`_PartState.bind`).
 
+A part that the job has nothing written down about is not taken for a new one on
+that alone, with any engine. What a job wrote down can be lost, or be put back from a
+copy older than the index, and a job of a release before these records, or of an
+engine that keeps none, has nothing with the index that says so: the next node would
+read every file of the part again and store every event of it twice. So the first
+holder of such a part asks the index for events of its files before it reads one
+(`Claimer._not_in_index`). An index that holds some is a `StaleJob`. One that holds
+none gets the first checkpoint of the part, which is written before the first request
+is sent: from then on something is written down, and the part is not asked about
+again. `forget_job` leaves the time of the forgetting with the job, and the events
+the index held by then do not count: they are the ones that are ingested again.
+
 The engine is whatever the deployment uses. With the chunk engine each claimer
 writes segments straight into the index; with another engine it sends the events to
 that engine, and `--state` says where the job is kept.
@@ -92,6 +104,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from ..core.flatten import LONG_VALUE_BYTES
 from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
                       compile_rule)
 from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
@@ -166,6 +179,16 @@ _WITNESS = ".checkpoint."
 #: How the publication begins that a holder gives a part of an earlier release: what
 #: such a release ingested has no segment to name (`_PartState.bind`).
 _LEGACY = "legacy."
+#: What `forget_job` leaves in the folder of a job: when it was forgotten. The job
+#: that is started next keeps it (`forgotten` in `job.json`).
+_FORGOTTEN = "forgotten.json"
+#: How to start over, said where a node refuses a job because the index holds events
+#: that the job has not written down, and nothing may be left to put back.
+_START_OVER = ("to start over instead, stop the nodes of the job, forget what it wrote "
+               "down (`trailgrep node ingest` with the same arguments and --forget) and "
+               "start them again: every file is then read again, and the events the "
+               "index still holds of them are stored a second time unless the index "
+               "is deleted first")
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
 
 #: What a pass came to. `_LOST`: the lease of the part ended while the claimer worked on
@@ -228,6 +251,8 @@ class NodeSettings:
         writerlimits.stall_seconds()
         writerlimits.pressure_wait()
         writerlimits.check_merge_settings()
+        writerlimits.check_index()
+        writerlimits.check_files()
 
 
 def partition_of(key: str, partitions: int) -> int:
@@ -347,6 +372,26 @@ def _further(one: FileRecord, other: FileRecord) -> FileRecord:
     return one if rank(one) >= rank(other) else other
 
 
+def _moment(value: Any) -> Optional[float]:
+    """Epoch seconds as a job keeps them; None for anything that is not a time with
+    a year of four digits, which is all a search can be asked about."""
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        return None
+    try:
+        if time.gmtime(_second_after(value)).tm_year > 9999:
+            return None
+    except (OverflowError, ValueError, OSError):
+        return None
+    return float(value)
+
+
+def _second_after(forgotten: float) -> int:
+    """The first whole second whose events were ingested after a job was forgotten,
+    on any machine: the clocks of two machines may be `MARGIN_SECONDS` apart, and
+    the node that ingested an event is not the one that forgot the job."""
+    return int(forgotten + MARGIN_SECONDS) + 1
+
+
 def _receipt_count(tokens: Iterable[Any]) -> int:
     # A segment can span many files. Never trust diagnostic fields to be
     # well-formed or hashable on a corrupted checkpoint.
@@ -407,6 +452,10 @@ class _PartState(object):
         #: Whether the part has ingested files and no record with the index yet: what
         #: `matches` found, and `bind` puts right before anything more is ingested.
         self.unbound = False
+        #: Whether `load` found no state object of this job for the part: nothing is
+        #: written down about it. Its holder asks the index before it reads a file
+        #: (`Claimer._not_in_index`) and then writes the first one (`begin`).
+        self.blank = False
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -497,6 +546,7 @@ class _PartState(object):
                         raise ValueError("cannot read ingest progress in %s" % name) from err
                     before = self.files.get(key)
                     self.files[key] = record if before is None else _further(before, record)
+            self.blank = not loaded
             if not gone or names is not None:
                 # Only the fresh, leased listing is authoritative. Preliminary
                 # listings can race compaction by the previous holder.
@@ -618,6 +668,22 @@ class _PartState(object):
             self.flush()
             self.unbound = self._dirty
         return not self.unbound
+
+    def begin(self) -> bool:
+        """Write the first checkpoint of a part that has none (`blank`), before
+        anything of it is sent: it says that the part was taken, and of no file yet.
+
+        A part without a checkpoint is one of which nothing was sent. That is what
+        lets its holder ask the index about its files (`Claimer._not_in_index`): were
+        a request sent first, a holder that stopped before the next write would
+        leave events in the index and nothing written down, and the next holder
+        could not tell that from a job whose progress was lost. False when the lease
+        ended first: nothing was written then."""
+        if self.blank:
+            self._dirty = True
+            self.flush()
+            self.blank = self._dirty
+        return not self.blank
 
     def _advance_index(self, segment: str, provisional: bool) -> None:
         assert self._index is not None and self.own is not None
@@ -1014,6 +1080,10 @@ class Claimer(object):
         self.index_progress: Optional[IndexProgress] = None
         #: The mark of the job, from `job.json`: state with another one is not read.
         self.epoch = ""
+        #: When the job of this name was last forgotten (`forget_job`), from
+        #: `job.json`; None: never. The events the index held by then are ingested
+        #: again on purpose (`_not_in_index`).
+        self.forgotten: Optional[float] = None
 
     # -- opening ---------------------------------------------------------------------
 
@@ -1058,7 +1128,8 @@ class Claimer(object):
             found = self._read_job()
             if found is None:
                 raise StaleJob("missing job for established ingest checkpoint; "
-                               "restore the job and index from the same snapshot")
+                               "restore the job and index from the same snapshot, or "
+                               + _START_OVER)
         self._agree(found)
 
     def _job(self) -> Dict[str, Any]:
@@ -1088,6 +1159,20 @@ class Claimer(object):
             raise ValueError("the settings of the ingest job %s cannot be read"
                              % (self.settings.job,))
         return found
+
+    def _read_forgotten(self) -> Any:
+        """When `forget_job` says a job of this name was forgotten; None when it was
+        not, or when what it left cannot be read: the job then counts as one that
+        was never forgotten, which asks more of the index and not less."""
+        try:
+            data = read_current(self.state_store, self.prefix + _FORGOTTEN)
+        except FileNotFoundError:
+            return None
+        try:
+            found = json.loads(data.decode("utf-8"))
+        except ValueError:
+            return None
+        return found.get("at") if isinstance(found, dict) else None
 
     def _has_progress(self) -> bool:
         """Whether a node of the job has written down anything it ingested."""
@@ -1140,6 +1225,73 @@ class Claimer(object):
         if recorded is not None and uid is not None and uid != str(recorded):
             raise StaleJob(self._stale("is not the one the job has ingested into"))
 
+    def _not_in_index(self, number: int, todo: List[ObjectInfo]) -> bool:
+        """With a part held that the job has nothing written down about, before any
+        of its files is read: the index holds no event of them. Raises StaleJob when
+        it does. False when the node was told to stop before every file was asked
+        about: the part then stays as it is, with nothing written down.
+
+        Such a part is new, or what the job wrote down about it is gone: the folder
+        of the job or its `parts/` was lost, `job.json` was lost (what is written of
+        the part then carries the mark of a job that is no more), or the folder was
+        put back from a copy that is older than the index. Nothing in the job tells
+        these apart. The index does: every event names its file (`_file`). A job of
+        this release on a chunk index with receipts is refused sooner, by the record
+        its parts keep with the index (`_PartState.matches`). A job of a release
+        before that record, and a job on an engine that keeps none, are refused here.
+
+        The count has to be exact (`exact_total`): an answer for a part of the index
+        is an error, and the pass fails and is tried again like any other. One
+        question holds `TRAILGREP_INGEST_CHECK_FILES` names. After `forget_job` only
+        events ingested after the forgetting count (`_second_after`). A name of 255
+        bytes or more is in no engine's index as a whole, and is not asked about.
+        `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out. An engine without
+        `search` cannot be asked and is trusted, as one without `index_uid` is."""
+        if not writerlimits.check_index():
+            return True
+        search = getattr(self.engine, "search", None)
+        if search is None:
+            return True
+        from ..engine.contract import exact_total
+
+        names = [info.key for info in todo
+                 if len(info.key.encode("utf-8", "surrogatepass")) < LONG_VALUE_BYTES]
+        since: List[Dict[str, Any]] = []
+        if self.forgotten is not None:
+            # In whole seconds: below one, engines cut a range on this field differently.
+            since.append({"range": {"_ingest_time": {"gte": time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(_second_after(self.forgotten)))}}})
+        step = writerlimits.check_files()
+        for at in range(0, len(names), step):
+            if self.stop.is_set():
+                return False
+            query = {"bool": {"filter": [{"terms": {"_file": names[at:at + step]}}] + since}}
+            self.monitor.advancing()
+            held = exact_total(search([self.rule.index], {
+                "size": 0, "track_total_hits": True, "query": query}))
+            self.monitor.advancing()
+            if not held:
+                continue
+            one = ""
+            try:
+                hits = search([self.rule.index], {"size": 1, "query": query})["hits"]["hits"]
+                one = " (%s is one)" % (hits[0]["_source"]["_file"],)
+            except Exception:  # noqa: BLE001 - the refusal does not depend on the example
+                pass
+            raise StaleJob(
+                "the index %s already holds %d event%s of files of part %d that the "
+                "ingest job %s has nothing written down about%s: what the job wrote "
+                "down was lost or put back from a copy that is older than the index, "
+                "or a job of another name has ingested these files. The node ingests "
+                "nothing more, because every such event would be stored twice. To go "
+                "on where the job stood, stop its nodes and put what it wrote down "
+                "(%s) back as it was when the index was last written; %s. To leave "
+                "this question out, start the nodes with %s=0"
+                % (self.rule.index, held, "" if held == 1 else "s", number,
+                   self.settings.job, one, self.prefix.rstrip("/"), _START_OVER,
+                   writerlimits.CHECK_INDEX))
+        return True
+
     def _same(self, found: Dict[str, Any], name: str, value: Any) -> None:
         if found.get(name) != value:
             raise ValueError(
@@ -1174,8 +1326,13 @@ class Claimer(object):
         key = self.prefix + "job.json"
         mine = self._job()
         if found is None:
-            body = json.dumps(dict(mine, created=self.clock(), index_uid=self.uid,
-                                   epoch=os.urandom(8).hex()), sort_keys=True).encode("utf-8")
+            new = dict(mine, created=self.clock(), index_uid=self.uid,
+                       epoch=os.urandom(8).hex())
+            # A job of this name that was forgotten: the new one keeps when.
+            forgotten = _moment(self._read_forgotten())
+            if forgotten is not None:
+                new["forgotten"] = forgotten
+            body = json.dumps(new, sort_keys=True).encode("utf-8")
             made = put_if_absent(self.state_store, key, body)
             if made is None and not self.state_store.exists(key):
                 self.state_store.put(key, body)
@@ -1194,6 +1351,7 @@ class Claimer(object):
                 and self._has_progress():
             raise StaleJob(self._stale("is not the one the job has ingested into"))
         self.epoch = str(found.get("epoch") or "")
+        self.forgotten = _moment(found.get("forgotten"))
         # What a job of version 1 did not know, and the index of a job that has
         # ingested nothing yet, are written down now.
         known = dict(found, v=STATE_VERSION)
@@ -1389,6 +1547,15 @@ class Claimer(object):
                 return False
 
             state.writable = held
+            # A part with nothing written down: the index must not hold its files
+            # already, and its first checkpoint comes before its first request.
+            if state.blank:
+                if not self._not_in_index(number, todo):
+                    return _BUSY        # told to stop: nothing was sent or written
+                if not state.begin():
+                    self.monitor.inc("lease_lost_total")
+                    report["errors"].append("the lease of part %d was lost" % (number,))
+                    return _LOST
             # A part of an earlier release gets its record with the index now, with
             # the lease held and before any of it is sent (`_PartState.bind`).
             if not state.bind():
@@ -1965,6 +2132,12 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
     job: `job.json` goes first, and the one the next node writes has another mark
     (`epoch`) than the state that node wrote down.
 
+    The time of the forgetting stays in the folder of the job (`forgotten.json`) and
+    goes into the `job.json` of the job that is started next. Its nodes ask the
+    index about the files of a part before they read them, and without it they
+    would take the events the index holds for ones whose progress was lost
+    (`Claimer._not_in_index`): with it, only events ingested later count.
+
     Returns `{"job", "states"}`: the name and how many state objects were removed.
     """
     settings.check()
@@ -1989,6 +2162,10 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
             % (len(held), "" if len(held) == 1 else "s", settings.job,
                "is" if len(held) == 1 else "are", ", ".join(sorted(set(held))[:5]),
                int(settings.lease_seconds + MARGIN_SECONDS)))
+    # Before anything is removed: when the job was forgotten. The job that is started
+    # next keeps it, and does not take the events the index holds by now for ones
+    # whose progress was lost (`Claimer._not_in_index`).
+    store.put(prefix + _FORGOTTEN, json.dumps({"at": clock()}).encode("utf-8"))
     if getattr(claimer.engine, "name", None) == "chunk" and claimer.engine.index_exists(
             claimer.rule.index):
         progress = IndexProgress.for_job(claimer.engine, claimer.rule.index,
