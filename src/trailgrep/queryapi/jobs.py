@@ -8,6 +8,18 @@ State (status, progress, row count, error, owner, expiry) is a record of the sto
 until the job expires; a job found in the store without them (the server restarted) is
 reported as `failed` with the code `job_lost`.
 
+More than one process. Two server processes may share a data directory (an `api` and a
+`worker` process, or a standby; `trailgrep.server.role`), and each has a manager of its
+own over the one store. A job belongs to the process that made it: its record names
+that process (`holder`) and when it last said it was alive (`holder_at`, written every
+`BEAT_SECONDS` for each job the process holds). Another process leaves such a job
+alone: it does not end it as lost when it sweeps, lists or reads. It ends it only when
+the holder is known to be gone: it gave the job up when it stopped, it has said nothing
+for `HOLDER_SILENT_SECONDS`, or it ran on this machine and its process no longer
+exists. A request for the rows of a job that another live process holds is refused
+with 409 `job_elsewhere`: the rows are in that process's memory, and an answer of
+"done" with no rows would read as an empty result.
+
 Status: `queued` -> `running` -> `done`, `failed` or `cancelled`.
 
 Progress. A query that is only a filter is run over slices of its time range, newest
@@ -70,7 +82,10 @@ start of its range, from one count of what is left; it is never a guess from row
 import inspect
 import json
 import math
+import os
 import queue
+import secrets
+import socket
 import threading
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
@@ -103,6 +118,11 @@ MAX_RESULT_BYTES = 512 << 20
 #: with events and with table rows read back from JSON: 5.9 and 6.0.
 MEMORY_PER_TEXT_BYTE = 6
 SWEEP_SECONDS = 60
+#: A process says this often, on every job it holds, that it is alive (`JobManager.beat`).
+BEAT_SECONDS = 15
+#: A job whose process has said nothing for this long is lost. Several beats and a
+#: sweep fit in it, so a process that is busy or was paused for a moment keeps its jobs.
+HOLDER_SILENT_SECONDS = 90
 #: A job has no deadline of its own: the server gives each query a job runs the deadline
 #: every search has. The budget a worker opens only carries the job's cancel signal to
 #: the running search, and a budget needs a time: this one, which no search reaches.
@@ -130,6 +150,16 @@ RESULT_DROPPED = {
     "message": "The server needed the memory this job's rows took for newer results (the "
                "server setting query_jobs_max_result_bytes), so the rows were dropped. Run "
                "the query again."}
+
+
+def _place() -> Optional[str]:
+    """Where this process's id can be looked up (`trailgrep.store.lease.place_of`), or
+    None when that cannot be said: then no holder is taken for gone by its process id."""
+    try:
+        from ..store.lease import place_of
+        return place_of(socket.gethostname())
+    except Exception:  # noqa: BLE001 - then only the silence of a holder says it is gone
+        return None
 
 
 def _setting(app: Any, name: str, default: int) -> int:
@@ -227,6 +257,12 @@ class JobManager(object):
         self._threads = []  # type: List[threading.Thread]
         self._stopped = False
         self._swept_at = None  # type: Optional[float]
+        #: This process among those that share the store: the mark its jobs carry.
+        self._holder = "p_" + secrets.token_hex(8)
+        self._pid = os.getpid()
+        self._place = _place()
+        self._beats = threading.Event()  # set: the thread that beats is to end
+        self._beater = None  # type: Optional[threading.Thread]
 
     # -- the API -----------------------------------------------------------------
 
@@ -254,6 +290,9 @@ class JobManager(object):
             "max_scan": max_scan, "source": source, "status": "queued", "progress": 0.0,
             "rows": 0, "more": False, "error": None, "created_at": now, "started_at": None,
             "finished_at": None, "expires_at": None,
+            # The process that runs it and holds its rows, and its last sign of life.
+            "holder": self._holder, "holder_at": now, "holder_pid": self._pid,
+            "holder_place": self._place,
         }
         # One step under the lock: the counts, the record and its run. Counted apart from
         # the creating, requests that arrive together would each count before any had
@@ -285,6 +324,13 @@ class JobManager(object):
         record = self._owned(principal, job_id)
         if offset < 0 or limit < 1:
             raise bad_request("`offset` must be 0 or more and `limit` at least 1.", "offset")
+        with self._lock:
+            here = record.id in self._runs
+        if not here and record.body.get("status") in ACTIVE + ("done",):
+            # Not lost (`_owned` asked), so another process that is alive holds it.
+            raise QueryApiError(409, "job_elsewhere", "Another server process of this data "
+                                "directory runs this job and holds its rows. Ask the "
+                                "process that started it.")
         return self._view(record, offset, min(limit, MAX_PAGE),
                           self._scope_now(principal, [record]))
 
@@ -362,16 +408,62 @@ class JobManager(object):
         for record in store.list_all(KIND, {"record": "job", "status": list(ACTIVE) + ["done"]}):
             self._lost(record)
 
+    def beat(self) -> None:
+        """Say on every job this process holds that the process is alive, so that
+        another process on the same store does not take the job for lost. And hear what
+        another process did to one of them: a job it cancelled stops here at its next
+        check, and the rows of one it removed are dropped."""
+        now = self.app.now()
+        with self._lock:
+            held = list(self._runs.items())
+
+        def alive(body: Dict[str, Any]) -> None:
+            if body.get("holder") == self._holder \
+                    and body.get("status") in ACTIVE + ("done",):
+                body["holder_at"] = now
+        for job_id, run in held:
+            found = self._mutate(job_id, alive)
+            if found is None:
+                with self._lock:
+                    if self._runs.get(job_id) is run:
+                        del self._runs[job_id]
+                        self._active.pop(job_id, None)
+                        self._release(run)
+                run.cancel.set()
+            elif found.body.get("status") in ("cancelled", "failed"):
+                run.cancel.set()
+
+    def _beating(self) -> None:
+        while not self._beats.wait(BEAT_SECONDS):
+            try:
+                self.beat()
+            except Exception as err:  # noqa: BLE001 - the next beat tries again
+                self.app.log("query jobs did not say they are alive: %s: %s"
+                             % (type(err).__name__, err))
+
     def stop(self) -> None:
         with self._lock:
             self._stopped = True
             threads, self._threads = self._threads, []
+            held = list(self._runs)
             for run in self._runs.values():
                 run.cancel.set()
+        self._beats.set()
         for _ in threads:
             self._queue.put(None)
         for thread in threads:
             thread.join(2.0)
+
+        # The rows go with this process. Its jobs are given up, so that the next
+        # process to see one ends it as lost at once and does not wait for a silence.
+        def give_up(body: Dict[str, Any]) -> None:
+            if body.get("holder") == self._holder:
+                body["holder"] = None
+        for job_id in held:
+            try:
+                self._mutate(job_id, give_up)
+            except Exception:  # noqa: BLE001 - a store that is closing: silence says it
+                break
 
     # -- records -----------------------------------------------------------------
 
@@ -391,28 +483,56 @@ class JobManager(object):
         return expires is not None and expires <= now
 
     def _lost(self, record: Any) -> Optional[Any]:
-        """A job whose rows this process does not hold cannot finish or be read: end it
-        as failed. Returns the changed record, or None when the job is not lost."""
+        """A job whose rows no process holds cannot finish or be read: end it as failed.
+        Returns the changed record, or None when the job is not lost: this process holds
+        it, or another one that is alive does (`_elsewhere`)."""
         with self._lock:
             held = record.id in self._runs
-        if held or record.body.get("status") not in ACTIVE + ("done",):
+        if held or record.body.get("status") not in ACTIVE + ("done",) \
+                or self._elsewhere(record.body):
             return None
-        return self._end(record.id, "failed", {
+        # Asked again inside the change: its holder may have said it is alive since
+        # the record was read.
+        ended = self._end(record.id, "failed", {
             "code": "job_lost", "message": "The server restarted before this job's result "
                                            "was read. Start the query again."},
-            over=ACTIVE + ("done",))
+            over=ACTIVE + ("done",), unless=self._elsewhere)
+        if ended is not None and ended.body.get("status") in ACTIVE + ("done",):
+            return None
+        return ended
+
+    def _elsewhere(self, body: Dict[str, Any]) -> bool:
+        """Whether another process that is alive holds the job. Not when the job names
+        no holder (it was given up, or an earlier release made it), when it names this
+        process, when the holder has been silent for too long, or when it ran on this
+        machine and its process no longer exists."""
+        holder = body.get("holder")
+        if not holder or holder == self._holder:
+            return False
+        seen = body.get("holder_at")
+        if isinstance(seen, bool) or not isinstance(seen, (int, float)) \
+                or abs(self.app.now() - seen) >= HOLDER_SILENT_SECONDS:
+            return False
+        pid = body.get("holder_pid")
+        if self._place and body.get("holder_place") == self._place and pid != self._pid:
+            from ..store.lease import pid_gone
+            if pid_gone(pid):
+                return False
+        return True
 
     def _end(self, job_id: str, status: str, error: Optional[Dict[str, Any]],
              rows: Optional[int] = None, more: bool = False, over: Tuple[str, ...] = ACTIVE,
-             keep_times: bool = False) -> Optional[Any]:
+             keep_times: bool = False, unless: Any = None) -> Optional[Any]:
         """Write the final state of a job whose status is one of `over`; any other job
         stays as it ended, so one that is cancelled stays cancelled. `keep_times`: a job
-        that had ended keeps the time it ended and the time it expires."""
+        that had ended keeps the time it ended and the time it expires. `unless`: asked
+        with the record as it is at the moment of the change; true leaves the job as it
+        is."""
         now = self.app.now()
         ttl = settings.load(self.app)["job_ttl_seconds"]
 
         def change(body: Dict[str, Any]) -> None:
-            if body.get("status") not in over:
+            if body.get("status") not in over or (unless is not None and unless(body)):
                 return
             body["status"] = status
             body["error"] = error
@@ -596,6 +716,12 @@ class JobManager(object):
 
     def _start_workers(self) -> None:
         """Called with the lock held."""
+        if self._beater is None:
+            # Its own thread, and not the scheduler's tick: a process without the worker
+            # lease runs no ticks, and it is the one whose jobs another process sweeps.
+            self._beater = threading.Thread(target=self._beating, daemon=True,
+                                            name="trailgrep-query-job-beat")
+            self._beater.start()
         while len(self._threads) < self.workers:
             thread = threading.Thread(target=self._work, name="trailgrep-query-job-%d"
                                       % len(self._threads), daemon=True)
