@@ -9,7 +9,7 @@
 import { h, debounce, replace } from "../../lib/dom.js";
 import { button, errorPanel, input, notice, queryEditor, segmented, select, textarea, toast } from "../../components/index.js";
 import { errInfo, loadFailure, noAccess, pageHead, section, stateSlot, words } from "../alerts/kit.js";
-import { RULE_SEVERITIES, applyForm, formValues, newRuleDoc, sortErrors, suggestId, toYaml } from "./model.js";
+import { RULE_SEVERITIES, applyForm, besideField, formValues, newRuleDoc, sortErrors, suggestId, toYaml } from "./model.js";
 import { backtestPanel, testsPanel } from "./runs.js";
 
 export function render(context) {
@@ -124,8 +124,8 @@ export function render(context) {
       rest = sorted.other;
       for (const name of Object.keys(sorted.byField)) {
         const err = sorted.byField[name];
-        if (name === "query") query.setError({ message: err.message, position: typeof err.position === "number" ? err.position : null });
-        else if (f[name]) f[name].setError(err.message);
+        if (name === "query") query.setError({ message: besideField(err.message), position: typeof err.position === "number" ? err.position : null });
+        else if (f[name]) f[name].setError(besideField(err.message));
       }
     }
     replace(

@@ -103,7 +103,7 @@ test("the editor: choosing first seen shows its fields, and the server's refusal
   type(el.querySelector('input[name="baseline"]'), "100d");
   await tick(450);
   const error = (name) => textOf(el.querySelector('input[name="' + name + '"]').closest(".field").querySelector(".field-error"));
-  assert.equal(error("baseline"), "may be at most 90d");
+  assert.equal(error("baseline"), "This may be at most 90d", "a message that opens with a verb gets a subject beside the field");
   assert.match(error("scope"), /is in `fields` too/);
   assert.match(textOf(el.querySelector(".detections-query-field .qe-error")), /a new_value rule's query is a filter only/);
   assert.deepEqual(a11yProblems(document), []);
