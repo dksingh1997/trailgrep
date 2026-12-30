@@ -8,7 +8,7 @@ import { flattenEvent } from "../../lib/jsonview.js";
 import { printable } from "../../lib/safe.js";
 import { formatDateTime } from "../../lib/time.js";
 import { button, chartFrame, columnPicker, jsonTree, notice, segmented, table, timeChart, topN, truthMarks } from "../../components/index.js";
-import { chartFor, columnChoices, eventSummary, eventsShown, nextLimit, resultKind } from "./model.js";
+import { chartFor, columnChoices, eventSummary, eventsShown, nextLimit, resultKind, resultQuery } from "./model.js";
 
 const JSON_PAGE = 25;
 const flatCache = new WeakMap();
@@ -118,7 +118,9 @@ export function resultsView(opts) {
 
   function showTable(state) {
     const result = state.result;
-    const chart = chartFor(result, state.text);
+    // The query that gave the table says how to draw it (`timechart ... by`, `top`), not
+    // what stands in the editor now: that may have been typed since and never run.
+    const chart = chartFor(result, resultQuery(state).text);
     const display = chart ? state.display : "table";
     toolbar.append(h("span", { class: "search-results-count" }, formatNumber(result.rows.length) + (result.rows.length === 1 ? " row" : " rows")), h("span", { class: "grow" }));
     if (chart) {

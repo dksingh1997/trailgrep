@@ -375,6 +375,7 @@ def engine_move(ctx: Context) -> int:
         said = output.one_line(err)
         raise CliError("%s%s. Check --to-url." % (said[:1].upper(), said[1:]))
     reports = result["indexes"]
+    _keep_origins(ctx, reports)
     shown["indexes"] = reports
     shown["ok"] = bool(result["ok"])
     lines = ["", output.table(reports, RESULT_COLUMNS, empty="Nothing to move.")]
@@ -400,6 +401,38 @@ def engine_move(ctx: Context) -> int:
         raise CliError("%d of %d indexes did not verify: %s. The server still uses %s at "
                        "%s." % (len(failed), len(reports), ", ".join(failed), here, here_url))
     return 0
+
+
+def _keep_origins(ctx: Context, reports: List[Dict[str, Any]]) -> None:
+    """An index that verified is told which index it is a copy of, so that `trailgrep
+    ingest` does not send it the files of that one again (`engine.move`). For an
+    engine with no place for it (`origins_kept` is false in the report) it is written
+    into the data directory, beside what that command remembers about its files,
+    which is where it looks. A data directory that cannot be written makes it a note
+    of the report."""
+    todo = [report for report in reports
+            if report.get("ok") and report.get("origins") and not report.get("origins_kept")
+            and report.get("target_uid") is not None]
+    if not todo:
+        return
+    import sqlite3
+    from trailgrep.ingest.runner import note_origins
+    from trailgrep.ingest.state import SqliteFileState
+    try:
+        os.makedirs(ctx.data_dir, exist_ok=True)
+        state = SqliteFileState(os.path.join(ctx.data_dir, "ingest.db"))
+        try:
+            for report in todo:
+                note_origins(state, report["target_uid"], report["origins"])
+        finally:
+            state.close()
+    except (OSError, sqlite3.Error) as err:
+        for report in todo:
+            report.setdefault("notes", []).append(
+                "the new engine has no place to keep which index this one is a copy of, "
+                "and the data directory %s could not be written (%s): the first "
+                "`trailgrep ingest` for the new engine reads every file again"
+                % (ctx.data_dir, getattr(err, "strerror", None) or err))
 
 
 # --------------------------------------------------------------------------- engine compact

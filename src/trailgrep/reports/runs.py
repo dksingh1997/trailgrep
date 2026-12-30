@@ -1,6 +1,7 @@
 """The run log: the last runs of every report, with their status and their output.
 
     log = RunLog("/var/lib/trailgrep/reports.db", keep=20)
+    log.claim(run, files)                  # a scheduled run: False when its due time is taken
     log.add(run, files)                    # run: a dict with id, report_id, started_at
     log.list("rep_...")                    # newest first
     log.files("rrun_...")                  # [{"name", "content_type", "data"}]
@@ -8,6 +9,13 @@
 The metadata store has no kind for report runs, so they live in their own SQLite file
 next to it (`<data_dir>/reports.db`), or in memory when the app has no data folder.
 Only the newest `keep` runs of a report are kept; older ones go with their output.
+
+A scheduled run takes its due time with `claim`, in the transaction that records the
+run, and a due time that is taken is not given out again: a second process that reads
+the same file gets False and makes no run of its own. A run that is to be sent is
+claimed before the send, as a run whose outcome is not recorded yet, and `add` writes
+what happened over it. So a report that went out is never sent again for the same due
+time: not when the record cannot be completed, and not when the process ends in between.
 """
 
 import json
@@ -60,41 +68,82 @@ class RunLog(object):
 
     # -- writing --------------------------------------------------------------------------
 
-    def add(self, run: Mapping[str, Any], files: Sequence[Mapping[str, Any]] = ()) -> None:
-        """Record a finished run and its output, then drop the report's oldest runs
-        beyond `keep`. `run["slot"]` is the scheduled time in epoch seconds, or None for
-        a run someone started by hand."""
-        body = {key: value for key, value in run.items() if key != "slot"}
+    def _rollback(self) -> None:
+        """End a transaction that failed. SQLite has ended it already after some
+        failures (a full disk): asking again would raise, and hide the reason."""
+        if self._conn.in_transaction:
+            self._conn.execute("ROLLBACK")
+
+    def claim(self, run: Mapping[str, Any], files: Sequence[Mapping[str, Any]] = ()) -> bool:
+        """Take the due time of a scheduled run and record the run with its output.
+        False when the due time was taken already, by an earlier run or by another
+        process: then nothing is recorded, and nothing may be sent for it. The check and
+        the write are one transaction, so two processes cannot both get True."""
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                self._conn.execute(
-                    "INSERT INTO runs (id, report_id, slot, body) VALUES (?, ?, ?, ?)",
-                    (run["id"], run["report_id"], run.get("slot"),
-                     json.dumps(body, separators=(",", ":"), sort_keys=True)))
-                for position, item in enumerate(files):
-                    self._conn.execute(
-                        "INSERT INTO files (run_id, position, name, content_type, data) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (run["id"], position, item["name"], item["content_type"],
-                         sqlite3.Binary(bytes(item["data"]))))
-                if run.get("slot") is not None:
-                    # kept apart from the runs, so pruning never forgets a slot that ran
-                    known = self._conn.execute(
-                        "SELECT slot FROM slots WHERE report_id = ?",
-                        (run["report_id"],)).fetchone()
-                    if known is None or known[0] < float(run["slot"]):
-                        self._conn.execute(
-                            "INSERT OR REPLACE INTO slots (report_id, slot) VALUES (?, ?)",
-                            (run["report_id"], float(run["slot"])))
-                old = self._conn.execute(
-                    "SELECT id FROM runs WHERE report_id = ? ORDER BY seq DESC LIMIT -1 "
-                    "OFFSET ?", (run["report_id"], self.keep)).fetchall()
-                self._drop([row[0] for row in old])
+                known = self._conn.execute("SELECT slot FROM slots WHERE report_id = ?",
+                                           (run["report_id"],)).fetchone()
+                if known is not None and known[0] >= float(run["slot"]):
+                    self._conn.execute("COMMIT")
+                    return False
+                self._write(run, files)
+                self._conn.execute("COMMIT")
+                return True
+            except Exception:
+                self._rollback()
+                raise
+
+    def add(self, run: Mapping[str, Any], files: Sequence[Mapping[str, Any]] = ()) -> None:
+        """Record a finished run and its output, then drop the report's oldest runs
+        beyond `keep`. `run["slot"]` is the scheduled time in epoch seconds, or None for
+        a run someone started by hand. A run that was recorded before it was sent
+        (`claim`) is written over: its output is kept as it is."""
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                held = self._conn.execute("SELECT 1 FROM runs WHERE id = ?",
+                                          (run["id"],)).fetchone()
+                if held is None:
+                    self._write(run, files)
+                else:
+                    self._conn.execute("UPDATE runs SET body = ? WHERE id = ?",
+                                       (self._body(run), run["id"]))
                 self._conn.execute("COMMIT")
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback()
                 raise
+
+    @staticmethod
+    def _body(run: Mapping[str, Any]) -> str:
+        return json.dumps({key: value for key, value in run.items() if key != "slot"},
+                          separators=(",", ":"), sort_keys=True)
+
+    def _write(self, run: Mapping[str, Any], files: Sequence[Mapping[str, Any]]) -> None:
+        """Insert a run, its output and its due time inside the caller's transaction,
+        then drop the report's oldest runs beyond `keep`."""
+        self._conn.execute(
+            "INSERT INTO runs (id, report_id, slot, body) VALUES (?, ?, ?, ?)",
+            (run["id"], run["report_id"], run.get("slot"), self._body(run)))
+        for position, item in enumerate(files):
+            self._conn.execute(
+                "INSERT INTO files (run_id, position, name, content_type, data) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (run["id"], position, item["name"], item["content_type"],
+                 sqlite3.Binary(bytes(item["data"]))))
+        if run.get("slot") is not None:
+            # kept apart from the runs, so pruning never forgets a slot that ran
+            known = self._conn.execute(
+                "SELECT slot FROM slots WHERE report_id = ?",
+                (run["report_id"],)).fetchone()
+            if known is None or known[0] < float(run["slot"]):
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO slots (report_id, slot) VALUES (?, ?)",
+                    (run["report_id"], float(run["slot"])))
+        old = self._conn.execute(
+            "SELECT id FROM runs WHERE report_id = ? ORDER BY seq DESC LIMIT -1 "
+            "OFFSET ?", (run["report_id"], self.keep)).fetchall()
+        self._drop([row[0] for row in old])
 
     def _drop(self, run_ids: Sequence[str]) -> None:
         for run_id in run_ids:
@@ -112,7 +161,7 @@ class RunLog(object):
                 self._conn.execute("DELETE FROM slots WHERE report_id = ?", (report_id,))
                 self._conn.execute("COMMIT")
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback()
                 raise
             return len(found)
 

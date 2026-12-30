@@ -121,7 +121,9 @@ uploaded and a `meta.json` that describes it. Beside the folders there is one em
 Because a store is only files, the directory can be a local disk, a network mount or a
 folder that you sync from object storage. Programs that write to the same directory
 must be able to lock a file in it. On a mount that has no file locks, a write is refused
-with a message that says so; reading needs no lock.
+with a message that says so; reading needs no lock. On a system that has no file locks at
+all, such as Windows, writers take turns only inside one program. Let only one program
+at a time write to the directory there.
 
 ## Manage tables
 
@@ -179,6 +181,13 @@ time.
   directory while they switch a table. The upload is copied and checked before that,
   so a large file keeps nobody waiting. The options that a `put` keeps are those of the
   table it replaces when its turn comes.
+- A writer does not wait for its turn without end. If the lock is not free within
+  `TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS`, the call raises `LookupTableBusy`. Nothing was
+  changed and nothing is left behind, so make the same call again. The default is 30
+  seconds. You can set it from 0, which means not to wait at all, to 3600. A program
+  reads the setting once, when it starts. The lock is held only for the switch, which
+  takes a moment, so a writer that runs out of time has met one that is stuck or a
+  directory that answers very slowly.
 - Readers do not wait for writers and never fail because a table is being replaced. If
   a table is replaced several times while a reader is opening it, the reader reads the
   newest version.
@@ -187,6 +196,16 @@ time.
   that a table already has keeps it too.
 - A `delete` leaves an upload to the same table that is still under way alone. When
   that upload finishes, the table exists again with the new content.
+- The copy of an upload that a writer left behind when it died is removed by the next
+  writer of that table. A writer that is alive holds a lock on its copy, so it is
+  never taken for dead, however slow it is. Writers inside one program know each
+  other's copies without that lock. A copy that nobody holds a lock on is
+  removed when it was last written more than `TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS`
+  ago. The default is 3600 seconds. You can set it from 60 to 2592000, which is 30
+  days. A program reads the setting once, when it starts. The time decides only for a
+  writer that holds no lock on its copy, which is a server of an earlier release
+  during an upgrade. While such a server writes to the directory, do not set the time
+  below what it needs to check its largest table.
 - A writer that makes its new content from the table it read (rows added to it, a feed
   merged into it) passes `replaces`, the `version` of the table it read, or `None` when
   there was none: `store.put(name, file, replaces=version)`. If another writer has
@@ -209,6 +228,26 @@ and then calls the store, which takes `.lock` for the moment of the switch. The 
 always taken first, and the store never asks for a gate, so the two cannot block each
 other. A threat feed and a program of your own that uses the store take only `.lock`.
 Readers take neither lock.
+
+A request to the API that does not get `.lock` in time is answered with 503
+`lookup_table_busy`, as one that does not get its gate in time is: nothing was changed,
+so send it again. A threat feed that does not get it in time has failed that refresh
+with the reason, its table is as it was, and it is fetched again in the next round.
+
+The server keeps the key column, the key type and the description of a table in two
+places. Its own record of the table holds them for the API and for queries. The
+table's folder holds them for the steps that run at ingest. The server keeps the two
+equal:
+
+- A change of these options through the API writes the folder first and the record
+  after it. If the record cannot be written, the request is answered with 409
+  `lookup_table_changed` and the folder gets the options of the record back.
+- If a server stops between the two, or a program of your own changes the options
+  with `store.update` or `store.put`, the record takes the options of the folder the
+  next time the server looks at the table files. It looks when it starts, every 60
+  seconds, and after each refresh of a threat feed. A threat feed writes its own
+  three options at every refresh, so options that you set on a feed's table through
+  the API last until the feed is refreshed.
 
 A step that names a table with `table` follows replacements while ingest runs. It asks
 the store at most once every 30 seconds, so a new version is in use within about 30
