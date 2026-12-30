@@ -90,8 +90,11 @@ class Store(AuditMixin, UsageMixin):
         self._tables = set()  # type: Set[str]
         #: kind: the hooks called inside the transaction of every change (`on_change`).
         self._change_hooks = {}  # type: Dict[str, List[Callable[[Dict[str, Any]], Any]]]
-        #: Hooks that raised. A hook never fails the change it was told about.
+        #: Hooks that raised. A hook fails the change it was told about only when it was
+        #: registered with `must`.
         self.change_hook_errors = 0
+        #: The hooks that fail the change when they raise (`on_change(..., must=True)`).
+        self._must_hooks = []  # type: List[Callable[[Dict[str, Any]], Any]]
         if not self._memory:
             folder = os.path.dirname(os.path.abspath(self.path))
             os.makedirs(folder, exist_ok=True)
@@ -549,7 +552,8 @@ class Store(AuditMixin, UsageMixin):
 
     # --- change hooks ------------------------------------------------------------------
 
-    def on_change(self, kind: str, hook: Callable[[Dict[str, Any]], Any]) -> None:
+    def on_change(self, kind: str, hook: Callable[[Dict[str, Any]], Any],
+                  must: bool = False) -> None:
         """Call `hook(change)` for every create, update and delete of a record of `kind`.
 
         The hook runs inside the transaction of the change, on the thread that makes
@@ -559,11 +563,18 @@ class Store(AuditMixin, UsageMixin):
         fields dropped) and `before` or `after` is None for a create or a delete. A hook
         that raises is counted (`change_hook_errors`) and the change still goes through.
         `touch` (volatile bookkeeping) calls no hook.
+
+        must: the hook writes what has to be written with the change or not at all (an
+        outbox row that says the change is to be told). When such a hook raises, the
+        change fails: the error leaves the call that made the change, and the change is
+        undone with everything its hooks wrote.
         """
         self._spec(kind)
         if not callable(hook):
             raise TypeError("a change hook is a callable")
         self._change_hooks.setdefault(kind, []).append(hook)
+        if must:
+            self._must_hooks.append(hook)
 
     def _changed(self, op: str, spec: KindSpec, record_id: str,
                  old: Optional[Dict[str, Any]], new: Optional[Dict[str, Any]],
@@ -581,6 +592,8 @@ class Store(AuditMixin, UsageMixin):
                     hook(change)
             except Exception:  # noqa: BLE001 - a listener must not fail the change
                 self.change_hook_errors += 1
+                if any(hook is found for found in self._must_hooks):
+                    raise                      # unless the change is not whole without it
 
     # --- update, delete ----------------------------------------------------------------
 

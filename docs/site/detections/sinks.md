@@ -360,6 +360,11 @@ store in the same transaction as the change of the case, and it stays there unti
 delivery record is written for every sink. The process that does the background work
 looks every 5 seconds and sends what waits, oldest first. This means:
 
+- A change of a case whose message cannot be written is not made. If the store cannot
+  take the message, for example because the database has no room left, the request that
+  opens the case, changes its status or its owner, or merges it fails with an error. The
+  case stays as it was, and the server log names the case and the reason. No change of a
+  case goes untold without anyone noticing.
 - A full alert queue does not hold a case message back. A case message never gets a
   delivery record with the reason `queue_full`, and it is not counted as dropped.
 - A process that is killed loses no case message. The next process sends the message to

@@ -8,6 +8,8 @@ Nothing in `trailgrep.cases` calls this. The store tells it about every change o
 record (`Store.on_change`), inside the transaction of that change. An event (a case was
 opened, its status changed, it got an owner) is written to the outbox there, so it is
 committed with the change and undone with it. Any server process may make the change.
+A change whose event cannot be written is not made: it fails with the error of the
+write, so that no change of a case goes untold in silence.
 
 The process that does the background work drains the outbox every few seconds. Each
 event becomes a message (`trailgrep.sinks.cases`) and is sent as an alert is, with what
@@ -282,10 +284,11 @@ def install(app: Any) -> bool:
                 box.add(messages.TOPIC, messages.outbox_body(
                     event, change["id"], after, entry, boxes.MAX_BODY_BYTES))
         except Exception as err:
-            # The store counts this and lets the change through. Say that the change
-            # will not be told, or nothing would.
-            app.log("a change of the case %s will not be told to the destinations: its "
-                    "event could not be written to the outbox: %s: %s"
+            # A change that cannot be told is not made: the store undoes it and gives
+            # this error to whoever asked for the change (`on_change(..., must=True)`).
+            # An event is never left out in silence.
+            app.log("a change of the case %s was refused: its event for the destinations "
+                    "could not be written to the outbox: %s: %s"
                     % (change.get("id"), type(err).__name__, err))
             raise
         if box.trimmed > work.trim_said:
@@ -294,7 +297,7 @@ def install(app: Any) -> bool:
             work.trim_said = box.trimmed
 
     try:
-        register("cases", changed)
+        register("cases", changed, must=True)
     except Exception as err:  # noqa: BLE001 - a store without the kind: nothing to tell
         app.log("case messages are off: %s: %s" % (type(err).__name__, err))
         return False
