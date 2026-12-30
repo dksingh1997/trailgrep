@@ -735,8 +735,25 @@ What to know before you rely on jobs:
   with status 429 and the code `too_many_jobs`, also when many requests arrive at the
   same moment. A job that ended or that you cancelled no longer counts. The server
   setting `query_jobs_max_per_owner` changes the number.
+- **The server takes a hundred jobs.** That many may be queued or running for all
+  callers together. The next one is refused with status 429 and the code
+  `job_queue_full`, whoever sends it. Try again when some have finished. The server
+  setting `query_jobs_max_active` changes the number.
 - **Rows are kept in memory.** They are gone when the server restarts. A job that lost
   its rows shows the status `failed` with the code `job_lost`. Run it again.
+- **That memory has a limit.** The rows of all jobs together may take 512 MiB, or what
+  the server setting `query_jobs_max_result_bytes` says. The server estimates it: six
+  bytes for each byte of a row written as JSON. When the rows a job has just read do
+  not fit, results of finished jobs are dropped until they do. The caller that holds
+  the most gives way first, and of its results the one that was read longest ago. A
+  job whose result was dropped shows the status `failed` with the code
+  `result_dropped`. Run it again. Read the rows of a finished job soon, and remove a
+  job when you have them.
+- **A caller that holds little is not pushed out by one that holds a lot.** When your
+  job is the one that reads and you already hold the most, with no finished result
+  left to drop, the job keeps the rows that fit. It ends as `done` with `more` set to
+  `true`, and a note in `result.meta.notes` names the setting. The rows of a job that
+  still runs are never dropped.
 - **Rows expire.** A job and its rows are removed one hour after it ends.
 - **A job is bound by the same scan limit as any query.** A job does not read more
   events for a query with stages than `POST /v1/query` does. It only saves you from
@@ -806,6 +823,8 @@ HTTP/1.1 200 OK
 | Rows kept by one job | 10,000 by default, at most 100,000 | The workspace setting `query`, key `job_max_rows` |
 | Time a finished job is kept | One hour | The workspace setting `query`, key `job_ttl_seconds` |
 | Jobs queued or running for one owner | 10 | The server setting `query_jobs_max_per_owner` |
+| Jobs queued or running for all callers | 100 | The server setting `query_jobs_max_active` |
+| Memory for the rows of all jobs | 512 MiB, estimated | The server setting `query_jobs_max_result_bytes` |
 | History entries for one person | 200 | The workspace setting `query`, key `history_per_user` |
 
 The errors these endpoints return are listed in [Limits and errors](errors.md). To follow

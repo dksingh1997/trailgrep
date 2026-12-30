@@ -6,7 +6,7 @@ order: 5
 
 # Server configuration
 
-The Trailgrep server has fifty-six settings and three secrets. Each setting has a default
+The Trailgrep server has fifty-eight settings and three secrets. Each setting has a default
 that works on one machine, so a first install needs none of them. This page lists all
 of them, where a value can come from, and what the server answers when one is wrong.
 
@@ -83,6 +83,8 @@ processes and the `trailgrep` command read as well.
 | `query_max_scan_limit` | `TRAILGREP_QUERY_MAX_SCAN_LIMIT` | `5000000` | Most events any one query may read |
 | `query_max_limit` | `TRAILGREP_QUERY_MAX_LIMIT` | `10000` | Most events one query may return |
 | `query_jobs_max_per_owner` | `TRAILGREP_QUERY_JOBS_MAX_PER_OWNER` | `10` | Most background query jobs one caller may have queued or running, from 1 to 100,000. The next one is refused with 429 `too_many_jobs`. See [Saved queries, history, export and jobs](../query/saved-and-jobs.md) |
+| `query_jobs_max_active` | `TRAILGREP_QUERY_JOBS_MAX_ACTIVE` | `100` | Most background query jobs queued or running in one server process, for all callers together, from 1 to 100,000. The next one is refused with 429 `job_queue_full` |
+| `query_jobs_max_result_bytes` | `TRAILGREP_QUERY_JOBS_MAX_RESULT_BYTES` | `536870912` (512 MiB) | Memory the rows held by background query jobs may take in one server process, from 1 MiB to 1 TiB. It is an estimate: six bytes for each byte of a row written as JSON. When the rows of a job do not fit, the results of finished jobs are dropped, oldest first, and a job that still does not fit keeps the rows that do |
 | `scheduler` | `TRAILGREP_SCHEDULER` | `true` | Run the background jobs (ingestion, rule evaluation, housekeeping) in this process |
 | `access_log` | `TRAILGREP_ACCESS_LOG` | `true` | Write one log line for each request |
 | `trust_proxy` | `TRAILGREP_TRUST_PROXY` | `false` | Take the caller's address from `X-Forwarded-For`. Turn on only behind a proxy you run |
@@ -345,7 +347,7 @@ silently. A file with `listn: x` and a `secret_key` line gave:
 
 ```text
 2 settings need fixing:
-  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_jobs_max_per_owner, query_max_limit, query_max_scan, query_max_scan_limit, rate_limit, request_timeout, role, scheduler, search_allow_partial_results, search_max_aggregation_bytes, search_max_buckets, search_max_concurrent, search_max_queue_bytes, search_queue_size, search_queue_timeout_ms, search_timeout_seconds, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
+  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_jobs_max_active, query_jobs_max_per_owner, query_jobs_max_result_bytes, query_max_limit, query_max_scan, query_max_scan_limit, rate_limit, request_timeout, role, scheduler, search_allow_partial_results, search_max_aggregation_bytes, search_max_buckets, search_max_concurrent, search_max_queue_bytes, search_queue_size, search_queue_timeout_ms, search_timeout_seconds, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
   - secret_key does not belong in the config file; set TRAILGREP_SECRET_KEY in the environment instead
 ```
 

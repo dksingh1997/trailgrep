@@ -439,6 +439,33 @@ def _too_many_jobs(server: Any) -> Any:
             server.wait(as_json(body_text(response))["job_id"])
 
 
+def _job_queue_full(server: Any) -> Any:
+    """Ten callers with ten jobs each that cannot finish, then one more caller."""
+    import threading
+    gate = threading.Event()
+    real = server.app.query
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        gate.wait(20.0)
+        return real(*args, **kwargs)
+
+    server.app.query = held
+    made = []  # type: List[Any]
+    try:
+        for number in range(10):
+            person = server.person("caller%d" % number)
+            made.extend(server.send("POST", "/v1/query/jobs", dict(DAY, query="bob | count"),
+                                    person) for _ in range(10))
+        assert [response.status for response in made] == [202] * 100
+        return server.send("POST", "/v1/query/jobs", dict(DAY, query="bob | count"),
+                           server.person("one-more"))
+    finally:
+        server.app.query = real
+        gate.set()
+        for response in made:
+            server.wait(as_json(body_text(response))["job_id"])
+
+
 def _internal_error(server: Any) -> Any:
     def broken(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("a bug")
@@ -514,6 +541,7 @@ REPRODUCTIONS = {
     "method_not_allowed": lambda server: server.send("GET", "/v1/query"),
     "version_conflict": _version_conflict,
     "too_many_jobs": _too_many_jobs,
+    "job_queue_full": _job_queue_full,
     "internal_error": _internal_error,
     "engine_error": _engine_error,
     "unavailable": _unavailable,

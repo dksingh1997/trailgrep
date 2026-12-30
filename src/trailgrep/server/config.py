@@ -119,6 +119,10 @@ SETTINGS = {
     "query_max_limit": ("int", 10000, "Most events one query may return"),
     "query_jobs_max_per_owner": ("int", 10, "Most background query jobs one caller may "
                                             "have queued or running"),
+    "query_jobs_max_active": ("int", 100, "Most background query jobs queued or running "
+                                          "in one server process"),
+    "query_jobs_max_result_bytes": ("int", 512 << 20, "Estimated memory the rows held by "
+                                                      "background query jobs may take"),
     "scheduler": ("bool", True, "Run service ticks and housekeeping in this process"),
     "access_log": ("bool", True, "Write one log line per request"),
     "trust_proxy": ("bool", False, "Take the caller's address from X-Forwarded-For; turn "
@@ -213,7 +217,9 @@ CHOICES = {"role": ("auto", "api", "worker"), "log_format": ("text", "json")}
 _RANGES = {"search_max_concurrent": (1, 1024), "search_queue_size": (0, 10000),
            "search_queue_timeout_ms": (1, 600000), "detect_backtest_workers": (1, 16), "backfill_workers": (1, 32),
            "landed_retention_days": (0, 36500),
-           "query_jobs_max_per_owner": (1, 100000)}
+           "query_jobs_max_per_owner": (1, 100000),
+           "query_jobs_max_active": (1, 100000),
+           "query_jobs_max_result_bytes": (1 << 20, 1 << 40)}
 #: Number settings that 0 does not make sense for.
 _ABOVE_ZERO = ("search_timeout_seconds", "commit_timeout_secs", "lease_timeout")
 #: Settings that are a wait in seconds, and the longest one that is taken. No machine can
