@@ -27,6 +27,23 @@ MAX_AGE_SECONDS = 5.0
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+class NotWritable(ValueError):
+    """An event that can never be written as a line of a buffer object, however often
+    it is tried: text UTF-8 cannot hold (half of a surrogate pair), a value JSON has no
+    form for, or nesting deeper than the writer goes. It says nothing about the store."""
+
+
+def encode_event(event: Dict[str, Any]) -> bytes:
+    """The line of a buffer object for one event, as `PushBuffer.add` writes it. Raises
+    `NotWritable`, so that a caller with many events can leave that one out and hand
+    the lines of the others to `PushBuffer.add_line`."""
+    try:
+        return json.dumps(event, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    except (ValueError, TypeError, RecursionError) as err:   # UnicodeError is a ValueError
+        raise NotWritable("the event cannot be written as JSON in UTF-8 (%s)"
+                          % (type(err).__name__,))
+
+
 def object_key(prefix: str, source: str, when: datetime, name: Optional[str] = None) -> str:
     """Build the key of a collect buffer object.
 
@@ -76,6 +93,10 @@ class PushBuffer(object):
     def add(self, event: Dict[str, Any]) -> Optional[str]:
         """Buffer one event. Returns the key of the object written, if this caused a flush."""
         line = json.dumps(event, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return self.add_line(line)
+
+    def add_line(self, line: bytes) -> Optional[str]:
+        """Buffer one event that is already a line (`encode_event`). Returns as `add`."""
         with self._lock:
             if not self._lines:
                 self._oldest = self._clock()
