@@ -49,7 +49,9 @@ const PAGES = [
 
 async function settle(app) {
   // Loading states are skeletons or aria-busy blocks; the page is ready when none is left.
-  await app.until(() => app.main() && app.main().querySelectorAll('.skeleton, [aria-busy="true"]').length === 0 && textOf(app.main()).trim().length > 0, "the page " + app.hash() + " to finish loading", 20000);
+  // Every page here is opened for the first time on its server, and the first list of
+  // connections reads the thousand files of the rule packs: the server's work, and its limit.
+  await app.until(() => app.main() && app.main().querySelectorAll('.skeleton, [aria-busy="true"]').length === 0 && textOf(app.main()).trim().length > 0, "the page " + app.hash() + " to finish loading", SERVER_WORK_WAIT_MS);
   await tick(20);
 }
 
