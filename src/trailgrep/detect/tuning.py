@@ -26,7 +26,8 @@ from .alerting import epoch, iso
 from .rules import MAX_WINDOW_SECONDS, SEVERITIES, Rule, format_span, parse_span
 
 __all__ = ["MuteSet", "TuningError", "effective_rule", "check_override", "check_window",
-           "window_view", "override_view", "pack_of", "OVERRIDE_KEYS", "MAX_WINDOW_DAYS"]
+           "window_view", "override_view", "pack_of", "mutes", "OVERRIDE_KEYS",
+           "MAX_WINDOW_DAYS"]
 
 OVERRIDE_KEYS = ("severity", "dedup")
 MAX_WINDOW_DAYS = 90
@@ -159,11 +160,20 @@ def window_view(window: Dict[str, Any], now: Optional[float] = None) -> Dict[str
     out = {"id": window.get("id"), "scope": window.get("scope"),
            "target": window.get("target"), "start": iso(window["start"]),
            "end": iso(window["end"]), "reason": window.get("reason"),
-           "author": window.get("by"), "created_at": window.get("at")}
+           "author": window.get("by"), "created_at": window.get("at"),
+           "mutes_active": window.get("agreed", True) is not False}
     if now is not None:
         out["state"] = "ended" if window["end"] <= now else (
             "active" if window["start"] <= now else "scheduled")
     return out
+
+
+def mutes(window: Dict[str, Any], rule: Rule) -> bool:
+    """Whether a window that covers `rule` mutes it. A window that was made without
+    `rules:promote` (on a rule in staging or paused, or on a pack without an active
+    rule) never mutes an active rule: not one that is promoted later, and not one that
+    comes into the pack later. Someone who may promote makes the window for that."""
+    return rule.status != "active" or window.get("agreed", True) is not False
 
 
 class MuteSet(object):
@@ -179,12 +189,14 @@ class MuteSet(object):
         return sum(len(found) for found in self._by.values())
 
     def for_rule(self, rule: Rule) -> List[Dict[str, Any]]:
-        """Every window that covers this rule: its own and those of its pack."""
+        """Every window that mutes this rule: its own and those of its pack, without
+        the ones that do not mute it as it is now (`mutes`)."""
         found = list(self._by.get(("rule", rule.id), ()))
         pack = pack_of(rule)
         if pack is not None:
             found.extend(self._by.get(("pack", pack), ()))
-        return sorted(found, key=lambda window: (window["start"], str(window.get("id"))))
+        return sorted((window for window in found if mutes(window, rule)),
+                      key=lambda window: (window["start"], str(window.get("id"))))
 
     def active(self, rule: Rule, moment: float) -> Optional[Dict[str, Any]]:
         """The window that mutes `rule` at `moment`, or None. With several, the one that
@@ -320,7 +332,8 @@ class Tuning(object):
                                "Muting an active rule" if scope == "rule"
                                else "Muting a pack with active rules")
             window = self.state.add_window(scope, target, start, end, reason,
-                                           _actor_name(actor), iso(self.now()))
+                                           _actor_name(actor), iso(self.now()),
+                                           agreed=bool(can_promote))
         self._changed()
         return window
 

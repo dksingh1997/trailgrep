@@ -169,7 +169,7 @@ A key that is not a field. The message offers the likely spelling:
 | `secret_unread` | A threat feed cannot be deleted now, because a feed saved after it has a stored secret this server cannot read, and the delete would lose it | Delete the feed the message names first, or make its secret readable |
 | `builtin_index` | A built-in index cannot be deleted | |
 | `tests_failed` | A rule cannot be made active because its inline tests fail | Fix the rule or its tests. See [Staging and promotion](../detections/staging-and-promotion.md) |
-| `rule_changed` | A rule was changed by another request while this one was promoting it; it was not promoted | Read the rule again and repeat the request if it is still wanted. See [Staging and promotion](../detections/staging-and-promotion.md) |
+| `rule_changed` | A rule was changed by another request while this one was promoting it, or while a sync was checking its archive; nothing was promoted or synced | Read the rule again and repeat the request if it is still wanted. See [Staging and promotion](../detections/staging-and-promotion.md) and [Detection as code](../detections/detection-as-code.md) |
 | `idempotency_key_reused` | The `Idempotency-Key` was already used for another path or body | Use a new key for a new request. See [Idempotency and safe retries](idempotency.md) |
 | `idempotency_in_progress` | A request with this `Idempotency-Key` is still running | Wait for the second in `Retry-After` and send it again |
 | `idempotency_access_changed` | The first request with this `Idempotency-Key` succeeded, but your data scope has changed since. Its answer is not shown again and the request is not run again | Look up what the first request made, or send it again with a new key |

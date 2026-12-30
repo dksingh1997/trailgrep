@@ -222,6 +222,10 @@ triaged like anything else:
   back to staging or deleted in the meantime opens no alert and sends nothing, although
   its line still says what it would have raised. If that happens after some of its
   alerts were opened, those stay and the rest are counted under `alerts_not_opened`.
+  Nothing more is recorded for the rule from then on, not even a detection that a
+  maintenance window mutes or that an earlier alert of its group covers.
+- With `notify`, an alert goes to the sinks the rule names at the moment the alert is
+  opened. A sink that was taken off the rule while the hunt ran is not sent the alert.
 - At most 1,000 alerts are opened by one hunt, and at most 200 for one rule. What is
   over is counted under `alerts_not_opened`; narrow the selection and run again.
 - [Maintenance windows](tuning-and-exceptions.md) apply: what falls

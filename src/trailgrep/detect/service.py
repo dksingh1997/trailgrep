@@ -69,7 +69,8 @@ from .store import StoreDetectionStore
 from .stream import StreamMatcher
 from .sync import sync_rules
 from .systemquery import system_runner
-from .tuning import MuteSet, Tuning, effective_rule, override_view, pack_of, window_view
+from .tuning import (MuteSet, Tuning, effective_rule, mutes, override_view, pack_of,
+                     window_view)
 
 __all__ = ["NAME", "TICK_SECONDS", "create", "DetectService", "DEFAULT_LAG_SECONDS",
            "DEFAULT_CATCH_UP_SECONDS", "DEFAULT_CATCH_UP_BUDGET_SECONDS"]
@@ -584,7 +585,8 @@ class DetectService(object):
         muted now."""
         now = self.now() if now is None else now
         windows = self.tuning.windows_of_rule(rule.id, pack_of(rule))
-        active = [window for window in windows if window["start"] <= now < window["end"]]
+        active = [window for window in windows if window["start"] <= now < window["end"]
+                  and mutes(window, rule)]
         effective = effective_rule(rule, self.state.override(rule.id))
         return {
             "overrides": override_view(rule, self.state.override(rule.id)),
@@ -1010,12 +1012,17 @@ class DetectService(object):
             pass
         return job
 
-    def _alerting(self, rule_id: str) -> bool:
-        """Whether the stored rule is active at this moment. A check of past data runs
-        for a long time on the rules it loaded when it began; one of them may have been
-        paused, sent back to staging or deleted since."""
-        found = self.store.find("rules", rule_id)
-        return found is not None and (found.body.get("status") or "active") == "active"
+    def _alerting(self, rule_id: str) -> Optional[Rule]:
+        """The stored rule when it is active at this moment, else None. A check of past
+        data runs for a long time on the rules it loaded when it began; one of them may
+        have been paused, sent back to staging, deleted, replaced by something that does
+        not load, or pointed at other sinks since."""
+        from trailgrep.api import ApiError
+        try:
+            stored = self.rulebook.get(rule_id)[0]
+        except ApiError:                # there is none, or it does not load
+            return None
+        return stored if stored.status == "active" else None
 
     def open_backtest_alerts(self, rule: Rule, found: Dict[str, Any], notify: bool = False,
                              actor: Any = None, backtest_id: Optional[str] = None,
@@ -1033,13 +1040,16 @@ class DetectService(object):
         opened; the rest are `not_opened`.
 
         `rule` is the copy the backtest ran on. Whether the rule is active is asked of
-        the store again here, and once more in the transaction that opens each alert:
-        a rule that was paused or deleted while the backtest ran opens nothing, and
-        what is left when it is paused halfway is `not_opened`.
+        the store again here, and once more in the transaction that writes each alert
+        and each detection that is recorded without one: a rule that was paused or
+        deleted while the backtest ran opens and records nothing, and what is left when
+        it is paused halfway is `not_opened`. The sinks are the ones the stored rule
+        names in that transaction, not the ones the copy named: an alert is not sent
+        to a sink that was taken off the rule while the backtest ran.
         Returns `{"opened", "existing", "muted", "not_opened"}`."""
         from .store import _actor_name
         counts = {"opened": 0, "existing": 0, "muted": 0, "not_opened": 0}
-        if rule.status != "active" or not self._alerting(rule.id):
+        if rule.status != "active" or self._alerting(rule.id) is None:
             return counts               # only an active rule raises alerts
         now = self.now()
         with self._lock:
@@ -1069,25 +1079,40 @@ class DetectService(object):
                 if muted is not None:
                     record.update(suppressed=True, muted=True,
                                   maintenance_window=muted.get("id"))
+                # The rule is read in the transaction that writes: a pause that was
+                # answered is seen here, and nothing is recorded for the rule after it.
+                live: List[Optional[Rule]] = [None]
                 if record["suppressed"]:
-                    if not self.detections.add_detection(record):
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        added = live[0] is not None and self.detections.add_detection(record)
+                    if live[0] is None:
+                        counts["not_opened"] += 1
+                    elif not added:
                         counts["existing"] += 1
                     else:
                         counts["muted" if muted is not None else "existing"] += 1
                     continue
-                # The detection and its alert together, so that neither is left alone,
-                # and the rule read with them: a pause that was answered is seen here.
-                # With `notify` the delivery is written in that transaction too.
-                live = [True]
+                # The detection and its alert together, so that neither is left alone.
+                # With `notify` the delivery is written in that transaction too, for
+                # the sinks the stored rule names there.
 
                 def open_alert(one: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     with self.store.transaction():
                         live[0] = self._alerting(rule.id)
-                        return self.detections.add_alerted(one) if live[0] else None
+                        if live[0] is None:
+                            return None
+                        one.pop("sinks", None)
+                        if live[0].sinks:
+                            one["sinks"] = list(live[0].sinks)
+                        return self.detections.add_alerted(one)
+
+                def told() -> Dict[str, Any]:
+                    return dict(rule.to_dict(), sinks=list(live[0].sinks))
 
                 if raise_alert(self.deliverer if notify else None, open_alert, record,
-                               rule.to_dict) is None:
-                    counts["existing" if live[0] else "not_opened"] += 1
+                               told) is None:
+                    counts["existing" if live[0] is not None else "not_opened"] += 1
                     continue
                 counts["opened"] += 1
                 try:
@@ -1102,6 +1127,7 @@ class DetectService(object):
         return counts
 
     def sync(self, data: Any, actor: Any = None, **options: Any) -> Dict[str, Any]:
+        options.setdefault("now", self.now())
         report = sync_rules(self.store, data, actor, lookups=self._lookups(), **options)
         if report.get("applied"):
             try:

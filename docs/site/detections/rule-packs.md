@@ -494,7 +494,12 @@ with `400`. An unknown pack id is answered with `404`.
 | `GET /v1/rule-packs`, `GET /v1/rule-packs/{id}` | `rules:read` |
 | `POST /v1/rule-packs/{id}/install` | `rules:write` |
 | The same with `"status": "active"` | `rules:write` and `rules:promote` |
-| `POST /v1/rule-packs/{id}/status` with `{"status": ...}` | `rules:write`, and `rules:promote` for `active`, and for `paused` when the pack has an active rule |
+| `POST /v1/rule-packs/{id}/status` with `{"status": ...}` | `rules:write`, and `rules:promote` for `active`, for `paused` when the pack has an active rule, and for `staging` when the pack has an active or a paused rule |
+
+Without `rules:promote` a request for `paused` or `staging` on such a pack is refused
+with 403 and no rule is changed, as the same request is for one rule: the caller could
+otherwise take a whole pack out of service, and delete its rules once they are in
+staging.
 
 A caller without `rules:promote` can still upgrade a pack. Active rules that the upgrade
 rewrites go back to `staging` and are listed under `demoted`, which is what happens when

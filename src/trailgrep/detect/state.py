@@ -59,7 +59,7 @@ _SCHEMA = (
     "rule_id TEXT PRIMARY KEY, body TEXT NOT NULL, at TEXT, by TEXT)",
     "CREATE TABLE IF NOT EXISTS maintenance_windows ("
     "id TEXT PRIMARY KEY, scope TEXT NOT NULL, target TEXT NOT NULL, starts REAL NOT NULL, "
-    "ends REAL NOT NULL, reason TEXT, by TEXT, at TEXT)",
+    "ends REAL NOT NULL, reason TEXT, by TEXT, at TEXT, agreed INTEGER NOT NULL DEFAULT 1)",
     "CREATE INDEX IF NOT EXISTS maintenance_target ON maintenance_windows (scope, target)",
     "CREATE TABLE IF NOT EXISTS rule_last_runs ("
     "rule_id TEXT PRIMARY KEY, at REAL NOT NULL, body TEXT NOT NULL)",
@@ -87,6 +87,19 @@ _SCHEMA = (
     "name TEXT PRIMARY KEY, body TEXT NOT NULL)",
 )
 _ROLLUP_TABLES = ("rollup_minutes", "rollup_ids", "rollup_rules")
+#: How often the overrides and the maintenance windows were changed: one number in the
+#: file, which a trigger raises in the statement that changes a row of either table. So
+#: it goes up for every writer of the file, whichever process or method that is.
+_REVISION_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS state_revision ("
+    "id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL)",
+    "INSERT OR IGNORE INTO state_revision (id, n) VALUES (1, 0)",
+) + tuple(
+    "CREATE TRIGGER IF NOT EXISTS revision_%s_%s AFTER %s ON %s "
+    "BEGIN UPDATE state_revision SET n = n + 1 WHERE id = 1; END"
+    % (table, event.lower(), event, table)
+    for table in ("rule_overrides", "maintenance_windows")
+    for event in ("INSERT", "UPDATE", "DELETE"))
 
 
 def open_state(app: Any) -> "DetectState":
@@ -106,13 +119,15 @@ def _dump(value: Any) -> str:
 
 class DetectState(object):
     """Safe to use from several threads. `revision` goes up with every change to the
-    overrides or the maintenance windows, so a reader can tell when to look again."""
+    overrides or the maintenance windows, so a reader can tell when to look again. The
+    number is kept in the file: a change that another process made to the same file
+    raises it for this one too, which is how a server that evaluates rules learns of an
+    override or a window that was set through another server on the data directory."""
 
     def __init__(self, path: str = ":memory:", max_versions: int = MAX_VERSIONS) -> None:
         self.path = path
         self.persistent = path != ":memory:"
         self.max_versions = max(2, int(max_versions))
-        self.revision = 0
         self._lock = threading.RLock()
         self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
                                    check_same_thread=False)
@@ -121,6 +136,23 @@ class DetectState(object):
             self._db.execute("PRAGMA synchronous=NORMAL")
         for statement in _SCHEMA:
             self._db.execute(statement)
+        # A file from before windows said whether their maker could promote: those
+        # windows were made under the rule of that time and keep muting what they muted.
+        if "agreed" not in [row[1] for row in self._db.execute(
+                "PRAGMA table_info(maintenance_windows)")]:
+            try:
+                self._db.execute("ALTER TABLE maintenance_windows ADD COLUMN agreed "
+                                 "INTEGER NOT NULL DEFAULT 1")
+            except sqlite3.OperationalError:      # another process added it meanwhile
+                pass
+        for statement in _REVISION_SCHEMA:
+            self._db.execute(statement)
+
+    @property
+    def revision(self) -> int:
+        """How often the overrides and the maintenance windows were changed, by anyone
+        who has the file open. Read from the file each time it is asked."""
+        return int(self._all("SELECT n FROM state_revision WHERE id = 1")[0][0])
 
     def close(self) -> None:
         with self._lock:
@@ -319,7 +351,6 @@ class DetectState(object):
                     "at = excluded.at, by = excluded.by", (rule_id, _dump(values), at, by))
             else:
                 self._db.execute("DELETE FROM rule_overrides WHERE rule_id = ?", (rule_id,))
-            self.revision += 1
         return dict(values, at=at, by=by) if values else None
 
     # -- maintenance windows ------------------------------------------------------
@@ -327,27 +358,32 @@ class DetectState(object):
     @staticmethod
     def _window(row: tuple) -> Dict[str, Any]:
         return {"id": row[0], "scope": row[1], "target": row[2], "start": row[3],
-                "end": row[4], "reason": row[5], "by": row[6], "at": row[7]}
+                "end": row[4], "reason": row[5], "by": row[6], "at": row[7],
+                "agreed": bool(row[8])}
 
     def add_window(self, scope: str, target: str, start: float, end: float,
                    reason: Optional[str] = None, by: Optional[str] = None,
-                   at: Optional[str] = None) -> Dict[str, Any]:
+                   at: Optional[str] = None, agreed: bool = True) -> Dict[str, Any]:
+        """agreed: whoever makes the window has `rules:promote`. A window made without
+        it never mutes an active rule (`trailgrep.detect.tuning.mutes`)."""
         if scope not in ("rule", "pack"):
             raise ValueError("scope must be rule or pack")
         identity = "mw_" + os.urandom(8).hex()
         with self._lock:
             self._db.execute(
                 "INSERT INTO maintenance_windows (id, scope, target, starts, ends, reason, by, "
-                "at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (identity, scope, target, float(start), float(end), reason, by, at))
-            self.revision += 1
-        return self._window((identity, scope, target, float(start), float(end), reason, by, at))
+                "at, agreed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (identity, scope, target, float(start), float(end), reason, by, at,
+                 1 if agreed else 0))
+        return self._window((identity, scope, target, float(start), float(end), reason, by, at,
+                             agreed))
 
     def windows(self, scope: Optional[str] = None, target: Optional[str] = None,
                 after: Optional[float] = None) -> List[Dict[str, Any]]:
         """Maintenance windows, earliest start first. `after` leaves out the ones that
         ended at or before that time."""
-        sql = "SELECT id, scope, target, starts, ends, reason, by, at FROM maintenance_windows"
+        sql = ("SELECT id, scope, target, starts, ends, reason, by, at, agreed "
+               "FROM maintenance_windows")
         clauses, args = [], []  # type: List[str], List[Any]
         for name, value in (("scope", scope), ("target", target)):
             if value is not None:
@@ -361,7 +397,7 @@ class DetectState(object):
         return [self._window(row) for row in self._all(sql + " ORDER BY starts, id", args)]
 
     def window(self, identity: str) -> Optional[Dict[str, Any]]:
-        rows = self._all("SELECT id, scope, target, starts, ends, reason, by, at "
+        rows = self._all("SELECT id, scope, target, starts, ends, reason, by, at, agreed "
                          "FROM maintenance_windows WHERE id = ?", (identity,))
         return self._window(rows[0]) if rows else None
 
@@ -372,16 +408,12 @@ class DetectState(object):
             changed = self._db.execute(
                 "UPDATE maintenance_windows SET ends = ? WHERE id = ? AND ends > ?",
                 (float(at), identity, float(at))).rowcount
-            if changed:
-                self.revision += 1
         return bool(changed)
 
     def delete_window(self, identity: str) -> bool:
         with self._lock:
             removed = self._db.execute("DELETE FROM maintenance_windows WHERE id = ?",
                                        (identity,)).rowcount
-            if removed:
-                self.revision += 1
         return bool(removed)
 
     # -- forgetting --------------------------------------------------------------
@@ -410,8 +442,6 @@ class DetectState(object):
             removed += self._db.execute(
                 "DELETE FROM maintenance_windows WHERE scope = 'rule' AND target = ?",
                 (rule_id,)).rowcount
-            if removed:
-                self.revision += 1
         return removed
 
     def reset_runs(self, rule_id: str) -> int:

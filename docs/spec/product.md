@@ -220,7 +220,10 @@ fields) and `trailgrep.server.visibility` (records made from events).
     `staging` and a sync need `rules:promote`. Without it, a change to what an active
     rule detects is saved and sends the rule back to `staging`. A maintenance window,
     an override and an exception on an **active** rule need `rules:promote` too; on a
-    rule in `staging` or paused, `rules:write` is enough. Removing an exception needs
+    rule in `staging` or paused, `rules:write` is enough. So do another `pack` or other
+    `tags` for an active rule (a pack's maintenance windows mute its rules, sinks route
+    by tag), and sending a pack with an active or a paused rule back to `staging`. A
+    window made without `rules:promote` never mutes an active rule. Removing an exception needs
     `rules:write` only.
   - `POST /v1/rules/backtest` reads events as the caller. With `open_alerts` it also
     needs `alerts:write` and an unrestricted data scope (403 with `reason: data_scope`
