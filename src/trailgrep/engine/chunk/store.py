@@ -154,6 +154,10 @@ LISTING_TRIES = 8
 LOOKS = 8
 #: How many of the files a folder does not list are named when a look gives up on it.
 UNLISTED_NAMED = 3
+#: When a listing shows no commit record of an index that had one: how many records
+#: after the newest this process has read are asked for by their names
+#: (`IndexFolder._unlisted`). A reader is behind by the commits since its last look.
+RECORDS_AHEAD = 16
 #: For `IndexFolder.write`: the segment is written for the index as it is now.
 CURRENT: Any = object()
 #: Whether an index that is created goes by receipts (`receipt.py`): `0` switches them
@@ -675,6 +679,9 @@ class IndexFolder(object):
         #: The receipts the last look found that nothing needs (`Survey.spare`,
         #: `Survey.stray`), by their names.
         self._spare: List[str] = []
+        #: The newest commit record a look of this object has read: its number and
+        #: the index it is for (`_unlisted`).
+        self._record_read: Optional[Tuple[int, Optional[str]]] = None
         #: The ids of the segments the last look found without a receipt of any kind
         #: (`Survey.unacked`).
         self._unacked: Any = frozenset()
@@ -941,6 +948,8 @@ class IndexFolder(object):
                 continue          # rewritten since it was listed: look again
             found = self._sorted(every, sizes, record, unread, records, uid, strict,
                                  receipts, gated)
+            if found.record is not None:
+                self._record_read = (found.record.number, found.record.index)
             if (found.lost or found.resized or found.unread) and not go_on:
                 # Once more before the index is called damaged: the listing may be
                 # from before the record, or the segment from before a newer record
@@ -1138,7 +1147,16 @@ class IndexFolder(object):
         virtual machine or mounted over a network can leave out names of files that
         are there while others are added and removed, and do so twice in a row: a
         segment that a receipt or the record names, or the newest record, by which
-        the segments of the one before it were removed. The index is not damaged."""
+        the segments of the one before it were removed, or the only record there is.
+        The index is not damaged."""
+        if found.unread and found.record is None and self._record_read is not None:
+            # No record is listed, and this process has read one: that one, or one
+            # of those that took its place since, is asked for by its name.
+            number, index = self._record_read
+            for ahead in range(RECORDS_AHEAD + 1):
+                name = name_of(number + ahead, index)
+                if os.path.exists(os.path.join(self.path, name)):
+                    return [name]
         if not found.lost:
             return []
         names = [key + SUFFIX for key in found.lost
@@ -1607,6 +1625,32 @@ class IndexFolder(object):
                 raise EngineError("chunk engine: cannot remove the receipt %s of the index "
                                   "%s: %s" % (name, self.name, err))
 
+    def _settle_one(self, segment: Segment) -> None:
+        """Before a segment is removed: remove the receipt that says it is published,
+        by the name such a receipt has.
+
+        The receipts a commit and a sweep remove are those their look listed. A
+        folder that is shared into a virtual machine or mounted over a network can
+        leave a name out of a listing, and the receipt of a segment that was merged
+        away then stood on with no record that spoke for it: every look after that
+        found a published segment that is not stored, and called the index damaged.
+        A receipt that is not empty stays. It is a cancellation, which is kept for
+        the writer it answers, or a reservation, which its writer settles."""
+        try:
+            name = receipt_name(segment.id, segment.size, segment.index_uid)
+        except ValueError:
+            return                # an id no receipt can be named for
+        path = os.path.join(self.path, name)
+        try:
+            if os.path.getsize(path):
+                return
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            raise EngineError("chunk engine: cannot remove the receipt %s of the index "
+                              "%s: %s" % (name, self.name, err))
+
     def start(self, uid: Optional[str]) -> None:
         """With the lock held, before the settings of a new index are written: write
         its first commit record, which names no segment. From its first moment the
@@ -1819,8 +1863,10 @@ class IndexFolder(object):
         self._delete(segments)
 
     def _delete(self, segments: Sequence[Segment]) -> None:
-        """Remove segment files that are not part of the index."""
+        """Remove segment files that are not part of the index. The receipt that
+        says a segment is published goes before the segment, by its name."""
         for segment in segments:
+            self._settle_one(segment)
             try:
                 os.unlink(segment.path)
             except FileNotFoundError:

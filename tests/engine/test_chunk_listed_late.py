@@ -16,6 +16,17 @@ when it is asked for by its name was listed late: the look is repeated, for a
 bounded time. So it is when the commit record after the one the look went by is
 there: the segments the look misses were merged away by it. A segment that is not
 there, with no newer record, is damage, at once, as before.
+
+A listing that shows no commit record at all, of an index whose record this process
+has read before, is treated the same way: that record, and those after it, are asked
+for by their names.
+
+A listing that leaves out the receipt of a published segment did worse. The one that
+merged the segment away wrote a commit record that did not speak for it, removed
+the segment, and left the receipt, which its look had not listed. From then on every
+look found a published segment that is not stored: the index was called damaged for
+good, with all its events in the merged segment. Now the receipt of a segment is
+removed by its name before the segment is.
 """
 
 import os
@@ -207,3 +218,76 @@ def test_a_segment_listed_late_once_needs_no_wait(tmp_path, monkeypatch):
     writer.ingest("t", [event(1)])
     late(monkeypatch, other, 1, segments(writer))
     assert ids(other) == ["1"]
+
+
+def test_a_receipt_a_listing_left_out_does_not_outlive_its_segment(tmp_path, monkeypatch):
+    writer, other = pair(tmp_path)
+    writer.ingest("t", [event(1)])
+    # The second batch is published and no commit record names it: its receipt does.
+    monkeypatch.setattr(writer, "_maintain", lambda *args, **kwargs: None)
+    writer.ingest("t", [event(2)])
+    monkeypatch.undo()
+    folder = os.path.realpath(writer._folder("t").path)
+    receipt, = [name for name in os.listdir(folder) if name.startswith("added.")]
+    assert os.path.getsize(os.path.join(folder, receipt)) == 0
+    assert ids(other) == ["1", "2"]
+    before = len(segments(writer))
+    real = os.listdir
+
+    def listed(path="."):
+        names = real(path)
+        if os.path.realpath(str(path)) != folder:
+            return names
+        if len([name for name in names if name.endswith(SUFFIX)]) <= before:
+            return names
+        # From the merged segment on, the listing leaves the receipt out.
+        return [name for name in names if name != receipt]
+
+    monkeypatch.setattr(os, "listdir", listed)
+    assert writer.compact("t") == 1
+    monkeypatch.undo()
+    assert ids(other) == ["1", "2"]
+    assert ids(writer) == ["1", "2"]
+    assert not [name for name in os.listdir(folder) if name.startswith("added.")]
+    writer.ingest("t", [event(3)])
+    assert ids(other) == ["1", "2", "3"]
+
+
+def test_the_receipt_of_a_cancelled_publication_stays_when_its_segment_is_removed(tmp_path):
+    writer, other = pair(tmp_path)
+    writer.ingest("t", [event(1)])
+    folder = writer._folder("t")
+    segment, = folder.survey().live()
+    name = store.receipt_name(segment.id, segment.size, segment.index_uid)
+    with open(os.path.join(folder.path, name), "wb") as out:
+        out.write(store.VOID)
+    folder._settle_one(segment)
+    with open(os.path.join(folder.path, name), "rb") as handle:
+        assert handle.read() == store.VOID
+
+
+@pytest.mark.parametrize("looks", [2, 5])
+def test_a_listing_without_the_only_commit_record_is_waited_for(tmp_path, monkeypatch, looks):
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    writer, other = pair(tmp_path)
+    writer.ingest("t", [event(1)])
+    assert ids(other) == ["1"]              # the reader has read the record
+    writer.ingest("t", [event(2)])          # and is one record behind by now
+    asked = late(monkeypatch, other, looks, records(writer))
+    started = time.monotonic()
+    assert ids(other) == ["1", "2"]
+    assert time.monotonic() - started < NO_WAIT
+    assert len(asked) > looks
+
+
+def test_a_commit_record_that_is_gone_is_damage_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    writer, other = pair(tmp_path)
+    writer.ingest("t", [event(1)])
+    assert ids(other) == ["1"]
+    for name in records(writer):
+        os.unlink(os.path.join(writer._folder("t").path, name))
+    started = time.monotonic()
+    with pytest.raises(EngineError, match="its commit record is not stored"):
+        ids(other)
+    assert time.monotonic() - started < NO_WAIT
