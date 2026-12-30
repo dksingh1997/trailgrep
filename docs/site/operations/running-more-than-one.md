@@ -237,6 +237,12 @@ Two things follow:
 `GET /v1/status` shows for each job, under `scheduler.jobs`, how often this process
 found the interval already taken (`already_run`).
 
+Each run of a job gets a thread of its own. When the system has no thread to give, the
+job did not run: it is counted as failed, the log says that it could not be started,
+and it is tried again soon and not a whole interval later. The environment variable
+`TRAILGREP_SCHEDULER_START_RETRY_SECONDS` bounds that wait: 5 seconds, from 0.1 to
+3600. A job with a shorter interval waits its interval.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
