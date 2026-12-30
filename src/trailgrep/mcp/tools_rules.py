@@ -411,18 +411,25 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     start, end = ctx.times(args)
     assert start is not None and end is not None
     notes = []  # type: List[str]
+    # Searches that returned fewer events than match, and the ones that were read on.
+    cut, went_on = set(), set()  # type: Tuple[set, set]
 
-    def run(query: Any, low: Any, high: Any, limit: Any) -> Any:
+    def run(query: Any, low: Any, high: Any, limit: Any, after: Any = None) -> Any:
+        # `after`: the cursor of an earlier result of this search. With it a rule that is
+        # run through the engine reads a window on that holds more events than the
+        # server returns for one query, instead of evaluating it on the newest ones.
         text = query if isinstance(query, str) else format_query(query)
-        result = ctx.query(text, int(low), int(high), limit=int(limit))
+        result = ctx.query(text, int(low), int(high), limit=int(limit), after=after)
         meta = result.meta or {}
         if meta.get("partial") and _SCAN_NOTE not in notes:
             notes.append(_SCAN_NOTE)
         matched = meta.get("matched")
         shown = len(result.events or [])
-        if not getattr(result, "is_table", False) and isinstance(matched, int) \
-                and shown < int(limit) and matched > shown and _ROWS_NOTE not in notes:
-            notes.append(_ROWS_NOTE)
+        if after is not None:
+            went_on.add((text, int(low), int(high)))
+        elif not getattr(result, "is_table", False) and isinstance(matched, int) \
+                and shown < int(limit) and matched > shown:
+            cut.add((text, int(low), int(high)))
         return result
 
     try:
@@ -432,6 +439,10 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     except BacktestError as err:
         raise ToolError(str(err), code="invalid_request",
                         hint="Shorten the range with start and end.")
+    # A search that returned fewer events than match and was not read on left events
+    # unseen. One that was read on is a window: the report says when it is not whole.
+    if cut - went_on:
+        notes.append(_ROWS_NOTE)
     days = max((end - start) / 86400.0, 1.0 / 24)
     fired = [[item["day"], item["alerts"], item["suppressed"]] for item in report["days"]
              if item["alerts"] or item["suppressed"]]
@@ -463,7 +474,7 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     warnings = list(report.get("warnings") or []) + notes
     if warnings:
         out["warnings"] = warnings
-    if report.get("approximate") or notes:
+    if report.get("approximate") or report.get("partial") or notes:
         out["approximate"] = True
     return out
 

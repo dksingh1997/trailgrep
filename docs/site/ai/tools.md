@@ -260,8 +260,11 @@ their own permissions.
 `backtest_rule` replays a rule with the same windows, grouping, exceptions and dedup as
 the live evaluator. It reads events with the key's data scope, so a role that hides an
 index backtests against less data than the live rule sees. It reads at most 20,000
-events; past that the result is marked `approximate`. Correlation rules are not
-supported and answer `unsupported`; `backtest_rules` handles them.
+events; past that the result is marked `approximate`. So is every other result that is
+a lower bound, and `warnings` says why: a window that holds more events than a rule
+reads of one window, or an evaluation that failed. A window that holds more events than
+the server returns for one query is read on to its end and is whole. Correlation rules
+are not supported and answer `unsupported`; `backtest_rules` handles them.
 
 ### What backtest_rules will and will not do
 
