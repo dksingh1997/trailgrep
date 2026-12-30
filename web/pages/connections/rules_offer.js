@@ -6,6 +6,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { button, confirmDialog, errorPanel, toast } from "../../components/index.js";
 
 // The pack that holds the rules of a source type, from the list of packs. When several
@@ -58,7 +59,7 @@ export function rulesOffer(ctx, connection, opts) {
         let packId = rules.pack_id || rules.pack || null;
         let name = packId;
         if (!packId) {
-          const pack = packFor(((await ctx.api.listRulePacks({ limit: 500 })) || {}).items, connection.source_type);
+          const pack = packFor((await everyPage((query) => ctx.api.listRulePacks(query), { limit: 500 })).items, connection.source_type);
           if (!pack) {
             replace(slot, errorPanel({ what: "Could not find the rule pack for this source", why: "No rule pack lists the source type " + connection.source_type + ".", fix: "Open Detections, Rule packs and install the pack from there.", compact: true }));
             return;

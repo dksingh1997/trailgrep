@@ -4,7 +4,8 @@
 
 import { h, debounce } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
-import { badge, button, chip, confirmDialog, emptyState, form, input, modal, table, textarea, toast } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, chip, confirmDialog, emptyState, form, input, listCut, modal, table, textarea, toast } from "../../components/index.js";
 import { act, fieldError, loadFailure, noAccess, pageHead, patchedQuery, section, stateSlot, timeAgo } from "../alerts/kit.js";
 import { dashboardsNav } from "./nav.js";
 import { orderBuiltins, sourceWords, toInstall } from "./builtins.js";
@@ -31,6 +32,8 @@ export function render(context) {
   const isMine = (row) => (typeof row.is_owner === "boolean" ? row.is_owner : Boolean((me.id && row.owner_id === me.id) || (row.owner && [me.username, me.name].includes(row.owner))));
 
   let rows = [];
+  // What was read of the list of dashboards (lib/listing.js): whether `rows` is all of it.
+  let read = null;
   let q = String(ctx.query.q || "");
   let tableEl = null;
   const search = input({ label: "Search dashboards", name: "q", value: q, placeholder: "Name or tag", onInput: debounce((value) => apply(value.trim()), 200) });
@@ -77,15 +80,16 @@ export function render(context) {
     if (shown.length === 0) {
       tableEl = null;
       slot.show(
+        listCut(read, "dashboard", "dashboards", { onMore: () => load(read), hint: "The search looks through these only." }),
         rows.length
-          ? emptyState({ icon: "dashboard", title: "No dashboard matches \u201c" + q + "\u201d", body: plural(rows.length, "dashboard", "dashboards") + " in total.", action: { label: "Clear the search", onClick: () => { search.setValue(""); apply(""); } } })
+          ? emptyState({ icon: "dashboard", title: "No dashboard matches \u201c" + q + "\u201d", body: read && read.complete === false ? "None of the " + plural(rows.length, "dashboard", "dashboards") + " read so far." : plural(rows.length, "dashboard", "dashboards") + " in total.", action: { label: "Clear the search", onClick: () => { search.setValue(""); apply(""); } } })
           : emptyState({ icon: "dashboard", title: "No dashboards yet", body: "Install a built-in dashboard below, or start an empty one.", action: canWrite ? { label: "New dashboard", onClick: newDialog } : null, note: canWrite ? null : "Creating dashboards needs the permission dashboards:write." }),
       );
       return;
     }
     if (!tableEl) tableEl = table({ columns, rows: shown, rowKey: "id", label: "Dashboards", onRowClick: (row) => ctx.navigate("/dashboards/" + encodeURIComponent(row.id)) });
     else tableEl.setRows(shown);
-    slot.show(tableEl);
+    slot.show(listCut(read, "dashboard", "dashboards", { onMore: () => load(read) }), tableEl);
   }
 
   function apply(text) {
@@ -176,7 +180,7 @@ export function render(context) {
       const maySee = ctx.can("connections:read");
       const [page, connected, catalogue] = await Promise.all([
         ctx.api.listBuiltinDashboards(undefined, { cancelKey: "dashboards-builtin" }),
-        maySee ? ctx.api.listConnections({ limit: 500 }, { cancelKey: "dashboards-builtin-connections" }).catch(() => null) : null,
+        maySee ? everyPage((query) => ctx.api.listConnections(query, { cancelKey: "dashboards-builtin-connections" }), { limit: 500 }).catch(() => null) : null,
         maySee ? ctx.api.listSources(undefined, { cancelKey: "dashboards-builtin-sources" }).catch(() => null) : null,
       ]);
       const found = connected ? sourceWords(connected.items || [], (catalogue && catalogue.items) || []) : null;
@@ -188,17 +192,19 @@ export function render(context) {
     }
   }
 
-  async function load() {
+  // `from`: what Load more goes on from. The search box looks through the rows that
+  // were read, so the list is read to its end and not to its first page.
+  async function load(from) {
     slot.loading();
     try {
-      const page = await ctx.api.listDashboards({ limit: 200 }, { cancelKey: "dashboards" });
-      rows = (page && page.items) || [];
+      read = await everyPage((query) => ctx.api.listDashboards(query, { cancelKey: "dashboards" }), { limit: 200, from: from && from.cursor ? from : null });
+      rows = read.items;
       draw();
     } catch (err) {
       if (err.cancelled) return;
       rows = [];
       tableEl = null;
-      slot.fail(loadFailure(ctx, { error: err, what: "Could not load dashboards", forbidden: "see dashboards", needs: "dashboards:read", onRetry: load }));
+      slot.fail(loadFailure(ctx, { error: err, what: "Could not load dashboards", forbidden: "see dashboards", needs: "dashboards:read", onRetry: () => load() }));
     }
   }
 

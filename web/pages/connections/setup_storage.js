@@ -5,6 +5,7 @@
 // "Test access". The fields of each type are the ones the server describes.
 
 import { h, replace } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { button, codeBlock, errorPanel, input, kvList, notice, segmented, select, skeleton, tabs } from "../../components/index.js";
 import { STORAGE, accountLabel, storageInfo, storageType } from "./model.js";
 import { catalogField, showFieldError } from "./ui.js";
@@ -231,7 +232,7 @@ export function cloudAccess(flow, parts) {
         }),
       );
     }
-    ctx.api.listStorageAccounts().then(
+    everyPage((...query) => ctx.api.listStorageAccounts(...query), { limit: null }).then(
       (data) => {
         const items = ((data && data.items) || []).filter((item) => item.type === type);
         if (!items.length) {

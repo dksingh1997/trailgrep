@@ -5,6 +5,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatNumber, plural } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, codeBlock, emptyState, errorPanel, form, input, kvList, notice, textarea, toast } from "../../components/index.js";
 import { listWords } from "../alerts/kit.js";
 import { holdRefusal } from "./hold.js";
@@ -171,7 +172,8 @@ export function deletionsBlock(ctx, index) {
     what: "Could not load the deletions of " + name,
     noun: "the deletions of this index",
     skeleton: () => h("p", { class: "muted" }, "Reading the deletions\u2026"),
-    load: () => ctx.api.listIndexDeletions(name),
+    rows: ["deletion", "deletions"],
+    load: (from) => everyPage((...query) => ctx.api.listIndexDeletions(name, ...query), { limit: null, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {
