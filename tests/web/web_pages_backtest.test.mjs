@@ -30,6 +30,21 @@ async function open(api, options) {
   return { ctx, out, el: out.el, calls: (name) => ctx.calls.filter((c) => c.name === name) };
 }
 
+// How long a page may take to get somewhere, and how often the test looks, in milliseconds.
+const REACH_MS = 10000;
+const LOOK_MS = 5;
+
+// Wait for what the page shows and not for the clock. The page gets there in steps that
+// each run on a timer, and on a busy machine one late timer is longer than a short sleep:
+// the sleep is over, and the page is a step behind.
+async function reached(check, label) {
+  const deadline = Date.now() + REACH_MS;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, "Timed out waiting for " + label + "; the page shows: " + textOf(document.body).slice(0, 300));
+    await tick(LOOK_MS);
+  }
+}
+
 async function place(node) {
   reset(document);
   document.getElementById("app").appendChild(node);
@@ -78,7 +93,7 @@ test("a long check is waited for, shows how far it is and can be stopped", async
   const progress = t.el.querySelector(".detections-backtest-progress");
   assert.match(textOf(progress), /1 of 4 rules checked\. 1 would raise 1 alert so far\./);
   fire(findByText(progress, "Stop", "button"), "click");
-  await tick(60);
+  await reached(() => t.el.querySelector(".detections-backtest-progress") === null && t.el.querySelectorAll("table tbody tr").length === JOB.rules.length, "the result of the check");
   assert.deepEqual(stopped, [JOB.id]);
   assert.ok(asked >= 3, "the job was asked for until it was over");
   assert.equal(t.el.querySelector(".detections-backtest-progress"), null);
