@@ -377,6 +377,10 @@ masked for the caller, the grant must mask at least those fields.
 Every refusal is in the audit log as `access.denied` with the reason
 `grant exceeds the caller's own rights`, the role and the permissions that were missing.
 
+A request that is refused changes nothing. `PATCH /v1/users/{id}` can change several
+things at once, such as the roles, the email address and the password. When one of them
+is refused, none of them is made, and the refusal is in the audit log all the same.
+
 An administrator passes every one of these checks. So do the ways rights enter the
 system in the first place: the first-run setup, `TRAILGREP_ADMIN_API_KEY`, the `trailgrep`
 command on the server's own machine, single sign-on and SCIM.
@@ -434,6 +438,59 @@ had a person (its owner has only an API key), the administrator is a service acc
 use its key to create a user with a password (`POST /v1/users`); the setup page does
 not open for the first caller on the machine. A server that is started with
 `TRAILGREP_ADMIN_API_KEY` asks for that key on the setup page, as before.
+## Deleting a role
+
+`DELETE /v1/roles/{id}` deletes a custom role that nothing gives any more. While
+something still gives it, the answer is 409 `role_in_use`, the role stays as it is, and
+the error lists what is in the way:
+
+```json
+{
+  "error": {
+    "code": "role_in_use",
+    "message": "The role night-shift is still in use: 1 service account (ci-deploy), 1 API key (pipeline of ci-deploy). Take it from them first.",
+    "in_use": [
+      {"kind": "service_account", "count": 1, "names": ["ci-deploy"]},
+      {"kind": "api_key", "count": 1, "names": ["pipeline of ci-deploy"]}
+    ]
+  }
+}
+```
+
+`count` is the whole number of that kind. `names` holds the first ten at most.
+
+| `kind` | What gives the role | How to take it away |
+|---|---|---|
+| `user` | An administrator gave it to this person | `PATCH /v1/users/{id}` with the roles the person keeps |
+| `service_account` | The [service account](service-accounts.md) holds it | `PUT /v1/service-accounts/{id}` with the roles the account keeps |
+| `group` | A group has it, so every member holds it | Take it from the group |
+| `sso_connection` | A [single sign-on](sso.md) connection names it in `default_roles`, `group_role_map` or `role_mappings` | Take it out of the connection |
+| `sso_user` | A user got it from such a connection at their last sign-in | Nothing more. Once no connection names the role, deleting it takes it from these users |
+| `scim_mapping` | The `role_map` of the setting `scim` maps a value of the identity provider to it. `names` are the values | Map the value to another role, or take the entry out |
+| `scim_user` | A user holds it through a value the identity provider sends for them: a value that `role_map` maps to it, or the value after `scim:` in the role's own name | Change `role_map`, or let the identity provider stop sending the value |
+| `api_key` | An [API key](api-keys.md) carries it, and the key's owner holds it in one of the ways above | Nothing more. Once the owner no longer holds the role, deleting it takes it off the key |
+
+A deleted role leaves no name behind. In the same step the deletion takes the name off
+every API key that still carried it and off every user who still had it from an earlier
+sign-in. Each of these changes is in the audit log, as `api_key.update` or
+`user.update` with the reason.
+
+A role that is created is held by nobody, also when a role with the same name existed
+before. If that name is still written on a user, a group or an API key, creating the
+role takes it off them first. Earlier versions deleted a role without cleaning up, and
+a restored backup can bring such a name back. Nobody holds a role that was not given to
+them, and the audit log shows each record that was cleaned.
+
+Two things name a role without holding it:
+
+- **A role mapping**, of a single sign-on connection or in the `role_map` of the setting
+  `scim`, may name a role that does not exist. It gives nothing until a role with that
+  name is created. From then on it gives that role: single sign-on at the next sign-in,
+  SCIM at once. So look at the mappings before you create a role under a name that was
+  used before.
+- **A dashboard or saved query** that was shared with the role keeps the name in its
+  lists. See the limits of [sharing](../dashboards/sharing.md).
+
 
 ## Two changes at the same moment
 
@@ -447,9 +504,26 @@ between the server processes that share a data directory.
 | Two requests that would each remove an administrator (`DELETE /v1/users/{id}`, or `PATCH` with `active: false` or without the `admin` role), and only those two administrators exist | One answers 200. The other answers 409 `last_admin`. The workspace always keeps an administrator, and first-run setup does not open again |
 | An administrator takes a permission out of a role, and a holder of the role sends the role as it was | The holder's request is compared with the role as it is when it is written. After the administrator's change it gives more than it stores, so the ceiling applies: 403 `grant_exceeds_own_rights` |
 | `DELETE /v1/roles/{id}` and a request that gives that role to a user, a new user or a service account | Either the role is given and the deletion answers 409 `role_in_use`, or the role is deleted and the other request answers 400 because the role does not exist. Nobody keeps the name of a role that is gone |
+| `DELETE /v1/roles/{id}` and a sign-in through a single sign-on connection that maps to that role | Either the sign-in gives the role and the deletion answers 409 `role_in_use`, or the role is deleted and the sign-in goes on without it |
+| `DELETE /v1/roles/{id}` and a change that makes a role mapping name that role (a single sign-on connection, the setting `scim`) or a SCIM request that gives a user a value for it | Either the mapping or the value is stored and the deletion answers 409 `role_in_use`, or the role is deleted first. Then the mapping or the value names a role that does not exist, which gives nothing |
+| A request that changes several things of one user, and one of them is refused | Nothing of the request is made. A refusal by the grant ceiling is in the audit log with what was asked and why |
+| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key to change a user, a role, a key or a service account is already on its way | The request on its way is answered 401 and changes nothing: nobody turns their own account on again. Each of these requests asks again who its caller is when its turn comes |
+| An administrator takes away the role that lets a person manage users, and a request of that person to change a user, a role or a service account is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
 
 A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
 send it again.
+
+The only administrator cannot be deleted, turned off or stripped of the `admin` role
+through `/v1/service-accounts/{id}` either: an install whose owner has only the admin
+API key has a service account as its only administrator, and these requests answer
+409 `last_admin` as they do under `/v1/users/{id}`. The last person who can sign in
+cannot be deleted or disabled, whatever their role: first-run setup would open again
+for whoever reaches the server. Where `TRAILGREP_ADMIN_API_KEY` is set, setup asks for
+that key, so the change is allowed there.
+
+`PATCH /v1/users/{id}` takes the `version` that `GET /v1/users/{id}` gave. A change
+that carries an older version answers 409 `version_conflict` and changes nothing, so a
+page that was open for a while does not give back a role someone else took away.
 
 ## Checking access in code
 

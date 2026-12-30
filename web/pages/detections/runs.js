@@ -79,10 +79,15 @@ function dayLabel(iso) {
 }
 
 // What a backtest found: the count, alerts per day as a chart with a table view, and a
-// sample of what would have been raised.
+// sample of what would have been raised. A backtest that could not read every event
+// (`partial`, `lower_bound`) says "At least" before its number, from when the result is
+// complete (`complete_from`) and which days are not covered in full (`by_day[].partial`);
+// `approximate` and a list of samples that was cut (`truncated`) are said as well.
 export function backtestResult(report) {
   const days = report.by_day || [];
   const range = report.range || {};
+  const lower = report.partial === true || report.lower_bound === true;
+  const cutDays = days.filter((d) => d.partial === true);
   const chart = stackedBars({
     categories: days.map((d) => dayLabel(d.day)),
     series: [
@@ -115,15 +120,24 @@ export function backtestResult(report) {
     h(
       "p",
       { class: "detections-backtest-head" },
-      h("strong", null, plural(report.would_raise === undefined ? report.alerts || 0 : report.would_raise, "alert", "alerts")),
+      h("strong", null, (lower ? "At least " : "") + plural(report.would_raise === undefined ? report.alerts || 0 : report.would_raise, "alert", "alerts")),
       " would have been raised",
       range.start ? " between " + exactTime(range.start) + " and " + exactTime(range.end) : "",
       ". ",
       h("span", { class: "muted" }, formatNumber(report.events_scanned || 0) + " events scanned in " + formatNumber(report.took_ms || 0) + " ms" + (report.dedup ? ", dedup " + report.dedup : "") + "."),
+      lower ? [" ", badge("Partial", { tone: "warn" })] : null,
+      report.approximate ? [" ", badge("Approximate", { tone: "warn" })] : null,
     ),
+    lower
+      ? notice(report.complete_from ? "The result is complete from " + exactTime(report.complete_from) + " on. Earlier events were not read, so the number of alerts is a lower bound." : "The rule could not read every event of the range, so the number of alerts is a lower bound.", { tone: "warn" })
+      : null,
     (report.notes || []).map((note) => notice(String(note), { tone: "info" })),
     days.length ? chartFrame({ title: "Backtest: alerts per day", subtitle: "UTC days", chart, legend: chart.legendItems(), tableData: chart.tableData() }) : null,
+    cutDays.length
+      ? h("p", { class: "muted small detections-backtest-days" }, plural(cutDays.length, "day is", "days are") + " not covered in full: " + dayLabel(cutDays[0].day) + (cutDays.length > 1 ? " to " + dayLabel(cutDays[cutDays.length - 1].day) : "") + ".")
+      : null,
     sampleTable,
+    sampleTable && report.truncated ? h("p", { class: "muted small detections-backtest-cut" }, "Only the first " + formatNumber(samples.length) + " are listed. The rule would have raised more.") : null,
   );
 }
 

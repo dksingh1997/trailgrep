@@ -216,19 +216,21 @@ class FirstRun(object):
         return "admin" in self.auth.access.user_role_names(record.body, record.id) \
             and self.can_act_as(record, connections, without_key)
 
-    def required(self) -> bool:
+    def required(self, without: Optional[str] = None) -> bool:
         """True while no person can sign in, so the first administrator is still to be
-        created."""
+        created. `without` leaves one account out, to ask what holds once it is deleted
+        or disabled."""
         connections = self._connections()
         if connections["jit"]:
             return False  # a connection that creates accounts on first sign-in
-        if any(self.can_act_as(record, connections) for record in self._humans()):
+        if any(self.can_act_as(record, connections) for record in self._humans()
+               if record.id != without):
             return False
         # Nobody can sign in. With the admin key configured its holder is the owner, and
         # setup asks for that key. Without it, a workspace that still has an
         # administrator (a service account with a key that works) is not a new install:
         # the first caller on the machine must not become its administrator.
-        return self.needs_bootstrap_key() or not self.administrators()
+        return self.needs_bootstrap_key() or not self.administrators(without=without)
 
     # -- who may run it ----------------------------------------------------------------
 

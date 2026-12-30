@@ -165,6 +165,9 @@ With this setting, a user whose SCIM `roles` contain `{"value": "soc"}` holds th
 `analyst` role. A value with no mapping grants nothing. In particular, a provider that
 sends `{"value": "admin"}` does not make anyone an administrator.
 
+A role that `role_map` names, or that a user holds through a value, cannot be deleted
+while that is so. See [Deleting a role](roles-and-permissions.md#deleting-a-role).
+
 ## What SCIM cannot touch
 
 SCIM sees users that it created or that single sign-on created, and groups that it

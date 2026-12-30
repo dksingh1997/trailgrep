@@ -269,6 +269,12 @@ tool that reads events.
 - **Masked fields.** A query that names a masked field, or a field glob that could reach
   one, is refused with 403 `masked_field`, so a value cannot leak through a filter or a
   group-by. Masked fields are removed from every event and result table.
+- **Values that a query moves.** A mask is a path in the stored event. The executor
+  applies it to the events as they are read (`execute`'s `mask`): always to the events of
+  a subquery (a `join`, a `let`, a set, `toscalar`), and to the events of the main query
+  before `rename`, the one stage that moves an object with everything in it. So
+  `rename user as u` moves `user` without the masked `user.email`. Every other stage
+  reads only the leaves of the fields it names, and those names are checked.
 - **Normalised values.** Every source writes an `ecs` object computed from the vendor's
   fields, so a masked value may be stored a second time (`ecs.source.ip` from CloudTrail's
   `sourceIPAddress`, `ecs.user.target.name` from `requestParameters.userName`). For a
@@ -306,6 +312,19 @@ and playbook routes, Home, the MCP tools, the AI analyst and compliance evidence
 | Restriction filter | Shown only when every sample event passes the caller's filter for its index |
 | Masked fields | Masked fields are removed from the sample events, with the normalised values computed from them (7.3). The title, summary fields, group values and runbook link are shown only when none of the event fields they were made from is masked. A withheld title becomes the rule's name |
 | Masked fields, text made from `ecs.*` | An alert keeps a few sample events, not the events its text came from, so text made from a normalised field cannot be traced. For a caller with masks, a group value or a summary field made from exactly one normalised field is shown only when a sample event the caller sees carries that value in that field; a title, a runbook link or any text made from several fields of which one is normalised is withheld |
+
+Masks and filters are rules about the stored event. An alert records how its sample
+events relate to the stored events (`provenance.samples`, written by
+`trailgrep.detect.alerting.provenance`): `{"stored": true}` for stored events (a rule
+that only filters, a table rule, a first-seen rule); `{"stored": false, "changed":
+[...], "made": {...}}` for a rule that returns events and wrote, renamed or dropped
+fields in them; `{"stored": false}` when that cannot be said (a join, a `let`, a
+correlation rule). For changed samples a caller with masks is shown a field the query
+made only when none of its sources is masked, and never the `ecs` object; a caller
+with a filter is not shown the alert when the query changed a field the filter reads.
+When it cannot be said, or the alert has no such record and was not made at ingest,
+the samples are withheld from a caller with masks and the alert is not shown to a
+caller with a filter.
 
 An alert that lost something carries `redacted` (a list of `sample_events`, `title`,
 `fields`, `group`, `runbook_url`) and `redacted_note`. An alert outside the scope is

@@ -155,7 +155,11 @@ not the one it had when the request was sent. An account that someone turned off
 moment earlier stays off, and its keys stay stopped, whatever else is changed at the same
 time. The same goes for the roles and the scope: what counts as newly given is measured
 against the account as it is when the change is written, so roles that were taken away
-a moment earlier cannot be sent back by someone who could not give them.
+a moment earlier cannot be sent back by someone who could not give them. A request
+sent with a key of an account that was turned off or deleted a moment earlier is
+answered 401 when its turn comes, so an account cannot turn itself on again. The only
+administrator of the workspace cannot be deleted, turned off or stripped of the
+`admin` role here: the answer is 409 `last_admin`.
 
 Turning an account off keeps its keys. Turn it on again and the same keys work. To end a
 key for good, revoke it. A key cannot turn off or delete the account it belongs to; that
