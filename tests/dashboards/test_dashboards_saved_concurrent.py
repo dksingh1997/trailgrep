@@ -77,12 +77,12 @@ def test_two_who_take_ownership_at_the_same_moment_are_recorded_one_after_the_ot
     taken = [event for event in world.events("saved_query.update")
              if (event.get("detail") or {}).get("reason") == "ownership taken"]
     assert len(taken) == 2
-    # each was taken from whoever owned it at that moment
-    owner = world.people["ann"].user_id
-    for event in taken:
-        assert event["detail"]["previous_owner_id"] == owner, taken
-        owner = event["actor"]["id"]
-    assert world.stored(saved)["owner"] == owner
+    # The first request holds the write lock, so it is first: bob took it from ann, and
+    # cy took it from bob, whatever order the audit log gives the two events in.
+    ann, bob, cy = (world.people[name].user_id for name in ("ann", "bob", "cy"))
+    assert {event["actor"]["id"]: event["detail"]["previous_owner_id"]
+            for event in taken} == {bob: ann, cy: bob}
+    assert world.stored(saved)["owner"] == cy
 
 
 def test_a_query_made_private_while_an_administrator_deletes_it_is_not_both(world):

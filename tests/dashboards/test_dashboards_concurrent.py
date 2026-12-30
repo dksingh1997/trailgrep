@@ -32,16 +32,17 @@ def test_two_who_take_ownership_at_the_same_moment_are_recorded_one_after_the_ot
         lambda: world.people["bob"].post(path + "/take-ownership"),
         lambda: world.elsewhere["cy"].post(path + "/take-ownership"))
     assert one.status == 200 and two.status == 200, (one.data(), two.data())
+    ann, bob, cy = (world.people[name].user_id for name in ("ann", "bob", "cy"))
+    # The first request holds the write lock, so it is first: bob took it from ann, and
+    # cy took it from bob. Both events of each say so, the store's and the request's
+    # own, whatever order the audit log gives them in.
     changes = [event for event in world.events("dashboard.update")
                if (event.get("detail") or {}).get("reason") == "ownership taken"]
     for taken in (changes, world.events("dashboard.take_ownership")):
         assert len(taken) == 2
-        # each was taken from whoever owned it at that moment
-        owner = world.people["ann"].user_id
-        for event in taken:
-            assert event["detail"]["previous_owner_id"] == owner, taken
-            owner = event["actor"]["id"]
-        assert world.stored(made)["owner_id"] == owner
+        assert {event["actor"]["id"]: event["detail"]["previous_owner_id"]
+                for event in taken} == {bob: ann, cy: bob}
+    assert world.stored(made)["owner_id"] == cy
 
 
 def test_a_dashboard_taken_while_its_owner_deletes_it_is_not_deleted_by_who_lost_it(world):
