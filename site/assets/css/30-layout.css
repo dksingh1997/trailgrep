@@ -1,6 +1,7 @@
 /* Header, navigation, page bands and footer. */
 
-.site-header .wrap, .site-footer .wrap { max-width: 78rem; }
+/* The header and the footer are as wide as the page between them (`--wrap`), so the
+   logo sits on the same left edge as the content. */
 .site-header .btn { border-radius: .65rem; }
 
 .site-header {
@@ -8,6 +9,14 @@
   top: 0;
   z-index: 50;
   border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: saturate(1.5) blur(14px);
+  backdrop-filter: saturate(1.5) blur(14px);
+}
+
+/* An open menu sits on a solid header, not on the page showing through. */
+.site-header:has(.site-nav.is-open) {
   background: var(--bg);
 }
 
@@ -179,6 +188,26 @@ html:not(.js) .nav-toggle {
 
 .nav-toggle-bars::after {
   top: 5px;
+}
+
+.nav-toggle-bars,
+.nav-toggle-bars::before,
+.nav-toggle-bars::after {
+  transition: transform 0.2s ease, top 0.2s ease, background-color 0.2s ease;
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars {
+  background: transparent;
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars::before {
+  top: 0;
+  transform: rotate(45deg);
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bars::after {
+  top: 0;
+  transform: rotate(-45deg);
 }
 
 @media (max-width: 71rem) {

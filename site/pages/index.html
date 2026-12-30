@@ -34,13 +34,13 @@ main_class: landing
 
 <section id="investigate" class="case-study" aria-labelledby="case-title">
 <div class="wrap case-grid">
-<div class="case-heading">
+<div class="case-heading" data-reveal>
 <p class="overline">Sample investigation</p>
 <h2 id="case-title">Did the agent read a secret?</h2>
 <p>Search CloudTrail for identities ending in <code>/build-agent</code>. Open a call to see what AWS allowed or denied.</p>
-<a href="@doc:query/index.md">Query language guide <span aria-hidden="true">→</span></a>
+<a class="more" href="@doc:query/index.md">Query language guide <span aria-hidden="true">→</span></a>
 </div>
-<div class="case-panel">
+<div class="case-panel" data-reveal data-reveal-delay="1">
 {{ code query "AWS CloudTrail" }}
 _type=aws:cloudtrail userIdentity.arn:*/build-agent
 | sort _time
@@ -65,46 +65,212 @@ _type=aws:cloudtrail userIdentity.arn:*/build-agent
 
 <section class="band band-sunken" aria-labelledby="data-lake">
 <div class="wrap">
+<div class="section-head" data-reveal>
 <p class="overline">How it works</p>
 <h2 id="data-lake">Your logs stay in your storage.</h2>
-<ol class="steps">
-<li><h3>Connect a source</h3><p>Read files from your bucket or collect events over HTTP, syslog, and streaming APIs. Keep the original logs in an open format.</p><a href="@doc:ingestion/index.md">Set up ingestion →</a></li>
-<li><h3>Search the index</h3><p>Trailgrep builds an index beside your files. Filter by identity, IP address, or API call from the UI, CLI, or MCP server.</p><a href="@/product/">Explore the product →</a></li>
-<li><h3>Detect suspicious activity</h3><p>Keep detection rules in Git. Match incoming events as they arrive or run scheduled queries across a longer window.</p><a href="@doc:detections/index.md">Write a rule →</a></li>
+<p class="section-lead">Trailgrep reads log files where they already are, builds an index beside them, and answers searches and detection rules from that index. The original logs stay in an open format in a bucket you own.</p>
+</div>
+<ol class="flow">
+<li class="flow-step" data-reveal>
+<div class="flow-art" aria-hidden="true"><svg viewBox="0 0 300 132" aria-hidden="true">
+<g class="chip"><rect x="6" y="8" width="116" height="28" rx="7"/><rect x="6" y="52" width="116" height="28" rx="7"/><rect x="6" y="96" width="116" height="28" rx="7"/></g>
+<text x="18" y="26">aws:cloudtrail</text><text x="18" y="70">okta:system</text><text x="18" y="114">k8s:audit</text>
+<g class="wire"><path d="M122 22c48 0 40 36 84 36"/><path d="M122 66c30 0 54-8 84-8"/><path d="M122 110c48 0 40-52 84-52"/></g>
+<path class="soft" d="M210 30h76l-9 58a9 9 0 0 1-9 8h-40a9 9 0 0 1-9-8Z"/><ellipse class="soft" cx="248" cy="30" rx="38" ry="9"/>
+<text class="cap" x="248" y="120" text-anchor="middle">your bucket</text>
+</svg></div>
+<h3>Connect a source</h3>
+<p>Read files from your bucket or collect events over HTTP, syslog, and streaming APIs. Keep the original logs in an open format.</p>
+<a class="more" href="@doc:ingestion/index.md">Set up ingestion <span aria-hidden="true">→</span></a>
+</li>
+<li class="flow-step" data-reveal data-reveal-delay="1">
+<div class="flow-art" aria-hidden="true"><svg viewBox="0 0 300 132" aria-hidden="true">
+<rect class="chip" x="6" y="8" width="288" height="30" rx="8"/>
+<circle class="ink" cx="24" cy="22" r="5.5"/><path class="ink" d="m28.5 26.5 4.5 4.5"/>
+<text x="44" y="27">eventName=GetSecretValue</text>
+<path class="wire" d="M150 38v22"/>
+<g class="dim"><rect x="6" y="62" width="52" height="62" rx="6"/><rect x="65" y="62" width="52" height="62" rx="6"/><rect x="183" y="62" width="52" height="62" rx="6"/><rect x="242" y="62" width="52" height="62" rx="6"/></g>
+<rect class="soft" x="124" y="62" width="52" height="62" rx="6"/>
+<g class="ink"><path d="M134 78h32M134 90h32M134 102h20"/></g>
+<circle class="hot" cx="160" cy="102" r="3.5"/>
+</svg></div>
+<h3>Search the index</h3>
+<p>Trailgrep builds an index beside your files. Filter by identity, IP address, or API call from the UI, CLI, or MCP server.</p>
+<a class="more" href="@/product/">Explore the product <span aria-hidden="true">→</span></a>
+</li>
+<li class="flow-step" data-reveal data-reveal-delay="2">
+<div class="flow-art" aria-hidden="true"><svg viewBox="0 0 300 132" aria-hidden="true">
+<rect class="chip" x="6" y="8" width="104" height="28" rx="7"/><text x="18" y="26">rule.yaml</text>
+<rect class="soft" x="212" y="8" width="82" height="28" rx="7"/><text class="strong" x="253" y="26" text-anchor="middle">alert</text>
+<path class="ink" d="M6 92h288"/>
+<g class="tick"><path d="M28 86v12M56 86v12M84 86v12M112 86v12M140 86v12M196 86v12M224 86v12M252 86v12M280 86v12"/></g>
+<circle class="hot" cx="168" cy="92" r="6"/>
+<g class="wire"><path d="M58 36c0 30 110 14 110 50"/><path d="M168 86c0-34 28-64 44-64"/></g>
+<text class="cap" x="6" y="122">events as they arrive</text>
+</svg></div>
+<h3>Detect suspicious activity</h3>
+<p>Keep detection rules in Git. Match incoming events as they arrive or run scheduled queries across a longer window.</p>
+<a class="more" href="@doc:detections/index.md">Write a rule <span aria-hidden="true">→</span></a>
+</li>
 </ol>
 </div>
 </section>
 
-<section class="band" aria-labelledby="targets">
-<div class="wrap">
-<p class="overline">Performance</p>
-<h2 id="targets">What we’re testing against</h2>
-<p>These are engineering targets. Published measurements are available separately.</p>
-<ul class="card-grid">
-<li class="card"><h3 class="card-title">Freshness</h3><p><span class="tag tag-target">Target</span> New files searchable within 15 seconds at p95.</p></li>
-<li class="card"><h3 class="card-title">Detection</h3><p><span class="tag tag-target">Target</span> Alert delivery within 10 seconds at p95.</p></li>
-<li class="card"><h3 class="card-title">Search</h3><p><span class="tag tag-target">Target</span> Warm lookups under 300 ms and aggregations under 1.5 seconds at p95.</p></li>
+<section class="band" aria-labelledby="detect-title">
+<div class="wrap pair pair-wide">
+<div data-reveal>
+<p class="overline">Detections</p>
+<h2 id="detect-title">Rules are files you can review.</h2>
+<p class="section-lead">A detection rule is a query with a schedule, kept as YAML. Rules that fit a streaming shape are tested against every event before it is indexed. The rest run as scheduled queries.</p>
+<ul class="fact-list">
+<li><strong>About 1,000 rules in 24 packs</strong> ship in the repository, for AWS, identity, Kubernetes, network and SaaS logs. Every rule carries its own tests.</li>
+<li><strong>Staging before live.</strong> A rule in staging runs and records detections but delivers to no sink.</li>
+<li><strong>Backtests.</strong> Run one rule or a whole pack over past data before you promote it.</li>
 </ul>
-<a href="@/benchmarks/">Read the benchmarks →</a>
+<a class="more" href="@doc:detections/index.md">Detection rules guide <span aria-hidden="true">→</span></a>
+</div>
+<div data-reveal data-reveal-delay="1">
+{{ code yaml "rules/aws/secretsmanager/secret-read-denied-for-many-secrets.yaml" }}
+# An excerpt. The file also has a description, tags, alert fields and tests.
+id: aws.secretsmanager.secret-read-denied-for-many-secrets
+name: Access denied on many secrets for one principal
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=secretsmanager.amazonaws.com eventName=GetSecretValue
+    errorCode=AccessDenied*
+  | stats dc(requestParameters.secretId) as secrets, count() as denials,
+      values(sourceIPAddress) as source_ips by userIdentity.arn
+  | where secrets >= 5
+window: 10m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+{{ endcode }}
+<div class="alert-card">
+<p class="alert-meta"><span class="sev">Medium</span>Alert from this rule’s own test events</p>
+<p class="alert-title">arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com was denied 5 secrets in 10m</p>
+<dl class="alert-fields"><div><dt>Secrets</dt><dd>5</dd></div><div><dt>Denials</dt><dd>5</dd></div><div><dt>Source IPs</dt><dd>203.0.113.80</dd></div></dl>
+</div>
+</div>
 </div>
 </section>
-<section class="band band-sunken" aria-labelledby="price">
-<div class="wrap split">
-<div>
+
+<section class="band band-ink" aria-labelledby="agents-title">
+<div class="wrap pair">
+<div data-reveal>
+<p class="overline">AI agents</p>
+<h2 id="agents-title">Give an agent the logs, not the keys.</h2>
+<p class="section-lead">Trailgrep includes an MCP server, so an AI agent can investigate with the same data and the same permissions as the person who started it.</p>
+<ul class="fact-list">
+<li><strong>Scoped by role.</strong> An agent uses an API key, as a script does, and the key’s role decides what it may do. A role’s row filter applies to every query an agent makes.</li>
+<li><strong>Rules land in staging.</strong> <code>propose_rule</code> validates a rule, runs its tests and saves it in staging. It can never create an active rule.</li>
+<li><strong>On the record.</strong> Queries made by agents are recorded in the audit and usage indexes with their source.</li>
+</ul>
+<a class="more" href="@doc:ai/index.md">MCP and AI documentation <span aria-hidden="true">→</span></a>
+</div>
+<div class="tools" data-reveal data-reveal-delay="1">
+<p class="tools-bar"><span aria-hidden="true">$</span>trailgrep mcp --stdio</p>
+<dl>
+<div><dt>run_query</dt><dd>Runs a query and returns a summary and a result id, not every row</dd></div>
+<div><dt>entity_timeline</dt><dd>What one IP address, user, access key or host did across all sources</dd></div>
+<div><dt>first_last_seen</dt><dd>The first and last time a value appears, and how often</dd></div>
+<div><dt>propose_rule</dt><dd>Validates and tests a rule, then saves it in staging</dd></div>
+</dl>
+<p class="tools-foot">Some of the tools the MCP server offers. Every tool result is compact JSON with a hard size limit.</p>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="sources-title">
+<div class="wrap">
+<div class="section-head" data-reveal>
+<p class="overline">Sources</p>
+<h2 id="sources-title">81 source types, one query language.</h2>
+<p class="section-lead">A source type tells Trailgrep how one kind of log is recognized, parsed, timestamped and normalized. Its id is stored in the <code>_type</code> field of every event, so one kind of log can be searched on its own.</p>
+</div>
+<ul class="source-groups" data-reveal>
+<li><h3>Cloud <span>17</span></h3><p>AWS CloudTrail, GuardDuty, Config and Security Hub, Azure Activity Log, Google Cloud audit logs, Kubernetes audit log, Wiz, Lacework</p></li>
+<li><h3>Identity <span>11</span></h3><p>Okta System Log, Microsoft Entra ID, Auth0, Cisco Duo, Google Workspace, 1Password, Teleport</p></li>
+<li><h3>Endpoint <span>18</span></h3><p>CrowdStrike Falcon, SentinelOne, Sophos Central, osquery, Windows Security and Sysmon, Linux auditd, Jamf, Wazuh, Falco</p></li>
+<li><h3>Network <span>20</span></h3><p>AWS VPC Flow Logs, Route 53 Resolver, CloudFront and WAF, Cloudflare, Fastly, Zeek, Suricata, nginx, Apache, Tailscale</p></li>
+<li><h3>SaaS <span>10</span></h3><p>Slack, Notion, Snowflake, Microsoft 365, Atlassian, OpenAI, Sublime Security</p></li>
+<li><h3>Code and custom <span>5</span></h3><p>GitHub audit log and GitLab audit events, plus your own JSON, CSV and text formats</p></li>
+</ul>
+<p class="sources-foot"><span>Logs arrive from object storage, by push, or by API polling.</span><a class="more" href="@doc:ingestion/sources/index.md">Browse every source type <span aria-hidden="true">→</span></a></p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="storage-title">
+<div class="wrap pair">
+<div data-reveal>
+<p class="overline">Storage</p>
+<h2 id="storage-title">The index is smaller than the logs.</h2>
+<p class="section-lead">Raw logs stay in your bucket. The index is written beside them, and its size depends on the index profile you choose.</p>
+<p class="fine">Measured on {{ measured date }} on {{ measured machine }} with {{ measured engine }}, using {{ measured dataset }}: {{ measured events }} events, {{ measured raw }} of raw JSON. No other product was run beside ours, so this is not a comparison with anything.</p>
+<a class="more" href="@/benchmarks/">How this was measured <span aria-hidden="true">→</span></a>
+</div>
+<dl class="ratio" data-reveal data-reveal-delay="1">
+<div class="ratio-row ratio-raw"><dt>Raw logs in your bucket</dt><dd><span class="num">100%</span><svg class="ratio-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="8"/></svg></dd></div>
+<div class="ratio-row"><dt>Index, full profile</dt><dd><span class="num">{{ measured index_full }}</span><svg class="ratio-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="57.6" height="8"/></svg></dd></div>
+<div class="ratio-row"><dt>Index, lean profile</dt><dd><span class="num">{{ measured index_lean }}</span><svg class="ratio-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="35.6" height="8"/></svg></dd></div>
+<div class="ratio-row"><dt>Index, compact profile</dt><dd><span class="num">{{ measured index_compact }}</span><svg class="ratio-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="27.8" height="8"/></svg></dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="targets">
+<div class="wrap">
+<div class="section-head" data-reveal>
+<p class="overline">Performance</p>
+<h2 id="targets">What we’re testing against</h2>
+<p class="section-lead">These are engineering targets. Published measurements are available separately.</p>
+</div>
+<ul class="card-grid">
+<li class="card target-card" data-reveal><h3 class="card-title">Freshness</h3><p class="target-figure">15 s</p><p><span class="tag tag-target">Target</span> New files searchable within 15 seconds at p95.</p></li>
+<li class="card target-card" data-reveal data-reveal-delay="1"><h3 class="card-title">Detection</h3><p class="target-figure">10 s</p><p><span class="tag tag-target">Target</span> Alert delivery within 10 seconds at p95.</p></li>
+<li class="card target-card" data-reveal data-reveal-delay="2"><h3 class="card-title">Search</h3><p class="target-figure">300 ms</p><p><span class="tag tag-target">Target</span> Warm lookups under 300 ms and aggregations under 1.5 seconds at p95.</p></li>
+</ul>
+<a class="more" href="@/benchmarks/">Read the benchmarks <span aria-hidden="true">→</span></a>
+</div>
+</section>
+
+<section class="band" aria-labelledby="price">
+<div class="wrap">
+<div class="pair">
+<div data-reveal>
 <p class="overline">Apache 2.0</p>
 <h2 id="price">Free to self-host.</h2>
-<p>Run Trailgrep on your own infrastructure. You pay for compute and storage. This pre-release build is still undergoing reliability testing.</p>
-<a class="btn btn-primary" href="@doc:getting-started/local-quick-start.md">Run locally →</a>
+<p class="section-lead">Run Trailgrep on your own infrastructure. You pay for compute and storage. This pre-release build is still undergoing reliability testing.</p>
+<p>The local quick start runs the server, its built-in search engine and a set of generated sample logs on one macOS or Linux machine. It needs no cloud account and no containers.</p>
+<div class="pair-actions">
+<a class="btn btn-primary" href="@doc:getting-started/local-quick-start.md">Run locally <span aria-hidden="true">→</span></a>
+<a class="btn btn-secondary" href="@/open-source/">What is in the repository</a>
 </div>
-<div class="next-steps">
+</div>
+<div data-reveal data-reveal-delay="1">
+{{ code bash "From a checkout of the repository" }}
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+export TRAILGREP_DATA_DIR="$PWD/trailgrep-data"
+export TRAILGREP_SECRET_KEY="$(openssl rand -hex 32)"
+export TRAILGREP_ADMIN_API_KEY="tgk_$(openssl rand -hex 16)"
+echo "$TRAILGREP_ADMIN_API_KEY"
+trailgrep doctor
+trailgrep demo
+trailgrep serve
+{{ endcode }}
+</div>
+</div>
+<div class="next-steps" data-reveal>
 <h3>Explore Trailgrep</h3>
-<a href="@/compare/">Compare features <span aria-hidden="true">→</span></a>
-<a href="@/use-cases/">Security use cases <span aria-hidden="true">→</span></a>
-<a href="@/open-source/">Open source and contributing <span aria-hidden="true">→</span></a>
-<details><summary>Planned hosted service</summary>
-<p>Its proposed Startup plan is {{ price base }} a month for a workspace plus {{ price rate }} per GB ingested, the same rate for every index. Enterprise terms are by agreement.</p>
-<a href="@/pricing/">Pricing calculator →</a>
-</details>
+<ul class="explore">
+<li><a href="@/compare/"><strong>Compare features <span aria-hidden="true">→</span></strong><span>How Trailgrep differs from the closest product, with a source for every statement.</span></a></li>
+<li><a href="@/use-cases/"><strong>Security use cases <span aria-hidden="true">→</span></strong><span>Guides for investigations and detections, starting with incident response.</span></a></li>
+<li><a href="@/open-source/"><strong>Open source <span aria-hidden="true">→</span></strong><span>What the repository contains and how to run, test and change it.</span></a></li>
+<li><a href="@/pricing/"><strong>Pricing calculator <span aria-hidden="true">→</span></strong><span>Work out a month of the planned hosted service from your GB ingested.</span></a></li>
+</ul>
+<p class="fine"><strong>Planned hosted service.</strong> Its proposed Startup plan is {{ price base }} a month for a workspace plus {{ price rate }} per GB ingested, the same rate for every index. Enterprise terms are by agreement.</p>
 </div>
 </div>
 </section>

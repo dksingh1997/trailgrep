@@ -1,4 +1,5 @@
-/* Page behavior: theme toggle, menus, copy buttons, the table of contents marker. */
+/* Page behavior: theme toggle, menus, copy buttons, the table of contents marker and
+   blocks that appear as they scroll into view. */
 (function (root) {
   "use strict";
   if (typeof document === "undefined") { return; }
@@ -103,6 +104,46 @@
     headings.forEach(function (heading) { observer.observe(heading); });
   }
 
+  /* Reveal blocks marked `data-reveal` once, as they scroll into view. What is already
+     on screen is marked before the start state is switched on, so nothing flashes. */
+  function initReveal() {
+    var blocks = doc.querySelectorAll("[data-reveal]");
+    if (!blocks.length || !("IntersectionObserver" in root)) { return; }
+    if (root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    var height = root.innerHeight || html.clientHeight;
+    var waiting = [];
+    Array.prototype.forEach.call(blocks, function (block) {
+      if (block.getBoundingClientRect().top < height) {
+        block.classList.add("is-revealed");
+      } else {
+        waiting.push(block);
+      }
+    });
+    html.classList.add("reveal");
+    var observer = new root.IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) { return; }
+        entry.target.classList.add("is-revealed");
+        observer.unobserve(entry.target);
+      });
+    }, { rootMargin: "0px 0px -10% 0px" });
+    waiting.forEach(function (block) { observer.observe(block); });
+    /* An observer reports only when the browser paints. Where painting is paused (a
+       background tab, an embedded preview) this slow timer makes the same check, and it
+       stops once nothing is left to show. */
+    var timer = root.setInterval(function () {
+      var limit = (root.innerHeight || html.clientHeight) * 0.9;
+      waiting = waiting.filter(function (block) {
+        if (block.classList.contains("is-revealed")) { return false; }
+        if (block.getBoundingClientRect().top >= limit) { return true; }
+        block.classList.add("is-revealed");
+        observer.unobserve(block);
+        return false;
+      });
+      if (!waiting.length) { root.clearInterval(timer); }
+    }, 400);
+  }
+
   function start() {
     initTheme();
     initToggle(".nav-toggle", "site-nav");
@@ -110,6 +151,7 @@
     if (root.SiteKit && root.SiteKit.highlight) { root.SiteKit.highlight.apply(doc); }
     initCopy();
     initToc();
+    initReveal();
     if (root.SiteKit && root.SiteKit.search) { root.SiteKit.search.init(doc); }
   }
 
