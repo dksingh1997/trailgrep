@@ -17,7 +17,7 @@ __all__ = ["headline", "links", "message", "number", "rows_said", "MAX_MESSAGE_C
 #: Chat tools cut long messages; the section list is shortened to stay under this.
 MAX_MESSAGE_CHARS = 3000
 _STATES = (("collected", "with evidence"), ("empty", "with no data"),
-           ("not_collected", "not collected"), ("error", "failed"))
+           ("partial", "partial"), ("not_collected", "not collected"), ("error", "failed"))
 
 
 def _cut(value: Any, limit: int = 120) -> str:

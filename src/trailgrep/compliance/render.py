@@ -7,8 +7,9 @@
 
 Rendering reads only the evidence: the same evidence gives the same bytes. Every value
 is escaped. The statement that this is evidence and not a verdict is printed first, and
-each item says in words whether it was collected, found nothing, was not collected or
-failed, so an empty table is never mistaken for a clean result.
+each item says in words whether it was collected, found nothing, was made from part of
+the events, was not collected or failed, so an empty table is never mistaken for a
+clean result and a table made from part of the events is never mistaken for a whole one.
 """
 
 import json
@@ -18,15 +19,16 @@ from trailgrep.reports.render import PRINT_HELP, STYLE, esc, page_style, table
 
 __all__ = ["page", "fragment", "to_json", "tables", "STATE_WORDS"]
 
-STATE_WORDS = {"collected": "Collected", "empty": "No rows", "not_collected": "Not collected",
-               "error": "Could not be run"}
+STATE_WORDS = {"collected": "Collected", "empty": "No rows", "partial": "Partial",
+               "not_collected": "Not collected", "error": "Could not be run"}
+#: The states printed as a warning: the item does not hold what it asks for.
+_BAD = ("partial", "not_collected", "error")
 _ROWS = 200
 
 
 def _state(status: Any) -> str:
     return '<span class="state%s">%s</span>' % (
-        " bad" if status in ("not_collected", "error") else "",
-        esc(STATE_WORDS.get(status, status)))
+        " bad" if status in _BAD else "", esc(STATE_WORDS.get(status, status)))
 
 
 def _item(item: Mapping[str, Any]) -> str:
@@ -42,9 +44,14 @@ def _item(item: Mapping[str, Any]) -> str:
     if item.get("status") in ("not_collected", "error"):
         out.append('<p class="error">%s</p>' % esc(item.get("note") or ""))
         return "".join(out)
+    partial = item.get("status") == "partial"
+    if partial:
+        # Above the rows, and in the colour of a failure: the rows are a lower bound,
+        # and no rows does not mean that nothing matches.
+        out.append('<p class="error">%s</p>' % esc(item.get("note") or STATE_WORDS["partial"]))
     if item.get("rows"):
         out.append(table(item.get("columns") or [], item["rows"], _ROWS))
-    if item.get("note"):
+    if item.get("note") and not partial:
         out.append('<p class="note">%s</p>' % esc(item["note"]))
     return "".join(out)
 
@@ -54,9 +61,9 @@ def _overview(evidence: Mapping[str, Any]) -> str:
     for control in evidence.get("controls") or []:
         counts = control.get("summary") or {}
         rows.append([control.get("id"), control.get("title"), counts.get("collected", 0),
-                     counts.get("empty", 0), counts.get("not_collected", 0),
-                     counts.get("error", 0)])
-    return table(["control", "title", "collected", "no_rows", "not_collected",
+                     counts.get("empty", 0), counts.get("partial", 0),
+                     counts.get("not_collected", 0), counts.get("error", 0)])
+    return table(["control", "title", "collected", "no_rows", "partial", "not_collected",
                   "could_not_run"], rows, len(rows) or 1)
 
 
@@ -72,13 +79,14 @@ def fragment(evidence: Mapping[str, Any]) -> str:
                                     esc(evidence.get("collected_by"))),
            "<p>%s</p>" % esc(pack.get("summary") or ""),
            '<p class="note">%d evidence items for %d controls: %d collected, %d with no rows'
-           '%s, %d not collected, %d that could not be run. These counts describe the '
-           'evidence, not whether a control is met.</p>'
+           '%s, %d partial, %d not collected, %d that could not be run. A partial item was '
+           'made from part of the events. These counts describe the evidence, not whether '
+           'a control is met.</p>'
            % (total.get("items", 0), total.get("controls", 0), total.get("collected", 0),
               total.get("empty", 0),
               " (%d of them because no source for them is connected)" % total["no_source"]
               if total.get("no_source") else "",
-              total.get("not_collected", 0), total.get("error", 0)),
+              total.get("partial", 0), total.get("not_collected", 0), total.get("error", 0)),
            _overview(evidence)]
     for control in evidence.get("controls") or []:
         out.append('<div class="control"><h3>%s &nbsp; %s</h3><p>%s</p>'

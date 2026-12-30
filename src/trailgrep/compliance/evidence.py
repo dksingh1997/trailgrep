@@ -4,15 +4,25 @@
 
 The result is plain data (see `build`), which `render` turns into HTML, JSON or tables.
 
-Every item ends in one of four states, and the report shows which:
+Every item ends in one of five states, and the report shows which:
 
-    collected       the item returned rows
-    empty           it ran and found nothing. For a query that means no matching events
-                    were found in the logs this account may read, which is not the same
-                    as "it did not happen": the source may not be connected
+    collected       the item returned rows, and its query read every matching event
+    empty           it ran, read every matching event and found nothing. For a query that
+                    means no matching events were found in the logs this account may read,
+                    which is not the same as "it did not happen": the source may not be
+                    connected
+    partial         it ran, and its query stopped before it had read every matching event
+                    (the scan limit, a read of the engine that stopped early, segments
+                    left out because their publication could not be verified). Its rows
+                    are a lower bound, and no rows does not mean that nothing matches.
+                    The note says why, in the query's own words
     not_collected   the account that built the report may not read this, or the part of
                     the product that holds it is not running. The note says what is needed
     error           it could not be run. The note says why
+
+An item made from part of the events is never `empty` and never `collected`, whichever
+collector made it: every query an item runs is watched (`_Watched`), so an item that
+reads the product's own audit trail is held to the same rule as a query item.
 
 Queries run through `app.query` as the request's account, so its data scope applies:
 allowed indexes, the restriction filter and masked fields. Platform items are checked
@@ -41,7 +51,7 @@ __all__ = ["build", "connected_sources", "coverage", "pack_statement", "STATEMEN
            "LIST_STATEMENT", "STATES", "COVERAGE",
            "EMPTY_QUERY_NOTE", "CONNECTIONS_PERMISSION"]
 
-STATES = ("collected", "empty", "not_collected", "error")
+STATES = ("collected", "empty", "partial", "not_collected", "error")
 COVERAGE = ("connected", "partly_connected", "not_connected", "unspecified", "not_checked")
 #: What the account needs for the report to say whether a source is connected.
 CONNECTIONS_PERMISSION = "connections:read"
@@ -78,6 +88,14 @@ def pack_statement(framework: Any = None) -> str:
 EMPTY_QUERY_NOTE = ("No matching events were found in the logs this account may read. The "
                     "activity may not have happened, or its source may not be connected.")
 _NEEDS = "Not collected: the account that built this report does not hold the permission %s."
+#: What a query says about its result, kept on the item as `meta`.
+_META = ("partial", "approximate", "exact", "more", "matched", "scanned", "notes")
+#: The most characters of a query's own notes that go into the note of a partial item.
+_REASON_CHARS = 600
+_PARTIAL_ROWS = ("Partial: the query did not read every matching event, so these rows are a "
+                 "lower bound and some may be missing.")
+_PARTIAL_NO_ROWS = ("Partial: the query did not read every matching event. It found no rows "
+                    "in the part it read, which does not mean that nothing matches.")
 _NO_EVENTS = "No matching events were found for the period in the logs this account may read."
 _NOT_CHECKED = ("No matching events were found in the logs this account may read. Whether "
                 "a source for this item is connected was not checked: %s. The activity "
@@ -111,6 +129,53 @@ def _message(err: BaseException) -> str:
         except Exception:  # noqa: BLE001
             pass
     return ""
+
+
+def _stopped(meta: Mapping[str, Any]) -> bool:
+    """True when a query says that its result does not cover every matching event."""
+    return bool(meta.get("partial") or meta.get("unacknowledged"))
+
+
+def _said(meta: Mapping[str, Any]) -> Dict[str, Any]:
+    """What a query said about its result, as an item keeps it."""
+    out = {name: meta.get(name) for name in _META}  # type: Dict[str, Any]
+    out["notes"] = [" ".join(str(note).split()) for note in meta.get("notes") or [] if note]
+    if meta.get("unacknowledged"):
+        out["unacknowledged"] = True
+    return out
+
+
+def _partial_note(meta: Mapping[str, Any], rows: bool) -> str:
+    """The note of an item whose query did not read every matching event: what that
+    means for the rows it has, or for its having none, and the query's own reason."""
+    reason = " ".join(" ".join(str(note).split()) for note in meta.get("notes") or [] if note)
+    if len(reason) > _REASON_CHARS:
+        reason = reason[:_REASON_CHARS - 1] + "\u2026"
+    return ("%s %s" % (_PARTIAL_ROWS if rows else _PARTIAL_NO_ROWS, reason)).strip()
+
+
+def _cut_note(limit: int, total: int, stopped: bool, found: str = "the query returned") -> str:
+    """The note of an item that keeps fewer rows than there were, with both numbers."""
+    return "Only the first %d rows are shown, of the %s %s%s." % (
+        limit, format(total, ","), found, " from the part it read" if stopped else "")
+
+
+class _Watched(object):
+    """The app as the collector of one item sees it. Every query the collector runs is
+    remembered with what it said about its result, so that an item made from part of
+    the events says so whichever collector made it, and none has to pass it on."""
+
+    def __init__(self, app: Any):
+        self._app = app
+        self.said = []  # type: List[Mapping[str, Any]]
+
+    def query(self, *args: Any, **kwargs: Any) -> Any:
+        result = self._app.query(*args, **kwargs)
+        self.said.append(getattr(result, "meta", None) or {})
+        return result
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._app, name)
 
 
 def _failed(app: Any, err: BaseException, out: Dict[str, Any]) -> None:
@@ -256,27 +321,28 @@ def _query_item(app: Any, request: Any, item: Mapping[str, Any], start: int, end
     if key in cache:
         return dict(cache[key])
     out = {"status": "empty", "note": "", "columns": [], "rows": [], "truncated": False,
-           "meta": None}  # type: Dict[str, Any]
+           "total_rows": None, "meta": None}  # type: Dict[str, Any]
     try:
         result = app.query(request, item["query"], start=start, end=end,
                            limit=item["limit"] + 1, source="compliance")
         out["columns"] = [str(name) for name in (result.columns or [])]
         rows = [[_plain(value) for value in row] for row in (result.rows or [])]
+        out["total_rows"] = len(rows)
         out["truncated"] = len(rows) > item["limit"]
         out["rows"] = rows[:item["limit"]]
         meta = getattr(result, "meta", None) or {}
-        out["meta"] = {name: meta.get(name) for name in ("partial", "approximate")}
-        if out["rows"]:
+        out["meta"] = _said(meta)
+        stopped = _stopped(meta)
+        notes = []
+        if stopped:
+            # From part of the events: not "nothing found" without rows, not whole with them.
+            out["status"] = "partial"
+            notes.append(_partial_note(meta, bool(out["rows"])))
+        elif out["rows"]:
             out["status"] = "collected"
-            notes = []
-            if out["truncated"]:
-                notes.append("Only the first %d rows are shown." % item["limit"])
-            if meta.get("partial"):
-                notes.append("The scan limit was reached before every matching event was "
-                             "read, so the figures are a lower bound.")
-            out["note"] = " ".join(notes)
-        else:
-            out["note"] = EMPTY_QUERY_NOTE
+        if out["truncated"]:
+            notes.append(_cut_note(item["limit"], len(rows), stopped))
+        out["note"] = EMPTY_QUERY_NOTE if out["status"] == "empty" else " ".join(notes)
     except Exception as err:  # noqa: BLE001 - the reason goes into the report
         _failed(app, err, out)
     cache[key] = out
@@ -286,24 +352,33 @@ def _query_item(app: Any, request: Any, item: Mapping[str, Any], start: int, end
 def _platform_item(app: Any, request: Any, item: Mapping[str, Any],
                    control: Mapping[str, Any], start: int, end: int) -> Dict[str, Any]:
     out = {"status": "empty", "note": "", "columns": [], "rows": [], "truncated": False,
-           "meta": None}  # type: Dict[str, Any]
+           "total_rows": None, "meta": None}  # type: Dict[str, Any]
     needs = PLATFORM_SOURCES[item["source"]]
     access = getattr(request, "access", None)
     if access is None or not access.allowed(needs):
         out["status"] = "not_collected"
         out["note"] = _NEEDS % needs
         return out
+    watched = _Watched(app)
     try:
-        table = platform.collect(app, request, item["source"], control, start, end)
+        table = platform.collect(watched, request, item["source"], control, start, end)
         out["columns"] = [str(name) for name in table.get("columns") or []]
         rows = [[_plain(value) for value in row] for row in table.get("rows") or []]
+        out["total_rows"] = len(rows)
         out["truncated"] = len(rows) > item["limit"]
         out["rows"] = rows[:item["limit"]]
-        out["note"] = table.get("note") or ""
+        notes = [table.get("note") or ""]
+        stopped = [meta for meta in watched.said if _stopped(meta)]
+        if stopped:
+            # A source that reads events (the audit trail) read part of them.
+            out["status"] = "partial"
+            out["meta"] = _said(stopped[0])
+            notes.insert(0, _partial_note(stopped[0], bool(out["rows"])))
+        else:
+            out["status"] = "collected" if out["rows"] else "empty"
         if out["truncated"]:
-            out["note"] = ("%s Only the first %d rows are shown."
-                           % (out["note"], item["limit"])).strip()
-        out["status"] = "collected" if out["rows"] else "empty"
+            notes.append(_cut_note(item["limit"], len(rows), bool(stopped), "there are"))
+        out["note"] = " ".join(note for note in notes if note)
     except Exception as err:  # noqa: BLE001 - the reason goes into the report
         _failed(app, err, out)
     return out
@@ -328,13 +403,17 @@ def build(app: Any, request: Any, pack: Mapping[str, Any], start: int, end: int,
                        "summary": {state: count},
                        "items": [{"id", "title", "type", "why", "query", "source",
                                   "status", "note", "columns", "rows", "truncated",
-                                  "meta", "coverage", "sources"}]}],
-         "summary": {"controls", "items", "collected", "empty", "not_collected", "error",
-                     "no_source"}}
+                                  "total_rows", "meta", "coverage", "sources"}]}],
+         "summary": {"controls", "items", "collected", "empty", "partial",
+                     "not_collected", "error", "no_source"}}
 
     `coverage` and `sources` are set on query items (see the module text) and are None
     on platform items. `no_source` counts the empty items whose sources are not
-    connected at all: no logs, as opposed to no events.
+    connected at all: no logs, as opposed to no events. `total_rows` is how many rows
+    there were before the item's limit cut them (`truncated`); it is None for an item
+    that did not run. `meta` is what the item's query said about its result (`partial`,
+    `approximate`, `exact`, `more`, `matched`, `scanned`, `notes`); it is None for a
+    platform item, unless a query that item ran did not read every matching event.
 
     `controls` limits the result to those control ids. `as_of` is the time printed as
     "generated"; it defaults to the end of the period, so the same period gives the same
@@ -363,7 +442,7 @@ def build(app: Any, request: Any, pack: Mapping[str, Any], start: int, end: int,
                 found["coverage"], found["sources"] = known["coverage"], known["sources"]
                 if found["status"] == "empty":
                     found["note"] = known["empty_note"]
-                elif found["status"] == "collected" and known["gap_note"]:
+                elif found["status"] in ("collected", "partial") and known["gap_note"]:
                     found["note"] = ("%s %s" % (found["note"], known["gap_note"])).strip()
             else:
                 found = _platform_item(app, request, item, control, start, end)

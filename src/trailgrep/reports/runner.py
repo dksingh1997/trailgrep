@@ -428,6 +428,15 @@ def _where(section: Mapping[str, Any], block: Mapping[str, Any]) -> Any:
     return block.get("title") or section.get("title") or block.get("id")
 
 
+def _item_id(section: Mapping[str, Any], item: Mapping[str, Any]) -> str:
+    return "%s.%s" % (section.get("id"), item.get("id"))
+
+
+def _item_title(section: Mapping[str, Any], item: Mapping[str, Any]) -> str:
+    return "%s, %s" % (section.get("title") or section.get("id"),
+                       item.get("title") or item.get("id"))
+
+
 def _evidence_gaps(section: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """The items of a compliance pack whose query did not read every matching event.
     The pack prints its own note beside such an item; the run must not pass it over."""
@@ -439,13 +448,17 @@ def _evidence_gaps(section: Mapping[str, Any]) -> List[Dict[str, Any]]:
         if not isinstance(control, Mapping):
             continue
         for item in control.get("items") or []:
-            meta = item.get("meta") if isinstance(item, Mapping) else None
-            problem = incomplete_of(meta if isinstance(meta, Mapping) else None)
+            if not isinstance(item, Mapping):
+                continue
+            meta = item.get("meta") if isinstance(item.get("meta"), Mapping) else {}
+            problem = incomplete_of(meta)
+            if problem is None and item.get("status") == "partial":
+                problem = incomplete_of({"partial": True, "notes": meta.get("notes")})
             if problem is not None:
-                out.append({"id": "%s.%s" % (section.get("id"), item.get("id")),
-                            "title": "%s, %s" % (section.get("title") or section.get("id"),
-                                                 item.get("title") or item.get("id")),
-                            "code": problem["code"], "message": problem["message"]})
+                # The item's own note says what the part that was read means for it.
+                said = item.get("note") if item.get("status") == "partial" else None
+                out.append({"id": _item_id(section, item), "title": _item_title(section, item),
+                            "code": problem["code"], "message": said or problem["message"]})
     return out
 
 
