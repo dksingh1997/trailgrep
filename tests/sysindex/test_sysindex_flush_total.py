@@ -159,6 +159,39 @@ def test_a_flush_of_many_batches_ends_when_its_time_is_up(clock, engine):
     assert len(lines) == 1
 
 
+def test_a_flush_whose_time_is_up_is_counted_on_the_metrics_page(clock, engine):
+    from trailgrep.server import selfmetrics
+    writer = Writer(engine, now=Clock(), flush_events=100, batch_events=1)
+
+    class Service(object):
+        stats = staticmethod(writer.stats)
+
+    class App(object):
+        services = {"sysindex": Service()}
+
+    def found(name):
+        for sample in selfmetrics.sysindex_samples(App()):
+            if sample.name == name:
+                return sample.kind, dict((labels["index"], value)
+                                         for labels, value in sample.values)
+        return None
+
+    for n in range(6):
+        writer.add("usage", _doc(n))
+    assert found("trailgrep_sysindex_timeouts_total") == ("counter", {"usage": 0})
+    flush = Call(writer.flush)
+    for _ in range(3):                  # every request is answered within its limit
+        assert engine.next() == "usage"
+        clock.advance(REQUEST - 1)
+        engine.step()
+    assert flush.result() is False
+    assert found("trailgrep_sysindex_timeouts_total") == ("counter", {"usage": 1})
+    assert found("trailgrep_sysindex_stalls_total") == ("counter", {"usage": 0})
+    engine.open()
+    assert writer.flush() is True       # a pass that ends in time counts nothing
+    assert found("trailgrep_sysindex_timeouts_total") == ("counter", {"usage": 1})
+
+
 def test_a_write_whose_time_is_up_goes_on_and_is_not_written_again(clock, engine, monkeypatch):
     monkeypatch.setattr(writer_module, "REQUEST_SECONDS", 100.0, raising=False)
     writer = Writer(engine, now=Clock(), batch_events=1, recent_ids=4)

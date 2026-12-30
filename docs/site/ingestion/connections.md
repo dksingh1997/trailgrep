@@ -471,7 +471,9 @@ the answer to the create request shows once. See [Secrets](../admin/secrets.md).
 | Delete | `DELETE /v1/connections/{id}` | The body must carry the name: `{"name": "App audit events"}` |
 
 Rotating a push connection makes a new token. Both tokens work until the first event
-arrives with the new one. Send `{"revoke_old": true}` to drop the old token at once.
+arrives with the new one and is stored; a request with the new token that stores
+nothing does not end the old one. Send `{"revoke_old": true}` to drop the old token at
+once.
 
 A connection never runs twice at the same time. That also holds when you change, pause,
 resume or rotate it while a run is under way: the run finishes with the settings it

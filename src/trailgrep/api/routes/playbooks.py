@@ -48,14 +48,34 @@ Nothing a caller sends is dropped without a word: a query parameter or a body fi
 route does not read is a 400 that names it and lists what the route accepts.
 """
 
+import os
 from typing import Any, Dict, Optional
 
 from trailgrep.api import ApiError, Response
 from trailgrep.respond.runs import (APPROVE_PERMISSION, RUN_PERMISSION, RUN_STATES, run_filters,
                                  same_person)
 
-#: How many runs are read to fill one page for a caller with a limited data scope.
-RUN_SCAN = 5000
+#: For a caller with a limited data scope, the most runs one call of a run list reads to
+#: fill its page, and the most it reads to count `total`:
+#: `TRAILGREP_PLAYBOOK_RUNS_SCOPE_SCAN`, from 100 to 1,000,000. A page that is not full
+#: after that many is short and its `next` goes on; a `total` that stopped there says so.
+RUN_SCAN_VARIABLE = "TRAILGREP_PLAYBOOK_RUNS_SCOPE_SCAN"
+DEFAULT_RUN_SCAN = 5000
+
+
+def _run_scan() -> int:
+    """`TRAILGREP_PLAYBOOK_RUNS_SCOPE_SCAN`, read once when the program starts: the
+    default when it is not set or is no whole number, and never outside 100 to
+    1,000,000."""
+    text = os.environ.get(RUN_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_RUN_SCAN
+    except ValueError:
+        found = DEFAULT_RUN_SCAN
+    return max(100, min(found, 1000000))
+
+
+RUN_SCAN = _run_scan()
 
 READ = ("settings:read", RUN_PERMISSION)
 WRITE = "settings:write"
@@ -281,25 +301,51 @@ def _runs(app: Any, request: Any, playbook_id: Optional[str]) -> Any:
     view = _view(request)
     if view.unrestricted:
         return service.runs(limit=limit, cursor=after, **criteria)
-    # A limited data scope decides run by run: read the matching runs, keep the ones the
-    # caller may see, and page over those. The cursor is the id of the last one shown.
+    # A limited data scope decides run by run. The page is read on from the cursor, which
+    # is the same position in the order of the store as for anyone else, until it is full
+    # of runs the caller may see or `RUN_SCAN` runs were read: then it is short and `next`
+    # goes on, so following `next` reaches every run. `total` counts the runs they may see
+    # among the newest `RUN_SCAN` that match, and the answer says when there are more.
     filters = run_filters(**criteria)
-    visible, cursor, read = [], None, 0
-    while read < RUN_SCAN:
-        page = app.store.list("playbook_runs", filters, limit=200, cursor=cursor,
-                              order="desc")
-        read += len(page.items)
-        visible.extend(record for record in page.items
-                       if _run_shown(app, view, request, record.body))
+
+    def read(size: int, cursor: Optional[str]) -> Any:
+        return app.store.list("playbook_runs", filters, limit=size, cursor=cursor, order="desc")
+
+    def answer(shown: Any, following: Optional[str]) -> Any:
+        total, cursor, seen = 0, None, 0
+        while True:
+            page = read(max(1, min(200, RUN_SCAN - seen)), cursor)
+            total += sum(1 for record in page.items
+                         if _run_shown(app, view, request, record.body))
+            seen += len(page.items)
+            cursor = page.next_cursor
+            if cursor is None or seen >= RUN_SCAN:
+                break
+        out = {"items": [service.run_brief(record) for record in shown], "total": total,
+               "next": following}
+        if cursor is not None:
+            out["partial"] = True
+            out["note"] = ("total counts the runs you may see among the newest %s that match; "
+                           "there are more runs than that. Follow next to read them all."
+                           % format(RUN_SCAN, ","))
+        return out
+
+    shown, cursor, seen = [], after, 0
+    while True:
+        page = read(max(1, min(200, RUN_SCAN - seen)), cursor)
+        for position, record in enumerate(page.items):
+            if not _run_shown(app, view, request, record.body):
+                continue
+            shown.append(record)
+            if len(shown) == limit:
+                # The cursor handed back points just after the last run shown.
+                if position == len(page.items) - 1:
+                    return answer(shown, page.next_cursor)
+                return answer(shown, read(position + 1, cursor).next_cursor)
+        seen += len(page.items)
         cursor = page.next_cursor
-        if cursor is None or not page.items:
-            break
-    ids = [record.id for record in visible]
-    start = ids.index(after) + 1 if after in ids else 0
-    shown = visible[start:start + limit]
-    more = start + limit < len(visible)
-    return {"items": [service.run_brief(record) for record in shown], "total": len(visible),
-            "next": shown[-1].id if more and shown else None}
+        if cursor is None or seen >= RUN_SCAN:
+            return answer(shown, cursor)
 
 
 def list_playbook_runs(app: Any, request: Any) -> Any:

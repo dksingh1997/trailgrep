@@ -168,6 +168,15 @@ engine cannot count them, the numbers read `10 of at least 11 rows`: `at_least` 
 `true`, and the columns of the CSV file are `rows_returned_at_least` and
 `rows_left_out_at_least`.
 
+When the query has a stage after its filter (`where`, `dedup`, `sort`, `eval`, `head`),
+the second number is how many events the query returns after its stages, not how many
+the filter matched before them. The section asks the query for that count
+(`... | count`). With 300 events, `* | where n >= 290` and `limit: 5` read
+`5 of 10 rows`. A single number over such events is that count too: `* | where n >= 10`
+shown as a number prints 290, whatever the limit of rows. When the count cannot be had,
+a list reads `5 of at least 6 rows`, and a single number is a lower bound, which fails
+the run: see "Results that are not complete" below.
+
 A run that kept its limit of rows is not a failure. It is delivered, and it says so
 everywhere. A result that does not cover every matching event is a failure: see
 "Results that are not complete" under "Runs".
@@ -424,6 +433,12 @@ with one account's data scope, so who may download it depends on the reader:
   run. When the dashboard was deleted after the run, the sharing it had when the run
   was made decides.
 
+A reader for whom `readable` is `false` is told that the run exists, what started it,
+when, as which account and how it ended. Nothing that was made from its data is on the
+record they get, in the list of runs or in a single run: no `cut`, `incomplete`,
+`skipped`, `error`, `errors`, `complete`, `files`, `bytes` or `delivery`. `withheld`
+lists the fields that were left out.
+
 Give a report an owner whose data scope fits everyone who should read it, and put only
 dashboards in it that those readers may see. The rules for data scope are in
 [Data scope](../admin/data-scope.md).
@@ -457,7 +472,9 @@ A report with such a part is not a success:
 - `incomplete` on the run lists every such part: `id`, `title`, `code` and `message`.
   `code` is `partial_result`, `unverified_publication` (segments were left out), or
   `lower_bound` (a single number that counts the events that were read, where more
-  match and the engine cannot count them). `errors` counts these parts too.
+  match and the engine cannot count them; or, for a query with a stage after its
+  filter, where the query returns more and its count could not be had). `errors`
+  counts these parts too.
 - The run is not delivered, as for any failed run.
 - The output is kept and marked. The HTML page prints `Incomplete:` and the reason
   above the part, in the place and color of a failure. The JSON document carries

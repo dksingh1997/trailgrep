@@ -178,22 +178,33 @@ class SavedQueries(object):
         return {"items": page, "total": len(found), "next": str(offset + limit) if more else None}
 
     def update(self, request: Any, record_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        record = self._editable(request, record_id)
-        clean = self._clean(body)
-        mine = record.body.get("owner") == owner_of(request.principal)
-        if not mine and clean["sharing"] != "workspace":
-            raise forbidden("Only its owner can make a shared query private.")
-        clean["owner"] = record.body.get("owner")
-        clean["owner_name"] = record.body.get("owner_name")
-        version = body.get("version")
-        if isinstance(version, bool) or not isinstance(version, int):
-            version = None
-        return self._view(self.app.store.update(SAVED, record_id, clean, version=version,
-                                                actor=request.principal))
+        """Replace a saved query with what is sent; its owner stays.
+
+        One transaction, which holds the store's write lock from the look at the stored
+        query to the write. Whether the caller may change it and who owns it are read
+        from the query as it is stored at that moment. Read before the write, they
+        could be a moment old: a query its owner had just made private was written
+        back as shared by a caller who could no longer see it, in this process or in
+        another one on the same data directory, and nothing said so."""
+        with self.app.store.transaction():
+            record = self._editable(request, record_id)
+            clean = self._clean(body)
+            mine = record.body.get("owner") == owner_of(request.principal)
+            if not mine and clean["sharing"] != "workspace":
+                raise forbidden("Only its owner can make a shared query private.")
+            clean["owner"] = record.body.get("owner")
+            clean["owner_name"] = record.body.get("owner_name")
+            version = body.get("version")
+            if isinstance(version, bool) or not isinstance(version, int):
+                version = None
+            return self._view(self.app.store.update(SAVED, record_id, clean, version=version,
+                                                    actor=request.principal))
 
     def delete(self, request: Any, record_id: str) -> Dict[str, Any]:
-        self._editable(request, record_id)
-        self.app.store.delete(SAVED, record_id, actor=request.principal)
+        # One transaction: the caller may delete the query as it is stored now.
+        with self.app.store.transaction():
+            self._editable(request, record_id)
+            self.app.store.delete(SAVED, record_id, actor=request.principal)
         return {"deleted": True, "id": record_id}
 
 

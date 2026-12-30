@@ -12,13 +12,14 @@ not come from a user of the API.
 from __future__ import annotations
 
 import http.client
-import json
 import socket
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
+
+from trailgrep.core import jsondepth
 
 from . import safeurl
 from .errors import TransportError, UrlRefused
@@ -64,8 +65,13 @@ class Response:
         return self.body.decode("utf-8", "replace")
 
     def json(self) -> Any:
-        """The body parsed as JSON. Raises ValueError when it is not JSON."""
-        return json.loads(self.body.decode("utf-8"))
+        """The body parsed as JSON. Raises ValueError when it is not JSON, or is JSON
+        nested deeper than `jsondepth.MAX_DEPTH` (or than the decoder goes): a caller
+        that answers a body it cannot read answers that one the same way."""
+        try:
+            return jsondepth.loads(self.body.decode("utf-8"))
+        except RecursionError:
+            raise ValueError("the JSON body is nested too deep to read")
 
 
 Transport = Callable[[Request], Response]

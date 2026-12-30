@@ -109,7 +109,7 @@ With --api-url the entry comes from the server's catalogue and lists the ways to
 Read log files, parse, normalize and index them.
 
 ```text
-trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files]
+trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files] [--retry-failed]
 ```
 
 | Argument or option | Meaning |
@@ -122,6 +122,7 @@ trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|
 | `--interval SECONDS` | With --watch, how often to look for new files (default 10) |
 | `--workers N` | Processes that parse and send files (default 1) |
 | `--all-files` | Ingest every file under the path, also files whose names do not look like this source type |
+| `--retry-failed` | Read again the files that were given up after they failed several times |
 
 Files that were ingested before are skipped, so the command can be run again after new files arrive or after a failure.
 
@@ -1376,7 +1377,7 @@ trailgrep engine repair --index NAME [--without-record] [--unacknowledged adopt|
 | Argument or option | Meaning |
 |---|---|
 | `--index NAME` | The index to repair; repeat it or separate names with commas. Required. |
-| `--without-record` | When the record of an index is gone or cannot be read, write one from the segments that are stored. This can bring back events that were deleted, and have events of an unfinished merge there twice |
+| `--without-record` | When the record of an index is gone or cannot be read, write one from the segments that are stored. This can bring back events that were deleted, and have events of an unfinished merge there twice. A segment of new events that has no receipt is kept in the index and counted: the lost record may have named it |
 | `--unacknowledged adopt\|drop` | What to do with segments of new events that have no receipt: adopt applies deletions and retention before taking the remaining events into the index, which stores events twice when their writer was stopped and its caller sent them again; drop removes them. Without it they are counted and kept |
 
 The built-in engine (chunk) keeps a record of the segments that are part of an index. When a segment the record names is no longer stored, searches of the index fail and say so, because an answer would lack the events of that segment. Put the segment back when you can. When you cannot, this command writes a record of the segments that are stored: searches work again, and the events of the lost segments are gone from the index. It prints the segments it gave up. Nothing is changed in an index that lost nothing. When the record itself is gone or cannot be read, the command stops and changes nothing: what is stored does not say which merges and deletions were completed. Put the record back from a copy, or pass --without-record. The command also counts the segments of new events that are stored without a receipt: they are not part of the index, and what is stored does not say whether their writer was stopped before it was done or their receipt was lost. --unacknowledged says what to do with them. Exit status 1 when an index could not be repaired.

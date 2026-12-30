@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import functools
 import ipaddress
-import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -302,15 +301,26 @@ def line_of(event: Any) -> Optional[str]:
     return None
 
 
+#: `trailgrep.core.jsondepth.loads`, once it has been needed. The parsers import `core`
+#: only inside a function.
+_loads: Optional[Callable[[str], Any]] = None
+
+
 def json_object(value: Any) -> Optional[Dict[str, Any]]:
-    """The object a string of JSON holds, or None when it is anything else."""
+    """The object a string of JSON holds, or None when it is anything else: text that
+    is not JSON, JSON that is not an object, and JSON nested deeper than
+    `TRAILGREP_JSON_MAX_DEPTH` (or than the decoder goes)."""
+    global _loads
     if not isinstance(value, str):
         return None
     value = value.strip()
     if not (value.startswith("{") and value.endswith("}")):
         return None
+    if _loads is None:
+        from trailgrep.core.jsondepth import loads
+        _loads = loads
     try:
-        found = json.loads(value)
+        found = _loads(value)
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None

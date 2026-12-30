@@ -162,8 +162,10 @@ always keep the first two:
 - **A folder of the host shared into a container by Docker Desktop** (a bind mount
   such as `-v ./data:/var/lib/trailgrep` on macOS or Windows) can answer "no such
   file" for a few milliseconds for a file the same process has just put in place,
-  and can list the folder without files that are in it while other files are added
-  and removed. Both were met: see the measurement below.
+  can list the folder without files that are in it while other files are added and
+  removed, and can answer "no such file or directory" for the listing of a folder
+  that was removed and made again under its name. All three were met: see the
+  measurement below.
 - **A network folder** (NFS, SMB) can do the same, can answer with a stale handle,
   and has rules of its own for locks. The engine was never run on one.
 
@@ -190,6 +192,22 @@ What the engine does about it:
   stood on after its segment was merged away, with no commit record that spoke for
   it. Now whoever removes a segment removes the receipt that says it is published
   first, by the name such a receipt has, whether or not it was listed.
+- **`trailgrep engine repair` asks the files before it changes anything.** It is
+  the command that acts on what a look finds, so it asks for more. Before it goes
+  on without a segment it asks for the segment by its name, as a search does.
+  Before it takes or removes segments that have no receipt it asks for the commit
+  record after the one it went by: with that record not listed, the segments the
+  record names look like segments without a receipt. Without a commit record it
+  asks for the receipt of every segment it is about to keep without one, so that
+  the proof of a cancellation that is not listed still counts. When a file is
+  there that the folder does not list, the command looks again with the same
+  pauses for the same time, then stops, changes nothing and names the files. A
+  process that is shown no commit record and has read none has no name to ask
+  for: it lists the folder again for that time before it believes the listing.
+- **`trailgrep engine verify` does not pass what it did not count.** A segment
+  whose receipt is there and not listed is left out of a look. The command looks
+  again for the same time, and reports a segment that is still left out as
+  unresolved, with status 1.
 - **A commit record that is in place counts as written.** A commit record and the
   reservation of a receipt are written to a temporary file and linked into place.
   A temporary file that cannot be removed afterwards is left for the next sweep, and
@@ -240,6 +258,14 @@ What the engine does about it:
   deleted, and an ingest that asks what became of a batch is told that it cannot be
   told yet, so the batch is not sent again. With the index in a bucket the settings
   object is read in the same way, with a listing of its key as the second opinion.
+- **The folder of an index is listed again for as long as its settings can be
+  read.** An index is deleted by removing its folder, and created again by making a
+  folder of that name. The settings of an index cannot be there without its folder.
+  So when the three looks above end with "there is no such folder", and the settings
+  in it answer or a listing shows the folder, the folder is listed again with the
+  pauses and for the time a writer looks for its reservation. After that the call
+  fails with `cannot list the index` and does not say `not found`. An index that is
+  not there has no settings either, and is told so without a wait.
 - **A name that is listed twice is one file.** A folder can list a name twice while
   files are added and removed. A segment that was listed twice was read twice: a
   count gave 15 for 12 events and called the number exact. Now it is read once.
@@ -277,11 +303,21 @@ object late or as it was a moment before: there the receipt, the commit record a
 the size of a segment its writer has just stored are asked for by their keys or
 known from the write.
 
-`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two and for the
-look a commit record is written from, from 0 to 60 seconds. With `0` a writer looks
-once, a look at the index is taken twice, which is what they did before, and a
-commit record is written from the first look that holds what its writer knows or
-not at all.
+`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, for the
+folder of an index that is listed again, for the two commands and for the look a
+commit record is written from, from 0 to 60 seconds. With `0` a writer looks once,
+a look at the index is taken twice, which is what they did before, a folder is
+asked for three times and no longer, and a commit record is written from the first
+look that holds what its writer knows or not at all.
+
+Until 30 December 2026 `trailgrep engine repair` went by one listing. In a folder
+that left out a segment it gave the segment up, and the events were gone from an
+index that had lost nothing. With the newest commit record left out,
+`--unacknowledged drop` removed the segments that record names. `trailgrep engine
+verify` counted an index without a segment whose receipt was left out, and said ok.
+These were found by tests that hide the files from the listing, and were not seen
+to happen. A search leaves such a segment out in the same way and does not say so:
+that is not changed here, and is listed under "Limits" at the end of this page.
 
 `TRAILGREP_CHUNK_SETTINGS_LOOKS` sets how many times the settings are asked for,
 from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PAUSE`
@@ -304,7 +340,10 @@ the segment and left the receipt: from then on every search of the index ended w
 `the index ... is damaged`, and no merge ran any more, although every event was
 stored in the merged segment. A merge whose commit record was in place, and whose
 temporary file could not be removed, would have ended the same way: that was found
-by reading and is closed, and was not seen to happen.
+by reading and is closed, and was not seen to happen. And a search of an index that
+had been deleted and created again failed with `index ... not found`, once in a run
+that made the index again six times, although the index was there: the listing of
+its new folder had answered that there was no such folder.
 
 Three more were found the same day by tests that make one call of the folder
 misbehave once, and were not seen to happen either. A commit record whose link was
@@ -347,18 +386,34 @@ the index was called damaged for good, after 97 and after 23 seconds, by a recei
 that had outlived its segment. With the index on the container's own disk, 16,801
 publications in 90 seconds met none of it.
 
-With the changes, 300 seconds in the shared folder on one index: 5,549 publications,
-none failed, and a search at the end found every event the ingests had confirmed.
-Six looks at the index waited for a segment the folder had not listed, 77 ms at
-most. 25,806 searches answered and one failed, with `its commit record is not
-stored`: the listing had shown no commit record twice in a row. The look for the
-record by its name was added after that run and has been run by the tests only. With
-the first change alone, 400 seconds there with the index made again every minute had
-18,244 publications and 131,051 searches and no failure. No writer had to look twice
-for its reservation in any run after the first: that the second look works is shown
-by the tests, which hide the reservation themselves. On the container's own disk,
-7,093 publications and 470,385 searches in 90 seconds, and later 2,212 and 174,444
-in 60 seconds, had no failure.
+With the first change alone, 400 seconds in the shared folder with the index made
+again every minute had 18,244 publications and 131,051 searches and no failure. No
+writer had to look twice for its reservation in any run after the first: that the
+second look works is shown by the tests, which hide the reservation themselves.
+
+With the changes but the last two, 300 seconds there on one index: 5,549
+publications, none failed, and a search at the end found every event the ingests
+had confirmed. Six looks at the index waited for a segment the folder had not
+listed, 77 ms at most. 25,806 searches answered and one failed, with `its commit
+record is not stored`: the listing had shown no commit record twice in a row. With
+the look for the record by its name, 300 seconds on one index had 8,351
+publications and 38,380 searches and no failure. 400 seconds with the index made
+again every minute had 10,095 publications, none failed, and 47,809 searches
+answered and one failed, with `index ... not found`, right after the index had been
+made again.
+
+With every change, three runs there had no failed publication and no failed
+search. In 400 seconds with the index made again every minute: 14,487 publications
+and 67,278 searches, and 22 looks that waited for the folder, 218 ms at most. In 300
+seconds on one index: 7,184 publications and 32,967 searches, and 10 looks that
+waited, 53 ms at most. And in 300 seconds with the index made again every ten
+seconds, 28 times: 9,270 publications and 44,027 searches. Twice in that run the
+folder of the index that had just been made again was said not to be there while
+its settings answered; it was listed again, after 31 ms at most, and the search went
+on.
+
+On the container's own disk, 7,093 publications and 470,385 searches in 90 seconds,
+and later 2,212 and 174,444 in 60 seconds, had no failure.
 
 For anything beyond trying Trailgrep out, give the data directory a volume
 (`docker volume create`, or a named volume in a Compose file) and not a folder of
@@ -729,16 +784,28 @@ a lock on that file and a bucket uses a conditional write against its original t
   `TRAILGREP_INGEST_RESOLVE_SECONDS` (300 when not set) before they send a batch a
   second time. When the answer is that the events are stored, the batch counts as
   sent and is not sent again. Until 26 December 2026 they sent it again at once.
-- **The proof of a cancellation is kept for seven days.** A cancelled publication
-  leaves a void receipt. It is what tells the writer, or whoever took its work, that
-  the events are not stored and have to be sent again. The engine removes it
-  `TRAILGREP_CHUNK_VOID_SECONDS` after it was written: when the variable is not set,
-  as long as a segment without a receipt is kept, and never sooner than that,
-  whatever it is set to. Whoever asks after that is told that it cannot be told.
-  By then nothing that is stored separates a cancelled publication from one that
-  was published, merged, and emptied since by retention or a deletion, and the
-  engine does not guess. The section "Limits" says what that means for a job that
-  was stopped for longer.
+- **The proof of a cancellation is kept for as long as the index is.** A cancelled
+  publication leaves a void receipt. It is what tells the writer, or whoever took its
+  work, that the events are not stored and have to be sent again. A job can ask for
+  it at any time: one that was stopped asks when it is started again. So the engine
+  never drops it. A void receipt that is older than a segment without a receipt is
+  kept (seven days, `TRAILGREP_CHUNK_UNACKED_SECONDS`), and whose segment is gone, is
+  put away: the engine adds its name to one record of the index, the file or object
+  `voided.<identity of the index>`, and removes the receipt after that. Whoever
+  asks is told that the publication was cancelled, from the receipt or from the
+  record, however long ago that was. The record is lines of names that are only ever
+  added to, and it is deleted with the index. A name is 54 bytes, 61 at most. A
+  million cancelled publications are 54 MB in one file or object, and one name in
+  the listing of the index. A search, an ingest and a merge never read the record.
+  It is read by whoever asks about a publication the index holds no trace of, and by
+  a sweep that has old receipts to put away. With a million names in it, on the disk
+  of a laptop, the question took 15 ms in a folder and a sweep that put one receipt
+  away took 0.2 seconds. A folder goes through the record once and adds to its end.
+  A bucket reads the object and writes it whole, 54 MB each way at a million names.
+  Until 30 December 2026 the engine removed the void receipt after seven days and
+  kept nothing in its place. Whoever asked after that was told that it cannot be
+  told, because nothing that was stored separated the cancelled publication from
+  one that was published, merged, and emptied since by retention or a deletion.
 - **A segment with no receipt at all is kept.** A segment of new events that has
   no receipt can have lost its acknowledgment or come from an interrupted older writer. It is not part of the index. The
   engine keeps it for seven days (`TRAILGREP_CHUNK_UNACKED_SECONDS`) instead of an
@@ -806,6 +873,16 @@ with commas. The command talks to the engine and not to the server, so it refuse
 `--api-url`. [Run and check the server](../cli/server.md) has the JSON form and the
 exit statuses.
 
+You can run the command while events are ingested. It looks at the index twice, and
+asks for a segment by its name, before it gives the segment up. Until 30 December
+2026 it went by one look. A writer reserves the receipt of a segment, puts the
+segment in place and then publishes the receipt, and a look that listed the folder
+between the first two steps and read the receipt after the third found a published
+segment that was not stored. The command gave that segment up, in an index that had
+lost nothing, while its writer was told that the events are stored. A test that
+holds the writer between its steps lost 5 of 12 events that way, in a folder and in
+a bucket.
+
 When the commit record itself is gone or cannot be read, the command stops, changes
 nothing and ends with status 1:
 
@@ -824,16 +901,36 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 Until 26 December 2026 the command did this without being told, and events that had
 been deleted could come back.
 
+Without the record, the segments of new events are taken by their receipts:
+
+- A segment whose receipt says that it is published is part of the index.
+- A segment whose receipt is a reservation, or the proof that its publication was
+  cancelled, is not, and stays as it is. The lost record cannot have named it. Its
+  writer was not told that the events are stored, and has sent them again or will.
+- A segment with no receipt at all is kept in the index, and the line under the
+  table counts it (`"assumed"` in the JSON form lists each one). The lost record
+  named the segments it had taken over, and their receipts were removed with that.
+  So such a segment is one of those, or one whose writer was stopped before its
+  receipt, and nothing that is stored says which. In a folder that is every
+  segment the record had named.
+
+Until 30 December 2026 the command took in the cancelled ones as well, so the
+events of a batch that was cancelled and sent again were there twice, and it listed
+nothing. In a bucket whose store cannot replace an object on a condition, a void
+receipt is no proof and its segment is kept in the index as before.
+
 > **Note** The messages and the tables come from a run on an index of 18 invented
 > events in three segments in a scratch folder, with one segment file and then the
 > commit record moved away by hand, and `TRAILGREP_CHUNK_SEAL_SECONDS=0`. The run
 > was made again on 26 December 2026 for the column `WITHOUT RECEIPT`; the id of the
-> segment is the one of the first run.
+> segment is the one of the first run. The line under the last table is from a run
+> made the same way on 30 December 2026.
 
 ### A segment without a receipt
 
@@ -895,6 +992,23 @@ main: removed 1 segment of new events (6 events) that had no receipt
 > invented events in three segments, `TRAILGREP_CHUNK_SEAL_SECONDS=60`, the receipt
 > of one segment moved away by hand and the time of that segment's file set back
 > five minutes.
+
+A segment whose events the index holds already is not such a segment. The chunks of
+a segment say in which segment their events were first written. When a segment of
+new events is stored again after a merge or a deletion wrote its events into
+another segment (a copy that keeps what the index removed, see "Backup" below),
+the engine treats it as removed: no search reads it, the command does not count it,
+`--unacknowledged adopt` does not take it in, and the next sweep removes the file
+and its receipt. Until 30 December 2026 the command offered such a segment, and
+`adopt` stored its events a second time, those a deletion had removed included.
+
+`adopt` applies every deletion that was made after the segment was written, whether
+or not that deletion found the segment when it ran. A segment all of whose events
+were deleted leaves no trace in the index, so it is taken for one without a
+receipt, and comes back without the deleted events. The time is the one the writer
+of the segment had: a segment written after a deletion by a machine whose clock was
+behind loses the events that match that deletion, and the command reports how many
+events it excluded.
 
 ## Settings
 
@@ -1324,6 +1438,36 @@ can miss events: a merge that finishes during the copy deletes the segments it
 replaced after the grace period, and the copy may have listed those and not the new
 one. The cache is not part of a backup.
 
+A copy can also keep what the index removed: a folder that is copied in two passes
+without removing from the copy what the source removed, a replica that does not
+carry deletions, an old object that is put back. Such a copy holds a segment of new
+events, often with its receipt, beside the merged segment that holds the same
+events. The engine tells by the chunks of the merged segment, which say in which
+segment their events were first written, and treats the old segment as removed: a
+search of the copy counts every event once, `trailgrep engine verify` counts the
+same, and the next sweep removes the old segment. Until 30 December 2026 a search
+of such a copy counted these events twice and said the count was exact: a test
+copy of an index of 15 events answered 22, and `trailgrep engine verify --deep`
+said ok.
+
+Two things such a copy can still bring back, because nothing in it tells:
+
+- **A segment all of whose events were deleted or have expired.** No segment of the
+  index holds any of its events, so nothing says that it was ever replaced. With
+  its receipt in the copy, its events are searched again. Without the receipt it is
+  a segment without a receipt, which `trailgrep engine repair` counts.
+- **An older commit record without the newer one.** The copy is then the index as
+  it was at that record, when the segments the record names are in the copy too.
+
+Copy with the means that remove from the copy what the source removed (`rsync
+--delete`, replication that carries deletions), or copy into an empty place.
+
+`trailgrep engine verify` without `--index` also names what is stored under the
+name of an index that has no settings: a copy that came without `index.json` holds
+segments that nothing reads, and no index is listed for them. The command reports
+it as an index that did not verify, with status 1. Until 30 December 2026 it
+printed `No indexes to verify.` for such a copy, with status 0.
+
 ## Related pages
 
 - [Search engines](search-engines.md)
@@ -1381,20 +1525,22 @@ one. The cache is not part of a backup.
   worker processes. After a timeout or restart, the next run checks the receipt.
   If the engine still cannot confirm the outcome, the file remains pending.
   Losing the checkpoint store can still cause duplicate delivery.
-- **A job that asks about a cancelled publication more than seven days later gets
-  no answer.** When a writer dies between storing a segment and its receipt, the
-  publication is cancelled an hour later and the job that takes the work over is
-  told so, and sends the events again. The proof is kept for seven days
-  (`TRAILGREP_CHUNK_VOID_SECONDS`). A job that is started again later than that is
-  told that it cannot be told: `trailgrep collect` then stops at that file with
-  `pending receipt for ... is still unresolved` and sends none of its events, and
-  an ingest node leaves the file pending. Trailgrep has no command yet that settles
-  one such file on your word. Search the index for the events of that file. When
-  they are not there, the way that exists is to forget what the job wrote down
-  (`trailgrep node ingest --forget`, for an ingest job) and read the source again
-  into an index that does not hold it yet. Before you stop a job for longer than a
-  week, set the variable to a longer time on every machine that sweeps the index:
-  it costs one object of 8 bytes for each cancelled publication.
+- **A publication whose events were all removed before its job asked cannot be
+  told.** A job that died after a publication was made, and before it wrote that
+  down, asks what became of the publication when it is started again. The engine
+  answers from the segment, its receipt, the commit record and the segments that
+  replaced it. When the segment was merged into others, and retention or a deletion
+  has removed every event of it since, nothing that is stored speaks for it any
+  more, and the engine does not guess. `trailgrep collect` then stops at that file
+  with `pending receipt for ... is still unresolved` and sends none of its events,
+  and an ingest node leaves the file pending. A cancelled publication is never in
+  this state, at any age: the record of the cancelled publications says what became
+  of it. Trailgrep has no command yet that settles one such file on your word. The
+  way that exists is to forget what the job wrote down (`trailgrep node ingest
+  --forget`, for an ingest job) and read the source again into an index that does
+  not hold it yet. The same answer is given for a publication that was cancelled
+  before 30 December 2026 and whose void receipt was removed after seven days, as
+  it was then: no record was kept of those.
 - **A lost receipt can leave a search incomplete.** A search omits the segment
   and reports a partial result. If the warning persists, run `trailgrep engine
   repair` within the seven days the engine keeps these segments by default.
@@ -1416,7 +1562,17 @@ one. The cache is not part of a backup.
 - **`trailgrep engine repair --without-record` guesses.** It takes every merged
   segment that is stored for one that is part of the index. Events that were deleted
   can come back, and the events of a merge that never completed can be there twice.
+  It keeps every segment of new events that has no receipt, and counts them: one
+  whose writer was stopped before its receipt cannot be told from one the lost
+  record named, and when its events were sent again they are there twice.
   Trailgrep keeps no copy of the commit record; a bucket with versioning does.
+- **A search does not notice a receipt that its folder does not list.** In a
+  folder that lists its files late (see "Where the folder can be" above), a
+  segment whose receipt is there and not listed is left out of a search, and the
+  answer does not say so. `trailgrep engine verify` reports it. `trailgrep engine
+  repair --without-record` cannot ask for a commit record by its name when the
+  process has read none: it lists the folder again for
+  `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` and then goes by what is listed.
 - **A deletion that stopped is on record in the engine only.** Its task says
   `"state": "started"` in the settings of the index, which means that none or all of
   its events are gone. The engine does not run it again by itself. A deletion made
@@ -1433,8 +1589,10 @@ one. The cache is not part of a backup.
   index and decode each live chunk, run `trailgrep engine verify --index main --deep`
   locally against the same engine URL. Omit `--index main` to inspect all listed
   indexes. This read-only check can generate considerable storage traffic.
-  A failed or empty verification exits with status 1. Preserve source objects,
-  receipts and checkpoints before deciding how to recover.
+  A failed verification exits with status 1, and so does one that finds segments
+  stored under the name of an index that has no settings. An engine that holds
+  nothing verifies with status 0 and says `No indexes to verify.` Preserve source
+  objects, receipts and checkpoints before deciding how to recover.
 - **Old duplicate chunk numbers can still affect paging.** New writes include the
   original segment ID in each chunk number, so two writers drawing the same number
   get different cursors. Existing cursors survive upgrades and compaction. If

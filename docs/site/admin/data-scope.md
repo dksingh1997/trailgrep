@@ -386,7 +386,7 @@ made is withheld from a caller with masks.
 | Numbers beside a rule: the rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` | Alerts in seven days, alerts per day, the last time the rule fired and the false-positive share count only the alerts the caller may see. A rule whose alerts are all hidden reads as one that has not fired |
 | [Audit log](audit.md), `GET /v1/audit` and a search of `_audit` | Needs `audit:read`. The audit event of an alert names it by its rule and its id and says what was done to it. It never holds the title, the group values, the summary fields, the sample events or the notes, for any reader. The audit event of a case leaves out the events pinned to it |
 | Index list, `GET /v1/indexes` | For an index the role reads through a restriction filter, `events`, `earliest_at` and `latest_at` are counted by searches run as the caller, `size_bytes` is null and `pending_deletion_events` is 0. The engine's own figures are for the whole index |
-| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 when the roles hide an event the filter matches. The refusal gives no number of the hidden events, and `already_pending` in a preview is 0 for a caller whose roles hide rows or fields of the index |
+| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 for a caller whose roles hide rows or fields of the index. The answer is the same whatever the filter matches, and nothing is counted first |
 | [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
 | [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
 | [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
@@ -409,6 +409,15 @@ names. A caller reads the output when their own scope is not limited, or when it
 same scope. Every run in the API carries `readable`. When it is `false`, `download` is
 `null`, `not_readable_reason` says whose access the run was made with, and the download
 route answers 403 with the code `run_not_readable`.
+
+A run that is not readable for a caller tells them that it exists, what started it,
+when, as which account and how it ended (`status`). Everything on the record that was
+made from the data is left out, in the list of runs and in a single run alike: how many
+rows a part kept of how many (`cut`), the parts that are incomplete, skipped or failed
+and why (`incomplete`, `skipped`, `error`, `errors`), `complete`, the files with their
+names and sizes (`files`, `bytes`) and what was sent (`delivery`). A count of events
+the caller's filter hides would give them away, and so would the title of a panel of a
+dashboard that is not shared with them. `withheld` lists the fields that were left out.
 
 ## It fails closed
 
@@ -674,12 +683,12 @@ code and its tests; the calls were not made for this page.
   the whole case.
 - For a caller with a limited scope, lists of alerts, cases and playbook runs are
   filtered record by record. The alert list is read on until a page is full, and its
-  `total` counts every alert the caller may see. For cases, one call reads up to 5,000
-  cases to fill its page (`TRAILGREP_CASES_SCOPE_SCAN`): a page can be short, or empty,
-  and still have a `next`, and following `next` reaches every case. The `total` of the
-  case list covers the newest 5,000 matching cases; when there are more, the answer
-  says `"partial": true` with a `note`. For playbook runs Trailgrep reads up to 5,000
-  runs to fill a page.
+  `total` counts every alert the caller may see. For cases and for playbook runs, one
+  call reads up to 5,000 records to fill its page (`TRAILGREP_CASES_SCOPE_SCAN`,
+  `TRAILGREP_PLAYBOOK_RUNS_SCOPE_SCAN`): a page can be short, or empty, and still have
+  a `next`, and following `next` reaches every record. The `total` of these two lists
+  covers the newest 5,000 matching records; when there are more, the answer says
+  `"partial": true` with a `note`.
 - An alert made before Trailgrep recorded which index its events came from is hidden from
   every caller with a limited scope.
 - An alert made before Trailgrep recorded how its sample events were made is treated as
