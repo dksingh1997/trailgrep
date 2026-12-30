@@ -24,7 +24,7 @@ from . import resources
 from .errors import ApiError
 from .transport import Transport, UrllibTransport
 
-__all__ = ["Client", "Rows", "Export", "DEFAULT_API_URL"]
+__all__ = ["Client", "Rows", "JobRows", "Export", "DEFAULT_API_URL"]
 
 DEFAULT_API_URL = "http://127.0.0.1:8280"
 USER_AGENT = "trailgrep-sdk/0.1"
@@ -35,6 +35,39 @@ JOB_TIMEOUT_SECONDS = 600.0
 SESSION_COOKIE = "trailgrep_session"
 HALF_SESSION_COOKIE = "trailgrep_mfa"
 SECOND_STEP_CODES = ("mfa_required", "mfa_enrollment_required")
+
+
+class JobRows(object):
+    """What `Client.query_iter` returns: the rows of a background query, one at a time.
+
+    Iterate it once. After its last row, `more` says whether rows that match are
+    missing from the ones it gave (None until then), `notes` what the server said about
+    the result, `meta` the result's metadata and `job_id` the job. `close()` stops
+    early and cancels the job, as leaving the loop does.
+    """
+
+    def __init__(self) -> None:
+        self.job_id = None  # type: Optional[str]
+        self.more = None  # type: Optional[bool]
+        self.meta = {}  # type: Dict[str, Any]
+        self._rows = iter(())  # type: Iterator[Dict[str, Any]]
+
+    @property
+    def notes(self) -> List[str]:
+        """What the server had to say about the result, in plain sentences."""
+        found = self.meta.get("notes") or []
+        return [found] if isinstance(found, str) else [str(note) for note in found]
+
+    def __iter__(self) -> "JobRows":
+        return self
+
+    def __next__(self) -> Dict[str, Any]:
+        return next(self._rows)
+
+    def close(self) -> None:
+        close = getattr(self._rows, "close", None)
+        if callable(close):
+            close()
 
 
 class Rows(list):
@@ -395,19 +428,36 @@ class Client(object):
                    max_rows: Optional[int] = None, max_scan: Optional[int] = None,
                    page_size: int = JOB_PAGE, poll: float = JOB_POLL_SECONDS,
                    timeout: float = JOB_TIMEOUT_SECONDS, index: Any = None
-                   ) -> Iterator[Dict[str, Any]]:
+                   ) -> JobRows:
         """Run a query in the background and yield its rows one at a time, a page per
         request, so a large result never sits in memory at once.
 
         The rows are dicts, as `query()` returns them. `start`, `end` and `index` are
-        what `query()` takes. `max_rows` caps how many rows the
-        server keeps for the job (its own cap applies when left out). Raises `ApiError`
-        when the job fails, is cancelled, or does not finish within `timeout` seconds;
-        a job that is abandoned part-way is cancelled.
+        what `query()` takes. `max_rows` is the most rows you want: the server keeps no
+        more for the job (its own cap applies when left out).
+
+        A result that is cut does not pass for a whole one. When the job holds fewer
+        rows than match (the server's cap on the rows of a job, a part of the time
+        range with more events than one query returns, a scan limit), `ApiError` with
+        the code `incomplete_result` is raised after the last row the job has, and its
+        message carries what the server said. The one cut that raises nothing is the
+        one you asked for: `max_rows` rows were yielded. What is returned says so
+        either way once it has ended: `.more`, `.notes` and `.meta` (see `JobRows`).
+
+        Raises `ApiError` as well when the job fails, is cancelled, or does not finish
+        within `timeout` seconds; a job that is abandoned part-way is cancelled.
         """
+        found = JobRows()
+        found._rows = self._job_rows(found, text, start, end, max_rows, max_scan, page_size,
+                                     poll, timeout, index)
+        return found
+
+    def _job_rows(self, found: JobRows, text: str, start: Any, end: Any,
+                  max_rows: Optional[int], max_scan: Optional[int], page_size: int,
+                  poll: float, timeout: float, index: Any) -> Iterator[Dict[str, Any]]:
         job = self.query.create_job(text, start, end, limit=max_rows, max_scan=max_scan,
                                     index=index)
-        job_id = job["job_id"]
+        job_id = found.job_id = job["job_id"]
         finished = False
         try:
             waited = 0.0
@@ -431,6 +481,18 @@ class Client(object):
                     total = page.get("total_rows")
                     if not rows or (isinstance(total, int) and offset >= total):
                         finished = True
+                        found.meta = dict(rows.meta)
+                        found.more = bool(page.get("more")) or rows.more
+                        if found.more and not (max_rows is not None and offset >= max_rows):
+                            said = " ".join(found.notes)
+                            raise ApiError(
+                                0, "incomplete_result",
+                                "The query job %s holds %d row%s and not every row that "
+                                "matches.%s Narrow the time range or the filter, or pass "
+                                "`max_rows` to take the first rows only."
+                                % (job_id, offset, "" if offset == 1 else "s",
+                                   " " + said if said else ""),
+                                {"job_id": job_id, "rows": offset, "notes": found.notes})
                         return
                     continue
                 if rows:

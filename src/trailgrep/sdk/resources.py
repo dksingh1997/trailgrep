@@ -1787,39 +1787,46 @@ class Audit(Group):
 
     def list(self, start: Any = None, end: Any = None, actor: Optional[str] = None,
              action: Optional[str] = None, outcome: Optional[str] = None,
-             limit: Optional[int] = None) -> Dict[str, Any]:
-        """Audit events, newest first. `action` may be a pattern such as `rule.*`;
-        `outcome` is `success`, `failure` or `denied`."""
+             limit: Optional[int] = None, cursor: Optional[str] = None) -> Dict[str, Any]:
+        """One page of audit events, newest first. `action` may be a pattern such as
+        `rule.*`; `outcome` is `success`, `failure` or `denied`. When `truncated` is
+        true, older events match: `next` is the `cursor` of the page after this one,
+        to send with the same filters."""
         return self._get("/v1/audit", start=start, end=end, actor=actor, action=action,
-                         outcome=outcome, limit=limit)
+                         outcome=outcome, limit=limit, cursor=cursor)
 
     def iter(self, start: Any = None, end: Any = None, actor: Optional[str] = None,
              action: Optional[str] = None, outcome: Optional[str] = None,
              limit: Optional[int] = None, page_size: int = 500) -> Iterator[Dict[str, Any]]:
-        """Every matching event, newest first. The log is paged by time: each request
-        asks for the events older than the oldest one seen."""
+        """Every matching event, newest first, each one once. A page is asked for with
+        the cursor the server gave with the page before it, so the log is read through
+        however many events share a second or a time.
+
+        Raises `ApiError` with the code `incomplete_response` when the server says that
+        older events match and gives no cursor to read them with: the events yielded
+        so far are not the whole log, and ending quietly would say they were."""
         given = 0
-        seen = set()  # type: set
+        cursor = None  # type: Optional[str]
+        used = set()  # type: set
         while True:
-            page = self.list(start, end, actor, action, outcome, page_size)
-            items = page.get("items") or []
-            fresh = 0
-            oldest = None
-            for item in items:
-                key = item.get("id") or (item.get("at"), item.get("action"),
-                                         str(item.get("actor")), str(item.get("target")))
-                oldest = item.get("at") or item.get("_time") or oldest
-                if key in seen:
-                    continue
-                seen.add(key)
-                fresh += 1
+            page = self.list(start, end, actor, action, outcome, page_size, cursor)
+            for item in page.get("items") or []:
                 if limit is not None and given >= limit:
                     return
                 given += 1
                 yield item
-            if not page.get("truncated") or not fresh or oldest is None or oldest == end:
+            if not page.get("truncated") or (limit is not None and given >= limit):
                 return
-            end = oldest
+            cursor = page.get("next")
+            if not cursor or cursor in used:
+                note = page.get("note")
+                from .errors import ApiError
+                raise ApiError(0, "incomplete_response",
+                               "The audit log holds older events that match, and the server "
+                               "gave no way to read on to them after %d event%s.%s"
+                               % (given, "" if given == 1 else "s",
+                                  " " + str(note) if note else ""))
+            used.add(cursor)
 
 
 class Usage(Group):

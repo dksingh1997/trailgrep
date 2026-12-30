@@ -187,15 +187,46 @@ def test_paginate_does_not_loop_on_a_repeated_cursor():
     assert len(transport.calls) == 2
 
 
-def test_audit_pages_back_by_time():
+def test_audit_iter_reads_on_with_the_cursor_the_server_gives():
     client, transport = client_of(
-        (200, {"items": [{"id": "a3", "at": "2026-12-24T09:00:00Z"},
-                         {"id": "a2", "at": "2026-12-24T08:00:00Z"}], "truncated": True}),
-        (200, {"items": [{"id": "a2", "at": "2026-12-24T08:00:00Z"},
-                         {"id": "a1", "at": "2026-12-24T07:00:00Z"}], "truncated": False}))
-    assert [item["id"] for item in client.audit.iter(action="rule.*")] == ["a3", "a2", "a1"]
-    assert transport.calls[1]["query"]["end"] == "2026-12-24T08:00:00Z"
-    assert transport.calls[1]["query"]["action"] == "rule.*"
+        (200, {"items": [{"id": "a3", "at": "2026-12-24T09:00:00.5Z"},
+                         {"id": "a2", "at": "2026-12-24T09:00:00.5Z"}],
+               "truncated": True, "next": "c-1"}),
+        (200, {"items": [{"id": "a1", "at": "2026-12-24T09:00:00.5Z"}],
+               "truncated": False, "next": None}))
+    read = [item["id"] for item in client.audit.iter(action="rule.*", start="-7d")]
+    assert read == ["a3", "a2", "a1"]
+    first, second = (call["query"] for call in transport.calls)
+    assert first.get("cursor") is None and second["cursor"] == "c-1"
+    assert second["action"] == "rule.*" and second["start"] == "-7d"
+    assert second.get("end") is None        # the cursor says where to go on, not a time
+
+
+def test_audit_iter_does_not_end_quietly_where_the_server_cannot_read_on():
+    note = "Older audit events are not on this page, and it holds none to continue from."
+    client, _ = client_of(
+        (200, {"items": [{"id": "a3"}], "truncated": True, "next": "c-1"}),
+        (200, {"items": [], "truncated": True, "next": None, "note": note}))
+    read = []
+    with pytest.raises(ApiError) as caught:
+        for item in client.audit.iter():
+            read.append(item["id"])
+    assert read == ["a3"]                                # what came before the stop is kept
+    assert caught.value.code == "incomplete_response" and note in caught.value.message
+
+    # A server that gives the same cursor again would be asked for ever.
+    client, transport = client_of(
+        (200, {"items": [{"id": "a3"}], "truncated": True, "next": "c-1"}))
+    with pytest.raises(ApiError) as caught:
+        list(client.audit.iter())
+    assert caught.value.code == "incomplete_response" and len(transport.calls) == 2
+
+
+def test_audit_iter_stops_at_the_limit_asked_for():
+    client, transport = client_of(
+        (200, {"items": [{"id": "a3"}, {"id": "a2"}], "truncated": True, "next": "c-1"}))
+    assert [item["id"] for item in client.audit.iter(limit=2, page_size=2)] == ["a3", "a2"]
+    assert len(transport.calls) == 1 and transport.last["query"]["limit"] == 2
 
 
 # -- queries -------------------------------------------------------------------------
@@ -269,6 +300,63 @@ def test_query_iter_cancels_a_job_that_is_abandoned_or_too_slow():
         list(client.query_iter("team=a", timeout=1.0, poll=0.5))
     assert caught.value.code == "job_timeout"
     assert transport.last["method"] == "DELETE"
+
+
+def done(events, total, more, notes=()):
+    """The page of a finished job, with what the job says about its result."""
+    status, body = page("done", events, total=total)
+    body["more"] = more
+    body["result"]["meta"] = {"more": more, "notes": list(notes)}
+    return status, body
+
+
+def test_query_iter_raises_after_the_rows_of_a_job_that_is_cut():
+    note = "The job holds 3 events, the most it keeps; more events match."
+    client, transport = client_of(
+        (202, {"job_id": "job_1"}), done([{"n": 1}, {"n": 2}], 3, True, [note]),
+        done([{"n": 3}], 3, True, [note]), sleep=lambda seconds: None)
+    rows = client.query_iter("team=a", page_size=2)
+    read = []
+    with pytest.raises(ApiError) as caught:
+        for row in rows:
+            read.append(row["n"])
+    assert read == [1, 2, 3]                             # every row the job holds comes first
+    assert caught.value.code == "incomplete_result"
+    assert "job_1" in caught.value.message and note in caught.value.message
+    assert rows.more is True and rows.notes == [note] and rows.job_id == "job_1"
+    assert transport.last["method"] == "GET"             # the job is done: nothing to cancel
+
+
+def test_query_iter_with_max_rows_gives_the_rows_asked_for_and_says_that_more_match():
+    note = "The job holds 2 events, the most it keeps; more events match."
+    client, transport = client_of(
+        (202, {"job_id": "job_1"}), done([{"n": 1}, {"n": 2}], 2, True, [note]),
+        sleep=lambda seconds: None)
+    rows = client.query_iter("team=a", max_rows=2)
+    assert rows.more is None                             # not known before the last row
+    assert [row["n"] for row in rows] == [1, 2]          # the cut the caller asked for
+    assert rows.more is True and rows.notes == [note]
+    assert transport.calls[0]["body"]["limit"] == 2
+
+    # Fewer rows than asked for, and still not every row: the search stopped early.
+    client, _ = client_of(
+        (202, {"job_id": "job_1"}),
+        done([{"n": 1}], 1, True, ["The search stopped after 200,000 events."]),
+        sleep=lambda seconds: None)
+    with pytest.raises(ApiError) as caught:
+        list(client.query_iter("team=a", max_rows=2))
+    assert caught.value.code == "incomplete_result"
+    assert "The search stopped after 200,000 events." in caught.value.message
+
+
+def test_query_iter_of_a_whole_job_says_so():
+    client, _ = client_of(
+        (202, {"job_id": "job_1"}), done([{"n": 1}], 1, False, ["Searched 1 index."]),
+        sleep=lambda seconds: None)
+    rows = client.query_iter("team=a")
+    assert list(rows) == [{"n": 1}]
+    assert rows.more is False and rows.notes == ["Searched 1 index."]
+    assert rows.meta["more"] is False and rows.job_id == "job_1"
 
 
 # -- HTTP ----------------------------------------------------------------------------
