@@ -27,6 +27,11 @@ It is written so that it cannot delete anything else:
   * An object that still waits to be indexed is kept, however old it is.
   * An object that cannot be deleted is counted and logged, and the sweep goes on.
 
+A file that a push request left under its provisional name (`PROVISIONAL_ROOT`) is
+deleted by the same sweep when it is as old. It was never accepted and is never
+indexed, so no list and no look keeps it, and it is not counted with what a backfill is
+told is gone. Nothing else under that folder is deleted.
+
 What was deleted is logged for each connection prefix, written to the audit log as
 `landed_objects.delete` by the system, and remembered for each collect rule, so that a
 backfill over a prefix whose objects are gone says so (`removed_under`).
@@ -58,6 +63,47 @@ LANDED_KEY = re.compile(
     r"(?P<year>[0-9]{4})/(?P<month>[0-9]{2})/(?P<day>[0-9]{2})/(?P<hour>[0-9]{2})/"
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.ndjson\.gz\Z")
 _RULE_IN_PATH = re.compile(r"(?:\A|/)collect/(" + _RULE_ID + r")(?:/|\Z)")
+#: The folder a buffer object of a push request is in until the request is accepted
+#: (`runtime.Written`): the object is written there, under its provisional name, and
+#: is moved to its own key under `collect/` only when it is on the list, as the last
+#: step before the answer. A file in this folder was therefore never accepted, whatever
+#: database the server runs on: its request was refused, or its process was killed
+#: before the answer. Nothing reads such a file. The folder is one of its own, so that
+#: whoever reads the folder of a connection under `collect/` (a backfill, an index rule
+#: over it, a tool that is not Trailgrep) finds accepted objects there and nothing else.
+PROVISIONAL_ROOT = "arriving/"
+
+
+def provisional_key(key: str) -> str:
+    """The name a buffer object of a push request has until the request is accepted:
+    `arriving/<collect rule id>/<source folder>/<yyyy>-<mm>-<dd>-<hh>-<uuid>.ndjson.gz`
+    for the object `collect/<collect rule id>/<source folder>/<yyyy>/<mm>/<dd>/<hh>/
+    <uuid>.ndjson.gz`. One folder for a connection, and not one for every hour: the
+    files in it are few and short-lived, and no empty folder stays behind for each
+    hour. A key that is not in the landed layout keeps its path, under the folder."""
+    if landed_hour(key) is None:
+        return PROVISIONAL_ROOT + str(key)
+    parts = key.split("/")
+    return PROVISIONAL_ROOT + "/".join(parts[1:3]) + "/" + "-".join(parts[3:])
+
+
+def provisional_folder(folder: str) -> str:
+    """Where the provisional files of a connection are, for its folder
+    `collect/<collect rule id>/<source folder>/`."""
+    return PROVISIONAL_ROOT + folder[len(ROOT):]
+
+
+def provisional_object(name: str) -> Optional[str]:
+    """The key of the buffer object that `name` is the provisional name of, or None
+    for any name that is not exactly what `provisional_key` makes of a landed key."""
+    if not isinstance(name, str) or not name.startswith(PROVISIONAL_ROOT):
+        return None
+    parts = name[len(PROVISIONAL_ROOT):].split("/")
+    stamp = parts[-1].split("-", 4)
+    if len(parts) != 3 or len(stamp) != 5:
+        return None
+    key = ROOT + "/".join(parts[:2] + stamp)
+    return key if landed_hour(key) is not None else None
 
 
 def retention_days(svc: Any) -> int:
@@ -113,17 +159,19 @@ def sweep(svc: Any, now: Optional[float] = None) -> Dict[str, Any]:
     """Delete the landed objects that are older than `landed_retention_days`.
 
     Returns what was done: `{"enabled", "retention_days", "cutoff", "seen", "removed",
-    "bytes", "failed", "kept_pending", "ignored", "prefixes", "error"}`. `seen` counts
-    the landed objects that were looked at, `ignored` the keys under `collect/` that
-    are not in the landed layout, `prefixes` what was deleted under each connection
-    prefix. Never raises: a store that cannot be listed is `error`, and the next sweep
-    tries again.
+    "bytes", "failed", "kept_pending", "ignored", "provisional", "prefixes", "error"}`.
+    `seen` counts the landed objects that were looked at, `ignored` the keys under
+    `collect/` that are not in the landed layout, `provisional` the old files under a
+    provisional name that were deleted, `prefixes` what was deleted under each
+    connection prefix. Never raises: a store that cannot be listed is `error`, and the
+    next sweep tries again.
     """
     now = svc.now() if now is None else float(now)
     days = retention_days(svc)
     out: Dict[str, Any] = {"enabled": days > 0, "retention_days": days, "cutoff": None,
                            "seen": 0, "removed": 0, "bytes": 0, "failed": 0,
-                           "kept_pending": 0, "ignored": 0, "prefixes": [], "error": None}
+                           "kept_pending": 0, "ignored": 0, "provisional": 0,
+                           "prefixes": [], "error": None}
     if not days:
         return out
     cutoff = now - days * DAY
@@ -169,10 +217,39 @@ def sweep(svc: Any, now: Optional[float] = None) -> Dict[str, Any]:
             group["bytes"] += size
             group["oldest"] = min(group["oldest"], start)
             group["newest"] = max(group["newest"], start)
+        for info in store.list(PROVISIONAL_ROOT):
+            _provisional(store, info, pending, cutoff, out, failures)
     except Exception as err:  # noqa: BLE001 - said in the log; the next sweep tries again
         out["error"] = "%s: %s" % (type(err).__name__, " ".join(str(err).split())[:200])
     _report(svc, out, groups, failures, now, days)
     return out
+
+
+def _provisional(store: Any, info: Any, pending: Set[str], cutoff: float,
+                 out: Dict[str, Any], failures: List[str]) -> None:
+    """Delete a file that a push request left under its provisional name, when it is
+    as old as a landed object that is deleted. Any other key is left alone.
+
+    Such a file was never accepted, so it is never indexed: it is not kept as one
+    that waits, nor for a connection that has not looked through its folder. One
+    whose buffer object is on a list is left to the connection, which settles the
+    two together (`unlisted.finishing`)."""
+    key = provisional_object(info.key)
+    found = landed_hour(key) if key is not None else None
+    if found is None:
+        return
+    modified = _modified(info)
+    if found[2] + HOUR > cutoff or modified is None or modified > cutoff or key in pending:
+        return
+    try:
+        store.delete(info.key)
+    except Exception as err:  # noqa: BLE001 - one object must not stop the sweep
+        out["failed"] += 1
+        if len(failures) < LOGGED_FAILURES:
+            failures.append("%s: %s: %s" % (info.key, type(err).__name__,
+                                            " ".join(str(err).split())[:200]))
+        return
+    out["provisional"] += 1
 
 
 def _report(svc: Any, out: Dict[str, Any], groups: Mapping[Any, Dict[str, Any]],
@@ -195,6 +272,11 @@ def _report(svc: Any, out: Dict[str, Any], groups: Mapping[Any, Dict[str, Any]],
         except Exception as err:  # noqa: BLE001 - the objects are gone either way
             log("connections: landed retention could not note what it deleted under "
                 "%s: %s: %s" % (group["prefix"], type(err).__name__, err))
+    if out["provisional"]:
+        log("connections: landed retention (%d days) deleted %d file(s) that push "
+            "requests had left under a provisional name. Their requests were refused, "
+            "or their process was killed before the answer: none of them was indexed."
+            % (days, out["provisional"]))
     for line in failures:
         log("connections: landed retention could not delete %s" % (line,))
     if out["failed"] > len(failures):
@@ -203,7 +285,7 @@ def _report(svc: Any, out: Dict[str, Any], groups: Mapping[Any, Dict[str, Any]],
     if out["error"]:
         log("connections: landed retention stopped early, the object store failed: %s"
             % (out["error"],))
-    if not out["removed"] and not out["failed"]:
+    if not out["removed"] and not out["failed"] and not out["provisional"]:
         return
     try:
         from trailgrep.auth import Principal
@@ -212,6 +294,7 @@ def _report(svc: Any, out: Dict[str, Any], groups: Mapping[Any, Dict[str, Any]],
             detail={"retention_days": days, "cutoff": out["cutoff"],
                     "removed": out["removed"], "bytes": out["bytes"],
                     "failed": out["failed"], "kept_pending": out["kept_pending"],
+                    "provisional": out["provisional"],
                     "prefixes": out["prefixes"][:AUDITED_PREFIXES],
                     "prefixes_total": len(out["prefixes"])},
             outcome="success" if not out["failed"] and not out["error"] else "failure")
@@ -280,5 +363,7 @@ def removed_sentence(found: Mapping[str, Any]) -> str:
                found.get("newest")))
 
 
-__all__ = ["AUDIT_ACTION", "LANDED_KEY", "ROOT", "SETTING", "SWEEP_SECONDS", "landed_hour",
-           "removed_sentence", "removed_under", "retention_days", "sweep", "sweep_safely"]
+__all__ = ["AUDIT_ACTION", "LANDED_KEY", "PROVISIONAL_ROOT", "ROOT", "SETTING",
+           "SWEEP_SECONDS", "landed_hour", "provisional_folder", "provisional_key",
+           "provisional_object", "removed_sentence", "removed_under", "retention_days",
+           "sweep", "sweep_safely"]
