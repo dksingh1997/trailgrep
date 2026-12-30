@@ -151,6 +151,69 @@ def alert(number, **changes):
     return out
 
 
+# The destination of a server of these tests, as it is stored.
+ONE = {"name": "one", "type": "webhook", "config": {"url": "https://hooks.example.test/one"}}
+
+
+def served(folder, now, transport=None, rules=(), destination=None):
+    """A detection service on a data directory, as a server has it; it is not started,
+    so nothing is sent before a test says so. Returns the app and the service. The
+    directory gets the rules and the destination `one` when it does not have them
+    yet. Without a folder everything is in memory."""
+    from trailgrep.api.testing import FakeApp
+    from trailgrep.detect import service as detect_service
+    from trailgrep.detect.rules import storage_doc
+    app = FakeApp(folder, now=now)
+    for rule in rules:
+        if app.store.find("rules", rule.id) is None:
+            app.store.create("rules", storage_doc(rule), id=rule.id)
+    if not app.store.list_all("sinks"):
+        app.store.create("sinks", dict(destination or ONE))
+    service = detect_service.DetectService(app, transport=transport,
+                                           sleep=lambda seconds: None)
+    app.services["detect"] = service
+    return app, service
+
+
+def key_rule():
+    """The rule of the shared fixtures, sending to the destination `one`."""
+    from detect_fixtures import spec_rule
+    return spec_rule(sinks=["one"])
+
+
+def system_alert(moment, connection="con_01"):
+    """A detection the server raises about itself, in the shape the connections
+    service hands over."""
+    from trailgrep.detect.alerting import iso
+    return {
+        "_time": iso(moment), "_type": "trailgrep:detection",
+        "detection_id": "sys-system.source.quiet-%s-%d" % (connection, int(moment)),
+        "rule_id": "system.source.quiet", "rule_name": "Source went quiet",
+        "severity": "medium", "status": "active",
+        "window_start": iso(moment), "window_end": iso(moment),
+        "tags": ["system", "system.source"], "group": {"connection_id": connection},
+        "count": 1, "title": "Trail: no events for 2 hours.", "mode": "system",
+        "fields": [{"label": "Connection", "value": "Trail"}], "samples": [],
+    }
+
+
+def key_made(service, clock, actor="alice"):
+    """Let a service that runs since T0 see `actor` make a key for somebody else, and
+    evaluate the window. Returns what the rule raised."""
+    from detect_fixtures import key_event
+    clock[0] = T0 + 700
+    service.observe(key_event(650, actor=actor, _id="k-" + actor))
+    return service.tick(T0 + 720)
+
+
+def backtest_found(actor="alice"):
+    """What a backtest of the key rule reports for one key that `actor` made. It is
+    found by a second service that keeps nothing."""
+    clock = [T0]
+    _app, spare = served(None, lambda: clock[0], rules=[key_rule()])
+    return {"detections": [dict(found) for found in key_made(spare, clock, actor)]}
+
+
 class Restarted(object):
     """A deliverer of this process on the metadata store of a folder: the process that
     starts after a kill, or one that delivers next to another.

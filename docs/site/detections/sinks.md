@@ -274,6 +274,10 @@ memory of the process. That covers three places: the queue between rule evaluati
 delivery, the open digest of a sink, and the alerts a rate limit held back for its
 summary.
 
+An alert and its place in that queue are written in one transaction. A process that is
+killed while it opens an alert leaves the alert with its delivery waiting, or it leaves
+neither. It does not leave an open alert that no destination is ever told about.
+
 When the process is stopped, restarted or killed (`kill -9`, a crash, a container that is
 replaced), the process that next does the delivery work takes up what waited:
 

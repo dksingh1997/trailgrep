@@ -54,7 +54,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
 from .backtesting import backtest
-from .delivery import Deliverer
+from .delivery import Deliverer, raise_alert
 from .evaluator import DEFAULT_CATCH_UP_WINDOWS, STREAM_NOTE, Evaluator
 from .exceptions import ExceptionSet
 from .hunt import DEFAULT_WORKERS, MAX_WORKERS, HuntJobs
@@ -968,15 +968,13 @@ class DetectService(object):
                     else:
                         counts["muted" if muted is not None else "existing"] += 1
                     continue
-                # The detection and its alert together, so that neither is left alone.
-                alert = self.detections.add_alerted(record)
-                if alert is None:
+                # The detection and its alert together, so that neither is left alone,
+                # and with `notify` the delivery too.
+                if raise_alert(self.deliverer if notify else None,
+                               self.detections.add_alerted, record, rule.to_dict) is None:
                     counts["existing"] += 1
                     continue
-                record["alert_id"] = alert.get("id")
                 counts["opened"] += 1
-                if notify:
-                    self.deliverer.submit(record, rule.to_dict(), alert.get("id"))
                 try:
                     self._index(record)
                 except Exception:  # noqa: BLE001 - the alert is open; the index is extra
@@ -1027,11 +1025,9 @@ class DetectService(object):
         found.setdefault("suppressed", False)
         found.setdefault("dedup_key", dedup_key(
             str(found["rule_id"]), [str(group[name]) for name in sorted(group)]))
-        alert = self.detections.add_alerted(found)      # both, or neither and it raises
-        if alert is None:
+        # The alert and its delivery: both, or neither and it raises.
+        if raise_alert(self.deliverer, self.detections.add_alerted, found) is None:
             return None
-        found["alert_id"] = alert.get("id")
-        self.deliverer.submit(found, None, alert.get("id"))
         try:
             self._index(found)
         except Exception as err:  # noqa: BLE001 - recorded and alerted; the index is extra

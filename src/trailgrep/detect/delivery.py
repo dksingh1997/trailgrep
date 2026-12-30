@@ -1,6 +1,7 @@
 """Delivery of detections to sinks, off the evaluation path.
 
     deliverer = Deliverer(store, sinks, transport=...)
+    raise_alert(deliverer, store.add_alerted, detection, rule)  # the alert, and its delivery
     deliverer.submit(detection, rule, alert_id)     # returns at once; never raises
     deliverer.drain()                               # send what is queued (tests, shutdown)
     deliverer.start() / deliverer.stop()            # or let a worker thread do it
@@ -19,7 +20,9 @@ store (the server's), everything that waits to be sent is a row of a journal the
 (`trailgrep.detect.held`) from the moment it is accepted until its outcome is recorded:
 an alert `submit` took and no worker has finished with, an alert held for the digest of
 a sink, and an alert a rate limit held back for its summary. A process that is killed
-therefore loses none of them.
+therefore loses none of them. `raise_alert` writes the row in the transaction that
+opens the alert, so there is no moment at which an alert is open and its delivery is
+not written down: a kill leaves both, or neither.
 
 **The journal is the queue.** `submit` writes the row and tells the worker; it keeps
 nothing in memory. The worker takes up the rows that nobody holds (`_look`): at once
@@ -67,6 +70,7 @@ alert and on the health page; a kill loses what waited.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import threading
@@ -76,8 +80,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from .alerting import iso
 from .held import BEATS, DIGEST, QUEUED, SUMMARY, Claimant, Full, journal_of
 
-__all__ = ["Deliverer", "deliver", "select_sinks", "delivery_record", "LOOK_VARIABLE",
-           "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS"]
+__all__ = ["Deliverer", "deliver", "raise_alert", "select_sinks", "delivery_record",
+           "LOOK_VARIABLE", "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS"]
 
 
 def _seconds(variable: str, default: float, least: float, most: float) -> float:
@@ -255,6 +259,47 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
     return records
 
 
+def raise_alert(deliverer: Any,
+                open_alert: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
+                detection: Dict[str, Any], rule: Any = None) -> Optional[Dict[str, Any]]:
+    """Open the alert of a detection and queue its delivery: both, or neither.
+
+    open_alert: writes the detection and its alert and returns the alert (a store's
+        `add_alerted`). None says that nothing was written, because the detection is
+        there already; nothing is queued then. What it raises is raised here.
+    rule: the rule as a dict, or a callable that gives it. It is called for an alert
+        that was opened only.
+    deliverer: a `Deliverer`; None when the alert is not to be delivered.
+
+    The id of the alert is put into the detection (`alert_id`), and the alert is
+    returned. With a deliverer that has a journal, the row of the delivery is written
+    in the transaction that writes the alert: a process that is killed at any moment
+    leaves the alert with its delivery waiting, or neither of them. It cannot leave
+    an alert that is open and that nobody will ever be told about. Any other deliverer
+    is given the alert after it was written.
+    """
+    accept = getattr(deliverer, "accept", None)
+    transaction = getattr(deliverer, "transaction", None)
+    if not callable(accept) or not callable(transaction):
+        alert = open_alert(detection)
+        if alert is not None:
+            detection["alert_id"] = alert.get("id")
+            if deliverer is not None:
+                deliverer.submit(detection, rule() if callable(rule) else rule,
+                                 alert.get("id"))
+        return alert
+    with transaction():
+        alert = open_alert(detection)
+        if alert is None:
+            return None
+        detection["alert_id"] = alert.get("id")
+        if callable(rule):
+            rule = rule()
+        ticket = accept(detection, rule, alert.get("id"))
+    deliverer.submit(detection, rule, alert.get("id"), ticket=ticket)
+    return alert
+
+
 class Deliverer(object):
     """A queue between the evaluator and the sinks.
 
@@ -399,6 +444,14 @@ class Deliverer(object):
         return self._pause
 
     # -- accepting ---------------------------------------------------------------
+
+    def transaction(self) -> Any:
+        """A transaction of the store the journal is in: what `accept` writes inside it
+        is kept or undone together with what else is written there. Without a journal
+        there is nothing to keep together, and this is no transaction."""
+        if self.journal is None:
+            return contextlib.nullcontext()
+        return self.journal.transaction()
 
     def accept(self, detection: Dict[str, Any], rule: Any = None,
                alert_id: Optional[str] = None) -> Optional[int]:
