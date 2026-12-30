@@ -2,6 +2,7 @@
 title: Open source
 description: Trailgrep is open source under the Apache-2.0 license. How to run it yourself, what it is built on, and how to contribute rules, sources, code and docs.
 path: /open-source/
+main_class: page-open-source
 ---
 <section class="page-hero">
 <div class="wrap">
@@ -67,8 +68,11 @@ trailgrep serve --listen 127.0.0.1:8280
 {{ endcode }}
 {{ code bash "Index your own logs" }}
 trailgrep index create cloudtrail
-trailgrep ingest ./logs/cloudtrail --source aws:cloudtrail --index cloudtrail --watch
-trailgrep query 'eventName:ConsoleLogin | stats count() by sourceIPAddress' --start -24h
+trailgrep ingest ./logs/cloudtrail \
+  --source aws:cloudtrail --index cloudtrail --watch
+trailgrep query \
+  'eventName:ConsoleLogin | stats count() by sourceIPAddress' \
+  --start -24h
 {{ endcode }}
 {{ code bash "Settings are environment variables" }}
 export TRAILGREP_DATA_DIR=./trailgrep-data

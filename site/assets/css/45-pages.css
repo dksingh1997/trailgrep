@@ -1,0 +1,314 @@
+/* Inner marketing pages. Every rule starts from a class that only those pages use, so
+   nothing here reaches the home page or the documentation. Colours come from the tokens. */
+
+/* Use cases: a hero with a drawn trace, then one question per band. */
+
+.uc-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
+  gap: clamp(1.5rem, 5vw, 4rem);
+  align-items: center;
+}
+
+.uc-figure {
+  margin: 0;
+  padding: var(--s-5) var(--s-5) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.uc-figure figcaption {
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.uc-trace {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.uc-label {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.uc-lane {
+  fill: none;
+  stroke: var(--line);
+}
+
+.uc-dot {
+  fill: var(--line-strong);
+}
+
+.uc-hit {
+  fill: var(--accent);
+}
+
+.uc-path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .uc-path {
+    stroke-dasharray: 300;
+    stroke-dashoffset: 300;
+    animation: uc-draw 1.4s 0.25s ease-out forwards;
+  }
+}
+
+@keyframes uc-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.page-use-cases .jump-nav ul {
+  margin-top: var(--s-5);
+}
+
+.uc-case {
+  scroll-margin-top: var(--header-h);
+}
+
+.uc-case h2 {
+  max-width: 30rem;
+  margin-bottom: var(--s-4);
+  font-size: var(--text-2xl);
+  text-wrap: balance;
+}
+
+/* The code column is the wider one here and on the product tour, so that a query or a
+   result table fits without scrolling sideways. */
+
+.uc-case .split,
+.page-product .split {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+}
+
+.uc-case .split-reverse,
+.page-product .split-reverse {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+}
+
+.uc-case .eyebrow,
+.page-product .split .eyebrow {
+  color: var(--accent);
+}
+
+.uc-case .window-result table {
+  font-size: 0.8125rem;
+}
+
+.uc-case .window-result th,
+.uc-case .window-result td {
+  padding: 0.55rem 0.8rem;
+}
+
+.uc-case .window-result th:first-child,
+.uc-case .window-result td:first-child {
+  padding-left: var(--s-4);
+}
+
+.uc-case .window-caption {
+  color: var(--win-muted);
+}
+
+/* Events per day, drawn inside the dark window. */
+
+.uc-chart {
+  padding: var(--s-5) var(--s-5) var(--s-3);
+  border-top: 1px solid var(--win-line);
+}
+
+.uc-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.uc-bar {
+  fill: var(--win-accent);
+}
+
+.uc-axis {
+  fill: none;
+  stroke: var(--win-line);
+}
+
+.uc-day {
+  fill: var(--win-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-anchor: middle;
+}
+
+.uc-meta {
+  display: grid;
+  gap: var(--s-3);
+  margin: var(--s-5) 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+
+.uc-meta > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+}
+
+.uc-meta dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.uc-meta dd {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.uc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uc-chips li {
+  margin: 0;
+  padding: 0.1rem 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.uc-more {
+  margin-bottom: 0;
+  font-weight: 600;
+}
+
+.uc-also {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.uc-case .window + .code {
+  margin-top: var(--s-4);
+}
+
+@media (max-width: 56rem) {
+  .uc-hero,
+  .uc-case .split,
+  .uc-case .split-reverse,
+  .page-product .split,
+  .page-product .split-reverse {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .uc-figure {
+    max-width: 26rem;
+  }
+}
+
+.page-use-cases .band-head .eyebrow {
+  color: var(--accent);
+  font-size: var(--text-xs);
+}
+
+/* Guide cards: the link sits on the bottom edge of every card in a row. */
+
+.page-use-cases .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.page-use-cases .card-more {
+  margin-top: auto;
+  padding-top: var(--s-3);
+}
+
+/* Product tour: the second-level headings inside a split sit under the serif h2. */
+
+.page-product .split h3 {
+  font-size: var(--text-xl);
+}
+
+.page-product .split h3:not(:first-child) {
+  margin-top: var(--s-6);
+}
+
+/* Open source: the numbered steps run down one column beside the commands, joined by a
+   rule, whatever the home page does with its own three steps. */
+
+.page-open-source .steps {
+  display: block;
+  margin: var(--s-5) 0;
+  padding: 0;
+}
+
+.page-open-source .steps > li {
+  padding: 0 0 var(--s-5) 3rem;
+  border-top: 0;
+}
+
+.page-open-source .steps > li::after {
+  content: "";
+  position: absolute;
+  top: 1.75rem;
+  bottom: 0.25rem;
+  left: 0.6rem;
+  width: 1px;
+  background: var(--line-strong);
+}
+
+.page-open-source .steps > li:last-child::after {
+  display: none;
+}
+
+.page-open-source .split {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+}
+
+@media (max-width: 56rem) {
+  .page-open-source .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Four ways to contribute: two by two, so that no card is left alone on a row. */
+
+.page-open-source .feature-grid,
+.page-about .feature-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.page-open-source .feature code {
+  white-space: nowrap;
+}
+
+@media (max-width: 40rem) {
+  .page-open-source .feature-grid,
+  .page-about .feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

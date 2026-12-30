@@ -98,9 +98,10 @@ def test_no_logos_testimonials_awards_or_invented_statistics(result):
     for path in MARKETING + ["404.html"]:
         main = main_of(result, path)
         assert not banned.search(main.text), "%s: %s" % (path, banned.search(main.text))
-        # Only the three decorative, bundled covers are allowed. No customer logos,
-        # tracking pixels, remote assets or promotional text in alternative labels.
-        covers = {"": "lake.jpg", "product/": "ice.jpg", "use-cases/": "dune.jpg"}
+        # Only the decorative, bundled covers are allowed. No customer logos, tracking
+        # pixels, remote assets or promotional text in alternative labels. The use-case
+        # page draws its figure in the page (an inline SVG), so it has no image.
+        covers = {"": "lake.jpg", "product/": "ice.jpg"}
         images = main.find_all("img")
         assert len(images) == int(path in covers), path
         for image in images:
