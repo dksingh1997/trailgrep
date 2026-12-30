@@ -85,7 +85,7 @@ curl -X PATCH http://127.0.0.1:8280/v1/alerts/alr_01ma9n5v4rp83aptrpvx1cxr51 \
 | `assignee` | A user name, or `null` to unassign |
 | `note` | Text added to the alert's notes, with you as the author. At most 10,000 characters |
 | `resolution` | How the alert was judged; see below. `verdict` is accepted as another name for it |
-| `case_id` | Link the alert to a [case](cases.md), or `null` to take it out of the case it is in. Needs `cases:write` as well; see [Alerts and cases](#alerts-and-cases) |
+| `case_id` | Link the alert to a [case](cases.md), or `null` to take it out of the case it is in. Needs `cases:write` as well; see "Alerts and cases" below |
 
 In the server code the call above returned the alert with `"status": "acknowledged"`,
 `"assignee": "root2"`, an `acknowledged_at` time and `"notes_count": 1`.

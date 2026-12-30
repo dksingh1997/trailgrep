@@ -90,7 +90,7 @@ refused with 409:
 
 Setting `case_id` on an alert (`PATCH /v1/alerts/{id}`) is the same as adding the
 alert here: the case lists it, and the same 409 is given for an alert that is in
-another case. See [Alerts and cases](alerts.md#alerts-and-cases).
+another case. See "Alerts and cases" in [Alerts](alerts.md).
 
 `GET /v1/cases/{id}/suggestions` proposes alerts that share an entity with the alerts
 already in the case. `window` sets how far around the case to look, `24h` by default.
