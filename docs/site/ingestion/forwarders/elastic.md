@@ -159,7 +159,7 @@ failed; look at `errors` and at each item's `status`.
 | Item `status` | When |
 |---|---|
 | 201 | The document was stored |
-| 400 | The action is `update` or `delete`; the document is not a JSON object, is empty, or is larger than 1 MB. `error.reason` says which |
+| 400 | The action is `update` or `delete`; the document is not a JSON object, is empty, or is larger than 1 MB. `error.reason` says which. A document [nested too deep](../formats.md) is reported as one that is not valid JSON |
 
 Clients drop a document that got a 400 and do not send it again, which is what you want
 for a document that can never be accepted.

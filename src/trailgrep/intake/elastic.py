@@ -42,6 +42,7 @@ import uuid
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
+from trailgrep.core import jsondepth, jsonnumber
 
 from . import door
 from .errors import DoorRejected
@@ -145,7 +146,7 @@ def parse_bulk(data: bytes, default_index: Optional[str] = None,
             continue
         number = position
         try:
-            action = json.loads(line)
+            action = jsondepth.loads(line)
         except (ValueError, RecursionError):
             raise BulkError("Malformed action/metadata line [%d]: it is not valid JSON. A "
                             "bulk body is one action line such as {\"index\":{}} followed "
@@ -209,7 +210,7 @@ def _document(bulk: Bulk, verb: str, index: Optional[str], ident: Optional[str],
                 "The document is larger than %d KB, the most one event may be."
                 % (max_event_bytes // 1024,))
     try:
-        event = json.loads(document)
+        event = jsondepth.loads(document, None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return ("mapper_parsing_exception",
                 "The document is not valid JSON, so it was not stored.")

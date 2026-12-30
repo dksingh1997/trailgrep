@@ -15,6 +15,13 @@ by hashing what the sender sent. It is read from `Authorization: Bearer <token>`
 `Authorization: Splunk <token>`, basic auth (the password) or `X-Trailgrep-Token`; never
 from the URL, where proxies and logs would keep it.
 
+Rotation. After a rotation the old and the new token both work. The old one stops when
+the first events that arrived with the new one are stored (`_keep`), and not before: a
+request with the new token that stores nothing (a client's first question, an empty
+body, a request that is refused, one the store could not take) ends nothing, because
+the sender that still has the old token would be refused from then on while nothing
+has arrived with the new one.
+
 Lines of text. A sender that does not parse what it reads delivers each event as a line:
 the HEC raw endpoint, an HEC `event` that is text, a syslog listener. The connection's
 source type reads the line. One with a line parser parses it (`source_records`). One
@@ -32,6 +39,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from trailgrep.ingest import PushBuffer, make_time_extractor
 from trailgrep.ingest.push import MAX_BYTES, NotWritable, encode_event
 from trailgrep.sources import SourceType, get_source, source_records
+from trailgrep.store.records import Record
 
 from . import rejects as rejected
 from .ingestrules import collect_prefix
@@ -118,6 +126,19 @@ def read_token(headers: Mapping[str, str]) -> Tuple[Optional[str], bool]:
     return (other or None), bool(header)
 
 
+class _NewToken(Record):
+    """The collect rule, as `Receivers.authorize` returns it for a request that showed
+    the token a rotation handed out. `showed` is the digest of that token: when the
+    events of the request are stored, the old token stops (`Receivers._keep`)."""
+
+    __slots__ = ("showed",)
+
+    def __init__(self, record: Record, showed: str):
+        Record.__init__(self, record.id, record.kind, record.body, record.version,
+                        record.created_at, record.updated_at, record.created_by)
+        self.showed = showed
+
+
 class _Noted(object):
     """See `Receivers._noted`."""
 
@@ -197,16 +218,35 @@ class Receivers(object):
                                "and send them again." % (connection.id,),
                                dict(HEC_SERVER_BUSY))
         if rotated:
-            self._promote(collect.id)
+            # Nothing ends here: the request has stored no event yet, and it may never.
+            collect = _NewToken(collect, token_digest(token))
         return connection, collect
 
-    def _promote(self, collect_id: str) -> None:
-        """The first event with the new token arrived: the old token stops working."""
+    def _promote(self, collect_id: str, showed: str) -> None:
+        """The first event with the new token arrived: the old token stops working.
+        `showed` is the digest of the token the event arrived with. Only that token is
+        made the current one: after another rotation in the meantime it is the newer
+        token that waits for its first event, and this changes nothing."""
         def change(collect: Dict[str, Any]) -> None:
-            if collect.get("next_token_hash"):
+            if showed and collect.get("next_token_hash") == showed:
                 collect["token_hash"] = collect.pop("next_token_hash")
                 collect["token_hint"] = collect.pop("next_token_hint", None)
         self.svc.store.mutate("collect_rules", collect_id, change)
+
+    def _arrived(self, connection: Any, collect: Any) -> None:
+        """The events of a request are stored. When it showed the token of a rotation,
+        that is the first event with the new token and the old one stops. Never
+        raises: the events are stored, so the request is not refused for this; the old
+        token then works until the next events arrive with the new one."""
+        showed = getattr(collect, "showed", None)
+        if not showed:
+            return
+        try:
+            self._promote(collect.id, showed)
+        except Exception as err:  # noqa: BLE001 - the events are stored; do not refuse them
+            self.svc.app.log("connections: the old token of %s could not be ended: %s: "
+                             "%s. Both tokens work until the next events arrive with the "
+                             "new one." % (connection.id, type(err).__name__, err))
 
     # -- storing -------------------------------------------------------------------------
 
@@ -275,6 +315,7 @@ class Receivers(object):
         # After the others are stored: a request that is sent again because storage
         # was away does not list its rejected record twice.
         rejected.push_refused(svc, connection, receiver, refused)
+        self._arrived(connection, collect)
         now = svc.now()
         with self._owed_lock:
             first, count = self._owed.pop(connection.id, (now, 0))

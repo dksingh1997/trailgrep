@@ -96,7 +96,17 @@ kept with the reason, the line and the start of each one; see
 | `json_array`, `json_concat`, `cloudtrail` | A value that is not an object, or damaged JSON between two records |
 | `csv` | A row with more cells than the header. A row with fewer cells leaves the missing fields out |
 | Any JSON format | A single record larger than 64 MiB |
-| Any JSON format | A record nested more than about a thousand levels deep |
+| Any JSON format | A record nested more than 128 levels deep |
+
+Depth counts objects and arrays: `{"a": [1]}` is two levels deep. The limit is the same
+on every Python version. `TRAILGREP_JSON_MAX_DEPTH` sets another one, from 8 to 512; a
+value outside that range is brought into it. The same limit holds for the events of
+[HTTP push](http-push.md), the Splunk HEC and Elasticsearch bulk endpoints, the records
+of a stream, and JSON text that a transform step parses.
+
+A record that is too deep is skipped alone when it nests no more than 512 levels: the
+records beside it are read, also when they are on the same line. A deeper one is
+handled like damaged JSON, and reading resumes on the next line.
 
 A file that opens with a JSON array is read to its end, not to the `]` that closes the
 array. What follows is read the same way: another array (the pages of an API saved one
@@ -107,7 +117,9 @@ while a part of it was neither ingested nor counted.
 Three more rules apply to every format:
 
 - `NaN` and `Infinity` are not JSON. They are stored as `null`. So is a number too
-  large for a 64-bit float, such as `1e999`: it would read as infinity.
+  large for a 64-bit float, such as `1e999`: it would read as infinity. A whole number
+  beyond the largest float (more than 309 digits, say) is stored as `null` as well, in
+  a file and in an event that is pushed: no sum or average could use it.
 - A field of the source whose name starts with `_` is renamed with the prefix `src`, so
   `_raw` becomes `src_raw`. Names that start with `_` are reserved for Trailgrep.
 - A file that ends in the middle of a compressed stream is an error for that object, not

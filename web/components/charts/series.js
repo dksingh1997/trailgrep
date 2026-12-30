@@ -11,8 +11,10 @@ import { autosize, chartTip, localPoint, drawYAxis, emptyChart, colorClassFor, f
 const MARGIN = { top: 10, right: 12, bottom: 22, left: 48 };
 
 // timeChart({series: [{name, points: [[t, value], ...]}], area: false, height: 180,
-//            yFormat, utc, label})
+//            yFormat, utc, label, maxSeries: 8})
 //   Every series should share the same t values (time buckets). A null value is a gap.
+//   At most `maxSeries` series are drawn, the first ones. A caller that must not leave
+//   one out passes how many it has; series past the eighth share one colour.
 // Methods: update({series}), legendItems(), tableData()
 export function timeChart(opts) {
   const o = Object.assign({ height: 180 }, opts);
@@ -28,7 +30,7 @@ export function timeChart(opts) {
   const tip = chartTip(el);
 
   function prepare(list) {
-    return (list || []).slice(0, 8).map((sr) => ({
+    return (list || []).slice(0, o.maxSeries > 0 ? o.maxSeries : 8).map((sr) => ({
       name: sr.name,
       points: (sr.points || []).map((p) => [typeof p[0] === "number" ? p[0] : Date.parse(p[0]), p[1] === null || p[1] === undefined ? null : Number(p[1])]),
     }));

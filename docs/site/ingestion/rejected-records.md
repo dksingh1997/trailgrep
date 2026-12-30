@@ -82,7 +82,7 @@ summary:
 
 | What happened | Reason code | Text kept |
 |---|---|---|
-| A line or value is not valid JSON | `invalid_json` | Yes |
+| A line or value is not valid JSON, or is JSON [nested too deep](formats.md) | `invalid_json` | Yes |
 | A JSON value is a number, a text or an array, not an object | `not_an_object` | Yes |
 | A CSV row has more cells than the header | `csv_extra_cells` | Yes |
 | The CSV reader cannot read a row | `csv_error` | Yes |

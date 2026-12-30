@@ -245,6 +245,12 @@ To run every rule, or a selection of them, over a range in one call, see
 | `first_at`, `last_at` | Time of the first and the last event that would have raised an alert |
 | `warnings`, `notes` | What limited the backtest, in words |
 
+The rule page shows a `partial` backtest as a lower bound: "At least 7 alerts would have
+been raised", marked **Partial**, with the time from which the result is complete and
+the days that are not covered in full. **Approximate** marks a backtest whose
+evaluations were spread more thinly. The list of earlier checks under "Check past data"
+says "At least" before the number of a check in which a rule was partial.
+
 ### How a backtest reads events
 
 A first small read of the events that match the rule's filter settles most rules: it
@@ -351,6 +357,11 @@ result to mark and the backtest fails with the error.
   the newest events were read, `complete_from` says from when, and `alerts` is a lower
   bound. Narrow the filter or shorten the range. A rule with `stats` is not affected:
   it runs in `screened` or `aggregate` mode and its counts are exact.
+- In `query` mode a window that holds more matching events than one read returns is
+  read on to its end, as the live rule reads it, through the API, the command line and
+  the MCP tool. Only a window that holds more than the live rule reads of one window
+  (200,000 events by default, see [Rule health](rule-health.md)) is evaluated on what
+  was read, and the result is then `partial`.
 - In `screened` and `aggregate` mode at most 1,500 evaluations are run. Beyond that the
   newest ones are, and the result is `partial`.
 - A rule whose first stage the engine cannot compute, or whose filter the engine cannot

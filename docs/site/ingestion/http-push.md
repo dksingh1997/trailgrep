@@ -133,14 +133,15 @@ A sample can be a JSON object, or the same object as text.
 A gzip body is accepted with the header `Content-Encoding: gzip`. Any other encoding
 answers 415.
 
-Each item is checked on its own. An item that is not a JSON object, or is larger than
-the event limit, or that can never be written to storage, is rejected and reported in
-`errors` with its position; the other items are accepted. An item can never be written
-when its text is not valid Unicode: half of a surrogate pair such as `"\ud83d"`, which
-is what is left of an emoji that was cut in the middle. `accepted` and `rejected` say
-how many items were stored and how many were not. Such an item is never a reason for a
-503: the same request would fail the same way, so it is not asked for again. `accepted` events are written to storage before the answer is sent, so a
-200 means the events are safe even if the server stops right after.
+Each item is checked on its own. An item that is not a JSON object, is larger than the
+event limit, is nested deeper than the limit or can never be written to storage, is
+rejected and reported in `errors` with its position; the other items are accepted. An
+item can never be written when its text is not valid Unicode: half of a surrogate pair
+such as `"\ud83d"`, which is what is left of an emoji that was cut in the middle.
+`accepted` and `rejected` say how many items were stored and how many were not. Such an
+item is never a reason for a 503: the same request would fail the same way, so it is
+not asked for again. `accepted` events are written to storage before the answer is
+sent, so a 200 means the events are safe even if the server stops right after.
 
 A rejected item is also kept, with its position and the start of its text, in the
 connection's list of [rejected records](rejected-records.md).
@@ -159,7 +160,11 @@ Send the token in one of these ways:
 A token in the URL is not accepted, because URLs end up in proxy and access logs.
 
 To replace a token, call `POST /v1/connections/{id}/rotate`. The old and the new token
-both work until the first event arrives with the new one; then the old one stops. Send
+both work until the first event arrives with the new one; then the old one stops. An
+event has arrived when a request with the new token was accepted and its events were
+stored. A request with the new token that stores nothing ends nothing: an empty or
+refused request, one that was answered 503, or the question an Elasticsearch client
+asks before it sends. Until then there is no time limit on the old token. Send
 `{"revoke_old": true}` to stop the old token at once, for example after a leak.
 
 ## Splunk HEC senders
@@ -260,6 +265,7 @@ of the event.
 | Body size, after decompression | 33,554,432 bytes (32 MiB) |
 | Events in one request | 50,000 |
 | Size of one event | 1,048,576 bytes (1 MiB) |
+| Nesting of one event | 128 levels of objects and arrays, unless [set otherwise](formats.md) |
 | Time until an accepted event is searchable | The connection's `interval`, 10 seconds by default, plus the search engine's commit time |
 
 - Push is at-least-once from the sender's side. A request that is sent twice is stored

@@ -239,6 +239,12 @@ listCut(read, "API key", "API keys", { onMore: () => load(read) })   // null, or
 ```
 
 - `from` is an earlier answer for the same list: reading goes on where it stopped.
+- An answer that says `truncated: true` is never the end of a list: with a `next` it is
+  followed, without one the list is not complete (`read.stuck`) and the page says so.
+- `{enough: 100, gaps: true, key: (row) => row.id}` reads a screen at a time from a
+  route whose page may hold no row and still have a `next` (the audit log): it stops
+  once 100 rows were added, follows empty pages, and lists no row twice. `read.last` is
+  the server's last answer, for what it says beside its rows (`note`).
 - `{limit: 20, pages: 1}` reads the newest page only (the latest runs); the notice then
   offers the page after.
 - The `loader` of `pages/settings/layout.js` and of `pages/connections/ui.js` draws the

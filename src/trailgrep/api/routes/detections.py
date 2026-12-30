@@ -354,9 +354,12 @@ def backtest_rule(app: Any, request: Any) -> Any:
             raise ApiError.bad_request("`days` must be a number above zero.", field="days")
         start = end - float(days) * 86400
 
-    def run(query: Any, low: float, high: float, limit: int) -> Any:
+    def run(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        # `after`: the cursor of an earlier result, to read a window on that holds
+        # more matching events than one query returns (`query_max_limit`).
+        on = {} if after is None else {"after": after}
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=getattr(request, "source", "api"))
+                         max_scan=2000000, source=getattr(request, "source", "api"), **on)
 
     options: Dict[str, Any] = {}
     if body.get("step") is not None:
@@ -470,9 +473,10 @@ def backtest_rules(app: Any, request: Any) -> Any:
     opening = threading.Lock()
     left = [MAX_OPENED]
 
-    def search(query: Any, low: float, high: float, limit: int) -> Any:
+    def search(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        on = {} if after is None else {"after": after}   # as in `backtest_rule`
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=source)
+                         max_scan=2000000, source=source, **on)
 
     # What the rules of this check raise, kept in memory for its correlation rules. It
     # is made from searches run as the caller, so it is inside their data scope.
@@ -924,17 +928,22 @@ def alert_metrics(app: Any, request: Any) -> Any:
 
 
 def get_alert_sla(app: Any, request: Any) -> Any:
-    """The response targets in force, per severity, and the defaults."""
+    """The response targets in force, per severity, and the defaults. `version` is the
+    version of the stored setting (0: nothing is stored), for the `PUT` that follows."""
     from trailgrep.detect import sla
+    version = app.store.setting_version(sla.SETTING)        # before the value is read
     found, problems = sla.targets_of(app)
     return {"targets": sla.targets_view(found), "defaults": sla.targets_view(sla.validate(None)),
-            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems}
+            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems, "version": version}
 
 
 def put_alert_sla(app: Any, request: Any) -> Any:
     """Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`.
     What is not named keeps its default; `null` for a severity or a target means none.
-    The value is checked before it is stored (the setting `alert_sla`)."""
+    The value is checked before it is stored (the setting `alert_sla`). With `version`
+    (the one `GET` gave) the targets are stored only while the setting is still at
+    that version; otherwise the answer is 409 `version_conflict` and nothing is
+    stored. Without `version` they replace whatever is there."""
     from trailgrep.detect import sla
     body = request.json_object()
     if "value" not in body:
@@ -943,7 +952,8 @@ def put_alert_sla(app: Any, request: Any) -> Any:
         sla.validate(body["value"])
     except sla.SlaError as err:
         raise ApiError.bad_request(err.message, "invalid_alert_sla", field=err.field)
-    app.store.set_setting(sla.SETTING, body["value"], request.principal)
+    app.store.set_setting(sla.SETTING, body["value"], request.principal,
+                          version=body.get("version"))
     return get_alert_sla(app, request)
 
 
