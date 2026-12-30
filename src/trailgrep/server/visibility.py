@@ -61,7 +61,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from . import derived, related
 
-__all__ = ["Visibility", "REDACTED_NOTE", "OPEN"]
+__all__ = ["Visibility", "REDACTED_NOTE", "OPEN", "scope_mark"]
 
 #: The fingerprint of a caller whose data scope is not limited.
 OPEN = "open"
@@ -69,6 +69,15 @@ OPEN = "open"
 _UNKNOWN = object()
 REDACTED_NOTE = ("Some details of this alert are hidden because your role hides fields the "
                  "rule uses.")
+
+
+def scope_mark(index_scope: Any) -> str:
+    """A text that two scopes of one index share exactly when they hide the same rows
+    and the same fields of it: a digest of its filters and its mask sets
+    (`trailgrep.auth.scope.IndexScope`, which keeps both in one order)."""
+    text = json.dumps([[str(text) for text in index_scope.restriction_filters],
+                       [[str(glob) for glob in globs] for globs in index_scope.mask_sets]])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _plain_in(samples: List[Dict[str, Any]], path: str) -> bool:
@@ -588,8 +597,8 @@ class Visibility(object):
 
         A case keeps copies of things made from events: its linked alerts and its pinned
         events. A caller with a limited scope sees the case only when they may see every
-        one of those in full; notes and tasks are written by people, and the permission
-        `cases:read` is what grants them."""
+        one of those in full (`_pinned` for an event); notes and tasks are written by
+        people, and the permission `cases:read` is what grants them."""
         if self.unrestricted:
             return True
         body = getattr(record, "body", None) or {}
@@ -598,11 +607,55 @@ class Visibility(object):
                 return False
         for pin in body.get("pins") or []:
             event = pin.get("event") if isinstance(pin, dict) else None
-            if isinstance(event, dict):
-                origin = pin.get("origin") if isinstance(pin.get("origin"), dict) else {}
-                if self.event(origin.get("index"), event) != event:
-                    return False
+            if isinstance(event, dict) and not self._pinned(pin, event):
+                return False
         return True
+
+    def read_from(self, index: Any) -> Optional[Dict[str, Any]]:
+        """What is written beside a copy of an event that the server itself read from
+        `index` as this caller (`stored` on a pinned event): the index, whether the copy
+        is the whole stored event (the caller's roles mask nothing there) and the mark
+        of the caller's scope for that index. None when the caller may not read it."""
+        if not isinstance(index, str) or not index:
+            return None
+        if self.scope is None:          # the system principal: nothing is hidden from it
+            return {"index": index, "whole": True, "scope": OPEN}
+        try:
+            scope = self.scope.for_index(index)
+            if not scope.allowed:
+                return None
+            return {"index": index, "whole": not scope.mask_sets, "scope": scope_mark(scope)}
+        except Exception:  # noqa: BLE001 - a scope that cannot be read has read nothing
+            return None
+
+    def _pinned(self, pin: Dict[str, Any], event: Dict[str, Any]) -> bool:
+        """True when the caller may see the pinned event `event` in full.
+
+        A mask is a path in the stored event and a filter reads its fields, so the copy
+        is judged only when the server read it from an index itself and wrote down which
+        (`stored`, from `read_from`). A copy that was sent in may be a row that a query
+        changed (`rename userIdentity as actor`, `eval team = "a"`), and it may name an
+        index it did not come from: nothing can be said about it, and the case is not
+        shown. A copy read by someone whose role masks fields lacks those fields, so a
+        filter cannot be asked of it: a caller with a filter sees it only when their
+        scope for that index is the one it was read under, where the stored event
+        passed that same filter."""
+        read = pin.get("stored")
+        if not isinstance(read, dict):
+            return False
+        try:
+            index = read.get("index")
+            entry = self._for(index) if isinstance(index, str) and index else None
+            if entry is None:
+                return False
+            if read.get("whole") is True:
+                return self.event(index, event) == event
+            if entry.passes is not None and read.get("scope") != scope_mark(entry.scope):
+                return False
+            return related.strip(derived.mask_event(entry.scope, event),
+                                 related.hidden(entry.scope)) == event
+        except Exception:  # noqa: BLE001 - a pin that cannot be judged is not shown
+            return False
 
     def alerts(self, alerts: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """The alerts of `alerts` the caller may see, each as they may see it."""

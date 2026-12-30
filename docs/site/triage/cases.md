@@ -156,7 +156,7 @@ send, so `kind` is optional:
 
 | Send | `kind` | Keeps |
 |---|---|---|
-| `event` with the event itself, or `event_id` and `index` | `event` | A copy of the event. With `event_id`, the server looks the event up with your permissions and copies it |
+| `event` with the event itself, or `event_id` and `index` | `event` | A copy of the event. With `event_id`, the server looks the event up with your permissions and copies it. With `event`, the server looks for the same event under its `_id` and notes whether it found it |
 | `query` and a `title` | `query` | The query text, to run again |
 | `saved_query_id` | `saved_query` | A reference to the saved query, with a copy of its name and text |
 
@@ -180,6 +180,14 @@ two kinds without a `kind`, is refused:
 A pinned event is a copy. It stays in the case after the index has aged the event out,
 which is why you pin the events your conclusion rests on.
 
+Pin by `event_id` and `index` when you can. The server then reads the event from the
+index itself, and the pin is known to be a stored event. An event sent under `event` is
+known to be one only when it is exactly the event the server finds under its `_id`: as
+a search returned it, with its `_id` and `_index`. A row that a query changed (`eval`,
+`rename`, `fields`), an event edited by hand and an event that is past its retention
+are kept as sent, and nothing more is known about them. That matters for who sees the
+case, as the next section says.
+
 #### Who sees a pin
 
 A case does not widen what anyone may see. Each kind of pin follows the rule of the
@@ -187,7 +195,7 @@ thing it points at, when it is pinned and every time the case is read:
 
 | Pin | To pin it | To read it |
 |---|---|---|
-| Event | With `event_id`, the event is looked up with your permissions, so you can pin only what you can search | A reader whose data scope does not include the event in full does not see the case at all |
+| Event | With `event_id`, the event is looked up with your permissions, so you can pin only what you can search. If your role limits indexes, rows or fields, an event sent under `event` must be the event a search of yours returns; anything else is refused with status 400, because it could not be checked and the case would be hidden from you too | A reader whose data scope does not include the event in full does not see the case at all. For a reader with a limited data scope that also holds for a pinned event the server did not read from an index itself: a copy that was sent in may be a changed row or come from another index, so it cannot be checked against their role |
 | Saved query | You must be able to see the saved query: it is yours, it is shared with the workspace, or it is shared with a role you hold, and your role may read saved queries. Otherwise the answer is 404, the same as for an id that does not exist | A reader who cannot see the saved query gets the pin without its name, text and id |
 | Query | Anyone who can change the case | Everyone who can read the case. It is text you typed, like a note |
 

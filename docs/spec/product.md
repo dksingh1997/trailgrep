@@ -348,7 +348,7 @@ is listed under `failed` in a bulk change.
 
 | Reader | Rule |
 |---|---|
-| Cases | A case is shown only when the caller may see every linked alert and every pinned event in full (nothing withheld). Otherwise 404, and left out of lists and counts. Linking an alert needs the alert in full |
+| Cases | A case is shown only when the caller may see every linked alert and every pinned event in full (nothing withheld). Otherwise 404, and left out of lists and counts. Linking an alert needs the alert in full. A pinned event counts as seen in full only when the server read it from an index itself (by `event_id`, or an `event` that is the same as the stored one) and recorded that on the pin (`stored`: the index, whether the copy is whole, the mark of the scope it was read under); any other pinned event hides the case from a caller with a limited scope, and such a caller is refused an `event` that cannot be checked |
 | Home | Alert counts and top entities are counted alert by alert |
 | Entity pages | Events through `App.query`; related alerts and cases through the rules above |
 | MCP tools, AI analyst | Events through `App.query`; alerts and cases through the rules above; triage of a hidden alert is a 404. The hosted agent backend calls the tools with its own API key, so that key's role is the limit |

@@ -426,7 +426,7 @@ by the field the team's filter reads, or put the team's filter into the rule.
 | One alert, `GET /v1/alerts/{id}` | The alert without what is masked, or status 404 with "No such alert." The answer for a hidden alert is the same as for an id that does not exist |
 | Changing alerts | `PATCH` on a hidden alert answers 404 and changes nothing. A bulk change lists hidden alerts under `failed` with "No such alert." |
 | Searching `_detections` | Refused. A detection carries text and sample events from any index, so a caller with a limited scope reads alerts through the alert list |
-| [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
+| [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them. A pinned event is judged as the stored event it is a copy of, so the server must have read it from an index itself: see "Pinned events" below |
 | Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted. The alerts of the last 14 days and the top entities are made from the newest 5,000 alerts (`TRAILGREP_HOME_ALERT_SCAN`, 1,000 to 10,000,000); with more, the panel says `truncated` |
 | Numbers beside a rule: the rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` | Alerts in seven days, alerts per day, the last time the rule fired and the false-positive share count only the alerts the caller may see. A rule whose alerts are all hidden reads as one that has not fired |
 | [Audit log](audit.md), `GET /v1/audit` and a search of `_audit` | Needs `audit:read`. The audit event of an alert names it by its rule and its id and says what was done to it. It never holds the title, the group values, the summary fields, the sample events or the notes, for any reader. The audit event of a case leaves out the events pinned to it |
@@ -438,6 +438,30 @@ by the field the team's filter reads, or put the team's filter into the rule.
 | [Playbook runs](../respond/index.md) | A run keeps the title and group values of its alert. A limited caller sees a run only when they may see that alert in full, or, for a run without an alert, when they asked for it. They cannot start a run for an alert they do not see in full |
 | [Report output](../reports/index.md) | See the next section |
 | [Compliance evidence](../compliance/index.md) | Evidence queries run as the account that asks. Items taken from the product need the permission that reads them directly. Counts of alerts and cases include only what the account may see, and the table's note says so |
+
+### Pinned events
+
+A pin keeps a copy of an event with the case. A mask is a path in the stored event and
+a restriction filter reads its fields, so a copy can be judged only when it is known to
+be a stored event of a known index. A copy that someone sent in is not: it may be a row
+after `rename userIdentity as actor`, where the masked `userIdentity.arn` lies at
+`actor.arn`; it may be a row after `eval team="a"`; it may name an index it did not
+come from.
+
+So each pinned event records whether the server read it from an index itself, from
+which index, and whether the copy is the whole event:
+
+| The pin | A caller with a limited scope |
+|---|---|
+| Made with `event_id`, or with an `event` that is exactly the event the server found under its `_id`, by someone whose role masks nothing in that index | Sees the case when they may read that index, the event passes their restriction filter and none of its fields is masked for them |
+| The same, made by someone whose role masks fields of that index. The copy lacks those fields | A caller without a restriction filter sees the case when none of the remaining fields is masked for them. A caller with a restriction filter sees it only when their filter and masks for that index are the ones the copy was read under: a filter cannot be asked of an event with fields missing, and under the same scope the event passed that same filter when it was pinned |
+| An `event` the server could not find as sent: a changed row, an edited event, an event past its retention | Does not see the case |
+| Made before this was recorded | Does not see the case |
+
+The index a pin shows is the one the server read the event from, whatever the request
+said. A caller with a limited scope cannot send an `event` that the server cannot find:
+the request is refused with status 400, because the case would disappear for them as
+well. Whoever is not limited sees every case.
 
 ### Reports
 
@@ -478,6 +502,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
 | The alert does not say how its sample events were made, or its rule put columns from other rows into them (a join, a `let`) | The sample events are withheld from a caller with masks. The alert is not shown to a caller with a restriction filter |
 | The rule's query changed a field that the caller's restriction filter reads | The alert is not shown |
+| A pinned event that the server did not read from an index itself, or that was pinned before this was recorded | The case is not shown to a caller with a limited scope |
 | A caller whose scope cannot be read | Reads no index |
 | A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
 | A report run that does not say what scope it was made with | Readable only by callers who are not limited |
@@ -759,6 +784,10 @@ code and its tests; the calls were not made for this page.
 - An alert made before Trailgrep recorded what its events passed and held is not shown
   to a caller with a restriction filter. New alerts carry the record. Old ones are not
   rewritten.
+- A case with a pinned event that the server did not read from an index itself is
+  hidden from every caller with a limited scope. That includes every event pinned
+  before Trailgrep recorded this. To show such a case to them, remove the pin and pin
+  the event again by `event_id` and `index`, while the event is still in the index.
 - There is no explicit deny. To take access away, remove or replace the role that
   grants it. Adding a role never narrows a scope.
 - The access-control code has not had an outside security review.
