@@ -8,9 +8,11 @@ it wrote and tells its caller to send the events again. A shared folder can answ
 index and removed its segment, which the other writer had named in the commit record
 a moment before: every search of the index failed until an operator repaired it.
 
-What holds now: the answer is asked again before it is believed, and whatever the
-writer concluded, it removes nothing a stored commit record speaks for; it then says
-that it does not know, and not "send them again".
+What holds now: the settings are asked for again before "not there" is believed
+(`store.asked`), and whatever the writer concluded, it removes nothing a stored
+commit record speaks for; it then says that it does not know, and not "send them
+again". The last tests keep the settings away for every look and from every listing,
+as for an index that is deleted, to get past the first to the second.
 """
 
 import builtins
@@ -20,7 +22,14 @@ import os
 import pytest
 
 from trailgrep.engine import EngineError
+from trailgrep.engine.chunk import store
 from trailgrep.engine.chunk.engine import ChunkEngine
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch):
+    """No test here waits between two looks at the settings."""
+    monkeypatch.setattr(store, "SETTINGS_PAUSE", 0.0, raising=False)
 
 
 def event(number):
@@ -52,20 +61,23 @@ OTHER = [event(100 + number) for number in range(3)]
 
 
 class Settings(object):
-    """Answer "no such file" for reads of the settings of `t`: the `wrong` reads from
-    the `at`-th on. Before the first of them, `meanwhile` runs once: what another
-    writer does between this writer's receipt and its look at the index."""
+    """Answer "no such file" for reads of the settings of `t`, from the `at`-th read
+    on: `wrong` of them, or every one when `wrong` is None, and then no listing of
+    the folder shows the file either. Before the first of them, `meanwhile` runs
+    once: what another writer does between this writer's receipt and its look at the
+    index."""
 
     def __init__(self, patch, root, at, wrong=1, meanwhile=None):
         self.reads, self.answered = 0, 0
-        wanted = os.path.join(str(root), "trailgrep-t", "index.json")
-        real = builtins.open
+        folder = os.path.join(str(root), "trailgrep-t")
+        wanted = os.path.join(folder, "index.json")
+        real, listdir = builtins.open, os.listdir
 
         def opening(path, mode="r", *args, **kwargs):
             if mode in ("r", "rb") and isinstance(path, (str, os.PathLike)) \
                     and os.fspath(path) == wanted:
                 self.reads += 1
-                if at <= self.reads < at + wrong:
+                if self.reads >= at and (wrong is None or self.reads < at + wrong):
                     if not self.answered and meanwhile is not None:
                         patch.setattr(builtins, "open", real)
                         meanwhile()
@@ -74,7 +86,14 @@ class Settings(object):
                     raise FileNotFoundError(errno.ENOENT, "No such file or directory", wanted)
             return real(path, mode, *args, **kwargs)
 
+        def listing(path="."):
+            names = listdir(path)
+            if wrong is None and self.answered and os.fspath(path) == folder:
+                names = [name for name in names if name != "index.json"]
+            return names
+
         patch.setattr(builtins, "open", opening)
+        patch.setattr(os, "listdir", listing)
 
 
 @pytest.fixture
@@ -110,17 +129,18 @@ def test_one_wrong_answer_with_nobody_else_writing_is_no_deleted_index(
     assert state(tmp_path) == [0, 1, 2, 3, 4, 5]
 
 
-def test_two_wrong_answers_remove_nothing_a_commit_record_names(tmp_path, monkeypatch, first):
-    """The folder says twice that the settings are not there, so the writer takes the
-    index for deleted. The other writer has named its segment in the commit record:
-    it stays, and the call says that it does not know."""
+def test_settings_that_stay_away_remove_nothing_a_commit_record_names(
+        tmp_path, monkeypatch, first):
+    """The folder says every time that the settings are not there, and lists none, so
+    the writer takes the index for deleted. The other writer has named its segment
+    in the commit record: it stays, and the call says that it does not know."""
     second = opened(tmp_path)
     with monkeypatch.context() as patch:
-        fault = Settings(patch, tmp_path, at=2, wrong=2,
+        fault = Settings(patch, tmp_path, at=2, wrong=None,
                          meanwhile=lambda: second.ingest("t", OTHER))
         with pytest.raises(EngineError) as unknown:
             first.ingest("t", BATCH)
-    assert fault.answered == 2
+    assert fault.answered >= 2, "asked more than once before it was believed"
     said = unknown.value
     assert said.unknown is True and said.status == 503, "not: send them again"
     assert said.pending["kind"] == "index" and said.pending["accepted"] == 3
@@ -130,7 +150,8 @@ def test_two_wrong_answers_remove_nothing_a_commit_record_names(tmp_path, monkey
     assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102]
 
 
-def test_two_wrong_answers_remove_nothing_a_merge_took_in(tmp_path, monkeypatch, first):
+def test_settings_that_stay_away_remove_nothing_a_merge_took_in(
+        tmp_path, monkeypatch, first):
     """As above, and the other writer has merged the segment away since: the commit
     record says it is removed, and its events are in the merged segment. Told to
     send them again, the caller would store them twice."""
@@ -141,23 +162,23 @@ def test_two_wrong_answers_remove_nothing_a_merge_took_in(tmp_path, monkeypatch,
         assert second.compact("t") == 1
 
     with monkeypatch.context() as patch:
-        fault = Settings(patch, tmp_path, at=2, wrong=2, meanwhile=merged)
+        fault = Settings(patch, tmp_path, at=2, wrong=None, meanwhile=merged)
         with pytest.raises(EngineError) as unknown:
             first.ingest("t", BATCH)
-    assert fault.answered == 2 and unknown.value.unknown is True
+    assert fault.answered >= 2 and unknown.value.unknown is True
     assert opened(tmp_path).resolve("t", unknown.value.pending) is True
     assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102]
 
 
-def test_two_wrong_answers_with_nobody_else_writing_take_the_events_back(
+def test_settings_that_stay_away_with_nobody_else_writing_take_the_events_back(
         tmp_path, monkeypatch, first):
     """No record names the segment and its receipt stands: the writer removes both,
     and "send them again" is true. The batch that is sent again is stored once."""
     with monkeypatch.context() as patch:
-        fault = Settings(patch, tmp_path, at=2, wrong=2)
+        fault = Settings(patch, tmp_path, at=2, wrong=None)
         with pytest.raises(EngineError) as refused:
             first.ingest("t", BATCH)
-    assert fault.answered == 2
+    assert fault.answered >= 2
     assert refused.value.status == 409 and refused.value.unknown is False
     assert state(tmp_path) == [0, 1, 2]
     assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}

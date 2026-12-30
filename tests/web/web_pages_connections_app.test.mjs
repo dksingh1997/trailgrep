@@ -4,14 +4,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { a11yProblems } from "./helpers.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 test("an administrator opens Connections, the catalog, the setup flow and a missing connection", async (t) => {
   const app = await boot(t, { hash: "#/connections" });
   await app.until(() => /Where logs come from/.test(app.text()), "the Connections page");
   assert.deepEqual(app.currentNav(), ["Connections"]);
   assert.equal(app.title(), "Connections \u00b7 Trailgrep");
-  await app.until(() => !app.main().querySelector('[aria-busy="true"]'), "the list to load");
+  await app.until(() => !app.main().querySelector('[aria-busy="true"]'), "the list to load", SERVER_WORK_WAIT_MS);
   assert.deepEqual(a11yProblems(app.document), []);
 
   app.go("#/connections?tab=catalog");
@@ -34,7 +34,7 @@ test("an administrator opens Connections, the catalog, the setup flow and a miss
 test("a role without connections:write is refused the setup flow and sees no Connect button", async (t) => {
   const app = await boot(t, { role: "analyst", hash: "#/connections" });
   await app.until(() => /Where logs come from/.test(app.text()), "the Connections page");
-  await app.until(() => !app.main().querySelector('[aria-busy="true"]'), "the list to load");
+  await app.until(() => !app.main().querySelector('[aria-busy="true"]'), "the list to load", SERVER_WORK_WAIT_MS);
   assert.equal(app.main().querySelectorAll("a, button").some((b) => /^Connect a source$/.test(b.textContent.trim())), false);
   app.go("#/connections/new");
   await app.until(() => /Your role cannot open/.test(app.text()), "the forbidden page");

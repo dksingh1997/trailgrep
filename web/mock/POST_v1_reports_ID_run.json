@@ -27,6 +27,9 @@
  "bytes": 8292,
  "delivery": null,
  "skipped": [],
+ "incomplete": [],
+ "cut": [],
+ "complete": true,
  "run_id": "rrun_0001",
  "readable": true,
  "download": "/v1/reports/rep_0002/runs/rrun_0001/download"
