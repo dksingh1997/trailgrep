@@ -300,9 +300,9 @@ def _in_listing(path: str) -> bool:
 def asked(path: str, ask: Callable[[str], Any], failing: str,
           lists: Callable[[str], bool] = _in_listing) -> Any:
     """What `ask(path)` returns, for a file or folder that says whether there is an
-    index: its settings, its folder, the folder of the engine. `FileNotFoundError`
-    when there is none. `lists(path)` says whether a listing shows it; in a bucket
-    both are requests (`IndexBucket._settings_text`).
+    index: its settings, its folder, the lock in it, the folder of the engine.
+    `FileNotFoundError` when there is none. `lists(path)` says whether a listing
+    shows it; in a bucket both are requests (`IndexBucket._settings_text`).
 
     "No such file" is the answer of one moment. A shared file system gives it now and
     then for a file that is there (a name it looked up before the file was made, a
@@ -965,7 +965,12 @@ class IndexFolder(object):
         path = os.path.join(self.path, LOCK_FILE)
         while True:
             try:
-                handle = open(path, "a+")
+                # Opening it makes it, so "no such file" says that the folder is not
+                # there. That is asked as the settings are (`asked`): as many times,
+                # and it is the answer only when the folder of the engine does not
+                # list the folder of the index either.
+                handle = asked(path, lambda name: open(name, "a+"), "cannot lock the "
+                               "index %s" % (self.name,), lambda name: _in_listing(self.path))
             except FileNotFoundError:
                 # No folder: the index was deleted, perhaps while this waited. That
                 # is taken from the settings and from nothing else: when they are
