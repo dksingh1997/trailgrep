@@ -36,6 +36,10 @@ Rules the writer keeps:
   (`trailgrep.sysindex.journal`), with what `resolve` takes, and every such sending
   first asks the engine about the requests that are written down, whoever made them.
   The record goes in the transaction that takes the events out of the store.
+- What is buffered when the server stops is handed to its owner (`hand_over`), which
+  keeps it in the store, and comes back into the buffer of the next server
+  (`take_back`), a request the engine could not tell of as one that is asked about
+  first. What is with the engine in a request at that moment stays with it.
 - The buffer is bounded by a number of events and a number of bytes. When it is full the
   oldest events are dropped and counted. `take_unreported()` hands those counts to the
   service, which writes them to the `_audit` index, so a loss is never silent.
@@ -960,6 +964,87 @@ class Writer(object):
             size += weight
         if batch:
             yield batch
+
+    # -- handing over, and taking back -----------------------------------------------
+
+    def hand_over(self) -> Dict[str, Dict[str, Any]]:
+        """Take everything that is not written out of the buffers, for a caller that
+        keeps it somewhere safe (the service, when the server stops). Per index:
+        `events`, oldest first, and `held`, the requests the engine could not tell of
+        whose events came out of the buffer, each with what `resolve` takes (`pending`,
+        `events`, `known`, `refused`), and `flying`, how many events are with the
+        engine in a request at this moment.
+
+        Those stay with it: nobody can say yet what becomes of them. They come back to
+        the buffer when the request fails, and are counted by `buffered()` until then."""
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        with self._lock:
+            for name, buffer in self._buffers.items():
+                requests = [item for item in buffer.held
+                            if item.items is not None and item.seq is None]
+                if not buffer.items and not requests and not buffer.flying:
+                    continue
+                events = [event for event, _ in buffer.items]
+                buffer.items.clear()
+                buffer.bytes = 0
+                buffer.held = [item for item in buffer.held if item not in requests]
+                buffer.held_ids = set(event.get("_id") for item in buffer.held
+                                      for event in item.events
+                                      if event.get("_id") is not None)
+                for event in events:
+                    buffer.pending_ids.discard(event.get("_id"))
+                for item in requests:
+                    for event in item.events:
+                        buffer.pending_ids.discard(event.get("_id"))
+                out[name] = {"events": events, "held": [
+                    {"pending": item.pending, "events": item.events, "known": item.known,
+                     "refused": item.refused} for item in requests],
+                    "flying": buffer.flying}
+        return out
+
+    def take_back(self, index: str, events: List[Dict[str, Any]],
+                  pending: Optional[Dict[str, Any]] = None, known: int = 0,
+                  refused: int = 0, front: bool = True) -> int:
+        """Put events that were handed over into the buffer again, without sending
+        them: the next flush does. In front of it, or behind what is buffered with
+        `front` false. With `pending` they are a request the engine could not tell of:
+        they are held, and asked about before anything is sent. Returns how many were
+        taken; an event whose `_id` is already buffered or written is not."""
+        buffer = self._buffer(index)
+        items = []  # type: List[Item]
+        with self._lock:
+            for event in events:
+                event_id = event.get("_id")
+                if pending is None and event_id is not None:
+                    if event_id in buffer.pending_ids or self._known(buffer, event_id):
+                        buffer.counters["duplicates"] += 1
+                        continue
+                if event_id is not None:
+                    buffer.pending_ids.add(event_id)
+                items.append((event, encoded_size(event)))
+            if not items:
+                return 0
+            if pending is not None:
+                buffer.held.append(_Held(pending, [event for event, _ in items], items,
+                                         self.now(), None, known, refused))
+                buffer.held_ids.update(self._ids(event for event, _ in items))
+            else:
+                if front:
+                    buffer.items.extendleft(reversed(items))
+                else:
+                    buffer.items.extend(items)
+                buffer.bytes += sum(size for _, size in items)
+                self._bound(buffer)
+        return len(items)
+
+    def lose(self, index: str, events: List[Dict[str, Any]]) -> None:
+        """Count events that were handed over and could not be kept as dropped. The
+        loss is reported like any other (`take_unreported`)."""
+        buffer = self._buffer(index)
+        with self._lock:
+            for event in events:
+                buffer.counters["dropped"] += 1
+                self._note_loss(buffer, "dropped", 1, event.get("_time"))
 
     # -- reporting -------------------------------------------------------------------
 

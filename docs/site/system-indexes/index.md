@@ -109,10 +109,17 @@ again. The
   refuses them, Trailgrep writes an `_audit` event with the action `sysindex.drop` once the
   engine accepts writes again. It names the index and the number of events. See
   [`_audit`](audit.md).
-- **Buffered events do not survive a restart.** Usage and detection events that are still
-  in memory when the server stops are sent on shutdown. If the engine is unreachable at
-  that moment, they are lost. The usage counters behind `GET /v1/usage/summary` are kept
-  in the metadata store and are not affected.
+- **Buffered events survive a stop, not a kill.** Usage and detection events that are
+  still in memory when the server stops are sent on shutdown. If the engine is
+  unreachable at that moment, they are written to the metadata store, and the server
+  that runs next takes them into its buffer and writes them. A batch the engine could
+  not confirm is kept with what the engine needs to say later whether it stored it, so
+  it is not sent again on a guess. The count of events that were dropped and not
+  reported yet is kept too, and reaches `_audit` after the restart. A batch that is
+  with the engine at that very moment and gets no answer is not kept, and the server
+  log says how many events that is. A server that is killed loses what it had in
+  memory. The usage counters behind `GET /v1/usage/summary` are kept in the metadata
+  store and are not affected.
 - **Audit events from the metadata store are stored once, also across a restart.**
   Before the built-in search engine makes a batch of them part of `_audit`, Trailgrep
   writes the request down in the metadata store. A server that starts after a stop or

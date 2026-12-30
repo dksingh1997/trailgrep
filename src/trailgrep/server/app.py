@@ -1003,6 +1003,11 @@ class App(object):
         self.stop_background()
         if not held:
             self.flush_local()
+            # This process has no later pass: what the engine did not take waits in
+            # the store for the process that holds the lease.
+            keep = getattr(self.services.get("sysindex"), "keep", None)
+            if callable(keep):
+                keep()
         for entry in reversed(self.service_entries):
             if not callable(getattr(entry.service, "start", None)):
                 self._call(entry, "stop")
