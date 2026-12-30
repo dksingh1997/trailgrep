@@ -93,6 +93,7 @@ import bisect
 import contextlib
 import dataclasses
 import fnmatch
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -112,13 +113,50 @@ from .rules import Rule, format_span
 from .stream import StreamMatcher
 
 __all__ = ["Evaluator", "Outcome", "query_outcomes", "catch_up_slots", "MAX_RULE_EVENTS",
-           "SAMPLE_FETCH", "DEFAULT_CATCH_UP_WINDOWS", "STREAM_NOTE"]
+           "MAX_RULE_SCAN", "WHOLE_KEEP", "SAMPLE_FETCH", "DEFAULT_CATCH_UP_WINDOWS",
+           "STREAM_NOTE", "RULE_EVENTS_VARIABLE", "RULE_SCAN_VARIABLE", "WHOLE_KEEP_VARIABLE"]
 
-MAX_RULE_EVENTS = 10000     # events read for a scheduled rule without a transforming stage
+
+def _whole_number(variable: str, default: int, least: int, most: int) -> int:
+    """A whole number from the environment, read once when the program starts: the
+    default when the variable is not set or is no whole number, and never outside
+    `least` to `most`."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    return max(least, min(found, most))
+
+
+#: Events one read of a scheduled rule's window returns, for a rule without a
+#: transforming stage: `TRAILGREP_DETECT_RULE_EVENTS`, from 1 to 100,000. A window that
+#: holds more is read on, this many at a time (`Evaluator._whole`).
+RULE_EVENTS_VARIABLE = "TRAILGREP_DETECT_RULE_EVENTS"
+DEFAULT_RULE_EVENTS = 10000
+MOST_RULE_EVENTS = 100000
+MAX_RULE_EVENTS = _whole_number(RULE_EVENTS_VARIABLE, DEFAULT_RULE_EVENTS, 1, MOST_RULE_EVENTS)
+#: The most hits one search of the evaluator reads, and the most matching events of one
+#: window that a rule reads: `TRAILGREP_DETECT_RULE_SCAN`, from 1 to 100,000,000. A
+#: window that holds exactly this many is read whole; one that holds more is cut short,
+#: and the rule says so.
+RULE_SCAN_VARIABLE = "TRAILGREP_DETECT_RULE_SCAN"
+DEFAULT_RULE_SCAN = 200000
+MOST_RULE_SCAN = 100000000
+MAX_RULE_SCAN = _whole_number(RULE_SCAN_VARIABLE, DEFAULT_RULE_SCAN, 1, MOST_RULE_SCAN)
 SAMPLE_FETCH = 1000         # events read to find samples for a rule that returns a table
 #: While a window is read past its first read, a group's newest events are sorted out of
-#: what was kept of it whenever that many are held.
-WHOLE_KEEP = 64
+#: what was kept of it whenever that many are held: `TRAILGREP_DETECT_WHOLE_KEEP`, from
+#: one more than an alert's sample events to 65,536. A larger number sorts less often
+#: and holds more events of every group in memory meanwhile.
+WHOLE_KEEP_VARIABLE = "TRAILGREP_DETECT_WHOLE_KEEP"
+DEFAULT_WHOLE_KEEP = 64
+MOST_WHOLE_KEEP = 65536
+WHOLE_KEEP = _whole_number(WHOLE_KEEP_VARIABLE, DEFAULT_WHOLE_KEEP, MAX_SAMPLES + 1,
+                           MOST_WHOLE_KEEP)
+#: Events asked for past the scan limit, to tell a window that ends at the limit from
+#: one that goes on (`Evaluator._beyond`). The event is looked at, never evaluated.
+LOOK_AHEAD = 1
 NEW_VALUE_SAMPLED = 20      # alerts of one evaluation of a first-seen rule that get samples
 MAX_FIRED_CACHE = 100000
 #: Most evaluations one rule runs to catch up: a day of five-minute windows.
@@ -206,6 +244,18 @@ def _leading_wheres(stages: Sequence[Any]) -> Tuple[Any, ...]:
             break
         out.append(stage)
     return tuple(out)
+
+
+def _counted(meta: Dict[str, Any], read: int) -> Optional[int]:
+    """How many events match the query of a first read, when the engine counted them:
+    `meta["matched"]` of a result that is exact and was not cut short. None when it did
+    not: a count that is no larger than what the read returned, in a result that says
+    "more", is the number of events returned and not a count of the matches."""
+    matched = meta.get("matched")
+    if not meta.get("exact") or meta.get("partial") or isinstance(matched, bool) \
+            or not isinstance(matched, int) or matched <= read:
+        return None
+    return matched
 
 
 def _first_stats(stages: Sequence[Any]) -> Optional[Any]:
@@ -312,7 +362,7 @@ class Evaluator(object):
                  deliverer: Any = None, lookups: Any = None, mode: Optional[str] = None,
                  lag: float = 0.0, on_detection: Optional[Callable[[Detection], Any]] = None,
                  catch_up: int = 5, max_events: int = MAX_RULE_EVENTS,
-                 max_scan: int = 200000, catch_up_seconds: float = 0.0,
+                 max_scan: int = MAX_RULE_SCAN, catch_up_seconds: float = 0.0,
                  catch_up_windows: int = DEFAULT_CATCH_UP_WINDOWS,
                  catch_up_budget: Optional[float] = None, state: Any = None,
                  mutes: Any = None, clock: Optional[Callable[[], float]] = None,
@@ -1082,6 +1132,11 @@ class Evaluator(object):
         together from several), a later read fails or is cut short, or more than
         `max_scan` events match. What was found is raised, the rule gets an error and
         the window is tried again, as for a search that the scan limit stopped.
+
+        `max_scan` is the most events of one window that are read and evaluated, to the
+        event: the last read asks for what is left of it, whatever the size of a read.
+        A window that holds exactly that many is whole. Whether one goes on past the
+        limit is not taken from "the last read was full" (`_beyond`).
         """
         meta = getattr(result, "meta", None)
         if result.is_table or self._unread is not None \
@@ -1104,15 +1159,23 @@ class Evaluator(object):
         events = result.records()
         fold(events)
         read, why = len(events), None
+        counted = _counted(meta, read)      # only a first read has the engine's count
         while meta.get("more"):
             cursor = getattr(result, "cursor", None)
             if cursor is None:
                 why = "the search gives no place to read on from"
             elif read >= self.max_scan:
-                why = "more than %d events match" % (self.max_scan,)
+                # The limit is read. A read that returned all it was asked for says
+                # "more" when it cannot tell, so its word does not decide this.
+                why = self._beyond(rule, query, start, slot, cursor, counted)
+                if why is None:
+                    break                   # the window ends at the limit: it is whole
             else:
+                # What is left of the limit, when that is less than one read: a limit
+                # that the size of a read does not divide is not passed either.
+                ask = max(1, min(self.max_events, self.max_scan - read))
                 try:
-                    result = self._execute(query, start, slot, self.max_events, after=cursor)
+                    result = self._execute(query, start, slot, ask, after=cursor)
                 except Exception as err:  # noqa: BLE001 - said on the rule, tried again
                     why = "reading on failed with %s: %s" % (type(err).__name__, err)
                 else:
@@ -1136,6 +1199,35 @@ class Evaluator(object):
             kept.sort(key=sample_order)
             out.append(Outcome(key, kept[:MAX_SAMPLES], kept[:MAX_SAMPLES], False, count))
         return out
+
+    def _beyond(self, rule: Rule, query: Any, start: int, slot: int, cursor: Any,
+                counted: Optional[int]) -> Optional[str]:
+        """Whether a window goes on past the `max_scan` events that were read of it: why
+        it is not whole, or None when it ends there.
+
+        A read that returned all it was asked for says "more" whenever it cannot tell,
+        and a later read never can: only the first one has the engine's count. Taking
+        its word left a window of exactly `max_scan` events open, with an error, at
+        every evaluation time, and the windows after it waiting behind it. So: when the
+        first read counted more matching events than the limit (`counted`), that is the
+        answer and nothing more is read. Else `LOOK_AHEAD` event is asked for from where
+        the read stopped. One that comes back shows that the window goes on; it is not
+        evaluated."""
+        over = "more than %d events match" % (self.max_scan,)
+        if counted is not None and counted > self.max_scan:
+            return over
+        try:
+            ahead = self._execute(query, start, slot, LOOK_AHEAD, after=cursor)
+        except Exception as err:  # noqa: BLE001 - said on the rule, tried again
+            return "reading on failed with %s: %s" % (type(err).__name__, err)
+        meta = ahead.meta if isinstance(getattr(ahead, "meta", None), dict) else {}
+        if self._cut_short(rule, ahead) is not None:
+            return "a later read stopped before it had read every matching event"
+        if ahead.is_table or ahead.records():
+            return over
+        if meta.get("more"):
+            return "a later read returned nothing and said that more match"
+        return None
 
     def _scheduled(self, rule: Rule, slot: int) -> List[Outcome]:
         start = slot - rule.window
