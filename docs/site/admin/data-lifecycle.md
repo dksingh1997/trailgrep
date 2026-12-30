@@ -228,7 +228,9 @@ its first event.
 A request waits for its turn for up to 30 seconds. Then it answers 503 `index_busy`:
 nothing was changed and nothing was sent to the engine, so send it again. A deletion of
 matching events that got this answer is listed as `failed` with a note that says so,
-and hides no event. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
+and hides no event. No delete request is sent for it later either: the once-a-minute
+check looks at a deletion again when its own turn comes, and sends only for one that
+is still pending. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
 wait) where the deletion of a very large index takes longer than that.
 
 409 `index_changed` means that the record of the index was changed by something that

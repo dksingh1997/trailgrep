@@ -148,6 +148,10 @@ class _Held(Exception):
         self.body = body
 
 
+class _Over(Exception):
+    """A delete request was not sent: the deletion is no longer pending."""
+
+
 class _NotWritten(Exception):
     """The audit log did not take an event."""
 
@@ -962,13 +966,14 @@ class Deletions(object):
         if attempts >= MAX_ATTEMPTS \
                 and now - float(item.get("attempt_epoch") or 0.0) < RETRY_SECONDS:
             return "pending"    # left for a person; sent again once in a while
-        if not self._is_pending(item["id"]):
-            # It was pending when this check began and is over now. Events that match
-            # and came after it ended are new events: no request is sent for them.
-            return None
         try:
-            task = self._send(name, item, start, end)
+            task = self._send(name, item, start, end, pending=True)
             opstamp = task["opstamp"]
+        except _Over:
+            # It was pending when this check began and is over now: another process
+            # ended it, or its request gave up and said that nothing was sent. Events
+            # that match and came after it ended are new events.
+            return None
         except _Held as stopped:
             self._kept_back(item, stopped.body)
             return "pending"
@@ -998,15 +1003,22 @@ class Deletions(object):
         return "requeued"
 
     def _send(self, name: str, item: Dict[str, Any], start: Optional[int],
-              end: Optional[int]) -> Dict[str, Any]:
+              end: Optional[int], pending: bool = False) -> Dict[str, Any]:
         """Send the delete request of a deletion: the one place a request that removes
         events leaves from. The hold is looked at here, with the gate held, whatever
         was checked when the deletion was asked for: `_Held` when the index is under
-        legal hold now, and then nothing was sent."""
+        legal hold now, and then nothing was sent.
+
+        `pending`: the caller decided on a copy of the list it read a while ago
+        (`tick`). The deletion is looked at again here, with the gate held and so
+        after any wait for it: `_Over` when the stored list no longer has it as
+        pending, and then nothing was sent."""
         with holds.gate(self.app, name):
             body = holds.held(self.app, name)
             if body is not None:
                 raise _Held(body)
+            if pending and not self._is_pending(item["id"]):
+                raise _Over()
             return self.app.engine.delete_matching(name, item["engine_query"], start, end)
 
     def _kept_back(self, item: Dict[str, Any], body: Dict[str, Any]) -> None:
