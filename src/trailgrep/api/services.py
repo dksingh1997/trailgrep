@@ -10,14 +10,20 @@ manager, the health monitor. A feature package exposes it through a module
 
 The service object may define `start()`, `stop()` and `tick(now)`. The server calls `tick`
 from its scheduler; tests call it directly with a chosen `now`.
+
+A server starts without a service that fails to start, and says so: why each one was
+skipped is kept in `app.services_failed`, and `GET /v1/status` is not `ok` while it
+holds one. A service that starts without something it needs (a state file it could not
+open) says so itself in its attribute `impaired`, a sentence; `impaired(services)`
+collects them for the status.
 """
 
 from __future__ import annotations
 
 import importlib
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-__all__ = ["SERVICE_MODULES", "load_services", "ServiceEntry"]
+__all__ = ["SERVICE_MODULES", "load_services", "ServiceEntry", "service_name", "impaired"]
 
 #: Import order is creation order: later services may use earlier ones.
 SERVICE_MODULES: Tuple[str, ...] = (
@@ -50,16 +56,46 @@ class ServiceEntry(object):
         self.module = module
 
 
+def service_name(module_name: str) -> str:
+    """The name a service module is known by before it is loaded: `detect` for
+    `trailgrep.detect.service`; the module's own name for one from elsewhere."""
+    parts = module_name.split(".")
+    return parts[1] if len(parts) == 3 and parts[0] == "trailgrep" else module_name
+
+
+def _not_installed(err: BaseException, module_name: str) -> bool:
+    """Whether `err` says that the service module itself is not part of this install.
+    Running without it is then how the install was made, not a fault."""
+    absent = getattr(err, "name", None)
+    return isinstance(err, ModuleNotFoundError) and isinstance(absent, str) and (
+        module_name == absent or module_name.startswith(absent + "."))
+
+
+def impaired(services: Mapping[str, Any]) -> Dict[str, str]:
+    """name -> why, for every running service that says it runs without something it
+    needs: its attribute `impaired` holds a sentence then, and None otherwise."""
+    found: Dict[str, str] = {}
+    for name, service in list(services.items()):
+        why = getattr(service, "impaired", None)
+        if isinstance(why, str) and why.strip():
+            found[name] = " ".join(why.split())
+    return found
+
+
 def load_services(app: Any, modules: Tuple[str, ...] = SERVICE_MODULES,
                   log: Optional[Callable[[str], None]] = None,
                   strict: bool = False) -> List[ServiceEntry]:
     """Create every service that is installed and put it in `app.services`.
 
     A module that is missing or fails is reported through `log` and skipped, unless
-    `strict` is true. Returns the entries in creation order.
+    `strict` is true; why it was skipped is kept in `app.services_failed` (service name
+    -> the error in words), so that the status of the server can say that it runs
+    without it. A module that is not part of the install is skipped without being a
+    failure. Returns the entries in creation order.
     """
     entries: List[ServiceEntry] = []
     services: Dict[str, Any] = app.services
+    failed: Dict[str, str] = {}
     for module_name in modules:
         try:
             module = importlib.import_module(module_name)
@@ -70,8 +106,15 @@ def load_services(app: Any, modules: Tuple[str, ...] = SERVICE_MODULES,
                 raise
             if log is not None:
                 log("service %s was skipped: %s: %s" % (module_name, type(err).__name__, err))
+            if not _not_installed(err, module_name):
+                failed[service_name(module_name)] = "%s: %s" % (
+                    type(err).__name__, " ".join(str(err).split())[:300] or "no message")
             continue
         services[name] = service
         entries.append(ServiceEntry(name, service, getattr(module, "TICK_SECONDS", None),
                                     module_name))
+    try:
+        app.services_failed = failed
+    except Exception:  # noqa: BLE001 - an app that takes no attributes
+        pass
     return entries

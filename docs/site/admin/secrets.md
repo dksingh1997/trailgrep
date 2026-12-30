@@ -215,6 +215,21 @@ Code that already holds the store can do the same with
 `TRAILGREP_SECRET_KEY_OLD` may hold several keys separated by commas. If the key is lost,
 inline secrets cannot be recovered. Enter them again. Secret references are unaffected.
 
+The current key is used exactly as it is given, so the old variable takes the key
+exactly as it was too. A key that holds a comma, or white space at an end such as the
+last byte of a key file, is still that key after it is moved: the value is read both
+as a list (the pieces between commas, with and without their outer white space) and as
+one key (the whole value, with and without its outer white space), and each reading is
+tried. For a value with a comma, `earlier keys` in the status therefore shows one id
+more than there are keys. A reading shorter than 16 characters was never a key and is
+left out; a value that holds no reading of 16 characters is refused at the start, in a
+message that names `TRAILGREP_SECRET_KEY_OLD`.
+
+After a restore, or whenever the server may run with another key than the data was
+saved under, `trailgrep doctor` and `trailgrep status` say so: the `secret key` check
+fails, and the status is `degraded` with `store.secrets_unreadable` counting the stored
+secrets the key cannot read.
+
 ## Limits
 
 - No integration with a secrets manager such as AWS Secrets Manager or Vault. Mount the

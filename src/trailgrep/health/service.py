@@ -87,8 +87,16 @@ class HealthService(object):
     # -- lifecycle ----------------------------------------------------------------------
 
     def start(self) -> None:
-        """Start the platform watchdog. Called by the server when it starts."""
+        """Start the platform watchdog. Called by the server when it starts. When the
+        system gives no thread for it, what it raised is raised here, and the watchdog
+        stays wanted: `keep` asks again."""
         self.platform.start()
+
+    def keep(self) -> bool:
+        """Ask again for a watchdog that is meant to run and does not: its thread was
+        refused at `start`, or ended. The app calls this at every renewal of the worker
+        lease. True when the watchdog runs. Never raises."""
+        return self.platform.retry()
 
     def stop(self) -> None:
         self.platform.stop()
@@ -144,8 +152,15 @@ class HealthService(object):
     def _summarise(found: Mapping[str, Dict[str, Any]], now: float) -> Dict[str, Any]:
         order = [ident for ident, _ in CHECKS]
         level = worst([found[ident]["level"] for ident in order])
+        # A check that did not finish is not known, and it is trouble: something it
+        # asks does not answer. It is named with the failing parts and the whole is
+        # never `ok` beside it.
+        unfinished = [found[ident] for ident in order if found[ident].get("unfinished")]
+        if unfinished and level in ("ok", "unknown"):
+            level = "warn"
         troubled = [found[ident] for ident in order if found[ident]["level"] == "fail"] + \
-                   [found[ident] for ident in order if found[ident]["level"] == "warn"]
+                   [found[ident] for ident in order if found[ident]["level"] == "warn"] + \
+                   unfinished
         unknown = [ident for ident in order if found[ident]["level"] == "unknown"]
         if troubled:
             summary = _sentence(", ".join(str(item.get("headline") or item["summary"])
