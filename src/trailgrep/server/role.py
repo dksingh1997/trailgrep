@@ -191,9 +191,11 @@ class Coordinator(object):
         held = self.step()
         if threaded and self._thread is None:
             self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name="trailgrep-role",
-                                            daemon=True)
-            self._thread.start()
+            thread = threading.Thread(target=self._loop, name="trailgrep-role", daemon=True)
+            # Kept once it runs. A thread the system refused ("can't start new thread")
+            # is not one for `stop` to wait for: that raises, and the lease is kept.
+            thread.start()
+            self._thread = thread
         return held
 
     def stop(self, timeout: float = 5.0) -> None:

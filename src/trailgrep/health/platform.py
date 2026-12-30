@@ -365,9 +365,10 @@ class PlatformMonitor(object):
         if self.watching:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._watch, name="trailgrep-platform-watch",
-                                        daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._watch, name="trailgrep-platform-watch",
+                                  daemon=True)
+        thread.start()          # kept once it runs: `stop` waits for the one it finds
+        self._thread = thread
 
     def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()

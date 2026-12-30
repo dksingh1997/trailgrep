@@ -379,3 +379,36 @@ def test_the_coordinators_own_thread_starts_the_scheduler(app, logs, monkeypatch
     finally:
         app.stop()
     assert not app.scheduler.running and not app.scheduler.expected
+
+
+# ------------------------------------------- the other threads of the start, refused
+
+
+def test_a_coordinator_whose_own_thread_was_refused_still_stops_everything(
+        app, monkeypatch):
+    """`App.start` raises, which is the loud end it should have. The stop that follows
+    waited for a thread that had never run, which raises too: the background work went
+    on and the lease was kept until it ran out."""
+    Refusing(monkeypatch, 1, only="trailgrep-role")
+    with pytest.raises(RuntimeError):
+        app.start()
+    assert app.coordinator.holding and app.scheduler.running
+
+    app.stop()                                           # does not raise
+    assert not app.coordinator.holding and not app.scheduler.running
+    assert app.coordinator.lease.read() is None, "the lease was not given up"
+
+
+def test_a_watchdog_whose_thread_was_refused_stops_and_starts_again(app, monkeypatch):
+    Refusing(monkeypatch, 1, only="trailgrep-platform-watch")
+    monitor = PlatformMonitor(app)
+    with pytest.raises(RuntimeError):
+        monitor.start()
+    assert not monitor.watching
+    monitor.stop()                                       # does not raise
+    monitor.start()
+    try:
+        assert monitor.watching
+    finally:
+        monitor.stop()
+    assert not monitor.watching
