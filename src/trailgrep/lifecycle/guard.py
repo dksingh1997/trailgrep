@@ -144,6 +144,7 @@ class Guarded(object):
                options: Optional[Dict[str, Any]] = None) -> Any:
         """Read each group of indexes with its own filters, then run the stages here."""
         from ..query import format_query, run_stages
+        from ..query.stages import newest_first_key
         if (options or {}).get("after") is not None:
             # The earlier result was one read; this one is put together from several.
             from ..queryapi.errors import conflict
@@ -180,7 +181,8 @@ class Guarded(object):
             for note in found.meta.get("notes") or []:
                 if note not in notes:
                     notes.append(note)
-        events.sort(key=lambda event: str(event.get("_time") or ""), reverse=True)
+        # Newest first by the instant, not by the text of `_time` (`newest_first_key`).
+        events.sort(key=newest_first_key, reverse=True)
         result = Result(meta=meta)
         if event_only:
             result.events = events[:want]

@@ -56,6 +56,7 @@ from trailgrep.api import ApiError
 from trailgrep.query import ast
 from trailgrep.query.provenance import referenced_fields, walk
 from trailgrep.query.result import Result, new_meta
+from trailgrep.query.stages import newest_first_key
 
 from . import derived, related
 from .visibility import Visibility
@@ -606,7 +607,8 @@ def _run_in_memory(query: ast.Query, engine: Any,
                 if NO_INDEX not in str(note) and note not in notes:
                     notes.append(note)
 
-    events.sort(key=lambda event: str(event.get("_time") or ""), reverse=True)
+    # Newest first by the instant, not by the text of `_time` (`newest_first_key`).
+    events.sort(key=newest_first_key, reverse=True)
     result = Result(meta=meta)
     meta["indexes"] = sorted(searched)
     meta["matched"] = len(events)
