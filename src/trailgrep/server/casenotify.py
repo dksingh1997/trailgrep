@@ -2,6 +2,7 @@
 
     install(app)        # once, when the app is built: listen to changes of cases
     drain(app)          # the scheduler: send what waits
+    with untold(app):   # changes of cases that are not news: they write no event
 
 Nothing in `trailgrep.cases` calls this. The store tells it about every change of a case
 record (`Store.on_change`), inside the transaction of that change. An event (a case was
@@ -44,6 +45,13 @@ Without the `detect` service the events wait (at most
 `trailgrep.store.outbox.MAX_ROWS`; what the outbox removes beyond that is logged), and
 with no sink configured they are acknowledged without a message.
 
+**What is told to nobody.** The loader of the demo data opens and resolves cases that
+are dated days ago, and nothing of the demo is sent to a destination: not its alerts,
+and not its cases. It makes them inside `untold(app)` (`app.cases_untold()`, because
+the demo imports nothing of the server): a change of a case that the thread makes in
+that block writes no event, so no event of it ever waits and no process sends one.
+What anyone does to those cases afterwards is told as always.
+
 **What is shown of it.** `figures(app)` says how the outbox stands and what this
 process did with it: how many events wait, on how many of them a delivery began and is
 not acknowledged, how long the oldest has waited and whether that is too long
@@ -53,10 +61,11 @@ failed, how many were removed beyond the limit. The status answer (`GET /v1/stat
 (`app.case_events`) all show these figures, so that events that pile up are seen.
 """
 
+import contextlib
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from trailgrep.sinks import cases as messages
 from trailgrep.store import outbox as boxes
@@ -64,7 +73,7 @@ from trailgrep.store.outbox import Outbox
 
 from .metrics import Sample
 
-__all__ = ["install", "drain", "outbox", "figures", "samples", "BATCH", "ROUNDS",
+__all__ = ["install", "drain", "outbox", "figures", "samples", "untold", "BATCH", "ROUNDS",
            "RUN_SECONDS", "RUN_VARIABLE", "LATE_SECONDS", "LATE_VARIABLE"]
 
 BATCH = 100
@@ -136,6 +145,9 @@ class _Work(object):
         #: no message that could be made of the event. Counted under `lock`.
         self.sent = 0
         self.failed = 0
+        #: `on` is set in a thread while its changes of cases are told to nobody
+        #: (`untold`).
+        self.quiet = threading.local()
 
 
 def outbox(app: Any) -> Outbox:
@@ -208,10 +220,27 @@ def samples(found: Dict[str, Any]) -> List[Sample]:
                  "it keeps."))]
 
 
+@contextlib.contextmanager
+def untold(app: Any) -> Iterator[None]:
+    """The changes of cases that this thread makes inside the block write no event: no
+    destination is told of them, now or later. For changes that are not news, as the
+    cases of the demo data are. What other threads change meanwhile, and what this
+    thread changes after the block, is told as always."""
+    quiet = _work(app).quiet
+    before = getattr(quiet, "on", False)
+    quiet.on = True
+    try:
+        yield
+    finally:
+        quiet.on = before
+
+
 def install(app: Any) -> bool:
     """Start listening to changes of cases. False when the store has no change hooks."""
     #: For the health check of the destinations, which imports nothing of the server.
     app.case_events = lambda: figures(app)
+    #: For the loader of the demo data, which imports nothing of the server either.
+    app.cases_untold = lambda: untold(app)
     register = getattr(app.store, "on_change", None)
     if not callable(register):
         return False
@@ -219,6 +248,8 @@ def install(app: Any) -> bool:
     work = _work(app)
 
     def changed(change: Dict[str, Any]) -> None:
+        if getattr(work.quiet, "on", False):
+            return                          # not news (`untold`): no event is written
         after = change.get("after")
         try:
             for event, entry in messages.events_of(change.get("before"), after):

@@ -340,6 +340,9 @@ Trailgrep also tells the sinks when a case is opened, when its status changes an
 gets an owner. A case message is routed, retried, held for a digest and recorded like an
 alert. Its delivery records have the rule id `trailgrep.case`.
 
+The cases of the [demo data](../getting-started/demo-data.md) are the exception. Loading
+the demo sends no case message. A change you make to one of its cases afterwards does.
+
 A merge of two cases sends one message. It is about the case that was merged in:
 "Case resolved", with the resolution "Merged into" and the title and id of the case that
 was kept. If the merged case was resolved before, the message says "Case merged", so its

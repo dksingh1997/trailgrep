@@ -453,6 +453,9 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   rules are evaluated four times per rule window, not at every scheduled run, so a few
   alerts that two live weeks would raise more than once appear once. Nothing is sent to
   sinks.
+- The two cases send no case message either, to any sink you have. They were opened and
+  resolved days ago. What you do to them after the load is told to your sinks like any
+  other change of a case.
 - Five rules that compare with a list they build in a subsearch, or with a
   threat-intelligence list, are not replayed: `okta.admin-console-first-access`,
   `google-workspace.oauth-app-first-seen`, `network.dns.newly-seen-domain`,
