@@ -168,6 +168,19 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   two servers that write the same events at the same moment (one that lost the worker
   lease and has not noticed, and the one that took it) can both store them, and an
   event that such an engine accepted and does not show within that time is sent again.
+- **After a restore the audit events of the restored store are compared with
+  `_audit`.** A backup holds the metadata store, and the events stay in the engine. An
+  audit event that waited in the store when the backup was made was written a moment
+  later, and after `trailgrep restore` the store says again that it waits. A restore
+  leaves a note in the store it puts back, and while its part `audit` is open nothing
+  in that store is taken on trust: every audit event a pass reads is searched for in
+  `_audit` before it is sent, also one recorded since the server started. The pass
+  that reaches the end of what waits with every search answered closes the part, in
+  the same transaction that takes its last events out of the store, so a server that
+  is killed in that pass leaves the part open for the next one. Until then health
+  lists the restore as not settled. A search that fails closes nothing, and the next
+  pass searches again. With an engine that cannot run the search the events are sent
+  without it and the part stays open.
 - **A batch the engine cannot confirm does not keep later audit events out of
   `_audit`.** While the engine cannot say whether a batch of audit events from the
   metadata store was stored, those events stay in the store, are asked about on every

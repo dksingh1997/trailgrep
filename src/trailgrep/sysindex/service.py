@@ -67,6 +67,17 @@ NO_PRICE_TABLE = ("Amounts are turned off in the `pricing` setting, so the lines
                   "price of the hosted service.")
 
 
+#: The part of the note of a restore that this service settles.
+RESTORED_PART = "audit"
+
+
+def _restore_note() -> Any:
+    """The module that keeps the note a restore leaves in the store. Imported when it
+    is used: `trailgrep.server` imports this package."""
+    from trailgrep.server import restored
+    return restored
+
+
 def _count(value: Any) -> int:
     """A count as it was written down: a whole number that is not negative, else 0."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -177,6 +188,9 @@ class SysIndexService(object):
         # and what came after (`_marked`): the largest id of the audit outbox then,
         # and that moment. None until the first pass.
         self._doubt = None  # type: Optional[Tuple[int, float]]
+        #: Whether the store was restored from a backup and its audit outbox has not
+        #: been compared with `_audit` since (`_restored_open`). None: not read yet.
+        self._restored = None  # type: Optional[bool]
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -270,6 +284,7 @@ class SysIndexService(object):
     def start(self) -> None:
         # What waits in the store now may have been sent by the server before.
         self._doubt = None
+        self._restored = None
         self.ensure_indexes()
 
     def _marked(self) -> Tuple[int, float]:
@@ -289,13 +304,35 @@ class SysIndexService(object):
             marked = self._doubt = (self.store.last_audit_id() or 0, self.now())
         return marked
 
+    def _restored_open(self) -> bool:
+        """Whether the store was restored from a backup and its audit outbox has not
+        been compared with `_audit` since: the part `audit` of the note a restore
+        leaves in the store (`trailgrep.server.restored`) is open.
+
+        A restored store says what waited when the backup was made; the index went
+        on, and has most of it. While the part is open every event the pass reads is
+        looked for in `_audit` before it is sent, and the pass that got through the
+        whole outbox that way settles the part, in the transaction that takes its
+        last events out of the store. The note is read at the first pass after
+        `start` and then only while it is open, so a server that was not restored
+        reads it once. A note that cannot be read is read again at the next pass."""
+        if self._restored is None:
+            try:
+                self._restored = bool(_restore_note().waits(self.store, RESTORED_PART))
+            except Exception as err:  # noqa: BLE001 - the store is away: next pass
+                self._problem("the note of a restore could not be read: %s: %s"
+                              % (type(err).__name__, err))
+                return False
+        return self._restored
+
     def _doubted(self, raws: List[Mapping], docs: List[Dict[str, Any]], ids: List[int],
-                 moment: float) -> Optional[Doubt]:
+                 moment: float, every: bool = False) -> Optional[Doubt]:
         """What the writer is told of one read of the audit outbox: which of its
         events waited when this server began (`_marked`), since when nobody else can
-        have sent them, and the time range that holds them. None when none did."""
+        have sent them, and the time range that holds them. None when none did.
+        every: all of them are in doubt, the store was restored (`_restored_open`)."""
         mark, since = self._marked()
-        old = [number for number, one in enumerate(ids) if one <= mark]
+        old = [number for number, one in enumerate(ids) if every or one <= mark]
         if not old:
             return None
         span = None
@@ -581,6 +618,13 @@ class SysIndexService(object):
         engine publishes it (`trailgrep.sysindex.journal`), asks about what is written
         down before it sends, and the record goes with the acknowledgement.
 
+        A store that was restored from a backup is not trusted at all: until its
+        outbox has been compared with `_audit` every event it reads is looked for
+        there first, and the pass that got to the end of the outbox with every
+        question answered settles the part `audit` of the restore's note in the
+        transaction of its acknowledgement (`_restored_open`). A look that was not
+        complete settles nothing, and the next pass looks again.
+
         Where nothing is written down the index itself is asked. The events that
         waited when this server began its work (`_marked`) are looked for in `_audit`
         by their `_id` before they are sent, and the ones it has leave the outbox
@@ -594,6 +638,8 @@ class SysIndexService(object):
         until = time.monotonic() + self.writer.flush_seconds
         moved = 0
         self._marked()      # the first pass draws the line, also when nothing waits
+        restored = self._restored_open()
+        asked = True        # every question of this pass to the index was answered
         behind = None       # type: Optional[int]      # the last outbox id that was read
         head = None         # type: Optional[frozenset] # the `_id`s of the first read
         for _ in range(OUTBOX_ROUNDS):
@@ -602,6 +648,8 @@ class SysIndexService(object):
             read = self.store.drain_audit(OUTBOX_BATCH) if behind is None \
                 else self.store.drain_audit(OUTBOX_BATCH, after=behind)
             if not read:
+                if restored and asked and self.writer.asks(AUDIT):
+                    self._settle_restored()     # the pass read to the end of the outbox
                 break
             behind = read[-1]["id"]
             docs, ids, raws = [], [], []
@@ -620,7 +668,7 @@ class SysIndexService(object):
                     within=until - time.monotonic(),
                     where=dict((doc["_id"], one) for doc, one in zip(docs, ids)),
                     present=lambda row, head=head: self._waits(row, head),
-                    doubt=self._doubted(raws, docs, ids, moment)):
+                    doubt=self._doubted(raws, docs, ids, moment, every=restored)):
                 states = self.writer.state(AUDIT, docs)
                 if any(state is False for state in states):
                     break               # the engine fails or is not through: next tick
@@ -628,13 +676,32 @@ class SysIndexService(object):
                 # tell of. The written ones go; the pass reads on behind the others.
                 docs = [doc for doc, state in zip(docs, states) if state]
                 ids = [one for one, state in zip(ids, states) if state]
-            if ids:
+            asked = asked and self.writer.asks(AUDIT)
+            last = len(read) < OUTBOX_BATCH
+            if ids or (last and restored and asked):
                 with self.store.transaction():
-                    moved += self.store.ack_audit(ids)
-                    self.writer.settled(AUDIT, docs)
-            if len(read) < OUTBOX_BATCH:
+                    if ids:
+                        moved += self.store.ack_audit(ids)
+                        self.writer.settled(AUDIT, docs)
+                    if last and restored and asked:
+                        self._settle_restored()
+            if last:
                 break
         return moved
+
+    def _settle_restored(self) -> None:
+        """The audit outbox of a restored store has been compared with `_audit`: say
+        so in the note of the restore, in the caller's transaction when it has one,
+        so that the note and the events that left the outbox are kept or undone
+        together. Not while messages a stopped server left for `_audit` still wait:
+        they are of the restored store too."""
+        if self.kept.backlog(KEPT_TOPIC + AUDIT):
+            return
+        if _restore_note().settle(self.store, RESTORED_PART):
+            self._say("sysindex: the audit events that waited in the restored store "
+                      "were compared with the _audit index; the ones it had were not "
+                      "written a second time")
+        self._restored = None       # read again: the transaction may yet be undone
 
     def _wait(self, ids: List[int]) -> bool:
         """Whether every one of these outbox events still waits in the store. Asked by

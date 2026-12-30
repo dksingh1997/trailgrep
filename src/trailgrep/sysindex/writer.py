@@ -1065,6 +1065,14 @@ class Writer(object):
             return any(event.get("_id") in buffer.held_ids for event in events
                        if event.get("_id") is not None)
 
+    def asks(self, index: str) -> bool:
+        """Whether the index can be asked for events by their `_id` (`Doubt`): the
+        engine has a search, and did not refuse the question the last time it was
+        put. False says that what was sent in doubt was sent without the question."""
+        buffer = self._buffer(index)
+        with self._lock:
+            return callable(getattr(self.engine, "search", None)) and not buffer.unasked
+
     def state(self, index: str, events: List[Dict[str, Any]]) -> List[Optional[bool]]:
         """What is known of each of these events, in their order, after a `send` of
         them: True, the engine has it (this writer wrote it, or the engine said so
@@ -1202,6 +1210,8 @@ class Writer(object):
                                      "events that waited in the store, so they are not "
                                      "sent: %s: %s" % (len(missing), type(err).__name__, err))
                 return None
+            with self._lock:
+                buffer.unasked = False
             found.update(seen)
             if not seen or len(hits) < len(missing):
                 break
