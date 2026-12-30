@@ -495,6 +495,8 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
         "removed": [], "kept_modified": [], "needs_promote": [], "demoted": [], "errors": [],
     }
     hashes: Dict[str, str] = {}
+    installed = set((previous or {}).get("rules") or ())
+    refused: List[str] = []         # installed, without a digest, and not written now
     for doc in pack["rules"]:
         rule_id = doc["id"]
         upstream = digest(doc)
@@ -535,6 +537,13 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
             if rule_id in plan["same"]:
                 result["unchanged"].append(rule_id)
             result["errors"].append({"id": rule_id, "message": str(err)})
+            # Not written, so it is the pack rule it was: with the digest it was
+            # installed with, the next install finds it behind and writes it then.
+            # Without it the rule would be taken for one that was edited here.
+            if old_hashes.get(rule_id):
+                hashes[rule_id] = old_hashes[rule_id]
+            elif rule_id in installed:
+                refused.append(rule_id)
             continue
         result[done].append(rule_id)
         if demoted:
@@ -551,7 +560,7 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
     moment = time.time() if now is None else now
     pack_body = {
         "id": pack["id"], "name": pack["name"], "version": pack["version"], "status": "installed",
-        "rules": sorted(set(hashes) | set(left)), "hashes": hashes,
+        "rules": sorted(set(hashes) | set(left) | set(refused)), "hashes": hashes,
         "changed": sorted(result["changed"]), "removed": sorted(result["removed"]),
         "kept_modified": sorted(set(plan["kept_modified"]) | set(result["kept_modified"])),
         "rule_status": status, "installed_at": _iso(moment), "installed_by": who,

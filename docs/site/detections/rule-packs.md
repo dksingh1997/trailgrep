@@ -461,6 +461,11 @@ in that moment is looked at again before the upgrade writes it:
   override in the same step in which it deletes or pauses it. A request that arrives
   in that step waits for it and then finds the rule gone (404) or paused.
 
+A rule that an upgrade could not write, because the store refused it at that moment,
+is named under `errors`. It stays a rule of the pack that is behind: the pack keeps
+`update_available`, lists the rule under `outdated` and not under `changed`, and the
+next install writes it.
+
 Two installs of the same pack at the same moment are both answered. Each rule is written
 by one of them, and the install that finishes second goes through the pack once more and
 records what is stored then. So a rule that the other install replaced is not taken for
