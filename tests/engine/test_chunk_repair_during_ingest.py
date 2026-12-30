@@ -31,6 +31,7 @@ import time
 
 import pytest
 
+from trailgrep.engine import EngineError
 from trailgrep.engine.chunk import store
 from trailgrep.engine.chunk.commit import number_of
 from trailgrep.engine.chunk.engine import ChunkEngine
@@ -336,3 +337,43 @@ def test_repair_without_the_record_of_a_copy_with_old_segments_beside_a_writer(
     done = beside_a_copy.run(without_record=True)
     assert done["record_rewritten"], done
     check_restored(beside_a_copy, done, first)
+
+
+def test_a_repair_that_is_refused_leaves_what_a_writer_is_publishing(beside_a_copy, monkeypatch):
+    """The copy holds an older commit record and the merged segment of a newer one
+    (`test_chunk_repair_undecided.py`): `repair` changes nothing and says so. The
+    batch a writer sends meanwhile is stored, and is in the index whichever way
+    the operator then goes on."""
+    monkeypatch.setattr(store, "UNACKED_AFTER", 0.0)
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05)
+    beside = beside_a_copy
+    path = files_of(beside.writer)
+    beside.writer.compact("main")           # a commit record names the first segment
+    kept = {}
+    for name in os.listdir(path):
+        if name.endswith(SUFFIX) or number_of(name) is not None:
+            with open(os.path.join(path, name), "rb") as handle:
+                kept[name] = handle.read()
+    assert len(kept) == 2
+    for tag, number in (("b", 5), ("c", 3)):
+        beside.writer.ingest("main", events(tag, number))
+        beside.writer.compact("main")
+    for name in os.listdir(path):
+        if number_of(name) is not None:
+            os.unlink(os.path.join(path, name))
+    for name, data in kept.items():
+        with open(os.path.join(path, name), "wb") as out:
+            out.write(data)
+    beside.batch = events("d", 5)
+    with pytest.raises(EngineError, match="Nothing was changed") as refused:
+        beside.run()
+    assert refused.value.status == 409
+    assert beside.said.get("answer") == {"ingested": 5, "rejected": 0}, beside.said
+    # One of the choices: go on by what the segments say.
+    for name in os.listdir(path):
+        if number_of(name) is not None:
+            os.unlink(os.path.join(path, name))
+    done = beside.opened(3).repair("main", without_record=True)
+    assert done["record_rewritten"] and done["lost_segments"] == []
+    for engine in (beside.writer, beside.opened(4)):
+        assert rows(engine) == TWENTY, "each of the 20 once"
