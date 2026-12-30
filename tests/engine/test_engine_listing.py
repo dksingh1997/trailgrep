@@ -842,7 +842,10 @@ def test_a_look_that_stays_behind_ends_the_rewrite_and_changes_nothing(
         writer.compact("t")
     assert failed.value.status == 503
     assert store.RECEIPT_WAIT_VARIABLE in str(failed.value)
-    assert 0 < len(hidden) <= 4                  # and not looked at for ever
+    # Not looked at for ever. In a bucket the segments the merge replaced stay for a
+    # while, and by the record before the merge they are segments without a receipt:
+    # such a look is taken `LOOKS` times before it is given up (`_gaps`).
+    assert 0 < len(hidden) <= 2 * store.LOOKS
     monkeypatch.undo()
     assert len(records_of(writer)) == 2          # the merge's, and the one before it
     whole(tmp_path, kind, 12)

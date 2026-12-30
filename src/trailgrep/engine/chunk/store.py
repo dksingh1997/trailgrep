@@ -1123,6 +1123,11 @@ class IndexFolder(object):
         and not of a listing."""
         return os.path.exists(os.path.join(self.path, name))
 
+    def _there(self, segment: Segment) -> bool:
+        """Whether a segment that a look opened is still stored, asked for where it
+        was opened and not of a listing."""
+        return os.path.exists(segment.path)
+
     def _listed(self) -> List[str]:
         return self._entries()[0]
 
@@ -1260,7 +1265,7 @@ class IndexFolder(object):
             except ValueError:
                 gaps.append(segment)      # an id no receipt can be named for
                 continue
-            if not os.path.exists(os.path.join(self.path, name)):
+            if not self._has(name):
                 gaps.append(segment)
             else:
                 late = True
@@ -1268,7 +1273,7 @@ class IndexFolder(object):
             return gaps
         if self._crossed(found):
             return None
-        return [segment for segment in gaps if os.path.exists(segment.path)]
+        return [segment for segment in gaps if self._there(segment)]
 
     def _crossed(self, found: Survey) -> bool:
         """Whether a commit was made since a look read its commit record: the record
@@ -2523,7 +2528,7 @@ class IndexFolder(object):
             # not list its newest commit record, and the segments that record names
             # look like segments without a receipt (`_gaps`): none is touched.
             after = name_of(found.record.number + 1, found.record.index)
-            if os.path.exists(os.path.join(self.path, after)):
+            if self._has(after):
                 raise self._listed_late([after])
             raise EngineError(
                 "chunk engine: the folder of the index %s lists a commit record that is "

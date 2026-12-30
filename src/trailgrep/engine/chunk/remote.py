@@ -122,7 +122,7 @@ from .receipt import PENDING, VOID, voided_among, voided_has, voided_lines, void
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
-from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
+from .store import (CURRENT, DEFAULT_SEAL_SECONDS, LOOKS, META_FILE, STALE_SECONDS, Formats,
                     IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
                     uid_of)
 
@@ -1898,6 +1898,12 @@ class IndexBucket(IndexFolder):
                 if recheck:
                     self._forget()
                     return self._listing(recheck=False)
+                # Listed twice as a reservation and not there: it is left out, as in
+                # a folder (`IndexFolder._entries`), and its segment is one without a
+                # receipt, which the look asks about (`_gaps`). Kept as a reservation,
+                # it had its segment left out as one that is still being written, and
+                # nothing said that the answer was short.
+                del receipts[name]
                 continue
             receipts[name] = parts[:3] + (length,)
         footers.sort(reverse=True)
@@ -2395,7 +2401,7 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
-        for _ in range(8):
+        for look in range(LOOKS):
             seen = self._listing(reuse=True)
             sizes = self._with_written_sizes(seen[1])
             if seen[2] is None:
@@ -2462,6 +2468,21 @@ class IndexBucket(IndexFolder):
                         "segments that are stored in it (%s). Nothing was changed. Run "
                         "the command again when the store lists what it holds"
                         % (self.name, len(there), ", ".join(there[:3])))
+            if found.unacked:
+                # What a folder does with such a look (`IndexFolder.survey`), with the
+                # objects asked for by their keys. Without it, a look that a commit
+                # crossed came back with a published segment as one nobody published,
+                # and `missing_receipt` took the new record for proof that the segment
+                # was published after the look: a search answered without acknowledged
+                # events and called its answer exact.
+                gaps = self._gaps(found)
+                if gaps is not None:
+                    found.unacked = gaps
+                elif look + 1 < LOOKS:
+                    self._forget()
+                    continue
+                else:
+                    found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
@@ -2493,6 +2514,10 @@ class IndexBucket(IndexFolder):
         """`IndexFolder._has`: the object is asked for by its key."""
         return self.bucket.exists(self.prefix + name)
 
+    def _there(self, segment: Segment) -> bool:
+        """`IndexFolder._there`: the object is asked for by its key."""
+        return self.bucket.exists(segment.remote.key)
+
     def read_view(self) -> Survey:
         # Reopening just the listed commit is not enough: it can be retired
         # between the guards and the aggregation, or between two pages.
@@ -2504,8 +2529,11 @@ class IndexBucket(IndexFolder):
         return view.surveys[self.group]
 
     def checked_view(self) -> Tuple[Survey, List[Segment]]:
-        """`IndexFolder.checked_view` in a bucket: the look as it is. Whether the
-        store left the receipt of a segment out of its listing is not asked here."""
+        """`IndexFolder.checked_view` in a bucket: the look as it is. The receipt a
+        listing left out is asked for by its key in the look itself (`_asked`), and
+        a look that a commit crossed is taken again or says that it is not sure
+        (`survey`). A segment that got its receipt after the look had asked for it
+        was published after this verification began, and is not waited for."""
         return self.read_view(), []
 
     def missing_receipt(self, segment: Segment) -> bool:
