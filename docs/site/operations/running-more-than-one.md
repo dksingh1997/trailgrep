@@ -225,7 +225,11 @@ table's record was changed by something that does not take turns, for example a 
 of an older version during an upgrade, while the request was being carried out: read
 the table again and repeat the request if it is still wanted. Adding rows answers the
 same when a threat feed replaced the table's file while the rows were being added: the
-rows are not written over what the feed put. The turns are kept with
+rows are not written over what the feed put. A rollback answers the same when a threat
+feed has replaced the table's file and the table's record does not show it yet, or
+replaces it while the rollback is being made: what the feed put is not undone. The
+record follows the file as soon as the feed has written it, or at the holder's next
+look at the table files, which it takes every 60 seconds. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
 empty and stay there. Whatever writes a table's files, a threat feed too, also holds
 `lookups/.lock` for the moment it switches the table

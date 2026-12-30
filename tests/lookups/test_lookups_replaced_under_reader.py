@@ -256,6 +256,84 @@ def test_a_feed_refresh_keeps_the_rows_the_service_added_while_the_feed_was_fetc
     assert whole(service, "blocklist")["extra"]["feed"] == "blocklist"
 
 
+def uploads_left(service, name="t"):
+    return [entry for entry in os.listdir(os.path.join(service.root, name))
+            if entry.startswith("tmp-")]
+
+
+def test_a_rollback_does_not_undo_what_a_writer_of_the_file_layer_put_meanwhile(
+        service, other, monkeypatch):
+    """The service has the earlier file in hand and is about to switch the table back to
+    it when a feed replaces the table. What the feed put is not rolled away: the request
+    is told that the table changed, and neither the record nor the folder holds a trace
+    of it. Once the record has followed the file, the rollback that is asked for undoes
+    the feed's write, which is the version its caller then sees as the current one."""
+    service.put("t", content(1))
+    service.put("t", content(2))
+    before = service.info("t")
+    real = service.files._inspect
+    fired = []
+
+    def inspect(name, path, kind):
+        # The earlier file has been copied and is checked; the switch comes next.
+        if not fired:
+            fired.append(True)
+            other.put("t", content(5))
+        return real(name, path, kind)
+
+    monkeypatch.setattr(service.files, "_inspect", inspect)
+    with pytest.raises(LookupsError) as refused:
+        service.rollback("t")
+    assert (refused.value.status, refused.value.code) == (409, "lookup_table_changed")
+    assert fired == [True]
+    assert whole(service)["version"] == version(content(5))
+    assert values(LookupTableStore(service.root).rows("t")) == ["5"]
+    assert service.info("t") == before and uploads_left(service) == []
+    # The record follows the file, as it does after every refresh of a feed.
+    assert service.reconcile(only="t") == 1
+    saved = service.rollback("t")
+    assert saved["content_version"] == version(content(2))
+    assert values(service["t"].rows()) == ["2"]
+    assert whole(service)["previous_version"] == version(content(5))
+
+
+def test_a_rollback_of_a_table_whose_record_has_not_followed_the_file_is_not_made(
+        service, other):
+    """A feed replaced the table and the record has not followed yet. The version in the
+    folder is not the one the caller asks to undo: the answer is that the table changed,
+    and not that its earlier version is lost and has to be uploaded again."""
+    service.put("t", content(1))
+    service.put("t", content(2))
+    before = service.info("t")
+    other.put("t", content(5))
+    with pytest.raises(LookupsError) as refused:
+        service.rollback("t")
+    assert (refused.value.status, refused.value.code) == (409, "lookup_table_changed")
+    assert whole(service)["version"] == version(content(5))
+    assert service.info("t") == before and uploads_left(service) == []
+
+
+def test_a_rollback_still_says_when_the_earlier_version_is_really_gone(service, other):
+    """The record and the folder agree on the current version, and the file of the
+    version before it is not there: a feed replaced the table twice and put the same
+    content back, and what was two versions back is not kept. That is not a table that
+    changed under the request."""
+    service.put("t", content(1))
+    service.put("t", content(2))
+    other.put("t", content(5))
+    other.put("t", content(2))
+    with pytest.raises(LookupsError) as gone:
+        service.rollback("t")
+    assert (gone.value.status, gone.value.code) == (409, "previous_version_gone")
+    assert whole(service)["version"] == version(content(2))
+    # And a table whose files are all gone has no earlier version either.
+    other.delete("t")
+    with pytest.raises(LookupsError) as gone:
+        service.rollback("t")
+    assert (gone.value.status, gone.value.code) == (409, "previous_version_gone")
+    assert not os.path.exists(os.path.join(service.root, "t"))
+
+
 def test_the_gate_is_taken_before_the_lock_of_the_store_and_readers_take_neither(
         service, other, monkeypatch):
     """A writer of the file layer, which takes no gate, is in the middle of its write

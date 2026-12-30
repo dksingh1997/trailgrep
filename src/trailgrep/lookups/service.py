@@ -659,7 +659,13 @@ class LookupService(object):
 
     def rollback(self, name: str, actor: Any = None) -> Dict[str, Any]:
         """Bring back the version before the current one. The version rolled back from
-        becomes the previous one, so a second rollback undoes the first."""
+        becomes the previous one, so a second rollback undoes the first.
+
+        What is rolled back is the version the record names as the current one, and only
+        that one: when the file is another one by now (a threat feed, which takes no
+        gate, replaced it and the record has not followed yet), or becomes another one
+        while the earlier file is copied, the answer is 409 `lookup_table_changed` and
+        what the other writer stored stays."""
         files = self._files()
         self._need(name)
         with self._gate(name):
@@ -668,18 +674,31 @@ class LookupService(object):
             if not previous:
                 raise LookupsError(409, "no_previous_version",
                                    "There is no earlier version of %s to roll back to." % name)
-            path = None
+            current = record.body.get("content_version")
+            # The earlier file is opened before anything is asked about the table, so
+            # that it is in hand whatever replaces the table from here on.
             try:
-                path = os.path.join(os.path.dirname(files.path(name)), "data-%s.%s" % (
-                    previous.get("content_version"), previous.get("format")))
-            except LookupTableError:
-                pass
-            if path is None or not os.path.isfile(path):
-                raise LookupsError(409, "previous_version_gone",
-                                   "The earlier version of %s is no longer on disk, so it "
-                                   "cannot be restored. Upload it again." % name)
-            info = self._write(name, path, previous["format"], previous.get("key_column"),
-                               previous.get("key_type"), None)
+                source = open(os.path.join(files.root, name, "data-%s.%s" % (
+                    previous.get("content_version"), previous.get("format"))),
+                    "rb")  # type: Any
+            except OSError:
+                source = None
+            try:
+                try:
+                    found = files.info(name)     # type: Any
+                except LookupTableError:
+                    found = None
+                if found is not None and found.version != current:
+                    raise changed(name)
+                if found is None or source is None:
+                    raise LookupsError(409, "previous_version_gone",
+                                       "The earlier version of %s is no longer on disk, so "
+                                       "it cannot be restored. Upload it again." % name)
+                info = self._write(name, source, previous["format"], previous.get("key_column"),
+                                   previous.get("key_type"), None, replaces=current)
+            finally:
+                if source is not None:
+                    source.close()
             body = self._body(name, info, info.checksum, record.body, actor, None, _KEEP)
             saved = self._save(name, record, body, actor)
             saved["rolled_back_from"] = record.body.get("version")
