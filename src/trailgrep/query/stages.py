@@ -139,6 +139,30 @@ class _Distinct:
         return len(self.seen)
 
 
+class _DistinctCombinations:
+    """dc(a, b, ...): distinct combinations of the leaves of several fields. `add` is given
+    the distinct leaves of each field in one record (see `_combinations`) and walks their
+    product one combination at a time. The size of that product is not bounded by the size
+    of the record (three fields of 400 values are 64 million combinations), so it is never
+    built: a combination is charged before it is kept."""
+    __slots__ = ("seen",)
+
+    def __init__(self) -> None:
+        self.seen = set()
+
+    def add(self, lists: Any, micros: Any) -> None:
+        if not lists:
+            return
+        seen = self.seen
+        for key in itertools.product(*lists):
+            if key not in seen:
+                searchlimits.charge(96 + 4 * len(str(key)))
+                seen.add(key)
+
+    def result(self) -> Any:
+        return len(self.seen)
+
+
 class _Sum:
     __slots__ = ("total", "n")
 
@@ -400,6 +424,7 @@ class _Plan:
         expr, field, extra = agg.expr, agg.field, tuple(agg.extra_fields or ())
         counting_all = func == "count" and field is None and expr is None
         timed_only = func in ("earliest", "latest") and field is None and expr is None
+        combined = False
         if counting_all or timed_only:
             slot = self._reader(("none",), lambda: _no_input)
         elif expr is not None:
@@ -416,12 +441,13 @@ class _Plan:
             if func != "dc":
                 raise QueryError("%s() takes one field; only dc() counts combinations" % func)
             slot = self._reader(("combo", field) + extra, lambda: _combinations((field,) + extra))
+            combined = True
         else:
             slot = self._reader(("field", field), lambda: field_leaves(field))
         if func == "count":
             factory: Callable[[], Any] = _Count if counting_all else _CountIf
         elif func == "dc":
-            factory = _Distinct
+            factory = _DistinctCombinations if combined else _Distinct
         elif func == "sum":
             factory = _Sum
         elif func == "avg":
@@ -464,15 +490,22 @@ class _Plan:
 
 
 def _combinations(fields: Tuple[str, ...]) -> Callable[[Record], List[Any]]:
-    """Distinct combinations of the leaves of several fields in one record (for dc(a, b)).
-    A record that lacks one of the fields contributes nothing."""
+    """What dc(a, b) reads from one record: for each field its distinct leaves, as group
+    keys. Their combinations are not made here: `_DistinctCombinations` walks them. A
+    record that lacks one of the fields contributes nothing (an empty list)."""
     getters = [field_leaves(field) for field in fields]
 
     def read(record: Record) -> List[Any]:
-        lists = [[group_key(leaf) for leaf in getter(record)] for getter in getters]
-        if not all(lists):
-            return []
-        return list(itertools.product(*lists))
+        lists = []
+        for getter in getters:
+            leaves = getter(record)
+            if not leaves:
+                return []
+            if len(leaves) == 1:
+                lists.append((group_key(leaves[0]),))
+            else:
+                lists.append(tuple(dict.fromkeys(group_key(leaf) for leaf in leaves)))
+        return lists
 
     return read
 
