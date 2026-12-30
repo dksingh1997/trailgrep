@@ -13,6 +13,7 @@ forced at the exact step:
   writer goes on (`beside`, `beside_in_a_process`).
 """
 
+import ast
 import hashlib
 import json
 import os
@@ -592,6 +593,93 @@ def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
     assert not os.path.exists(folder)
 
 
+def test_a_write_that_fails_in_the_middle_leaves_the_table_and_the_lock_as_they_were(
+        store, other, monkeypatch):
+    """The disk is full when the metadata is to be switched: the data file is in place
+    and nothing names it. The table that was there is untouched, nothing temporary is
+    left, the next writer is not kept out, and it clears the file away."""
+    store.put("t", content(1))
+    store.put("t", content(2))
+    real = os.replace
+    failed = []
+
+    def replace(source, destination, *args, **kwargs):
+        if not failed and os.path.basename(os.fspath(destination)) == "meta.json":
+            failed.append(True)
+            raise OSError(28, "No space left on device")
+        real(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(OSError, match="No space left"):
+        store.put("t", content(3))
+    assert failed == [True]
+    assert check_whole(store)["version"] == version(content(2))
+    assert values(other.rows("t")) == ["2"]
+    assert files_of(store) == sorted(["meta.json"] + ["data-%s.csv" % version(content(number))
+                                                      for number in (1, 2, 3)])
+    assert other.put("t", content(4)).version == version(content(4))
+    assert files_of(store) == sorted(["meta.json", "data-%s.csv" % version(content(2)),
+                                      "data-%s.csv" % version(content(4))])
+
+
+def test_a_directory_written_before_there_was_a_lock_is_read_and_written(store, other):
+    """Tables as the code before wrote them: no lock file beside them, no mark in the
+    metadata."""
+    store.put("t", content(1), key_type="ci", description="old")
+    store.put("t", content(2))
+    lock = os.path.join(store.root, ".lock")
+    if os.path.exists(lock):
+        os.remove(lock)
+    meta = meta_of(store)
+    meta.pop("commit", None)
+    with open(os.path.join(folder_of(store), "meta.json"), "w", encoding="utf-8") as out:
+        json.dump(meta, out, indent=1, sort_keys=True)
+    assert values(other.rows("t")) == ["2"] and other.info("t").description == "old"
+    assert [info.name for info in other.list()] == ["t"]
+    info = other.put("t", content(3))
+    assert (info.key_type, info.description) == ("ci", "old")
+    assert check_whole(store)["previous_version"] == version(content(2))
+    assert other.delete("t") is True and other.list() == []
+
+
+def test_a_folder_that_refuses_the_lock_refuses_the_write_and_says_so(store, other,
+                                                                     monkeypatch):
+    """A mount whose files cannot be locked although the system has locks: the turn of
+    a writer cannot be kept there, so nothing is written. Reading needs no lock."""
+    store.put("t", content(1), description="one")
+    before = files_of(store)
+    real = fcntl.flock
+
+    def flock(handle, operation):
+        if operation & fcntl.LOCK_EX:
+            raise OSError(77, "No locks available")
+        return real(handle, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    for change in (lambda: store.put("t", content(2)), lambda: store.delete("t"),
+                   lambda: store.update("t", description="two"),
+                   lambda: store.put("new", content(3))):
+        with pytest.raises(OSError, match="cannot lock the folder .*No locks available"):
+            change()
+    assert files_of(store) == before and not store.exists("new")
+    assert values(other.rows("t")) == ["1"] and check_whole(store)["description"] == "one"
+    monkeypatch.setattr(fcntl, "flock", real)
+    assert store.put("t", content(2)).description == "one"
+
+
+def test_where_files_cannot_be_locked_the_store_still_works(store, other, monkeypatch):
+    """A system without file locks: the lock of the process is all there is."""
+    monkeypatch.setattr(tables, "fcntl", None, raising=False)
+    assert store.put("t", content(1), description="one").rows == 200
+    assert store.put("t", Upload(content(2), lambda: other.put("t", content(5)))).rows == 200
+    meta = check_whole(store)
+    assert (meta["version"], meta["previous_version"]) == (version(content(2)),
+                                                           version(content(5)))
+    assert values(other.rows("t")) == ["2"] and uploads(store) == []
+    assert store.delete("t") is True and store.delete("t") is False
+    assert not os.path.exists(folder_of(store))
+
+
 # -- a delete against a writer ---------------------------------------------------------
 
 
@@ -644,6 +732,61 @@ def test_delete_of_a_table_that_is_not_there_makes_nothing(store, tmp_path):
     assert store.delete("a") is False
     assert [entry for entry in os.listdir(store.root) if not entry.startswith(".")] == []
     assert store.list() == []
+
+
+# -- a change that was made from the table that was read --------------------------------
+
+
+def test_put_replaces_only_the_table_the_change_was_made_from(store, other):
+    """A writer that read the table and made its new content from it says which table
+    that was. When another writer was faster, nothing is written over what it put."""
+    first = store.put("t", content(1), description="one")
+    second = store.put("t", content(2), replaces=first.version)
+    assert second.version == version(content(2))
+    other.put("t", content(3))                          # another writer was faster
+    before = files_of(store)
+    for stale in (first.version, second.version, None, "", "no such version"):
+        with pytest.raises(LookupTableError, match="not the table this change was made from"):
+            store.put("t", content(4), replaces=stale)
+    assert files_of(store) == before and values(other.rows("t")) == ["3"]
+    assert check_whole(store)["description"] == "one"
+    assert store.put("t", content(4), replaces=version(content(3))).rows == 200
+    # A table that must not be there yet, and one that must.
+    assert store.put("new", content(1), replaces=None).rows == 200
+    with pytest.raises(LookupTableError, match="not the table this change was made from"):
+        store.put("nope", content(1), replaces=first.version)
+    assert not store.exists("nope") and [info.name for info in store.list()] == ["new", "t"]
+    store.delete("new")
+    assert store.put("new", content(2), replaces=None).version == version(content(2))
+
+
+def test_a_change_made_from_a_table_that_is_replaced_while_it_is_uploaded(store, other):
+    """The table is replaced while the writer copies its upload, after it had read the
+    table: the look that decides is the one made when the write takes its turn."""
+    read = store.put("t", content(1))
+    with pytest.raises(LookupTableError, match="not the table this change was made from"):
+        store.put("t", Upload(content(3), lambda: other.put("t", content(2))),
+                  replaces=read.version)
+    meta = check_whole(store)
+    assert (meta["version"], meta["previous_version"]) == (version(content(2)),
+                                                           version(content(1)))
+    assert uploads(store) == [] and values(store.rows("t")) == ["2"]
+
+
+def test_the_file_layer_knows_nothing_of_the_service_above_it():
+    """The lookups service calls the store with the gate of a table held. The store
+    takes its own lock inside and never calls up, so the two locks are always taken in
+    one order."""
+    with open(tables.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    imported = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.append("%s%s" % ("." * node.level, node.module or ""))
+    assert imported and not [name for name in imported if "lookups" in name
+                             or name.startswith("trailgrep.") and name != "trailgrep.core"]
 
 
 # -- options without content -----------------------------------------------------------
@@ -732,3 +875,51 @@ def test_a_feed_refresh_survives_the_delete_of_its_table(store, other, monkeypat
     waiting.append(lambda: other.delete("blocklist"))
     assert is_due(feed, store, "2026-12-11T00:00:01Z") in (True, False) and waiting == []
     assert is_due(feed, store, "2026-12-11T00:00:01Z") is True
+
+
+ROW_BY_HAND = b"203.0.113.77,ip,by hand,2026-12-01T00:00:00.000Z,2026-12-09T00:00:00.000Z,,\n"
+
+
+def test_a_feed_refresh_does_not_write_over_rows_added_while_it_was_fetched(store, other):
+    """The refresh has read the table and is fetching the feed when another writer adds
+    a row to the table. The refresh merges the feed into the table that is there when
+    it writes, so the row is kept; and it does not fetch the feed a second time."""
+    feed = Feed("blocklist", "https://feeds.example.com/list.txt", "plain")
+    answers = [b"198.51.100.1\n", b"198.51.100.1\n198.51.100.2\n"]
+    asked = []
+
+    def transport(request):
+        asked.append(request.url)
+        if len(asked) == 2:
+            with open(other.path("blocklist"), "rb") as handle:
+                other.put("blocklist", handle.read() + ROW_BY_HAND)
+        return Response(200, answers[len(asked) - 1])
+
+    refresh(feed, transport, "2026-12-10T00:00:00Z", store)
+    again = refresh(feed, transport, "2026-12-11T00:00:00Z", store)
+    assert len(asked) == 2
+    assert sorted(row["indicator"] for row in other.rows("blocklist")) == [
+        "198.51.100.1", "198.51.100.2", "203.0.113.77"]
+    assert (again.added, again.updated, again.kept, again.total) == (1, 1, 1, 3)
+    assert check_whole(store, "blocklist")["extra"]["feed"] == "blocklist"
+
+
+def test_a_feed_refresh_starts_from_nothing_when_its_table_is_deleted_while_it_is_fetched(
+        store, other):
+    feed = Feed("blocklist", "https://feeds.example.com/list.txt", "plain")
+    answers = [b"198.51.100.1\n198.51.100.9\n", b"198.51.100.1\n198.51.100.2\n"]
+    asked = []
+
+    def transport(request):
+        asked.append(request.url)
+        if len(asked) == 2:
+            assert other.delete("blocklist") is True
+        return Response(200, answers[len(asked) - 1])
+
+    refresh(feed, transport, "2026-12-10T00:00:00Z", store)
+    again = refresh(feed, transport, "2026-12-11T00:00:00Z", store)
+    # What the deleted table held and the feed no longer lists is not brought back.
+    assert sorted(row["indicator"] for row in other.rows("blocklist")) == [
+        "198.51.100.1", "198.51.100.2"]
+    assert (again.added, again.kept, again.total, len(asked)) == (2, 0, 2, 2)
+    assert "previous_version" not in check_whole(store, "blocklist")

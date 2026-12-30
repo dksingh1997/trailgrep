@@ -72,6 +72,8 @@ DEFAULT_MAX_BYTES = 200 * 1024 * 1024
 MMDB_COLUMN_SAMPLE = 1000
 #: The store's lock file, in its directory. No table can have this name.
 LOCK_FILE = ".lock"
+#: `put(..., replaces=ANY)`: whatever is there, the default.
+ANY = object()
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _EXTENSIONS = {"csv": "csv", "jsonl": "jsonl", "mmdb": "mmdb"}
 _CHUNK = 1024 * 1024
@@ -89,6 +91,14 @@ def _guard(root: str) -> threading.Lock:
         return _GUARDS.setdefault(os.path.abspath(root), threading.Lock())
 
 
+def _cannot_lock(name: str, where: str, err: OSError) -> OSError:
+    """The error of a write that could not get its lock, in plain words. It stays an
+    `OSError` of the same kind: the folder cannot be used, the upload is not at fault."""
+    text = "lookup table %s: cannot lock %s to change the table: %s" % (
+        name, where, err.strerror or err)
+    return OSError(err.errno, text) if err.errno is not None else OSError(text)
+
+
 class LookupTableError(ValueError):
     """A table is missing, or a file cannot be used as a table."""
 
@@ -96,6 +106,12 @@ class LookupTableError(ValueError):
 class LookupTableMissing(LookupTableError):
     """There is no table of that name: it was never made, or it was deleted. A table
     that is there and cannot be read is a `LookupTableError` that is not this one."""
+
+
+class LookupTableChanged(LookupTableError):
+    """`put(..., replaces=version)` found another table than the one the caller had
+    read: it was replaced, deleted or made in the meantime. Nothing was changed. Read
+    the table again and make the change from what is there now."""
 
 
 class TableInfo(object):
@@ -441,14 +457,12 @@ class LookupTableStore(object):
                     continue    # the directory was removed between the two lines
                 return None
             except OSError as err:
-                raise LookupTableError("lookup table %s: cannot lock the folder %s to change "
-                                       "the table: %s" % (name, self.root, err))
+                raise _cannot_lock(name, "the folder %s" % (self.root,), err)
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             except OSError as err:
                 handle.close()
-                raise LookupTableError("lookup table %s: cannot lock the folder %s to change "
-                                       "the table: %s" % (name, self.root, err))
+                raise _cannot_lock(name, "the folder %s" % (self.root,), err)
             try:
                 same = os.path.samestat(os.fstat(handle.fileno()), os.stat(path))
             except OSError:
@@ -469,7 +483,9 @@ class LookupTableStore(object):
             return False
         if fcntl is None:  # pragma: no cover
             return True
-        with open(path, "rb") as handle:
+        # Open for writing too: some network file systems lock a file for one holder
+        # only when it is.
+        with open(path, "r+b") as handle:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -483,7 +499,7 @@ class LookupTableStore(object):
     def put(self, name: str, file: Any, kind: Optional[str] = None,
             key_column: Optional[str] = None, key_type: Optional[str] = None,
             description: Optional[str] = None, extra: Optional[Dict[str, Any]] = None,
-            now: Any = None) -> TableInfo:
+            now: Any = None, replaces: Any = ANY) -> TableInfo:
         """Create or replace a table from a file.
 
         file: a path, bytes, or an object with `read()` that returns bytes.
@@ -491,9 +507,16 @@ class LookupTableStore(object):
         key_column: the column `lookup` matches (the first column when omitted).
         key_type: `exact` (default), `ci` or `cidr`.
         When the table exists, options left out keep their current values.
+        replaces: for a writer whose new content was made from the table it read (rows
+            added to it, a feed merged into it): the `version` of the table that was
+            read, or None when there was none. The table is then replaced only when it
+            still is that one; otherwise LookupTableChanged is raised and nothing is
+            changed, so that what another writer put in the meantime is not written
+            over. Left out, the table is replaced whatever it is.
 
         Raises LookupTableError when the file is too large or cannot be read as a
-        table; the existing table, if any, is then untouched.
+        table, and OSError when the folder cannot be written to or locked; the existing
+        table, if any, is then untouched.
 
         The table that is replaced, and whose options are kept, is the one that is there
         when this write takes its turn (see the module docstring), not the one that was
@@ -522,6 +545,11 @@ class LookupTableStore(object):
                     previous: Optional[Dict[str, Any]] = self._read_meta(name)[0]
                 except LookupTableError:
                     previous = None
+                if replaces is not ANY and replaces != (previous or {}).get("version"):
+                    raise LookupTableChanged(
+                        "lookup table %s: it is not the table this change was made from "
+                        "(%s); it was replaced, deleted or made in the meantime"
+                        % (name, "version %s" % (replaces,) if replaces else "there was none"))
                 if kind == "mmdb":
                     key_column, key_type = "network", "cidr"
                 else:
@@ -588,8 +616,7 @@ class LookupTableStore(object):
                 except OSError as err:
                     out.close()
                     os.remove(temp)
-                    raise LookupTableError("lookup table %s: cannot lock the copy of the "
-                                           "upload in %s: %s" % (name, folder, err))
+                    raise _cannot_lock(name, "the copy of the upload in %s" % (folder,), err)
         return temp, out
 
     def _copy_in(self, name: str, file: Any, out: Any) -> Tuple[int, str, bytes, bytes]:

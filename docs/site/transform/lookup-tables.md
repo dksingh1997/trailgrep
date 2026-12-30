@@ -187,6 +187,13 @@ time.
   that a table already has keeps it too.
 - A `delete` leaves an upload to the same table that is still under way alone. When
   that upload finishes, the table exists again with the new content.
+- A writer that makes its new content from the table it read (rows added to it, a feed
+  merged into it) passes `replaces`, the `version` of the table it read, or `None` when
+  there was none: `store.put(name, file, replaces=version)`. If another writer has
+  replaced the table in the meantime, the `put` raises `LookupTableChanged` and changes
+  nothing. Read the table again and make the change from what is there now. A threat
+  feed refresh does this, so it does not write over rows that were added while the feed
+  was being fetched.
 
 If someone removes a table's file by hand, the next read fails at once with
 `lookup table ...: its data file is missing`. Upload the table again to repair it.
@@ -194,6 +201,14 @@ If someone removes a table's file by hand, the next read fails at once with
 `store.path(name)` returns where the file of the current version is. Use it to show the
 place. To read the file, use `store.open(name)`: after two replacements or a delete the
 file at that path is gone.
+
+The server's API takes one more lock above this one. Every change of a table through
+`/v1/lookup-tables` first takes the gate of that table, a lock file in `.gates` of the
+same directory (see [Running more than one process](../operations/running-more-than-one.md)),
+and then calls the store, which takes `.lock` for the moment of the switch. The gate is
+always taken first, and the store never asks for a gate, so the two cannot block each
+other. A threat feed and a program of your own that uses the store take only `.lock`.
+Readers take neither lock.
 
 A step that names a table with `table` follows replacements while ingest runs. It asks
 the store at most once every 30 seconds, so a new version is in use within about 30

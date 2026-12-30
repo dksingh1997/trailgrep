@@ -50,8 +50,8 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, to_rfc3339
 from trailgrep.enrich.mmdb import MmdbError, MmdbReader
-from trailgrep.enrich.tables import (LookupTableError, LookupTableStore, MmdbTable, RowTable,
-                                  read_csv, read_jsonl)
+from trailgrep.enrich.tables import (ANY, LookupTableChanged, LookupTableError,
+                                  LookupTableStore, MmdbTable, RowTable, read_csv, read_jsonl)
 from trailgrep.store import NotFoundError, VersionConflictError
 from trailgrep.store.records import actor_dict
 
@@ -463,11 +463,18 @@ class LookupService(object):
         return self._public(saved)
 
     def _write(self, name: str, payload: Any, kind: str, key_column: Optional[str],
-               key_type: Optional[str], description: Optional[str]) -> Any:
+               key_type: Optional[str], description: Optional[str],
+               replaces: Any = ANY) -> Any:
+        """Write the table's file. `replaces`: the version of the file the payload was
+        made from, for a change that read the file; left out, whatever is there."""
         try:
             return self._files().put(name, payload, kind=kind, key_column=key_column,
                                      key_type=key_type, description=description,
-                                     now=self.now())
+                                     now=self.now(), replaces=replaces)
+        except LookupTableChanged:
+            # A writer of the file layer, which takes no gate (a threat feed), replaced
+            # the file after it was read here. What it put is not written over.
+            raise changed(name)
         except LookupTableError as err:
             raise formats.plain(err, name)
 
@@ -618,7 +625,8 @@ class LookupService(object):
                 raise LookupsError.invalid("There are no rows to add. Send at least one row "
                                            "with a value.", field="body")
             try:
-                with files.open(name)[1] as source:
+                found, source = files.open(name)
+                with source:
                     existing = source.read()
             except (LookupTableError, OSError) as err:
                 raise LookupsError(500, "lookup_table_unreadable",
@@ -628,7 +636,7 @@ class LookupService(object):
                                        columns, rows)
             formats.check_size(len(payload), self.max_bytes)
             info = self._write(name, payload, old["format"], old.get("key_column"),
-                               old.get("key_type"), None)
+                               old.get("key_type"), None, replaces=found.version)
             saved = self._save(name, record, self._body(
                 name, info, hashlib.sha256(payload).hexdigest(), old, actor, None, _KEEP), actor)
             saved["appended"] = len(rows)
