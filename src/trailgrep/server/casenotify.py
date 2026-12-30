@@ -59,6 +59,14 @@ not acknowledged, how long the oldest has waited and whether that is too long
 failed, how many were removed beyond the limit. The status answer (`GET /v1/status`,
 `case_events`), the metrics page (`samples`) and the health check of the destinations
 (`app.case_events`) all show these figures, so that events that pile up are seen.
+
+An event is late when it has waited longer than `LATE_SECONDS` and whoever sends has had
+the chance to send it. The bound is never shorter than thirty seconds and the job runs
+every five, so what waits between two runs of a server that works is not late. A
+server that starts with events left from before it stopped has not had its chance
+until its first run has ended (`_Work.runs`); a process that never sends itself, because
+another one does the background work, allows for the period of the job and one whole
+run after its own start.
 """
 
 import contextlib
@@ -131,7 +139,7 @@ _MAKE = threading.Lock()
 class _Work(object):
     """What one process remembers about its own delivery of case events."""
 
-    def __init__(self) -> None:
+    def __init__(self, since: float = 0.0) -> None:
         #: One run at a time: two would send the same event twice.
         self.lock = threading.Lock()
         #: The event this process sent and could not acknowledge (the store refused the
@@ -148,6 +156,11 @@ class _Work(object):
         #: `on` is set in a thread while its changes of cases are told to nobody
         #: (`untold`).
         self.quiet = threading.local()
+        #: Runs of `drain` in this process that came to an end, with or without an
+        #: error, and when this process began (the store's clock). `figures` calls an
+        #: event late only when whoever sends has had the chance to send it (`_chance`).
+        self.runs = 0
+        self.since = since
 
 
 def outbox(app: Any) -> Outbox:
@@ -163,8 +176,19 @@ def _work(app: Any) -> _Work:
         with _MAKE:
             found = getattr(app, "_case_work", None)
             if found is None:
-                found = app._case_work = _Work()
+                found = app._case_work = _Work(outbox(app).store.now())
     return found
+
+
+def _chance(work: _Work, now: float) -> bool:
+    """Whether whoever sends the case events has had the time to send what waited when
+    this process started: a run of this process came to an end, or the process has
+    been there for the period of the job and one whole run (the process that does the
+    background work, this one or another, has run by then)."""
+    if work.runs:
+        return True
+    from .scheduler import DRAIN_SECONDS
+    return now - work.since >= DRAIN_SECONDS + RUN_SECONDS
 
 
 def figures(app: Any) -> Dict[str, Any]:
@@ -175,7 +199,9 @@ def figures(app: Any) -> Dict[str, Any]:
     - `begun`: of those, the events whose delivery began and is not acknowledged: the
       one that is being sent, or one that a run which did not finish left behind;
     - `oldest_seconds`: how long the oldest of them has waited, 0 when none waits;
-    - `late`: whether that is longer than `LATE_SECONDS`;
+    - `late`: whether that is longer than `LATE_SECONDS`, and whoever sends has had
+      the chance to send it (`_chance`): a server that has just started with events
+      left from before is not late before its first run;
     - `removed`: events the outbox dropped unsent because more than
       `trailgrep.store.outbox.MAX_ROWS` waited, ever;
     - `sent`: events this process took through delivery since it started without a
@@ -192,11 +218,11 @@ def figures(app: Any) -> Dict[str, Any]:
     the store cannot be read."""
     box, work = outbox(app), _work(app)
     found = box.figures(messages.TOPIC)
-    waited = 0.0 if found["oldest"] is None else \
-        round(max(0.0, box.store.now() - found["oldest"]), 3)
+    now = box.store.now()
+    waited = 0.0 if found["oldest"] is None else round(max(0.0, now - found["oldest"]), 3)
     return {"waiting": found["waiting"], "begun": found["begun"], "oldest_seconds": waited,
-            "late": waited > LATE_SECONDS, "sent": work.sent, "failed": work.failed,
-            "removed": found["removed"]}
+            "late": waited > LATE_SECONDS and _chance(work, now),
+            "sent": work.sent, "failed": work.failed, "removed": found["removed"]}
 
 
 def samples(found: Dict[str, Any]) -> List[Sample]:
@@ -386,4 +412,5 @@ def drain(app: Any, batch: int = BATCH, rounds: int = ROUNDS) -> int:
                 break
         return moved
     finally:
+        work.runs += 1                      # it ended: the events have had their chance
         work.lock.release()

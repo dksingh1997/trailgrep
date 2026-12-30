@@ -414,6 +414,12 @@ If the oldest message has waited longer than 15 minutes, `late` is `true` under
 messages wait and for how long. `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from
 30 to 86400 seconds. See [Health and self-monitoring](../operations/health.md).
 
+A server that works does not warn. Messages are sent every 5 seconds, so a message that
+waits between two runs is far from late. A server that starts with messages left from
+before it stopped sends them in its first run, and they are not late before that run has
+ended. A process that sends nothing itself, because another process does the background
+work, allows about one minute after its own start before it calls an old message late.
+
 ## With more than one process
 
 Several Trailgrep processes can share one data directory. One of them holds the worker
