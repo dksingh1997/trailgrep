@@ -455,6 +455,17 @@ in that moment is looked at again before the upgrade writes it:
   treated like any active rule: it goes back to `staging` and is listed under `demoted`
   when the upgrade rewrites it, and it is left alone and listed under `needs_promote`
   when the pack dropped it.
+- An exception or an override that was added to a rule the pack dropped counts when it
+  was answered before the upgrade takes the rule out: the rule is kept, paused and
+  listed under `kept_modified`. The upgrade looks at the rule, its exceptions and its
+  override in the same step in which it deletes or pauses it. A request that arrives
+  in that step waits for it and then finds the rule gone (404) or paused.
+
+Two installs of the same pack at the same moment are both answered. Each rule is written
+by one of them, and the install that finishes second goes through the pack once more and
+records what is stored then. So a rule that the other install replaced is not taken for
+a rule that was edited here, and the answer of the second install still lists what it
+created, updated and removed itself.
 
 `POST /v1/rule-packs/{id}/status` works the same way. When a caller without
 `rules:promote` pauses a pack and one of its rules is promoted at that moment, that rule
