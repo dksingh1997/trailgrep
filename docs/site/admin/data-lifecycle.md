@@ -159,6 +159,7 @@ curl -X DELETE http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
 | The engine's retention | Removed from the engine when the hold is placed, so the engine keeps every event. `retention.engine_days` is `null` in the answer. Put back when the hold is released |
 | `DELETE /v1/indexes/{name}` | Refused with 409 `legal_hold` |
 | `POST /v1/indexes/{name}/deletions`, preview or real | Refused with 409 `legal_hold` |
+| Removing the demo data, `DELETE /v1/demo` or `trailgrep demo --remove`, while one of the demo's own indexes is held | Refused with 409 `legal_hold`. Nothing of the demo is removed |
 | `PATCH /v1/indexes/{name}` with a new `retention_days` | Saved, not applied: `applied` is `false` and `notes` says why. The new period reaches the engine when the hold is released |
 | A second `POST /v1/indexes/{name}/legal-hold` | Refused with 409 `legal_hold`. Release and place again to change the reason |
 | The daily comparison with the engine | Removes a retention period that someone put back in the engine |
@@ -199,8 +200,9 @@ still removes old events until the server's next attempt succeeds.
 
 For one index, these take turns: placing and releasing a hold, deleting the index,
 creating it, deleting matching events, the removal of old events, and every change of
-its description or retention. One of them decides at a time, and it reads the index's
-record again when its turn comes. This holds between the threads of one server process
+its description or retention. Removing the demo data takes the turn of each of the
+demo's own indexes before it removes anything. One of them decides at a time, and it
+reads the index's record again when its turn comes. This holds between the threads of one server process
 and between the server processes that share a data directory. So a hold that answered
 200 is in force from that moment, whatever was sent together with it:
 
@@ -208,6 +210,8 @@ and between the server processes that share a data directory. So a hold that ans
 |---|---|---|
 | `DELETE /v1/indexes/{name}`, and the deletion is first | 404 `not_found`. The index is gone and no hold is recorded | 200 |
 | `DELETE /v1/indexes/{name}`, and the hold is first | 200 | 409 `legal_hold`. The index and its events are kept |
+| `DELETE /v1/demo` for a demo index, and the removal is first | 404 `not_found`. The index is gone with the demo | 200 |
+| `DELETE /v1/demo` for a demo index, and the hold is first | 200 | 409 `legal_hold`. The whole demo is kept |
 | `PATCH /v1/indexes/{name}` with a description or `retention_days` | 200 | 200. The hold stays. A new period is saved and reaches the engine when the hold is released |
 | `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200 |
 
