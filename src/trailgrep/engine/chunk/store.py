@@ -877,6 +877,7 @@ class IndexFolder(object):
             records: List[Tuple[int, str]] = []
             receipts: Dict[str, Tuple[str, int, str, int]] = {}
             stale = False
+            shown = set(names)
             for name in names:
                 number = number_of(name)
                 if number is not None:
@@ -897,7 +898,9 @@ class IndexFolder(object):
                     receipts[name] = read + (length,)
             if not stale:
                 break
-        return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
+        # A name the folder lists twice (it may, when the folder changes while it is
+        # read) is one file: a segment read twice had its events in an answer twice.
+        return (sorted(name for name in shown if name.endswith(SUFFIX)), sorted(set(records)),
                 receipts)
 
     def _listed(self) -> List[str]:
