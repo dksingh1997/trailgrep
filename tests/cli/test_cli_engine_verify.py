@@ -178,3 +178,55 @@ def test_repair_does_not_count_a_merged_segment_that_is_stored_again(tmp_path):
     assert "took in" not in done
     report = cli.ok("engine", "verify", "--index", "main", "--deep", "--json").json()
     assert report["ok"] and report["indexes"][0]["events"] == 22
+
+
+def test_verify_and_repair_say_that_a_copy_holds_an_older_commit_record(tmp_path, monkeypatch):
+    """A copy with an older commit record and the merged segment of a newer one, and
+    not the newer record. Read by the record it has, the index is 12 events of 20:
+    `verify` printed ok for the 12, `repair` printed that nothing was lost, and an
+    hour later the merged segment was removed as one nobody had committed."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.02)    # the record is behind
+    cli, engine, root = chunk_cli(tmp_path)
+    folder = folder_of(root, "main")
+    engine.compact("main")              # a commit record names the first segment
+    kept = {}
+    for name in os.listdir(folder):
+        if name.startswith("commit.") or name.endswith(".tgs"):
+            with open(os.path.join(folder, name), "rb") as handle:
+                kept[name] = handle.read()
+    assert len(kept) == 2
+    for tag in ("b", "c"):
+        engine.ingest("main", events(tag, 4))
+        engine.compact("main")
+    (merged,) = [name for name in os.listdir(folder) if name.endswith(".tgs")]
+    assert cli.ok("engine", "verify", "--json").json()["indexes"][0]["events"] == 20
+    lose_the_record(root)
+    for name, data in kept.items():
+        with open(os.path.join(folder, name), "wb") as out:
+            out.write(data)
+    stored = sorted(os.listdir(folder))
+
+    shown = cli.run("engine", "verify", "--deep")
+    assert shown.code == 1 and "FAILED" in shown.out
+    assert "Can be read in two ways. Run engine repair to see why." in shown.out
+    answer = cli.run("engine", "verify", "--deep", "--json")
+    assert answer.code == 1
+    (row,) = answer.json()["indexes"]
+    assert (row["ok"], row["events"], row["unresolved"]) == (False, 12, 1)
+    assert merged[:-len(".tgs")] in row["undecided"][0]
+
+    for options in ((), ("--unacknowledged", "adopt"), ("--unacknowledged", "drop")):
+        told = cli.run("engine", "repair", "--index", "main", *options)
+        said = told.out + told.err
+        assert told.code == 1 and "nothing was lost" not in said
+        # In full, not cut as a cell of the table is: what was found, and the choices.
+        assert merged[:-len(".tgs")] + " (20 events" in said
+        assert "Nothing was changed" in said and "--without-record" in said
+        assert sorted(os.listdir(folder)) == stored
+
+    # One of the choices: go on by what the segments say.
+    lose_the_record(root)
+    cli.ok("engine", "repair", "--index", "main", "--without-record")
+    report = cli.ok("engine", "verify", "--deep", "--json").json()
+    assert report["ok"] and report["indexes"][0]["events"] == 20
+    assert "undecided" not in report["indexes"][0]

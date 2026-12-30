@@ -677,16 +677,22 @@ class ChunkEngine(object):
                 "max_timestamp": max(highs) // 1000000000 if highs else None,
                 "num_published_splits": len(live)}
 
-    def verify_index(self, name: str, deep: bool = False) -> Dict[str, int]:
+    def verify_index(self, name: str, deep: bool = False) -> Dict[str, Any]:
         """Read-only inventory of one publication view. Deep verification reads all bytes."""
         folder = self._folder(name)
         # Not counted, and not verified: a segment whose receipt says "published"
         # and that the look is without (`IndexFolder.checked_view`).
         view, late = folder.checked_view()
-        unresolved = len(late) + sum(1 for part in view.unacked
-                                     if view.doubted or folder.missing_receipt(part))
-        sizes = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
-                 "unresolved": unresolved}
+        # Not verified either: what can be read as two different indexes, each of
+        # them made of segments that are whole (`IndexFolder.undecided`). The
+        # sentences that say what was found are in the answer when there are any.
+        undecided = folder.undecided(view)
+        unresolved = len(late) + len(undecided) + sum(
+            1 for part in view.unacked if view.doubted or folder.missing_receipt(part))
+        sizes: Dict[str, Any] = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
+                                 "unresolved": unresolved}
+        if undecided:
+            sizes["undecided"] = undecided
         for segment in view.live():
             sizes["segments"] += 1
             sizes["events"] += segment.rows
@@ -1144,7 +1150,9 @@ class ChunkEngine(object):
         When the record itself is gone or cannot be read, this refuses (409): what is
         stored does not say which merges and deletions were completed. With
         `without_record` it writes a record from the stored segments all the same,
-        which can bring back events that were deleted (`IndexFolder.repair`).
+        which can bring back events that were deleted (`IndexFolder.repair`). It
+        refuses as well (409), and changes nothing, where what is stored can be read
+        as two different indexes (`IndexFolder.undecided`).
 
         `"unacknowledged"` in the answer lists the segments of new events that are
         stored without a receipt of any kind, each as `{"segment", "events",

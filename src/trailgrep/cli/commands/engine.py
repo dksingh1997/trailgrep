@@ -432,6 +432,11 @@ def engine_verify(ctx: Context) -> int:
         try:
             result = verify(name, deep=ctx.args.deep)
             rows.append(dict(result, index=name, ok=not result["unresolved"]))
+            if result.get("undecided"):
+                # Short, for the table. `engine repair` says in full what was found,
+                # and changes nothing while it is like that.
+                rows[-1]["diagnostic"] = ("Can be read in two ways. Run engine repair to "
+                                          "see why.")
         except (_package().EngineError, OSError, ValueError) as err:
             # Keep the operator's next step without leaking storage URLs,
             # credentials or the names of source objects in a provider error.

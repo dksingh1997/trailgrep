@@ -960,6 +960,98 @@ receipt is no proof and its segment is kept in the index as before.
 > segment is the one of the first run. The line under the last table is from a run
 > made the same way on 30 December 2026.
 
+### When what is stored can be read in two ways
+
+A copy of an index can hold more than the index held at any one moment (see "Backup"
+below). The engine sorts most of that out by itself. In two cases it cannot: what is
+stored fits two different indexes, and nothing in it says which of them is yours.
+`trailgrep engine repair` then changes nothing, whatever options you gave it. It
+says what it found and what you can choose, and ends with status 1.
+`trailgrep engine verify` does not pass such an index:
+
+```text
+INDEX  EVENTS  SEGMENTS  CHUNKS  UNRESOLVED  STATUS  DIAGNOSTIC
+main   7       1         1       1           FAILED  Can be read in two ways. Run engine repair to see why.
+```
+
+The health check of the engine fails as well, because it runs the same
+verification.
+
+**The commit record is older than a segment that is stored.** The copy holds an older
+commit record and the merged segment of a newer one, and not the newer record:
+
+```text
+main: chunk engine: what is stored of the index main can be read in more than one way, so it was not repaired. Nothing was changed. The segment 001a2c8132ae8-4e7f3e3641a1 (15 events, written 2026-12-30 17:50:29Z) was written in the place of others that are no longer stored, and no commit record that is stored (commit.000000000002-46fbdb9373fa8c57) names it. A segment is removed only after a commit record names the one that took its place: a newer record named this segment and is not stored, or what it replaced was lost. By the record that is stored, the index is without events this segment holds, and may hold events that were deleted since. Put the newest commit record back from a copy. Or go on by what the segments say: move the commit records out of where the index is stored, and run trailgrep engine repair --index main --without-record. Or keep the index as the record has it: move this segment out, and run the command again.
+```
+
+The engine removes what a merge or a deletion replaced only after a commit record
+names the new segment. A stored segment whose sources are gone was therefore named
+by a record once. When the record that is stored does not name it, and the index
+lacks events that the segment holds, that record is not the last one the index had.
+You have three ways to go on:
+
+- Put the newest commit record back from a copy, when you have one.
+- Go on by what the segments say. Move the `commit.` files out of the folder of the
+  index (in a bucket, the `commit.` objects out of its prefix) and run
+  `trailgrep engine repair --index main --without-record`. In the run above that
+  gave the index of 15 events.
+- Keep the index as the record has it. Move the segment that the message names out
+  and run the command again. In the run above that is the index of 7 events.
+
+A sweep leaves such a segment where it is, however old it is.
+
+Until 30 December 2026 the engine read such a copy by the record it had and said
+nothing. A test copy of an index of 15 events answered 7, `trailgrep engine verify
+--deep` said ok, and `trailgrep engine repair` said that nothing was lost. An hour
+later the merged segment was removed as a rewrite that nobody had committed, and it
+was the only copy of the other 8 events. Where the segment that the older record
+names was not in the copy either, the command gave that segment up and left an index
+of no events beside a stored segment that held all 15.
+
+**Two segments hold the same events.** The commit record is lost. Beside the merged
+segment, the copy holds a segment from before that merge which was itself written
+in the place of another one, by a deletion or an earlier merge:
+
+```text
+main: chunk engine: what is stored of the index main can be read in more than one way, so it was not repaired. Nothing was changed. The segments 001a2c8132da0-3351f559f3b3 (7 events, written 2026-12-30 17:50:29Z) and 001a2c8132ec1-65cb416d0750 (15 events, written 2026-12-30 17:50:30Z) hold events that were first written in one and the same segment: one of them is from before a merge or a deletion that the other has in it, and a search of both returns those events twice. The commit record is lost, and the segments do not say which of the two is part of the index. Move the one that is not part of the index out of where the index is stored, and run the command again. The one that was written last is the index as it was last rewritten, unless that rewrite was never completed.
+```
+
+Each segment says which segments it was written in the place of, one step back and
+no further. The old segment here is two steps back, so no stored segment names it,
+and with the record gone nothing else does. Move one of the two out and run the
+command again.
+
+Until 30 December 2026 `trailgrep engine repair --without-record` took both. A test
+copy of an index of 15 events then answered 22 and said the count was exact, and
+`trailgrep engine verify --deep` said ok. `verify` also reports an index that such a
+repair left behind, whose commit record names both segments, and `repair` asks you
+the same question about it.
+
+What the engine still does not see:
+
+- A copy with an older commit record whose newer segments hold no event that the
+  index lacks by that record, for example because the newer record came from a
+  deletion. The copy is read as the index at the older record, with the events
+  that were deleted after it.
+- A copy with an older commit record in which every segment that record names is
+  stored, when the record and the newer segment were written by two machines and
+  the clock of the one that wrote the record was ahead by more than the time
+  between the two. The engine tells an older record from an old segment that a
+  copy put back by these two times. Where the record names a segment that is not
+  stored, no clock is asked.
+- Chunks from a writer older than the one that puts the id of the segment into the
+  number of each chunk. They do not say in which segment their events were first
+  written, so two segments made of them are not seen to hold the same events.
+
+> **Note** The messages come from two runs on 30 December 2026, each on an index of
+> 15 invented events in a scratch folder. For the first, the commit record and the
+> segment of the first 7 events were kept aside, two more batches were ingested and
+> merged, and the newest record was replaced with the one kept aside. For the
+> second, 4 of 11 events were deleted, the segment the deletion wrote was kept
+> aside, two more batches were ingested and merged, the kept segment was put back
+> and the commit record removed. The same cases are tested in a folder that is read
+> as a bucket; the commands were not run on a bucket.
+
 ### A segment without a receipt
 
 A search that finds a segment in its time range without a receipt or a commit
@@ -1484,8 +1576,12 @@ Two things such a copy can still bring back, because nothing in it tells:
   index holds any of its events, so nothing says that it was ever replaced. With
   its receipt in the copy, its events are searched again. Without the receipt it is
   a segment without a receipt, which `trailgrep engine repair` counts.
-- **An older commit record without the newer one.** The copy is then the index as
-  it was at that record, when the segments the record names are in the copy too.
+- **An older commit record without the newer one.** When the copy also holds a
+  segment of the newer record with events that the index lacks by the older one,
+  `trailgrep engine verify` fails and `trailgrep engine repair` asks which of the
+  two you want (see "When what is stored can be read in two ways" above). Else the
+  copy is the index as it was at that record, when the segments the record names
+  are in the copy too.
 
 Copy with the means that remove from the copy what the source removed (`rsync
 --delete`, replication that carries deletions), or copy into an empty place.
@@ -1589,7 +1685,10 @@ printed `No indexes to verify.` for such a copy, with status 0.
   in a test.
 - **`trailgrep engine repair --without-record` guesses.** It takes every merged
   segment that is stored for one that is part of the index. Events that were deleted
-  can come back, and the events of a merge that never completed can be there twice.
+  can come back. Where two stored segments hold the same events it stops and asks
+  (see "When what is stored can be read in two ways" above). It does not see that
+  in segments whose chunks do not say where their events were first written, and
+  the events of a merge that never completed can then be there twice.
   It keeps every segment of new events that has no receipt, and counts them: one
   whose writer was stopped before its receipt cannot be told from one the lost
   record named, and when its events were sent again they are there twice.

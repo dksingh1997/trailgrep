@@ -668,7 +668,10 @@ trailgrep engine verify --index main --deep --json
 ```
 
 The command returns status 1 if an index fails validation or any receipt is
-unresolved. Without `--index` it also returns status 1 when segments are stored
+unresolved. It also does when what is stored of an index can be read as two
+different indexes: the row says `Can be read in two ways. Run engine repair to see
+why.`, and `"undecided"` in the JSON form holds the sentences that
+`trailgrep engine repair` prints for it. Without `--index` it also returns status 1 when segments are stored
 under the name of an index that has no settings (`index.json`): no index is listed
 for them and nothing reads them, which is what a copy that came without the
 settings looks like. The row of such an index says `SettingsMissing`. An engine
@@ -863,8 +866,7 @@ main   0              0                wrote its commit record again
 main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
-That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice. A segment of new events whose receipt is a
+That can bring back events that were deleted. A segment of new events whose receipt is a
 reservation or the proof of a cancellation is left out. One with no receipt at all
 is kept in the index, because the lost record may have named it: the line under the
 table counts those, and `"assumed"` in the JSON form lists each with its events and
@@ -890,6 +892,12 @@ INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              1                wrote its commit record again
 main: took in 1 segment of new events (6 events) that had no receipt
 ```
+
+The command also stops, changes nothing and ends with status 1 when what is stored
+can be read as two different indexes: two stored segments hold the same events and
+nothing says which of them counts, or a stored segment says that the commit record
+is not the newest the index had. The message names the segments and what you can
+choose. [The chunk engine](../operations/chunk-engine.md) shows both messages.
 
 The exit status is 1 when an index could not be repaired, and 2 without `--index`, for
 an index that does not exist, for an engine other than the built-in one, and with
