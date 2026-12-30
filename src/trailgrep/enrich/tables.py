@@ -33,6 +33,11 @@ before the metadata that names it, and a data file is removed only when the meta
 disk names it neither as the current file nor as the one before. So the file that
 `meta.json` names is always there.
 
+A writer does not wait for the lock without end. When it is not free within
+`TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS` (30 seconds; from 0, which is not to wait, to an
+hour) the write gives up with `LookupTableBusy`: nothing was changed and nothing is
+left behind, and the same write can be made again.
+
 Readers take no lock. A reader looks at `meta.json` and then opens the file it names.
 Two replacements may be finished between those two steps, and then that file is gone:
 the reader looks at the metadata again, finds it changed and opens what it names now,
@@ -46,6 +51,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -77,18 +83,89 @@ ANY = object()
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _EXTENSIONS = {"csv": "csv", "jsonl": "jsonl", "mmdb": "mmdb"}
 _CHUNK = 1024 * 1024
+#: How long a writer waits for the lock of the store before it gives up with
+#: `LookupTableBusy`: another writer is changing a table of the directory, in this
+#: process or in another one. The lock is held for the moment a table is switched, not
+#: while an upload is copied and checked, so a wait this long means a writer that is
+#: stuck or a directory that answers very slowly.
+LOCK_WAIT_VARIABLE = "TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS"
+DEFAULT_LOCK_WAIT_SECONDS = 30.0
+LOCK_WAIT_MOST = 3600.0
+#: How often a waiting writer asks for the lock again.
+LOCK_POLL_SECONDS = 0.02
+#: How long after the last write to it a temporary file that no writer holds a lock on
+#: is taken for what a writer that died left behind, and is removed by the next writer
+#: of the table. A writer of this code holds a lock on the copy of its upload for as
+#: long as it lives, however slow it is, so the time decides only where no lock is
+#: held: for the upload of a server of an earlier release, during an upgrade, and for
+#: the metadata file that a writer was writing when it died.
+WRITER_SILENT_VARIABLE = "TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS"
+DEFAULT_WRITER_SILENT_SECONDS = 3600.0
+WRITER_SILENT_LEAST = 60.0
+WRITER_SILENT_MOST = 30 * 86400.0
 #: One lock per store directory for the writers of this process: all there is where
 #: files cannot be locked, and what keeps threads apart where a file lock keeps out
 #: other processes only.
 _GUARDS: Dict[str, threading.Lock] = {}
 _GUARDS_LOCK = threading.Lock()
+#: The copies of the uploads that the writers of this process are working on: the path
+#: of each and the process that made it. Whoever cleans a folder leaves these alone
+#: without asking the file system. The lock on such a copy tells the writers of other
+#: processes apart. Between the threads of one process it cannot be relied on: on some
+#: file systems a lock is of the process, so a second thread is granted it and gives
+#: the writer's own lock up when it closes the file; on some systems there are none.
+_UPLOADS: Dict[str, int] = {}
+_UPLOADS_LOCK = threading.Lock()
 
 Row = Dict[str, str]
 
 
+def _seconds(variable: str, default: float, least: float, most: float) -> float:
+    """A number of seconds from the environment, read once when the program starts and
+    kept within `least` and `most`; the default when it is not set or is no number."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = float(text) if text else default
+    except ValueError:
+        found = default
+    if found != found:      # not a number
+        found = default
+    return max(least, min(found, most))
+
+
+LOCK_WAIT_SECONDS = _seconds(LOCK_WAIT_VARIABLE, DEFAULT_LOCK_WAIT_SECONDS, 0.0,
+                             LOCK_WAIT_MOST)
+WRITER_SILENT_SECONDS = _seconds(WRITER_SILENT_VARIABLE, DEFAULT_WRITER_SILENT_SECONDS,
+                                 WRITER_SILENT_LEAST, WRITER_SILENT_MOST)
+
+
+def _clock() -> float:
+    """The time by which a wait for the lock is measured."""
+    return time.monotonic()
+
+
+def _pause(seconds: float) -> None:
+    """What a writer does between two tries for a lock that is taken."""
+    time.sleep(seconds)
+
+
 def _guard(root: str) -> threading.Lock:
+    # By the directory itself, not by how its path was written: two stores of one
+    # process on one directory share the lock.
     with _GUARDS_LOCK:
-        return _GUARDS.setdefault(os.path.abspath(root), threading.Lock())
+        return _GUARDS.setdefault(os.path.realpath(root), threading.Lock())
+
+
+def _upload_key(path: str) -> str:
+    """One name for a copy of an upload, however its folder was spelled."""
+    return os.path.realpath(path)
+
+
+def _upload_of_this_process(path: str) -> bool:
+    """Whether a writer of this process is working on the copy of an upload at `path`.
+    A copy that a process inherited from the one it was forked from is not its own."""
+    with _UPLOADS_LOCK:
+        return _UPLOADS.get(_upload_key(path)) == os.getpid()
 
 
 def _cannot_lock(name: str, where: str, err: OSError) -> OSError:
@@ -112,6 +189,12 @@ class LookupTableChanged(LookupTableError):
     """`put(..., replaces=version)` found another table than the one the caller had
     read: it was replaced, deleted or made in the meantime. Nothing was changed. Read
     the table again and make the change from what is there now."""
+
+
+class LookupTableBusy(LookupTableError):
+    """The lock of the store was not free within `LOCK_WAIT_SECONDS`: another writer
+    was changing a table of the directory all that time. Nothing was changed and nothing
+    is left behind. Make the same change again."""
 
 
 class TableInfo(object):
@@ -421,33 +504,67 @@ class LookupTableStore(object):
 
         The block runs with False, and must then do nothing, when `create` is false and
         the directory does not exist: there is nothing to change and nothing is made.
+
+        Raises LookupTableBusy when the lock is not free within `LOCK_WAIT_SECONDS`.
         """
-        handle = None
-        if fcntl is not None:
-            handle = self._lock_file(name, create)
-            if handle is None:
+        deadline = _clock() + LOCK_WAIT_SECONDS
+        guard = _guard(self.root)
+        # The lock of the process first, so that one thread of a process at a time is at
+        # the file. Where the system keeps a file lock for the process and not for the
+        # open file, a second thread would be let in at the file, and the first would
+        # give the lock up for both when it is done.
+        self._wait(name, deadline, lambda: guard.acquire(False))
+        try:
+            handle = None
+            if fcntl is not None:
+                handle = self._lock_file(name, create, deadline)
+                if handle is None:
+                    yield False
+                    return
+            elif not create and not os.path.isdir(self.root):  # pragma: no cover
                 yield False
                 return
-        elif not create and not os.path.isdir(self.root):  # pragma: no cover
-            yield False
-            return
-        try:
-            with _guard(self.root):
+            try:
                 yield True
+            finally:
+                if handle is not None:
+                    try:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    finally:
+                        handle.close()
         finally:
-            if handle is not None:
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                finally:
-                    handle.close()
+            guard.release()
 
-    def _lock_file(self, name: str, create: bool) -> Any:
+    def _wait(self, name: str, deadline: float, taken: Any) -> None:
+        """Ask for a lock, `taken()`, until it is had. LookupTableBusy when it is not had
+        by `deadline`: the caller has changed nothing yet."""
+        while not taken():
+            left = deadline - _clock()
+            if left <= 0:
+                raise self._busy(name)
+            _pause(min(LOCK_POLL_SECONDS, left))
+
+    def _busy(self, name: str) -> LookupTableBusy:
+        return LookupTableBusy(
+            "lookup table %s: another writer is changing a table in %s and was not done "
+            "within %g seconds (%s); nothing was changed, try again"
+            % (name, self.root, LOCK_WAIT_SECONDS, LOCK_WAIT_VARIABLE))
+
+    def _lock_file(self, name: str, create: bool, deadline: float) -> Any:
         """The store's lock file, open and locked; None when the directory does not exist
         and `create` is false. A lock is of the file that was opened, so the file is
         looked at again once it is locked: when the directory was removed and made again
         while this waited, the file that is there now is taken instead."""
         path = os.path.join(self.root, LOCK_FILE)
+        first = True
         while True:
+            if not first:
+                # The directory or its lock file went away under this writer: around
+                # again, and that too no longer than the wait allows.
+                if deadline - _clock() <= 0:
+                    raise self._busy(name)
+                _pause(LOCK_POLL_SECONDS)
+            first = False
             try:
                 if create:
                     os.makedirs(self.root, exist_ok=True)
@@ -459,10 +576,10 @@ class LookupTableStore(object):
             except OSError as err:
                 raise _cannot_lock(name, "the folder %s" % (self.root,), err)
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            except OSError as err:
+                self._wait(name, deadline, lambda: self._locked(name, handle))
+            except BaseException:
                 handle.close()
-                raise _cannot_lock(name, "the folder %s" % (self.root,), err)
+                raise
             try:
                 same = os.path.samestat(os.fstat(handle.fileno()), os.stat(path))
             except OSError:
@@ -471,14 +588,29 @@ class LookupTableStore(object):
                 return handle
             handle.close()      # which gives the lock of the file that is gone back
 
+    def _locked(self, name: str, handle: Any) -> bool:
+        """Try once to lock the open lock file; False when another process holds it."""
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as err:
+            if err.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                return False
+            raise _cannot_lock(name, "the folder %s" % (self.root,), err)
+        return True
+
     @staticmethod
     def _abandoned(path: str, cutoff: Optional[float]) -> bool:
         """Whether an upload's temporary file was left behind by a writer that died.
 
-        A writer keeps its temporary file open and locked until its `put` ends, so a
-        file that can be locked has no writer. With `cutoff`, only a file last written
-        before that time is tried at all (a writer of the code before this lock existed
-        holds none). Where files cannot be locked, the time is all there is."""
+        The file of a writer of this process is never one: it is known by its path and
+        is not opened here. A writer of another process keeps its temporary file open
+        and locked until its `put` ends, so a file that can be locked has no writer.
+        With `cutoff`, only a file last written before that time is tried at all (a
+        writer of the code before this lock existed holds none): `WRITER_SILENT_SECONDS`
+        ago, for a writer that cleans up. Where files cannot be locked, the time is all
+        there is between processes."""
+        if _upload_of_this_process(path):
+            return False
         if cutoff is not None and os.path.getmtime(path) >= cutoff:
             return False
         if fcntl is None:  # pragma: no cover
@@ -515,8 +647,10 @@ class LookupTableStore(object):
             over. Left out, the table is replaced whatever it is.
 
         Raises LookupTableError when the file is too large or cannot be read as a
-        table, and OSError when the folder cannot be written to or locked; the existing
-        table, if any, is then untouched.
+        table, LookupTableBusy (one of those) when another writer kept the lock of the
+        store for longer than the wait allows, and OSError when the folder cannot be
+        written to or locked; the existing table, if any, is then untouched, and no
+        copy of the upload is left.
 
         The table that is replaced, and whose options are kept, is the one that is there
         when this write takes its turn (see the module docstring), not the one that was
@@ -593,6 +727,9 @@ class LookupTableStore(object):
                     os.remove(temp)
                 except FileNotFoundError:
                     pass
+                finally:
+                    with _UPLOADS_LOCK:
+                        _UPLOADS.pop(_upload_key(temp), None)
         with self._lock:
             self._cache.pop(name, None)
         return TableInfo(**meta)
@@ -601,22 +738,34 @@ class LookupTableStore(object):
         """A new temporary file for an upload in the table's folder, open for writing.
 
         The folder and the file are made under the store's lock, so a `delete` cannot
-        take the folder away between the two. The writer keeps the file open and locked
-        until its `put` ends: that tells a slow writer from a dead one (`_abandoned`),
-        and neither a `delete` nor another writer's clean-up removes the file of a
-        writer that is alive.
+        take the folder away between the two. The file is noted as one of this process
+        (`_UPLOADS`) until the `put` ends, and the writer keeps it open and locked until
+        then: that tells a slow writer from a dead one (`_abandoned`), and neither a
+        `delete` nor another writer's clean-up removes the file of a writer that is
+        alive, in this process or in another one.
         """
         temp = os.path.join(folder, "tmp-%d-%s" % (os.getpid(), os.urandom(6).hex()))
         with self._writing(name):
             os.makedirs(folder, exist_ok=True)
-            out = open(temp, "wb")
-            if fcntl is not None:
-                try:
-                    fcntl.flock(out.fileno(), fcntl.LOCK_EX)
-                except OSError as err:
-                    out.close()
-                    os.remove(temp)
-                    raise _cannot_lock(name, "the copy of the upload in %s" % (folder,), err)
+            key = _upload_key(temp)
+            with _UPLOADS_LOCK:
+                _UPLOADS[key] = os.getpid()
+            try:
+                out = open(temp, "wb")
+                if fcntl is not None:
+                    try:
+                        # Nobody else can hold it: the file is new, and whoever looks at
+                        # the uploads of others holds the store's lock, as this does.
+                        fcntl.flock(out.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError as err:
+                        out.close()
+                        os.remove(temp)
+                        raise _cannot_lock(name, "the copy of the upload in %s" % (folder,),
+                                           err)
+            except BaseException:
+                with _UPLOADS_LOCK:
+                    _UPLOADS.pop(key, None)
+                raise
         return temp, out
 
     def _copy_in(self, name: str, file: Any, out: Any) -> Tuple[int, str, bytes, bytes]:
@@ -717,7 +866,7 @@ class LookupTableStore(object):
         if meta.get("previous_version"):
             keep.add(self._data_name({"version": meta["previous_version"],
                                       "kind": meta.get("previous_kind")}))
-        cutoff = time.time() - 3600
+        cutoff = time.time() - WRITER_SILENT_SECONDS
         for entry in os.listdir(folder):
             path = os.path.join(folder, entry)
             try:
@@ -739,7 +888,9 @@ class LookupTableStore(object):
         so do the options left out. Returns the metadata as it is now.
 
         Raises LookupTableError when there is no such table, the table has no such
-        column or the key type is unknown; nothing is changed then.
+        column or the key type is unknown, and LookupTableBusy (one of those) when
+        another writer kept the lock of the store for longer than the wait allows;
+        nothing is changed then.
         """
         folder = self._folder(name)
         if key_type is not None and key_type not in KEY_TYPES:
@@ -769,6 +920,9 @@ class LookupTableStore(object):
 
         An upload to the same table that is under way is left alone: its writer makes
         the table again when it is done, as if its `put` had come after this.
+
+        Raises LookupTableBusy when another writer kept the lock of the store for
+        longer than the wait allows; the table is then as it was.
         """
         folder = self._folder(name)
         meta = os.path.join(folder, "meta.json")
