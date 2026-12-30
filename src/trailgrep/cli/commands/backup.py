@@ -1,7 +1,7 @@
 """`backup` and `restore`: a copy of the state in the data directory, and back."""
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .. import output
 from ..context import Context, engine_index_prefix
@@ -51,23 +51,6 @@ def register(commands: Any, common: Any) -> None:
                       help="leave API keys, users and roles exactly as the backup has "
                            "them: what was revoked, removed or narrowed since comes back "
                            "and is listed (to get a deleted user back)")
-
-
-def operator() -> str:
-    """Who runs this command, for the note and the audit event of a restore: the
-    account this process runs as, and the host. The restore itself never asks the
-    system; the command is the one that knows who is at the terminal."""
-    import getpass
-    import socket
-    try:
-        user = getpass.getuser() or "unknown"
-    except Exception:  # noqa: BLE001 - no account name is no reason to fail a restore
-        user = "unknown"
-    try:
-        host = socket.gethostname()
-    except OSError:
-        host = ""
-    return "%s@%s" % (user, host) if host else user
 
 
 def _local(ctx: Context, what: str) -> None:
@@ -162,6 +145,17 @@ def _show_backup(ctx: Context, target: str, manifest: Dict[str, Any]) -> None:
     ctx.emit(shown, "\n".join(lines))
 
 
+def _operator(ctx: Context) -> Optional[str]:
+    """Who runs the command, for the note a restore leaves in the store: the account
+    the environment of the command names, the one behind `sudo` first. None when it
+    names none."""
+    for name in ("SUDO_USER", "LOGNAME", "USER", "USERNAME"):
+        value = str(ctx.env.get(name) or "").strip()
+        if value:
+            return value
+    return None
+
+
 def restore_run(ctx: Context) -> int:
     from trailgrep.server import backup as engine
     _local(ctx, "`trailgrep restore`")
@@ -192,7 +186,7 @@ def restore_run(ctx: Context) -> int:
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
                                now=ctx.now, index_prefix=engine_index_prefix(),
-                               by=operator(),
+                               by=_operator(ctx),
                                credentials_as_of_backup=bool(
                                    ctx.args.credentials_as_of_backup))
     except engine.BackupError as err:

@@ -96,6 +96,13 @@ Write the panel's query in the search page first. When the table of results look
 right, choose the chart: the chart draws the result of the query and does not change
 it.
 
+In the app, **Add to dashboard** in the **Actions** menu of the search page adds the
+panel for you. The panel gets the query that gave the result on screen, with the chart
+that fits that result, and the dialog shows the query. A text that you typed into the
+editor and did not run is not what is added, and the dialog says so: run it first.
+**Add to dashboard** and the two exports of that menu can be chosen only while a result
+is on screen.
+
 ## Variables
 
 A variable is a value the reader chooses at the top of the dashboard. Panels use it as

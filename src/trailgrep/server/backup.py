@@ -922,20 +922,27 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
     with `restored` (the paths written), `replaced_into` (where what was there went, or
     None), `set_aside` (the paths that went there), `not_in_backup` (those of them the
     backup holds no database for), `index_prefix_differs` (`prefix_difference`, or
-    None) and `access` (what was done with the keys, users, roles and sessions of the
-    backup, or None when the backup's `trailgrep.db` is not a store).
+    None), `note` (the note left in the restored store, or None) and `access` (what was
+    done with the keys, users, roles and sessions of the backup, or None when the
+    backup's `trailgrep.db` is not a store).
 
-    The store of a backup holds every key, user, role and session as they were when
-    the backup was written. Before it gets its place, while it is still a copy in the
-    work folder, it is made ready (`trailgrep.server.restoreaccess.prepare`): what took
-    access away since the backup, by the word of the store that is in the data
-    directory now, stays taken away; every session is ended; the restore is recorded
-    in the copy, with its audit event, under the name of who ran it (`by`, which the
-    caller gives: nothing here asks the system). `credentials_as_of_backup` leaves the
-    keys, users and roles as the backup has them. The copy is opened as the store it
-    is, which brings it to the schema of this build, as its first start would. A server
-    therefore never opens a restored store that is not ready, and a store that cannot
-    be made ready is not restored.
+    The restored store is older than the events, the keys and the buffers around it, so
+    it gets a note that says so before it gets its place (`trailgrep.server.restored`):
+    when the restore ran, which backup it took, who ran it (`by`, as the caller says
+    it; nothing here looks the account up) and which parts of the server have to
+    compare the store with what happened since. The note is written into the copy of
+    the store while it is still in the work folder, and the store is brought to the
+    schema of this build for it, as its first start would. A server therefore never
+    opens a restored store that has no note. A database under the store's name that is
+    not a store gets none.
+
+    The store of a backup also holds every key, user, role and session as they were
+    when the backup was written. In the transaction of the note the copy is made ready
+    in that matter (`trailgrep.server.restoreaccess`): what took access away since the
+    backup, by the word of the store that is in the data directory now, stays taken
+    away; every session is ended; the audit event `workspace.restored` is written.
+    `credentials_as_of_backup` leaves the keys, users and roles as the backup has
+    them. A store that cannot be made ready is not restored.
 
     With `force`, every database of the data directory is moved into a new
     `replaced-<time>` folder inside it, with its `-wal`, `-shm` and `-journal` files:
@@ -1014,12 +1021,14 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
                         raise _newer(target, schema, known)
                     staged.append((entry["path"], copy))
                 # Before anything of the data directory is touched, and while the store
-                # that is there can still be read where it is.
-                access = None  # type: Optional[Dict[str, Any]]
+                # that is there can still be read where it is: a store that cannot take
+                # its note, or cannot be made ready, is not restored.
+                noted = access = None  # type: Optional[Dict[str, Any]]
                 for name, copy in staged:
                     if name == STORE_FILE:
-                        access = _ready(copy, data_dir, manifest, target, moment, by,
-                                        credentials_as_of_backup)
+                        noted, access = _leave_note(
+                            copy, manifest, target, moment, by,
+                            _inside(data_dir, STORE_FILE), credentials_as_of_backup)
                 replaced_into, moved = _set_aside(data_dir, aside, moment)
                 for name, copy in staged:
                     final = os.path.join(data_dir, *name.split("/"))
@@ -1042,24 +1051,103 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
         end for end in _SIDE_FILES
         if name.endswith(end) and (name[:-len(end)] in names or name[:-len(end)] in moved)]]
     found["index_prefix_differs"] = differs
+    found["note"] = noted
     found["access"] = access
     return found
 
 
-def _ready(copy: str, data_dir: str, manifest: Dict[str, Any], target: str, moment: float,
-           by: Optional[str], as_of_backup: bool) -> Optional[Dict[str, Any]]:
-    """Make `copy`, the copy of the backup's store that is about to get its place,
-    ready for it (`trailgrep.server.restoreaccess.prepare`), and return what was done
-    with access. None, with the file untouched, when the database is not a store.
-    Raises `BackupError` when the copy cannot be made ready: the restore then stops
-    before it has touched the data directory."""
-    from . import restoreaccess
+def _is_store(path: str) -> bool:
+    """Whether a database is a metadata store: it has the table of the settings, which
+    every store has had since its first schema version, and the list of its versions."""
+    conn = sqlite3.connect("file:%s?mode=ro" % _uri(path), uri=True, timeout=30.0)
     try:
-        return restoreaccess.prepare(
-            copy, _inside(data_dir, STORE_FILE), backup_made_at=manifest.get("created_at"),
-            backup=os.path.basename(target), now=moment, by=by, as_of_backup=as_of_backup)
-    except restoreaccess.RestoreAccessError as err:
-        raise BackupError("%s: %s Nothing was restored." % (target, err))
+        found = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN ('settings', 'schema_version')")}
+    finally:
+        conn.close()
+    return len(found) == 2
+
+
+def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
+                by: Optional[str], present: Optional[str] = None,
+                as_of_backup: bool = False
+                ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Write the note of this restore (`trailgrep.server.restored`) into `copy`, the
+    copy of the store that is about to get its place, and return `(the note, what was
+    done with access)`. `(None, None)`, with the file untouched, when the database is
+    not a store.
+
+    In the transaction of the note the copy is made ready in the matter of access
+    (`trailgrep.server.restoreaccess`): what the store at `present`, the one that is in
+    the data directory now and is only read, took away since the backup stays taken
+    away (or, with `as_of_backup`, is left as the backup has it), every session is
+    ended, the audit event of the restore is written, and the part `credentials` of the
+    note is settled when there was something to compare with. The note that is returned
+    is the note as it is in the file then.
+
+    The copy is opened as the store it is, which brings it to the schema of this build,
+    under the tenant it is bound to and without a secret key: the note holds no secret.
+    The note is written in one transaction of that store, so that whatever else a
+    restore has to write into the store it restores is kept or undone with it. Raises
+    `BackupError` when the store cannot be opened or written: the restore then stops
+    before it has touched the data directory.
+    """
+    try:
+        if not _is_store(copy):
+            return None, None
+        from trailgrep.core.tenancy import TENANT_ID
+        from trailgrep.store import Store, StoreError
+        from trailgrep.store.schema import database_tenant
+        from . import restoreaccess, restored
+        made_at, name = manifest.get("created_at"), os.path.basename(target)
+        # Both files are read before the copy is opened as a store: nothing is written.
+        seen = restoreaccess.look(copy, present, backup_made_at=made_at,
+                                  as_of_backup=as_of_backup)
+        try:
+            conn = sqlite3.connect(copy, timeout=30.0)
+            try:
+                owner = database_tenant(conn)
+            finally:
+                conn.close()
+            store = Store(copy, env={TENANT_ID: owner} if owner else {},
+                          clock=lambda: moment)
+            try:
+                with store.transaction():
+                    restored.note(store, backup_made_at=made_at, backup=name, by=by)
+                    access = restoreaccess.carry(store, seen, backup=name, by=by)
+                    noted = restored.pending(store)
+            finally:
+                store.close()
+        except restoreaccess.RestoreAccessError as err:
+            raise BackupError("%s: %s Nothing was restored." % (target, err))
+        except StoreError as err:
+            raise BackupError(
+                "The store of %s could not be opened to leave the note of this restore "
+                "in it: %s. Nothing was restored." % (target, err))
+        # One plain file again, as the copy in the backup is: the store opened it in WAL
+        # mode, and only the file itself gets its place in the data directory. Leaving
+        # that mode writes the whole log into the file, and the note is read from there.
+        conn = sqlite3.connect(copy, timeout=30.0)
+        try:
+            mode = str(conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0])
+            kept = conn.execute("SELECT 1 FROM settings WHERE id = ?",
+                                (restored.SETTING,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as err:
+        raise BackupError("The note of this restore could not be written into the store "
+                          "of %s: %s. Nothing was restored." % (target, err))
+    beside = [end for end in ("-wal", "-journal") if os.path.exists(copy + end)]
+    if mode.lower() != "delete" or beside or kept is None:
+        raise BackupError(
+            "The store of %s could not be made one file again after the note of this "
+            "restore was written into it (journal mode %s%s%s). Nothing was restored."
+            % (target, mode, "".join(", %s is beside it" % end for end in beside),
+               "" if kept is not None else ", the note is not in the file"))
+    # Some builds of SQLite leave the index of the log behind. It holds nothing.
+    _remove(copy + "-shm")
+    return noted, access
 
 
 def _occupied(data_dir: str, force: bool) -> List[str]:

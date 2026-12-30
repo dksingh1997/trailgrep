@@ -8,7 +8,7 @@ import { h, clear } from "../../lib/dom.js";
 import { flattenEvent, valueText } from "../../lib/jsonview.js";
 import { printable } from "../../lib/safe.js";
 import { formatDateTime } from "../../lib/time.js";
-import { button, codeBlock, copyButton, drawer, errorPanel, iconButton, jsonTree, kvList, select, skeleton, tabs } from "../../components/index.js";
+import { button, codeBlock, copyButton, drawer, errorPanel, iconButton, jsonTree, kvList, notice, select, skeleton, tabs } from "../../components/index.js";
 import { eventSummary, pivotSearch, pivotsFor } from "./model.js";
 
 const WINDOWS = [
@@ -47,10 +47,18 @@ function fieldsTable(event, o) {
   return h("table", { class: "search-detail-table" }, h("caption", { class: "sr-only" }, "Fields of this event"), h("thead", null, h("tr", null, h("th", { scope: "col" }, "Field"), h("th", { scope: "col" }, "Value"), h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Column")))), body);
 }
 
-// The list of events around the anchor that share the pivot's value.
+// The list of events around the anchor that share the pivot's value, newest first.
+//
+// `after_problem` is the server's sentence for a window in which so many events follow
+// the anchor that they could not be read in order: it then lists none of them, because
+// one from further on would look like the next one. The sentence stands above the list,
+// where those events would be, and the list is never called all there is.
 function contextList(found, anchorId, onOpen) {
   const events = found.events || [];
+  const problem = typeof found.after_problem === "string" ? found.after_problem.trim() : "";
+  const unread = problem ? h("div", { class: "search-context-unread" }, notice(problem, { tone: "warn" })) : null;
   if (events.length <= 1) {
+    if (unread) return h("div", null, unread, h("p", { class: "muted small" }, "No event before this one was found with this value in that window."));
     return h("p", { class: "muted small" }, "No other events share this value in that window. Try a wider window.");
   }
   const list = h("ol", { class: "search-context-list" });
@@ -67,8 +75,12 @@ function contextList(found, anchorId, onOpen) {
       ),
     );
   }
-  const more = found.truncated ? "; there are more than the server returns, so narrow the window" : "";
-  return h("div", null, h("p", { class: "muted small" }, events.length + " events in the window" + (events.length > 100 ? ", showing the first 100" : "") + more), list);
+  // `truncated` is one mark for both sides of the event, and it is always set with the
+  // sentence: the line says what is known (more exist than are listed, and none of the
+  // listed ones is later), and the sentence says what to do, which is not a narrower
+  // window.
+  const more = unread ? ", none of them after this event; there are more than the server returns" : found.truncated ? "; there are more than the server returns, so narrow the window" : "";
+  return h("div", null, h("p", { class: "muted small" }, events.length + " events in the window" + (events.length > 100 ? ", showing the first 100" : "") + more), unread, list);
 }
 
 // openEventDetail({event, api, onInclude, onExclude, onToggleColumn, isColumn,

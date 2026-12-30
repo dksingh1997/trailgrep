@@ -1,9 +1,11 @@
 """The access a restored store gives: keys, users, roles, sessions.
 
-    found = restoreaccess.prepare(copy, "/var/lib/trailgrep/trailgrep.db",
-                                  backup_made_at="2026-12-24T10:00:00Z",
-                                  backup="trailgrep-2026-12-24.tar.gz", now=time.time(),
-                                  by="operator@example.com")
+    seen = restoreaccess.look(copy, "/var/lib/trailgrep/trailgrep.db",
+                              backup_made_at="2026-12-24T10:00:00Z")
+    with store.transaction():               # the store opened on the copy
+        restored.note(store, ...)
+        found = restoreaccess.carry(store, seen, backup="trailgrep-2026-12-24.tar.gz",
+                                    by="operator@example.com")
     restoreaccess.summary(store)            # what the last restore did, or None
     restoreaccess.waiting(store)            # None, or what an administrator has to look at
     restoreaccess.acknowledge(store, actor)
@@ -13,9 +15,10 @@ key, user, role and session of that time. What was taken away since is not in it
 that was revoked because it leaked, a colleague who left and was deleted, a role that
 was narrowed. Put back as it is, the store lets all of them in again.
 
-So `trailgrep restore` (`trailgrep.server.backup.restore`) calls `prepare` on the copy of
-the store while it is still in the work folder, before anything in the data directory
-is touched. In one transaction of that copy:
+So `trailgrep restore` (`trailgrep.server.backup.restore`) makes the copy of the store
+ready while it is still in the work folder, before anything in the data directory is
+touched: `look` reads the copy and the store that is there, `carry` writes. In one
+transaction of that copy, the one the note of the restore is written in:
 
 - **What took access away since the backup stays taken away.** The store that is in
   the data directory now is read (it is only read; the restore sets it aside
@@ -85,7 +88,7 @@ import urllib.parse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 __all__ = ["RestoreAccessError", "TABLE", "PART", "ACTION", "ACKNOWLEDGED", "MODES",
-           "is_store", "unopenable", "prepare", "summary", "waiting", "acknowledge",
+           "is_store", "unopenable", "look", "carry", "summary", "waiting", "acknowledge",
            "lines", "attention_item"]
 
 #: The table of the store that keeps the summary of the last restore, in one row.
@@ -123,57 +126,6 @@ _WORDS = (("api_keys", "API key", "API keys"), ("users", "user", "users"),
 class RestoreAccessError(Exception):
     """The store of a backup could not be made ready for its place. The text says why;
     nothing in the data directory was touched."""
-
-
-# --------------------------------------------------------------- the shared note
-
-
-class _Standin(object):
-    """`trailgrep.server.restored`, as far as this module uses it, for a tree that does
-    not have that module yet: the same setting, the same value, the same answers."""
-
-    SETTING = "server.restored"
-
-    @classmethod
-    def _last(cls, store: Any) -> Optional[Dict[str, Any]]:
-        value = store.get_setting(cls.SETTING, None)
-        return dict(value) if isinstance(value, dict) else None
-
-    @classmethod
-    def note(cls, store: Any, *, backup_made_at: Any, backup: Any, by: Any
-             ) -> Dict[str, Any]:
-        from trailgrep.store import timestamp
-        value = {"restored_at": timestamp(store.now()), "backup_made_at": backup_made_at,
-                 "backup": backup, "by": by, "open": [PART], "settled": []}
-        store.set_setting(cls.SETTING, value)
-        return {name: value[name] for name in value if name != "settled"}
-
-    @classmethod
-    def waits(cls, store: Any, part: str) -> bool:
-        found = cls._last(store)
-        return found is not None and part in (found.get("open") or [])
-
-    @classmethod
-    def settle(cls, store: Any, part: str) -> bool:
-        from trailgrep.store import timestamp
-        with store.transaction():
-            found = cls._last(store)
-            if found is None or part not in (found.get("open") or []):
-                return False
-            found["open"] = [name for name in found["open"] if name != part]
-            found["settled"] = list(found.get("settled") or []) + [
-                {"part": part, "at": timestamp(store.now())}]
-            store.set_setting(cls.SETTING, found)
-        return True
-
-
-def _notes() -> Any:
-    """The note of a restore that the parts of the server share."""
-    try:
-        from . import restored
-    except ImportError:
-        return _Standin
-    return restored
 
 
 # ------------------------------------------------------------ reading a store file
@@ -308,7 +260,7 @@ def unopenable(path: str) -> Optional[str]:
     """Why this build cannot open a copy of a store, in words, or None when it can or
     when the file is no store. `trailgrep restore --check` asks it of a scratch copy, so
     that it says what a restore would: the copy is opened and brought to this build's
-    schema, as `prepare` does."""
+    schema, as a restore does."""
     from trailgrep.store import StoreError
     try:
         if not is_store(path):
@@ -317,27 +269,6 @@ def unopenable(path: str) -> Optional[str]:
     except (StoreError, sqlite3.Error, ValueError) as err:
         return str(err)
     return None
-
-
-def _one_file(path: str) -> None:
-    """Make the copy one plain file again, as the copy in the backup is: the store
-    opened it in WAL mode, and only the file itself gets its place in the data
-    directory. Leaving that mode writes the whole log into the file."""
-    conn = sqlite3.connect(path)
-    try:
-        mode = str(conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0])
-    finally:
-        conn.close()
-    beside = [end for end in ("-wal", "-journal") if os.path.exists(path + end)]
-    if mode.lower() != "delete" or beside:
-        raise RestoreAccessError(
-            "The store of the backup could not be made one file again after it was made "
-            "ready (journal mode %s%s)."
-            % (mode, "".join(", %s is beside it" % end for end in beside)))
-    try:
-        os.remove(path + "-shm")        # some builds leave the index of the log behind
-    except OSError:
-        pass
 
 
 # ------------------------------------------------- is there something to compare with
@@ -809,11 +740,44 @@ def _per_kind(told: Sequence[Mapping[str, Any]]) -> Dict[str, int]:
             for kind in _KINDS if any(item["kind"] == kind for item in told)}
 
 
-def prepare(staged: str, present: Optional[str], *, backup_made_at: Any, backup: Any,
-            now: float, by: Optional[str] = None, as_of_backup: bool = False
-            ) -> Optional[Dict[str, Any]]:
-    """Make the copy of a backup's store ready for its place in the data directory
-    (see the top of this file) and return what was done:
+class _Looked(object):
+    """What `look` found in the copy and in the store that is there."""
+
+    def __init__(self, mine: _Seen, theirs: Optional[_Seen], why: Optional[str],
+                 made_at: str, as_of_backup: bool):
+        self.mine, self.theirs, self.why, self.made_at = mine, theirs, why, made_at
+        self.as_of_backup = bool(as_of_backup)
+        self.plan = _plan(mine, theirs) if theirs is not None else []
+        self.differs = _differs(mine, theirs) if theirs is not None else []
+        self.mode = AS_OF_BACKUP if as_of_backup else CARRIED if theirs is not None \
+            else NOT_COMPARED
+        # A store that was there, was itself as of a backup, and that nobody had looked
+        # at: what it says of the time before its own restore is not known either.
+        self.before = theirs.kept if theirs is not None else None
+        self.unseen = self.before is not None and self.before.get("unsettled") is True
+
+
+def look(staged: str, present: Optional[str], *, backup_made_at: Any,
+         as_of_backup: bool = False) -> _Looked:
+    """Read `staged`, the copy of a backup's store, and `present`, the place of the
+    store in the data directory (None or a path that is not there: nothing to compare
+    with), and decide what `carry` will do. Nothing is written. It is called before
+    the copy is opened as a store, which brings it to this build's schema. Raises
+    `sqlite3.Error` for a copy that cannot be read."""
+    made_at = str(backup_made_at or "")
+    mine = _Seen(staged)
+    theirs, why = _look(present)
+    if theirs is not None:
+        apart = _apart(theirs, mine, made_at)
+        if apart is not None:
+            theirs, why = None, "The store that was there %s" % apart
+    return _Looked(mine, theirs, why, made_at, as_of_backup)
+
+
+def carry(store: Any, seen: _Looked, *, backup: Any, by: Optional[str] = None
+          ) -> Dict[str, Any]:
+    """Make `store`, the store opened on the copy that `look` read, ready for its place
+    in the data directory (see the top of this file) and return what was done:
 
         {"mode": "carried_over" | "as_of_backup" | "not_compared",
          "credentials_as_of_backup": the flag, "compared": whether there was a store
@@ -826,102 +790,66 @@ def prepare(staged: str, present: Optional[str], *, backup_made_at: Any, backup:
          "sessions_ended"; "unsettled": whether an administrator has to acknowledge;
          "restored_at", "backup_made_at", "backup", "by"}
 
-    `staged` is the copy, `present` the place of the store in the data directory (it is
-    only read; None or a path that is not there: nothing to compare with). `by` is who
-    runs the restore; the caller says it, this module never asks the system. None,
-    with the file untouched, when the copy is not a store.
+    The caller holds a transaction of the store and has written the note of the restore
+    in it (`trailgrep.server.restored.note`): all of this is kept or undone with the
+    note. `by` is who runs the restore; the caller says it, this module never asks the
+    system.
 
-    Raises `RestoreAccessError`, with the copy of no use and nothing else touched, when
-    the copy cannot be opened as a store by this build, or when something that was
-    taken away cannot be put into it.
+    Raises `RestoreAccessError` when something that was taken away cannot be put into
+    the store; the caller's transaction must then be undone.
     """
     from trailgrep.store import StoreError, timestamp
-    made_at = str(backup_made_at or "")
-    try:
-        mine = _Seen(staged)
-        if not mine.is_store():
-            return None
-        theirs, why = _look(present)
-        if theirs is not None:
-            apart = _apart(theirs, mine, made_at)
-            if apart is not None:
-                theirs, why = None, "The store that was there %s" % apart
-        plan = _plan(mine, theirs) if theirs is not None else []
-        differs = _differs(mine, theirs) if theirs is not None else []
-        mode = AS_OF_BACKUP if as_of_backup else CARRIED if theirs is not None \
-            else NOT_COMPARED
-        # A store that was there, was itself as of a backup, and that nobody had looked
-        # at: what it says of the time before its own restore is not known either.
-        before = theirs.kept if theirs is not None else None
-        unseen = before is not None and before.get("unsettled") is True
-        store = _open(staged, float(now))
-    except (StoreError, sqlite3.Error, ValueError, OSError) as err:
-        raise RestoreAccessError(
-            "The store of the backup cannot be opened by this build of Trailgrep to make "
-            "it ready for its place: %s." % err)
+    from . import restored
+    mine, theirs, mode, plan = seen.mine, seen.theirs, seen.mode, seen.plan
     actor = _actor(by)
-    try:
-        with store.transaction() as conn:
-            if mode == CARRIED:
-                for change in plan:
-                    try:
-                        change.apply(store, actor)
-                    except StoreError as err:
-                        raise RestoreAccessError(
-                            "%s: %s since the backup, and that could not be put into the "
-                            "store of the backup (%s). Restore with "
-                            "--credentials-as-of-backup to take the keys, users and roles "
-                            "of the backup as they are, and take away by hand what is "
-                            "listed then." % (change.name, change.since, err))
-            ended = 0
-            for session in store.list_all("sessions"):
-                store.delete("sessions", session.id, actor=actor,
-                             detail={"reason": "restore: every session of a restored "
-                                               "store ends"})
-                ended += 1
-            for table in (_CHALLENGES, _SSO_LOGINS):
-                if _has(conn, table):
-                    conn.execute("DELETE FROM %s" % table)
-            told = [change.told(mode == CARRIED) for change in plan]
-            made = {kind: len([ident for ident in theirs.rows[kind]
-                               if ident not in mine.rows[kind]])
-                    for kind in _KINDS} if theirs is not None else {}
-            found = {
-                "mode": mode, "credentials_as_of_backup": bool(as_of_backup),
-                "compared": theirs is not None, "why_not_compared": why,
-                "carried_over" if mode == CARRIED else "brought_back": _per_kind(told),
-                "made_since": {kind: count for kind, count in made.items() if count},
-                "differs": differs, "counts": _counts(store), "sessions_ended": ended,
-                "unsettled": mode != CARRIED or unseen,
-                "restored_at": timestamp(store.now()), "backup_made_at": made_at,
-                "backup": str(backup or ""), "by": str(by) if by else None,
-            }  # type: Dict[str, Any]
-            if unseen and mode == CARRIED:
-                found["why_unsettled"] = (
-                    "The store that was there was itself restored from a backup made %s "
-                    "with its keys, users and roles as of that time, and nobody had "
-                    "acknowledged that" % before.get("backup_made_at"))
-            notes = _notes()
-            notes.note(store, backup_made_at=made_at, backup=found["backup"], by=found["by"])
-            if not found["unsettled"]:
-                notes.settle(store, PART)
-            kept = dict(found)
-            kept["lineage"] = mine.lineage() + [{"restored_at": found["restored_at"],
-                                                 "backup_made_at": made_at}]
-            kept["acknowledged_at"] = kept["acknowledged_by"] = None
-            _keep(conn, kept)
-            _record_restore(store, actor, found)
-    except StoreError as err:
-        raise RestoreAccessError(
-            "The store of the backup could not be made ready for its place: %s." % err)
-    finally:
-        store.close()
-    try:
-        _one_file(staged)
-    except sqlite3.Error as err:
-        raise RestoreAccessError(
-            "The store of the backup could not be made one file again after it was made "
-            "ready: %s." % err)
+    with store.transaction() as conn:
+        if mode == CARRIED:
+            for change in plan:
+                try:
+                    change.apply(store, actor)
+                except StoreError as err:
+                    raise RestoreAccessError(
+                        "%s: %s since the backup, and that could not be put into the "
+                        "store of the backup (%s). Restore with "
+                        "--credentials-as-of-backup to take the keys, users and roles "
+                        "of the backup as they are, and take away by hand what is "
+                        "listed then." % (change.name, change.since, err))
+        ended = 0
+        for session in store.list_all("sessions"):
+            store.delete("sessions", session.id, actor=actor,
+                         detail={"reason": "restore: every session of a restored "
+                                           "store ends"})
+            ended += 1
+        for table in (_CHALLENGES, _SSO_LOGINS):
+            if _has(conn, table):
+                conn.execute("DELETE FROM %s" % table)
+        told = [change.told(mode == CARRIED) for change in plan]
+        made = {kind: len([ident for ident in theirs.rows[kind]
+                           if ident not in mine.rows[kind]])
+                for kind in _KINDS} if theirs is not None else {}
+        found = {
+            "mode": mode, "credentials_as_of_backup": seen.as_of_backup,
+            "compared": theirs is not None, "why_not_compared": seen.why,
+            "carried_over" if mode == CARRIED else "brought_back": _per_kind(told),
+            "made_since": {kind: count for kind, count in made.items() if count},
+            "differs": seen.differs, "counts": _counts(store), "sessions_ended": ended,
+            "unsettled": mode != CARRIED or seen.unseen,
+            "restored_at": timestamp(store.now()), "backup_made_at": seen.made_at,
+            "backup": str(backup or ""), "by": str(by) if by else None,
+        }  # type: Dict[str, Any]
+        if seen.unseen and mode == CARRIED:
+            found["why_unsettled"] = (
+                "The store that was there was itself restored from a backup made %s "
+                "with its keys, users and roles as of that time, and nobody had "
+                "acknowledged that" % (seen.before or {}).get("backup_made_at"))
+        if not found["unsettled"]:
+            restored.settle(store, PART)
+        kept = dict(found)
+        kept["lineage"] = mine.lineage() + [{"restored_at": found["restored_at"],
+                                             "backup_made_at": seen.made_at}]
+        kept["acknowledged_at"] = kept["acknowledged_by"] = None
+        _keep(conn, kept)
+        _record_restore(store, actor, found)
     found["changes"] = told
     return found
 
@@ -937,7 +865,7 @@ def _record_restore(store: Any, actor: Any, found: Mapping[str, Any]) -> str:
 
 
 def summary(store: Any) -> Optional[Dict[str, Any]]:
-    """What the last restore of this store did with access: what `prepare` returned
+    """What the last restore of this store did with access: what `carry` returned
     without `changes`, with `lineage` (every restore the store went through,
     `restored_at` and `backup_made_at` each) and `acknowledged_at`, `acknowledged_by`.
     None on a store that was not restored, or was restored by a release from before
@@ -960,7 +888,8 @@ def waiting(store: Any) -> Optional[Dict[str, Any]]:
     summary with `reason`, the sentence for `GET /v1/status` and Home. It waits while
     the part `credentials` of the shared note is open, and for no other reason, so
     that health, the status and Home say the same."""
-    if not _notes().waits(store, PART):
+    from . import restored
+    if not restored.waits(store, PART):
         return None
     found = summary(store) or {}
     held = _some(found.get("counts") or {})
@@ -1007,6 +936,7 @@ def acknowledge(store: Any, actor: Any = None) -> Dict[str, Any]:
     summary or None}`."""
     from trailgrep.store import timestamp
     from trailgrep.store.records import actor_dict
+    from . import restored
     with store.transaction() as conn:
         found = waiting(store)
         if found is None:
@@ -1017,7 +947,7 @@ def acknowledge(store: Any, actor: Any = None) -> Dict[str, Any]:
         kept["acknowledged_at"] = timestamp(store.now())
         kept["acknowledged_by"] = who.get("name") or who.get("id")
         _keep(conn, kept)
-        _notes().settle(store, PART)
+        restored.settle(store, PART)
         store.record_audit(actor, ACKNOWLEDGED, None, "success", {
             name: kept.get(name) for name in (
                 "mode", "restored_at", "backup_made_at", "backup", "by", "counts")})
@@ -1028,7 +958,7 @@ def acknowledge(store: Any, actor: Any = None) -> Dict[str, Any]:
 
 
 def lines(found: Optional[Mapping[str, Any]]) -> List[str]:
-    """What `trailgrep restore` prints about access, from what `prepare` returned: in
+    """What `trailgrep restore` prints about access, from what `carry` returned: in
     plain words what was carried over or came back, one line each, and what is as of
     the backup. Nothing for a restore of a database that is no store."""
     if not found:
