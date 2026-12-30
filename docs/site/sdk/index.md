@@ -172,7 +172,7 @@ API: `list`, `get`, `create`, `update`, `delete`, plus the actions of each resou
 | `client.agent` | The AI analyst |
 | `client.demo` | The demo data |
 
-The client itself has `status()`, `healthz()`, `me()`, `home()` and `push()` for a push
+The client itself has `status()`, `healthz()`, `readyz()`, `me()`, `home()` and `push()` for a push
 receiver. A test compares the SDK with the routes of the API: every route has a method,
 apart from browser sign-in, the MCP endpoint, SCIM, and the receivers that speak another
 protocol (Splunk HEC, OTLP and the Elasticsearch bulk API), which have their own clients.

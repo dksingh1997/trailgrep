@@ -515,6 +515,13 @@ class Client(object):
         """Liveness: `{"status": "ok", "time": ...}`. Needs no key."""
         return self.get("/healthz")
 
+    def readyz(self) -> Dict[str, Any]:
+        """Readiness: `{"status": "ready"}` when the database and the engine answer.
+
+        When one of them does not, the server answers 503 and this raises `ApiError`.
+        Needs no key."""
+        return self.get("/readyz")
+
     def status(self) -> Dict[str, Any]:
         """The engine, sources, rules, sinks and the server's own parts."""
         return self.get("/v1/status")
