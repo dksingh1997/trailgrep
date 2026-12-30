@@ -328,9 +328,9 @@ alert again, finds it in the digest and leaves it there: the digest names the al
 once. The same holds for an alert that a rate limit held back, and for
 [case messages](#case-messages).
 
-A process that is stopped in the normal way still sends what is queued and its open
-digests before it ends, for at most 5 seconds. What it has no time left for stays in the
-store for the next start.
+A process that is stopped in the normal way still sends what is queued, its open
+digests and the summaries of its rate limits before it ends, for at most 5 seconds. What
+it has no time left for stays in the store for the next start.
 
 That includes the alert that is being sent when the time is over. Say a destination is
 down and the alert waits for its next attempt. The wait ends, no further attempt is made,
@@ -577,11 +577,16 @@ the status `failed` and the reason `digest_failed` or `summary_failed`. See
 [Digests](#digests) and [Rate limits](#rate-limits).
 
 The reason `shutdown` says that the program stopped before the alert was delivered, and
-that no further attempt was made. The server does not write it for an alert: it keeps
-the alert in its store, and the next process sends it. A program that uses these
-functions without the server's store has no such place, so there the record with
-`shutdown` is the last word on that alert for that sink, with the attempts that were
-made.
+that no further attempt was made. The server keeps a waiting alert in its store, and the
+next process sends it. So the server writes `shutdown` in one case only: a rate limit
+held the alert back, and the store could not write that down.
+
+A program that uses these functions without the server's store has no such place. There
+the record with `shutdown` is the last word on that alert for that sink, with the
+attempts that were made. It is written for an alert in the queue, for the alert that is
+being sent, for every alert held for a digest, and for every alert a rate limit held back
+for a summary that did not go out. A rate limit remembers the first 200 alerts it holds
+back by name. It counts the others, and the log says how many of them have no record.
 
 ## Security
 

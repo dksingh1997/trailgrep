@@ -93,7 +93,9 @@ deliveries with the reason `shutdown`, one record per alert, so that it is seen 
 alert and on the health page; a kill loses what waited. The alert the worker has in its
 hands gets one such record for every sink it has no outcome for: the sink that was
 being tried, with the attempts that were made, and each sink behind it. So does every
-alert of a digest that was on its way.
+alert of a digest that was on its way, and every alert a rate limit held back for a
+summary that did not go out. A rate limit remembers the first alerts it holds back by
+name and counts the others: those are in `dropped` and in the log, not in a record.
 """
 
 from __future__ import annotations
@@ -1089,6 +1091,8 @@ class Deliverer(object):
             else:
                 tried = trying and index == 0 and hand.sinks is not None
                 attempts = list(hand.attempts) if tried else []
+                if tried and not attempts and self._other_on_its_way(hand, sink):
+                    tried = False       # the sink was sending something else first
                 if not tried or (hand.waiting and not attempts):
                     error = "The server stopped before this alert was sent."
                 elif hand.waiting:
@@ -1110,6 +1114,20 @@ class Deliverer(object):
             except Exception:  # noqa: BLE001 - the stop goes on
                 pass
         return count
+
+    def _other_on_its_way(self, hand: _Hand, sink: Dict[str, Any]) -> bool:
+        """Whether the sink the alert in hand is at is sending a digest or a summary
+        that this alert is not in: one whose window was over when the alert came. The
+        alert itself was not begun then."""
+        state = self.state
+        if state is None:
+            return False
+        identity = hand.detection.get("detection_id")
+        with state.lock:
+            flying = list(state.sending.get(_sink_id(sink)) or [])
+        return bool(flying) and not any(
+            item.get("detection_id") == identity
+            for one in flying if one["kind"] == DIGEST for item in one["alerts"])
 
     def _next(self) -> Any:
         try:
@@ -1316,14 +1334,15 @@ class Deliverer(object):
     def stop(self, timeout: float = STOP_SECONDS) -> None:
         """Stop the worker. It first sends what is queued, for at most `timeout`
         seconds: a detection that `submit` accepted is not dropped by a stop. An open
-        digest is sent in that time as well. What still waits after that time stays in
-        the journal and is given back there, so that whoever delivers next takes it up
-        at once (`waiting` counts it); without a journal it is taken off the queue and
-        out of the digests and recorded as failed deliveries (`reason: shutdown`), and
+        digest is sent in that time as well, and so is the summary of a rate limit.
+        What still waits after that time stays in the journal and is given back there,
+        so that whoever delivers next takes it up at once (`waiting` counts it).
+        Without a journal it is taken off the queue, out of the digests and out of what
+        a rate limit held back, recorded as failed deliveries (`reason: shutdown`) and
         counted in `dropped`. The alert the worker has in its hands at that moment is
         seen to in the same way (`_abandon_hand`): it is kept, or recorded for every
-        sink it has no outcome for. That also holds for a worker that was meant to run and
-        that the system gave no thread for: there is nothing to wait for. Without a
+        sink it has no outcome for. That also holds for a worker that was meant to run
+        and that the system gave no thread for: there is nothing to wait for. Without a
         worker (`start` was not called) nothing is sent here: the caller drains, and
         flushes with `flush(force=True)`."""
         timeout = max(0.0, float(timeout))
@@ -1429,56 +1448,91 @@ class Deliverer(object):
             return self._shutdown(hand, hand.at, True)
 
     def _abandon_held(self) -> int:
-        """Take the alerts that are still held for a digest out of the state. With a
-        journal they stay there, and whoever delivers next goes on with the digest
-        (`waiting`). Without one each is recorded as a delivery that failed because the
-        server stopped: the digest was in memory, and the process that starts next has
-        none. That includes a digest that is on its way at this moment and that the
-        stop cannot wait for. Returns how many were recorded so."""
+        """Take the alerts that are still held out of the state: the ones held for a
+        digest, and the ones a rate limit held back for its summary. With a journal
+        they stay there, and whoever delivers next goes on with the digest and the
+        summary (`waiting`). Without one each is recorded as a delivery that failed
+        because the server stopped: they were in memory, and the process that starts
+        next has none of them. That includes a digest or a summary that is on its way
+        at this moment and that the stop cannot wait for. An alert the journal could
+        not write when it was held back is in memory only as well, and is recorded so.
+        Returns how many were not sent."""
         state = self.state
         if state is None:
             return 0
-        if self.journal is not None:
-            with state.lock:
+        # Per sink: which kind, the alerts that are known by name, and how many.
+        lost: List[Tuple[str, str, List[Dict[str, Any]], int]] = []
+        with state.lock:
+            if self.journal is not None:
                 self.waiting += sum(len((digest or {}).get("items") or [])
                                     for digest in state.digests.values())
                 self.waiting += sum(len(items) for waiting in state.interrupted.values()
                                     for _kind, _batch, items, _total in waiting)
-                self.waiting += sum(len(flying["alerts"]) for waiting in
-                                    state.sending.values() for flying in waiting
-                                    if flying["kind"] == DIGEST)
+                self.waiting += sum(int(flying["total"]) for waiting in
+                                    state.sending.values() for flying in waiting)
                 # Memory gives way to the journal: whoever delivers next takes it from
                 # there, and so does this one when it is started again.
                 state.digests.clear()
                 state.interrupted.clear()
-                for rate in state.rates.values():
+                for sink_id, rate in state.rates.items():
+                    loose = int(rate.get("loose_count") or 0)
+                    self.waiting += max(0, int(rate.get("held_count") or 0) - loose)
+                    if loose:
+                        lost.append((sink_id, SUMMARY, list(rate.get("loose") or []), loose))
                     rate["held"], rate["held_count"] = [], 0
                     rate.pop("loose", None)
                     rate.pop("loose_count", None)
-            return 0
-        with state.lock:
-            held = [(sink_id, list((digest or {}).get("items") or []))
-                    for sink_id, digest in state.digests.items()]
-            state.digests.clear()
-            held += [(sink_id, list(flying["alerts"])) for sink_id, flying in state.give_up()
-                     if flying["kind"] == DIGEST]
-        if not any(items for _, items in held):
+            else:
+                for sink_id, digest in state.digests.items():
+                    items = list((digest or {}).get("items") or [])
+                    lost.append((sink_id, DIGEST, items, len(items)))
+                state.digests.clear()
+                for sink_id, rate in state.rates.items():
+                    lost.append((sink_id, SUMMARY, list(rate.get("held") or []),
+                                 int(rate.get("held_count") or 0)))
+                    rate["held"], rate["held_count"] = [], 0
+                recorded = self._given_up()
+                for sink_id, flying in state.give_up():
+                    # The alert in hand that filled this digest has its record: the
+                    # stop wrote it when it took the alert over.
+                    items = [item for item in flying["alerts"] if flying["kind"] != DIGEST
+                             or (sink_id, item.get("detection_id")) != recorded]
+                    lost.append((sink_id, flying["kind"], items, int(flying["total"])
+                                 - (len(flying["alerts"]) - len(items))))
+        lost = [entry for entry in lost if entry[3] > 0]
+        if not lost:
             return 0
         known: Dict[Any, Dict[str, Any]] = {}
         try:
             for sink in self.sinks():
-                known[sink.get("id") or sink.get("name")] = sink
+                known[_sink_id(sink)] = sink
         except Exception:  # noqa: BLE001 - the stop goes on, the records name the id
             pass
         count = 0
-        for sink_id, items in held:
+        for sink_id, kind, items, total in lost:
             sink = known.get(sink_id) or {}
-            count += len(items)
-            self.dropped += len(items)
+            count += total
+            self.dropped += total
             _lost_alerts(self.store, items, {
                 "sink_id": sink_id, "sink_name": sink.get("name"),
-                "sink_type": sink.get("type")}, "shutdown", DIGEST_STOPPED)
+                "sink_type": sink.get("type")}, "shutdown", _STOPPED[kind])
+            if total > len(items):
+                # A rate limit counts every alert it holds back and remembers the
+                # first of them: the others have no name here.
+                self._say("delivery: %d alert(s) that the rate limit of the sink %s held "
+                          "back were not sent, and %d of them have no delivery record "
+                          "that says so" % (total, sink.get("name") or sink_id,
+                                            total - len(items)))
         return count
+
+    def _given_up(self) -> Optional[Tuple[str, Any]]:
+        """The sink and the detection of the alert in hand that a stop took over while
+        its sink was at work: that alert has its record for that sink."""
+        hand = self._hand
+        if hand is None or not hand.given_up or hand.sinks is None \
+                or hand.at >= len(hand.sinks):
+            return None
+        return _sink_id(hand.sinks[hand.at]), hand.detection.get("detection_id")
 
     @property
     def running(self) -> bool:
