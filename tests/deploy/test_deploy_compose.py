@@ -285,6 +285,105 @@ def test_healthcheck_exit_codes_without_a_socket():
     assert module.main({}, opener=refused) == 1
 
 
+NODE_PAIR = {"TRAILGREP_CLUSTER_TLS_CERT": "/etc/trailgrep/node/tls.crt",
+             "TRAILGREP_CLUSTER_TLS_KEY": "/etc/trailgrep/node/tls.key"}
+
+
+def https_only(seen):
+    """A listener that speaks TLS: a plain request never gets an answer."""
+    def opener(url, timeout=None, **options):
+        seen.append(url)
+        if not url.startswith("https://") or "context" not in options:
+            raise OSError("plain HTTP sent to a TLS listener")
+        return FakeResponse(200)
+    return opener
+
+
+@pytest.mark.parametrize("command, role", [
+    (b"trailgrep\0node\0search\0--listen\x000.0.0.0:8291\0", "reader"),
+    (b"/sbin/docker-init\0--\0trailgrep\0node\0search\0", "reader"),
+    (b"python\0-m\0trailgrep\0node\0ingest\0s3://logs/raw\0", "writer"),
+    (b"/bin/sh\0-c\0exec trailgrep node search --workers 4\0", "reader"),
+    (b"trailgrep\0serve\0", None),
+    (b"trailgrep\0node\0status\0s3://logs/raw\0", None),
+    (b"node\0", None),
+    (b"", None),
+    (None, None),
+])
+def test_healthcheck_reads_the_role_from_the_command_of_the_container(command, role):
+    assert load_healthcheck().role_of(command) == role
+
+
+def test_healthcheck_without_a_role_probes_a_tls_reader_over_https():
+    """The image's own HEALTHCHECK passes no role. A search node started from the
+    image with the node certificate pair listens with TLS: asked over plain HTTP it
+    never answers, and an orchestrator would restart a healthy node in a loop."""
+    module = load_healthcheck()
+    environ = dict(NODE_PAIR, TRAILGREP_LISTEN="0.0.0.0:8291")
+    seen = []
+    command = b"trailgrep\0node\0search\0--listen\x000.0.0.0:8291\0"
+    assert module.main(dict(environ), opener=https_only(seen), command=command) == 0
+    assert seen == ["https://127.0.0.1:8291/healthz"]
+    # The same check as the shipped Compose file spells it.
+    assert module.main(dict(environ), opener=https_only(seen), role="reader") == 0
+    # The API server of that environment has no certificate pair of its own.
+    del seen[:]
+    assert module.main(dict(environ), opener=https_only(seen), command=b"trailgrep\0serve\0") == 1
+    assert seen == ["http://127.0.0.1:8291/healthz"]
+
+
+def test_healthcheck_of_the_image_reads_the_first_process(tmp_path, monkeypatch):
+    """With no argument and the process's own environment: `/proc/1/cmdline`."""
+    module = load_healthcheck()
+    line = tmp_path / "cmdline"
+    line.write_bytes(b"trailgrep\0node\0search\0--listen\x000.0.0.0:8291\0")
+    monkeypatch.setattr(module, "COMMAND", str(line))
+    for name in ("TRAILGREP_TLS_CERT", "TRAILGREP_TLS_KEY", "TRAILGREP_NODE_METRICS_LISTEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in dict(NODE_PAIR, TRAILGREP_LISTEN="0.0.0.0:8291").items():
+        monkeypatch.setenv(name, value)
+    seen = []
+    assert module.main(opener=https_only(seen)) == 0
+    assert seen == ["https://127.0.0.1:8291/healthz"]
+    # Where the command cannot be read the check is what it was: the API server,
+    # or a writer when it has a metrics listener.
+    monkeypatch.setattr(module, "COMMAND", str(tmp_path / "absent"))
+    assert module.command_line() is None
+    del seen[:]
+    assert module.main(opener=https_only(seen)) == 1
+    assert seen == ["http://127.0.0.1:8291/healthz"]
+
+
+def test_healthcheck_role_argument_wins_and_a_writer_needs_its_listener():
+    module = load_healthcheck()
+    seen = []
+
+    def healthy(url, timeout=None, **options):
+        seen.append(url)
+        return FakeResponse(200)
+
+    reader = b"trailgrep\0node\0search\0"
+    writer = b"trailgrep\0node\0ingest\0s3://logs/raw\0"
+    environ = {"TRAILGREP_LISTEN": "0.0.0.0:8280", "TRAILGREP_NODE_METRICS_LISTEN": "0.0.0.0:8292"}
+    assert module.main(dict(environ), opener=healthy, role="planner", command=reader) == 0
+    assert module.main(dict(environ), opener=healthy, command=writer) == 0
+    assert module.main(dict(environ), opener=healthy, command=reader) == 0
+    assert seen == ["http://127.0.0.1:8280/healthz", "http://127.0.0.1:8292/healthz",
+                    "http://127.0.0.1:8280/healthz"]
+    # An ingest node listens nowhere unless it serves its metrics.
+    del seen[:]
+    assert module.main({"TRAILGREP_LISTEN": "0.0.0.0:8280"}, opener=healthy, command=writer) == 1
+    assert seen == []
+    assert module.main(dict(environ), opener=healthy, role="scheduler") == 1
+    assert seen == []
+
+
+def test_the_image_healthcheck_passes_no_role():
+    """So it has to find the role itself (see the tests above)."""
+    check, = [words for name, words in dockerfile_instructions() if name == "HEALTHCHECK"]
+    assert check.endswith('CMD ["python", "/opt/trailgrep/healthcheck.py"]')
+
+
 def dockerfile_instructions():
     """`(instruction, arguments)` pairs, with backslash continuations joined."""
     found = []

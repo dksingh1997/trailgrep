@@ -7,15 +7,17 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "No successful scrape from {{ $labels.instance }}. Check VM, route and token."
+      # Every target of a scraped role is down. A role with no scrape job is not part of
+      # this fleet: one that runs no ingest nodes has no writer job. Every fleet has a
+      # planner, so a planner job with no target at all pages too.
       - alert: TrailgrepRoleUnavailable
         expr: |
-          (sum(up{job="trailgrep-planner"}) or vector(0)) == 0
-          or (sum(up{job="trailgrep-reader"}) or vector(0)) == 0
-          or (sum(up{job="trailgrep-writer"}) or vector(0)) == 0
+          sum by (job) (up{job=~"trailgrep-(planner|reader|writer)"}) == 0
+          or absent(up{job="trailgrep-planner"})
         for: 45s
         labels: {severity: critical}
         annotations:
-          summary: "A Trailgrep role has no reachable targets. Check inventory and scrape health."
+          summary: "No reachable target for {{ $labels.job }}. Check inventory and scrape health."
       # Match the intended inventory in prometheus.yml, including removed targets.
       - alert: TrailgrepInventoryMissing
         expr: |
@@ -74,6 +76,14 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Search work is stalled, queued or repeatedly rejected on {{ $labels.instance }}."
+      # Chunks that no reader took: every reader was down, at capacity or refused the
+      # planner. A reader that requires the signed body digest refuses a planner from
+      # a release before it, so this also shows a planner that was upgraded too late.
+      - alert: TrailgrepPlannerReadsChunks
+        expr: increase(trailgrep_search_local_fallback_chunks_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The planner on {{ $labels.instance }} read chunks itself. Check that readers are up, have capacity, share the cluster key and were upgraded after the planner."
       - alert: TrailgrepHighCPU
         expr: rate(trailgrep_node_cpu_usage_seconds_total[2m]) / trailgrep_node_cpu_limit_cores > 0.9
         for: 5m

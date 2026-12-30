@@ -113,8 +113,8 @@ is the same as without nodes.
 | `TRAILGREP_STORAGE_MAX_READS` | Every storage client | 32 | Concurrent HTTP reads, 1 to 1,024, including streams until consumed or closed |
 | `TRAILGREP_STORAGE_MAX_WRITES` | Every storage client | 8 | Concurrent writes, 1 to 1024 |
 | `TRAILGREP_STORAGE_MAX_CONTROL` | Every storage client | 2 | Separate slots for lease operations, 1 to 256 |
-| `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` | System queries | 2 | Scheduled searches per process, 1 to 256 |
-| `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` | System queries | 120 | Scheduled query deadline, 1 to 3600 seconds |
+| `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` | System queries | 2 | Scheduled searches that run at once per process, 1 to 256. Up to 64 more wait in arrival order for a permit |
+| `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` | System queries | 120 | Scheduled query deadline, 1 to 3600 seconds. It covers the wait for a permit and the search |
 | `TRAILGREP_PRESSURE_MEMORY_PERCENT` | All nodes | 90 | Memory threshold, 10 to 100 percent |
 | `TRAILGREP_PRESSURE_CPU_PERCENT` | All nodes | 80 | Throttled CPU periods, 1 to 100 percent |
 | `TRAILGREP_PRESSURE_CPU_LOST_MS` | All nodes | 500 | Milliseconds throttled per second, 1 to 60000 |
@@ -376,6 +376,7 @@ so stop every node of a job before you upgrade them.
 | The commit record of an index is lost, or the index was copied without it | Searches of that index fail and say so. Put the record back from a copy. `trailgrep engine repair --index NAME` stops and changes nothing; with `--without-record` it writes a record from the segments that are stored, which can bring back events that were deleted |
 | An index is deleted and created again while a search node keeps its listing of it | The node asks for the commit record of its listing by name, finds it gone, and lists the new index |
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
+| The job folder or the index is put back from a copy that is older than the other | The nodes ingest nothing for that part. The command prints `The node stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the job and index from the same snapshot.` and ends with status 1. Under `Restart=on-failure` the unit starts again every 5 seconds and stops the same way, so stop it. Restore the job and the index from the same snapshot and start the nodes again. `--forget` is not the way back: the nodes would read every file again and every event in the index would be stored a second time |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter. Startup and incompatible job errors still stop the worker |
 | A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
@@ -788,7 +789,12 @@ not found. The figures are in `bench/results/chunk-engine-containers.json`.
 ## Limits
 
 - Signing authenticates requests. Use HTTPS and strict cluster TLS for encryption.
-  Deploy planners and readers together when upgrading the signed budget and reuse headers.
+- Upgrade the planner first and the readers after it. A reader of this release
+  requires the signed body digest (`X-Trailgrep-Content-SHA256`) and refuses a
+  planner of an earlier release. That planner then reads every chunk itself:
+  answers stay complete, searches are slower and `TrailgrepPlannerReadsChunks`
+  warns. A planner of this release works with earlier readers. To go back, take
+  the readers back first and the planner last.
 - A reader admits up to `TRAILGREP_READER_MAX_INFLIGHT` active requests and
   `TRAILGREP_READER_QUEUE_SIZE` waiting requests. A saturated reader may reject
   work before either count is reached if the byte allowance is exhausted.

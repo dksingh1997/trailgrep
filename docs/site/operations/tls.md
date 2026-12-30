@@ -197,6 +197,13 @@ uses HTTPS on its optional monitoring port. A missing certificate or key stops
 startup in strict mode. Without strict mode, setting both files also enables TLS.
 Update health checks and scrapers to use HTTPS and verify the certificate name.
 
+The health check of the container image follows the role by itself. It reads the
+role from the command the container runs: `trailgrep node search` is a reader and
+`trailgrep node ingest` is a writer. A node of either role with the certificate and
+key set is probed over HTTPS on the loopback address. When a wrapper script starts
+the node, name the role: `python /opt/trailgrep/healthcheck.py reader`. The roles
+are `planner`, `reader` and `writer`.
+
 Set `TRAILGREP_CLUSTER_REQUIRE_TLS=1` on every planner to reject plaintext reader
 addresses. Use `https://` in `TRAILGREP_CHUNK_SEARCH_NODES`. For a private CA,
 set `SSL_CERT_FILE` on the planner to a bundle containing the private CA and the

@@ -196,7 +196,11 @@ Use these repository files to configure an independent monitoring host.
    `TrailgrepInventoryMissing` to match the intended inventory. The three-VM
    example expects one planner, three readers and three writers. For default
    Compose with ingestion active, set both replica counts to two in the rule
-   and its summary, then list each replica separately in the scrape targets. Keep the
+   and its summary, then list each replica separately in the scrape targets.
+   A fleet that runs no ingest nodes removes the `trailgrep-writer` job and the
+   writer clause of that rule. `TrailgrepRoleUnavailable` needs no change. It pages
+   when every target of a scraped role is down, and when the planner job has no
+   target. A role without a scrape job is not part of the fleet. Keep the
    `integrity_survey: enabled` label only on planners running the survey job. Merge the
    jobs and rule file reference into an existing installation if appropriate.
 3. Check with `promtool check config prometheus.yml` and
@@ -219,6 +223,10 @@ and does not include historical retained index space. Counters from spawned
 workers survive worker replacement while the parent lives. Worker rows are
 sampled without stopping active processes. They are operational measurements,
 never a substitute for auditing the durable receipts and index.
+
+`trailgrep_storage_rejected_total` counts storage requests that got no slot in
+time. The slots are `TRAILGREP_STORAGE_MAX_READS`, `TRAILGREP_STORAGE_MAX_WRITES`
+and `TRAILGREP_STORAGE_MAX_CONTROL`. Every role reports it, from zero.
 
 `trailgrep_writer_checkpoint_rechecks_total` counts inconclusive checkpoint reads
 before the writer takes a partition lease. The writer discards this read and must
@@ -262,6 +270,16 @@ The wait histogram includes refusals. Check `trailgrep_lock_refusals_total`
 for failed nonblocking acquisitions and busy timeouts. These can include
 normal maintenance that yielded to another worker. Storage errors are tracked
 separately. None of the lock labels contains an index name or a database path.
+
+`TrailgrepPlannerReadsChunks` warns when
+`trailgrep_search_local_fallback_chunks_total` rises. No reader took those chunks,
+so the planner read them itself: every reader was down, at capacity or refused the
+request. The answer is still complete. The planner spends its own memory and CPU
+on work that belongs to the readers. A reader of this release refuses a planner
+of an earlier one, so the warning also shows a planner that was upgraded after
+its readers. See the upgrade order under Limits in
+[Several machines](several-machines.md). The planner
+reports this counter as zero from its start, so the first such chunk is visible.
 
 `trailgrep_search_recovery_seconds` records a successful scan or page batch
 that lost a reader. It starts at the first failure and ends after validating
@@ -320,8 +338,9 @@ monitor and the writer must see the same files.
      --timeout 120
    ```
 
-4. Exit 0 requires one exact result. Exit 1 means the probe failed or timed
-   out. Exit 2 means invalid arguments or output failure. Schedule every five
+4. Exit 0 requires one exact result and a removed source object. Exit 1 means
+   the probe failed, timed out or could not remove its object. Exit 2 means
+   invalid arguments or output failure. Schedule every five
    minutes with a supervisor's hard timeout of three minutes to bound even
    a blocked upload. Do not overlap attempts. Start node_exporter with
    `--collector.textfile.directory=/var/lib/node_exporter/textfile_collector`
@@ -330,8 +349,13 @@ monitor and the writer must see the same files.
    replacing the target with that proxy. Verify the job is up and
    `trailgrep_canary_last_attempt_timestamp_seconds` advances. Then add
    `canary.rules.yml` to `rule_files`, check the configuration and reload.
+   `TrailgrepCanaryCleanup` is a warning of its own: give it a route in
+   Alertmanager, or it follows your default route.
    A failed source deletion after a successful check raises a cleanup warning.
+   That run still writes `trailgrep_canary_ok 1` and the measured time, so the
+   slow-search warning keeps working.
    Transport failures, including DNS and TLS errors, retry until the deadline.
+   So does a 200 answer that ends before its declared length.
    Investigate an unavailable API separately from a successful query with zero matches.
    The result label distinguishes configuration, upload, API, availability,
    timeout, incomplete answers, duplicates and cleanup failures.
@@ -360,6 +384,27 @@ monitor and the writer must see the same files.
   this page. Use the [health API](health.md) for those.
 - The metrics token cannot be limited to an address. Restrict who can reach the page
   at the network or the proxy if the token is not enough.
+
+### Readers the planner knows
+
+A planner that is told of search nodes reports three gauges about them.
+
+| Series | Meaning |
+|---|---|
+| `trailgrep_search_reader_addresses` | Addresses named in `TRAILGREP_CHUNK_SEARCH_NODES` |
+| `trailgrep_search_readers_known{state="ready"}` | Readers that took work at the last look |
+| `trailgrep_search_readers_known{state="busy"}` | Readers that answered the last look at capacity |
+| `trailgrep_search_readers_look_age_seconds` | Seconds since that look |
+
+A search makes the looks, at most one every 10 seconds. A scrape asks no reader.
+An idle planner therefore keeps the count of its last look, and the age grows.
+Before the first search both counts are zero and the age is absent. A plain HTTP
+address can stand for several readers, one for each address behind its name. An
+HTTPS address is one reader. A planner without search nodes reports none of these.
+
+To check the readers now, run `trailgrep engine show` with the planner's
+environment. It asks every named address and prints one line for each reader:
+its worker count, `at capacity` or `does not answer`.
 
 ### Planner connections to readers
 

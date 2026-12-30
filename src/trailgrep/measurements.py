@@ -262,6 +262,9 @@ def snapshot(role: str) -> list:
     if role in ("reader", "planner"):
         events.setdefault("search_rejected_total", {}).setdefault((), 0)
     if role == "planner":
+        # Chunks the planner reads itself are rare: without a zero the first of them
+        # would be the first sample, and an increase needs one before it.
+        events.setdefault("search_local_fallback_chunks_total", {}).setdefault((), 0)
         for kind in ("new", "reused"):
             events.setdefault("search_reader_connections_total", {}).setdefault((("kind", kind),), 0)
         for outcome in sorted(_SEARCH):

@@ -144,7 +144,15 @@ def test_the_example_env_file_offers_what_the_cluster_file_reads():
     read = set(match.group(1) for match in _REFERENCE.finditer(COMPOSE_TEXT))
     passed = set(name for service in COMPOSE["services"].values()
                  for name, value in service["environment"].items() if value is None)
-    assert read | passed == offered, sorted((read | passed) ^ offered)
+    # The TLS overlay is used with the same `.env`: what it reads is offered there too.
+    overlay = set(match.group(1) for match in _REFERENCE.finditer(
+        lib.read(os.path.join(DOCKER, "docker-compose.cluster-tls.yml"))))
+    assert overlay == {"CLUSTER_TLS_DIR", "TLS_READERS"} and not overlay & (read | passed)
+    assert read | passed | overlay == offered, sorted((read | passed | overlay) ^ offered)
+    from trailgrep.cluster.remotefan import parse_nodes
+    example = re.search(r"(?m)^# TLS_READERS=(\S+)$", COMPOSE_ENV).group(1)
+    assert len(parse_nodes(example)) == 2 and all(
+        node.startswith("https://") and node.endswith(":8291") for node in parse_nodes(example))
     assert lib.used_variables(COMPOSE_TEXT) | lib.used_variables(COMPOSE_ENV) <= \
         lib.known_variables()
     # What was run is said with its date, and so is what was not.
