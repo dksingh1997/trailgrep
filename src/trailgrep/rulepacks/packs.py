@@ -97,7 +97,8 @@ def _read_yaml(path: str) -> Any:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             return yaml.load(handle, Loader=_LOADER)
-    except (OSError, yaml.YAMLError) as err:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as err:
+        # UnicodeDecodeError: a file saved in another encoding than UTF-8.
         raise PackError("%s cannot be read: %s" % (path, err))
 
 

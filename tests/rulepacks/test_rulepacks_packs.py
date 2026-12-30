@@ -122,6 +122,17 @@ def test_load_pack_reports_a_broken_rule_file(root):
     assert "broken.yaml" in str(caught.value) and caught.value.code == "invalid"
 
 
+@pytest.mark.parametrize("name", ["trail/latin.yaml", "pack.yaml"])
+def test_a_pack_file_that_is_not_utf8_is_named_and_refused(root, name):
+    # Saved in another encoding by an editor: the answer names the file, as for YAML
+    # that does not parse, and is not an error of the server.
+    with open(os.path.join(root, "demo", name), "wb") as handle:
+        handle.write(b"id: demo.trail.latin\nname: caf\xe9\nseverity: high\nquery: 'a:b'\n")
+    with pytest.raises(packs.PackError) as caught:
+        packs.load_pack("demo", root)
+    assert os.path.basename(name) in str(caught.value) and caught.value.code == "invalid"
+
+
 def test_duplicate_rule_ids_in_a_pack_are_refused(root):
     with open(os.path.join(root, "demo", "trail", "copy.yaml"), "w") as handle:
         yaml.safe_dump(rule("deleted"), handle)
