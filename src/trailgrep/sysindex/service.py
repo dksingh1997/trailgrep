@@ -15,6 +15,11 @@ the flush and the drain of the outbox of one round `FLUSH_SECONDS` each in all, 
 What a server has buffered when it stops while the engine is away is not lost with it:
 `keep` writes it to the store, and the tick of the server that runs next writes it to
 its index from there (`drain_kept`). It leaves the store when the engine has it.
+What waits in the store when a server begins its work may be in the index already,
+without the store knowing: the server before stored it and was killed before it could
+say so, or wrote nothing down (an older release), or the store is a backup that was
+restored beside an index that went on. Those events are looked for in the index before
+they are sent (`_marked`, `trailgrep.sysindex.writer.Doubt`); what comes after is not.
 The event shapes are in `trailgrep.sysindex.events`; buffering and retry in
 `trailgrep.sysindex.writer`; roll-ups and the cost estimate in `trailgrep.sysindex.usage`.
 """
@@ -23,7 +28,7 @@ import os
 import threading
 import time
 from collections import deque
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.store.outbox import MAX_BODY_BYTES, Outbox
 from trailgrep.store.usage import USAGE_METRICS
@@ -32,7 +37,7 @@ from . import events as shapes
 from . import usage as rollups
 from .journal import Journal
 from .names import AUDIT, DETECTIONS, SYSTEM_INDEXES, USAGE, SystemIndex, resolve_index
-from .writer import Writer, seconds_setting
+from .writer import Doubt, Writer, seconds_setting
 
 NAME = "sysindex"
 TICK_SECONDS = 5
@@ -60,6 +65,17 @@ KEPT_MESSAGES = 50                         # written in one tick, per index
 NO_PRICE_TABLE = ("Amounts are turned off in the `pricing` setting, so the lines carry GB "
                   "only. Save a price table there, or remove the setting to see the list "
                   "price of the hosted service.")
+
+
+#: The part of the note of a restore that this service settles.
+RESTORED_PART = "audit"
+
+
+def _restore_note() -> Any:
+    """The module that keeps the note a restore leaves in the store. Imported when it
+    is used: `trailgrep.server` imports this package."""
+    from trailgrep.server import restored
+    return restored
 
 
 def _count(value: Any) -> int:
@@ -168,6 +184,13 @@ class SysIndexService(object):
         # The creation of an index that is with the engine: its name, its thread and
         # what became of it. One at a time, so a hung engine holds one thread.
         self._creating = None  # type: Optional[tuple]
+        # The line between what waited in the store when this server began its work
+        # and what came after (`_marked`): the largest id of the audit outbox then,
+        # and that moment. None until the first pass.
+        self._doubt = None  # type: Optional[Tuple[int, float]]
+        #: Whether the store was restored from a backup and its audit outbox has not
+        #: been compared with `_audit` since (`_restored_open`). None: not read yet.
+        self._restored = None  # type: Optional[bool]
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -259,7 +282,64 @@ class SysIndexService(object):
         return True
 
     def start(self) -> None:
+        # What waits in the store now may have been sent by the server before.
+        self._doubt = None
+        self._restored = None
         self.ensure_indexes()
+
+    def _marked(self) -> Tuple[int, float]:
+        """The line between what waited in the store when this server began its work
+        and what came after: the largest id of the audit outbox at its first pass
+        after `start` (0 when nothing waited), and that moment.
+
+        Of an event at or before the line this server cannot say that the index is
+        without it. The server that ran before may have stored it and been killed
+        before it took it out of the store; an older release wrote no such request
+        down; and a store that was restored from a backup holds what waited when the
+        backup was made, beside an index that went on. Such an event is looked for in
+        the index before it is sent. An event behind the line was recorded while this
+        server did the work, and costs no question."""
+        marked = self._doubt
+        if marked is None:
+            marked = self._doubt = (self.store.last_audit_id() or 0, self.now())
+        return marked
+
+    def _restored_open(self) -> bool:
+        """Whether the store was restored from a backup and its audit outbox has not
+        been compared with `_audit` since: the part `audit` of the note a restore
+        leaves in the store (`trailgrep.server.restored`) is open.
+
+        A restored store says what waited when the backup was made; the index went
+        on, and has most of it. While the part is open every event the pass reads is
+        looked for in `_audit` before it is sent, and the pass that got through the
+        whole outbox that way settles the part, in the transaction that takes its
+        last events out of the store. The note is read at the first pass after
+        `start` and then only while it is open, so a server that was not restored
+        reads it once. A note that cannot be read is read again at the next pass."""
+        if self._restored is None:
+            try:
+                self._restored = bool(_restore_note().waits(self.store, RESTORED_PART))
+            except Exception as err:  # noqa: BLE001 - the store is away: next pass
+                self._problem("the note of a restore could not be read: %s: %s"
+                              % (type(err).__name__, err))
+                return False
+        return self._restored
+
+    def _doubted(self, raws: List[Mapping], docs: List[Dict[str, Any]], ids: List[int],
+                 moment: float, every: bool = False) -> Optional[Doubt]:
+        """What the writer is told of one read of the audit outbox: which of its
+        events waited when this server began (`_marked`), since when nobody else can
+        have sent them, and the time range that holds them. None when none did.
+        every: all of them are in doubt, the store was restored (`_restored_open`)."""
+        mark, since = self._marked()
+        old = [number for number, one in enumerate(ids) if every or one <= mark]
+        if not old:
+            return None
+        span = None
+        if all(shapes.own_time(raws[number], moment) for number in old):
+            span = shapes.time_span(docs[number]["_time"] for number in old)
+        start, end = span or (None, None)
+        return Doubt([docs[number]["_id"] for number in old], since, start, end)
 
     def stop(self) -> None:
         """Last chance to write what is buffered: one more round, waited for no longer
@@ -409,8 +489,11 @@ class SysIndexService(object):
         stop or a kill at any moment loses nothing of it: the server that runs next
         finds the message, asks the engine about the request that is written down, and
         sends what is not stored. Two servers that find the same message publish it
-        once. With an engine that cannot name a request before it stores it, a kill
-        between its answer and the removal sends the message again.
+        once. The events of every message are looked for in the index before they are
+        sent (`trailgrep.sysindex.writer.Doubt`), so a message is written once also
+        where nothing is written down: with an engine that cannot name a request
+        before it stores it, after a kill between its answer and the removal, and in a
+        store that was restored from a backup which held the message.
 
         One call waits for the engine no longer than the writer's `flush_seconds` in
         all, and writes `KEPT_MESSAGES` of an index at most; the rest is the next
@@ -420,6 +503,7 @@ class SysIndexService(object):
         for entry in SYSTEM_INDEXES:
             index = entry.index
             for row in self.kept.take(KEPT_TOPIC + index, KEPT_MESSAGES):
+                since = self._marked()[1]
                 left = until - time.monotonic()
                 if left <= 0:
                     return written
@@ -432,7 +516,8 @@ class SysIndexService(object):
                                   "holds no events and was removed" % index)
                 elif not self.writer.send(index, events, within=left,
                                           waiting=lambda seq=seq: self.kept.begin(seq),
-                                          scope=_scope(index, seq)):
+                                          scope=_scope(index, seq),
+                                          doubt=self._kept_doubt(events, since)):
                     if self.writer.unsure(index, events):
                         continue        # the engine cannot tell of it: the next may go
                     break               # the engine fails: the next tick tries again
@@ -441,6 +526,15 @@ class SysIndexService(object):
                     self.writer.settled(index, events)
                 written += len(events)
         return written
+
+    @staticmethod
+    def _kept_doubt(events: List[Dict[str, Any]], since: float) -> Doubt:
+        """What the writer is told of a message a stopped server left: every event
+        of it may be in the index already. A server sent it and was killed before it
+        took it out of the store, or the store is a backup that held it. Messages are
+        left at a stop only, so the question costs the usual writing nothing."""
+        start, end = shapes.time_span(event.get("_time") for event in events) or (None, None)
+        return Doubt(None, since, start, end)
 
     def _problem(self, message: str) -> None:
         if message != self._last_error:
@@ -507,9 +601,16 @@ class SysIndexService(object):
     def drain_outbox(self, now: Optional[float] = None) -> int:
         """Move the store's audit outbox into the `_audit` index. Returns how many events
         were acknowledged. An event leaves the outbox only after the engine accepted it,
-        so an engine failure loses nothing; the next tick tries again. An event that
-        cannot be put into the shape of the index was not sent and stays in the outbox
-        too: the log says so at every pass, and the events behind it are written.
+        so an engine failure loses nothing; the next tick tries again.
+
+        Two kinds of event stay in the outbox while the pass reads on behind them,
+        oldest first, so that neither keeps a later event out of the index. An event
+        that cannot be put into the shape of the index was not sent: the log says so
+        at every pass. An event of a request the engine cannot tell of is held, asked
+        about at every pass and never sent again on a guess; what is behind it is
+        written again once the writer writes to the index (`unsure_seconds`). Asked
+        later, the engine says "stored", and the event leaves the outbox at that pass,
+        or "not stored", and it is sent then, once, from its place at the front.
 
         An event is stored once, also when the process stops or is killed between the
         engine's answer and the acknowledgement, and when a second process holds the
@@ -517,42 +618,109 @@ class SysIndexService(object):
         engine publishes it (`trailgrep.sysindex.journal`), asks about what is written
         down before it sends, and the record goes with the acknowledgement.
 
+        A store that was restored from a backup is not trusted at all: until its
+        outbox has been compared with `_audit` every event it reads is looked for
+        there first, and the pass that got to the end of the outbox with every
+        question answered settles the part `audit` of the restore's note in the
+        transaction of its acknowledgement (`_restored_open`). A look that was not
+        complete settles nothing, and the next pass looks again.
+
+        Where nothing is written down the index itself is asked. The events that
+        waited when this server began its work (`_marked`) are looked for in `_audit`
+        by their `_id` before they are sent, and the ones it has leave the outbox
+        without being sent: after a server of a release that wrote no request down,
+        after a kill on an engine or an index that names no request, and after a
+        restore of the store. An event recorded since then is not asked for.
+
         One call waits for the engine no longer than the writer's `flush_seconds` in
         all, however many batches the outbox holds; the rest is the next tick's."""
         moment = self.now() if now is None else float(now)
         until = time.monotonic() + self.writer.flush_seconds
         moved = 0
+        self._marked()      # the first pass draws the line, also when nothing waits
+        restored = self._restored_open()
+        asked = True        # every question of this pass to the index was answered
+        behind = None       # type: Optional[int]      # the last outbox id that was read
+        head = None         # type: Optional[frozenset] # the `_id`s of the first read
         for _ in range(OUTBOX_ROUNDS):
             if time.monotonic() >= until:
                 break
-            waiting = self.store.drain_audit(OUTBOX_BATCH)
-            if not waiting:
+            read = self.store.drain_audit(OUTBOX_BATCH) if behind is None \
+                else self.store.drain_audit(OUTBOX_BATCH, after=behind)
+            if not read:
+                if restored and asked and self.writer.asks(AUDIT):
+                    self._settle_restored()     # the pass read to the end of the outbox
                 break
-            docs, ids = [], []
-            for event in waiting:
+            behind = read[-1]["id"]
+            docs, ids, raws = [], [], []
+            for event in read:
                 try:
                     docs.append(shapes.finish(shapes.audit_event(event, moment), moment))
                     ids.append(event["id"])
+                    raws.append(event)
                 except ValueError as err:
                     self._problem("an audit outbox event could not be indexed and stays "
                                   "in the outbox: %s" % (err,))
-            if not ids:
-                break                   # nothing of what was read can be sent
-            if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
-                                    within=until - time.monotonic()):
-                break
-            with self.store.transaction():
-                moved += self.store.ack_audit(ids)
-                self.writer.settled(AUDIT, docs)
-            if len(waiting) < OUTBOX_BATCH:
+            if head is None:
+                head = frozenset(doc["_id"] for doc in docs)
+            if ids and not self.writer.send(
+                    AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
+                    within=until - time.monotonic(),
+                    where=dict((doc["_id"], one) for doc, one in zip(docs, ids)),
+                    present=lambda row, head=head: self._waits(row, head),
+                    doubt=self._doubted(raws, docs, ids, moment, every=restored)):
+                states = self.writer.state(AUDIT, docs)
+                if any(state is False for state in states):
+                    break               # the engine fails or is not through: next tick
+                # Every event of this read is written, or is one the engine cannot
+                # tell of. The written ones go; the pass reads on behind the others.
+                docs = [doc for doc, state in zip(docs, states) if state]
+                ids = [one for one, state in zip(ids, states) if state]
+            asked = asked and self.writer.asks(AUDIT)
+            last = len(read) < OUTBOX_BATCH
+            if ids or (last and restored and asked):
+                with self.store.transaction():
+                    if ids:
+                        moved += self.store.ack_audit(ids)
+                        self.writer.settled(AUDIT, docs)
+                    if last and restored and asked:
+                        self._settle_restored()
+            if last:
                 break
         return moved
+
+    def _settle_restored(self) -> None:
+        """The audit outbox of a restored store has been compared with `_audit`: say
+        so in the note of the restore, in the caller's transaction when it has one,
+        so that the note and the events that left the outbox are kept or undone
+        together. Not while messages a stopped server left for `_audit` still wait:
+        they are of the restored store too."""
+        if self.kept.backlog(KEPT_TOPIC + AUDIT):
+            return
+        if _restore_note().settle(self.store, RESTORED_PART):
+            self._say("sysindex: the audit events that waited in the restored store "
+                      "were compared with the _audit index; the ones it had were not "
+                      "written a second time")
+        self._restored = None       # read again: the transaction may yet be undone
 
     def _wait(self, ids: List[int]) -> bool:
         """Whether every one of these outbox events still waits in the store. Asked by
         the writer in the transaction that writes a request down: events that another
         process has written and acknowledged meanwhile are not published again."""
         return len(self.store.audit_events(ids)) == len(ids)
+
+    def _waits(self, row: Any, head: frozenset) -> bool:
+        """Whether an event of a request that is written down (`journal.Claim`) still
+        waits in the audit outbox. Asked by the writer before it sends: a record whose
+        events have all left the outbox goes.
+
+        The record names the outbox rows of its events, and an outbox id is never
+        given twice. A record without them was written by a server that read no
+        further than the oldest events of the outbox, so its events, while they wait,
+        are among the first that a pass reads (`head`: their `_id`s)."""
+        if row.where is not None:
+            return bool(self.store.audit_events(row.where))
+        return bool(head.intersection(row.ids))
 
     def flush(self) -> bool:
         """Send everything that is buffered now. True when nothing is left waiting."""

@@ -193,24 +193,43 @@ class AuditMixin:
             return self._audit_event(conn, who, action, scrub(resource) if resource else None,
                                      outcome, detail)
 
-    def drain_audit(self, limit: int = 500) -> List[Dict[str, Any]]:
+    def drain_audit(self, limit: int = 500, after: Optional[int] = None) -> List[Dict[str, Any]]:
         """The oldest events not yet acknowledged, oldest first.
 
         Each event is the document to index, plus `id`: the outbox id to pass to
         `ack_audit`. Draining does not remove anything; a second call before the ack
         returns the same events.
+
+        after: an outbox id: only the events behind it. A drainer that leaves events
+        where they are reads on behind the last one it has read. An outbox id is
+        given once and never again, and the ids grow as the events were written.
         """
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValidationError("limit must be a positive integer", field="limit")
+        if after is not None and (isinstance(after, bool) or not isinstance(after, int)):
+            raise ValidationError("after must be an outbox id", field="after")
+        most = min(limit, MAX_DRAIN)
         with self._reading() as conn:  # type: ignore[attr-defined]
-            rows = conn.execute("SELECT id, event FROM audit_outbox ORDER BY id LIMIT ?",
-                                (min(limit, MAX_DRAIN),)).fetchall()
+            if after is None:
+                rows = conn.execute("SELECT id, event FROM audit_outbox ORDER BY id LIMIT ?",
+                                    (most,)).fetchall()
+            else:
+                rows = conn.execute("SELECT id, event FROM audit_outbox WHERE id > ? "
+                                    "ORDER BY id LIMIT ?", (after, most)).fetchall()
         events = []
         for outbox_id, text in rows:
             event = json.loads(text)
             event["id"] = outbox_id
             events.append(event)
         return events
+
+    def last_audit_id(self) -> Optional[int]:
+        """The outbox id of the event that was written last among those that wait;
+        None when none waits. The ids grow as the events are written, so every event
+        that is written from now on has a greater one: a drainer that starts takes this
+        as the line between what waited before it and what came after."""
+        with self._reading() as conn:  # type: ignore[attr-defined]
+            return conn.execute("SELECT MAX(id) FROM audit_outbox").fetchone()[0]
 
     def waiting_audit(self, below: Optional[Tuple[int, str]] = None,
                       since: Optional[int] = None, limit: int = 500) -> List[Dict[str, Any]]:

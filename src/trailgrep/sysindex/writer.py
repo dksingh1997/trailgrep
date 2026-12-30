@@ -36,6 +36,21 @@ Rules the writer keeps:
   (`trailgrep.sysindex.journal`), with what `resolve` takes, and every such sending
   first asks the engine about the requests that are written down, whoever made them.
   The record goes in the transaction that takes the events out of the store.
+- Such a caller need not stop at a request the engine cannot tell of. `state` says of
+  each event of a `send` that was False whether it is written, held or neither, so
+  the caller takes the written ones out of the store, leaves the held ones there and
+  sends what waits behind them. It then sends a part of the place at a time, so it
+  says where each event waits (`where`) and whether the events of a record still do
+  (`present`): a record is not done with because one sending names none of its events.
+- The store does not always know what the index has: after a restore of the store,
+  after a server that wrote nothing down, after a kill on an engine that names no
+  request. A caller that cannot vouch for events says so (`send(..., doubt=...)`), and
+  those are looked for in the index by their `_id` before they are sent: what the
+  index has is not sent again. The question is one more engine request of the
+  sending, made on its thread and waited for within the same limits. While the index
+  cannot be asked nothing of the call is sent. An engine that does not show an event
+  as soon as it has taken it is asked only when what a sender before could have
+  written must be showing.
 - What is buffered when the server stops is handed to its owner (`hand_over`), which
   keeps it in the store. From there it is written like the audit outbox: with
   `send(..., waiting=..., scope=...)`, a message at a time, and it leaves the store
@@ -119,7 +134,43 @@ UNSURE_SECONDS: float = seconds_setting(UNSURE_VARIABLE, DEFAULT_UNSURE_SECONDS,
 FLUSH_SECONDS: float = seconds_setting(FLUSH_VARIABLE, DEFAULT_FLUSH_SECONDS,
                                        FLUSH_SECONDS_LEAST, FLUSH_SECONDS_MOST)
 
+#: When a search shows what an engine has taken, for one that does not show an event
+#: as soon as `ingest` returns (it does not say `commits_immediately`): so many of the
+#: index's commit timeouts and so many seconds after the event was sent, and never
+#: less than the floor. A commit timeout only starts a commit. These are the numbers
+#: of the live tail's look-back window (`trailgrep.queryapi.tail`), which were measured.
+SHOWN_FACTOR = 3.0
+SHOWN_MARGIN_SECONDS = 10.0
+SHOWN_FLOOR_SECONDS = 30.0
+#: The commit timeout that is taken for an engine that cannot say its own.
+SHOWN_COMMIT_SECONDS = 60.0
+#: How many `_id`s one question to the index names at most: the size of its answer.
+LOOK_IDS = 500
+
 Item = Tuple[Dict[str, Any], int]
+
+
+class Doubt(object):
+    """What the caller of a `send` cannot vouch for: events of the call that may be
+    in the index already without this writer or the journal knowing it. They were
+    sent by a server that wrote nothing down, or the store they wait in is older
+    than the index (it was restored from a backup).
+
+    ids: the `_id`s of those events; None for every event of the call.
+    since: a moment of the writer's clock after which nobody else has sent them. An
+    engine that shows an event some time after it took it is asked only when that
+    time has passed since then; None when the caller knows that it has.
+    start, end: whole seconds since 1970, the range `[start, end)` in which the
+    `_time` of every one of the events is; None for no bound."""
+
+    __slots__ = ("ids", "since", "start", "end")
+
+    def __init__(self, ids: Optional[Iterable[Any]] = None, since: Optional[float] = None,
+                 start: Optional[int] = None, end: Optional[int] = None) -> None:
+        self.ids = None if ids is None else frozenset(ids)
+        self.since = since
+        self.start = start
+        self.end = end
 
 
 class _Held(object):
@@ -194,6 +245,12 @@ class _Buffer(object):
         self.flying = 0
         self.failing = False
         self.late = False       # the last `flush` or `send` did not end within its time
+        # How long after a write a search of this index shows it (`_shown_after`),
+        # once the engine has said; and what the log was told about the question to
+        # the index: that events wait for that time, that the engine cannot be asked.
+        self.shown = None  # type: Optional[float]
+        self.biding = False
+        self.unasked = False
         self.counters = {"accepted": 0, "written": 0, "duplicates": 0, "dropped": 0,
                          "rejected": 0, "failures": 0, "flushes": 0, "stalls": 0,
                          "timeouts": 0}
@@ -657,15 +714,27 @@ class Writer(object):
         if void:
             self._close(buffer, void)
 
+    @staticmethod
+    def _places(where: Optional[Mapping], ids: List[Any]) -> Dict[str, Any]:
+        """What a record says about where its events wait in the store, as the
+        keyword of `Journal.claim`: their places, when the caller named one for
+        every one of them. A record that named some only would be taken for done
+        with once those have left the store."""
+        if where is None or not ids or any(item not in where for item in ids):
+            return {}
+        return {"where": [where[item] for item in ids]}
+
     def _note(self, buffer: _Buffer, events: List[Dict[str, Any]], pending: Dict[str, Any],
               rows: List[Tuple[int, int, int]], known: int, refused: int,
-              scope: Optional[str] = None) -> Optional[int]:
+              scope: Optional[str] = None, where: Optional[Mapping] = None) -> Optional[int]:
         """Write a request the engine cannot tell of down in the store, so that a
         process that starts later asks about it too. Returns the number of the record;
         None when it could not be written: the request is then held in memory only."""
         try:
-            seq = self.journal.claim(scope or buffer.name, self._ids(events), pending,
-                                     [row[0] for row in rows], None, known, refused)
+            ids = self._ids(events)
+            seq = self.journal.claim(scope or buffer.name, ids, pending,
+                                     [row[0] for row in rows], None, known, refused,
+                                     **self._places(where, ids))
         except Exception as err:  # noqa: BLE001 - the store is away, or the body too large
             self._say("sysindex: a request of the %s index that the engine cannot tell of "
                       "could not be written down in the store (%s: %s). It is held in "
@@ -679,21 +748,33 @@ class Writer(object):
         return seq
 
     def _recall(self, buffer: _Buffer, events: List[Dict[str, Any]],
-                scope: Optional[str] = None) -> bool:
+                scope: Optional[str] = None,
+                present: Optional[Callable[[Any], bool]] = None) -> bool:
         """Before events that wait in the store are sent: read what is written down
         about them (`scope`: where they wait; the index when it has one such place),
-        by this process or by another. A record that names none of these events is
-        about events that have left the store, and goes. The others are held, and
-        asked about before anything is sent (`_ask_again`). False when the store
-        cannot be read: nothing may be sent without knowing."""
+        by this process or by another. A record whose events have all left the store
+        says nothing any more, and goes. The others are held, and asked about before
+        anything is sent (`_ask_again`). False when the store cannot be read: nothing
+        may be sent without knowing.
+
+        present: asked with a record, it says whether one of its events still waits
+        in the store. Without it a record that names none of these events is taken for
+        one whose events have left, which is right where every sending holds the whole
+        place (a kept message). It is wrong for a caller that sends a part at a time:
+        the request the engine cannot tell of, whose events it leaves where they are,
+        would be done with at the first part that does not hold them, and its events
+        would be sent a second time."""
         try:
             rows = self.journal.rows(scope or buffer.name)
+            if present is None:
+                ids = set(self._ids(events))
+                stale = [row.seq for row in rows if not ids.intersection(row.ids)]
+            else:
+                stale = [row.seq for row in rows if not present(row)]
         except Exception as err:  # noqa: BLE001
             self._failed(buffer, "what was sent before could not be read from the store: "
                                  "%s: %s" % (type(err).__name__, err))
             return False
-        ids = set(self._ids(events))
-        stale = [row.seq for row in rows if not ids.intersection(row.ids)]
         with self._lock:
             for seq in stale:
                 buffer.claims.pop(seq, None)
@@ -731,7 +812,8 @@ class Writer(object):
     def _ingest(self, buffer: _Buffer, events: List[Dict[str, Any]],
                 items: Optional[List[Item]] = None,
                 waiting: Optional[Callable[[], bool]] = None,
-                scope: Optional[str] = None) -> Optional[int]:
+                scope: Optional[str] = None,
+                where: Optional[Mapping] = None) -> Optional[int]:
         """One engine request. Returns how many of its events, from the first, the
         engine has (stored, or refused for good); they are counted and remembered as
         written. All of them: the request went through. Fewer: it failed, and the rest
@@ -744,7 +826,8 @@ class Writer(object):
         that asks, whether they still do. Their request is written down in the journal
         before the engine makes any of them part of the index, when the engine can say
         beforehand what `resolve` will take (`checkpoint_publication`), and in any case
-        when it ends without the engine knowing what became of it."""
+        when it ends without the engine knowing what became of it. where: the place
+        of each event in the store, by `_id`, which is written down with the request."""
         durable = waiting is not None and self.journal is not None
         rows = []  # type: List[Tuple[int, int, int]]     # number, from, to
 
@@ -752,9 +835,10 @@ class Writer(object):
             # The engine is about to make events[known:taken] part of the index. An
             # error here keeps it from doing so: the engine cancels the publication.
             taken, _ = self._counts(pending, len(events))
-            seq = self.journal.claim(scope or buffer.name, self._ids(events[known:taken]),
-                                     pending, [row[0] for row in rows], waiting, known,
-                                     refused)
+            ids = self._ids(events[known:taken])
+            seq = self.journal.claim(scope or buffer.name, ids, pending,
+                                     [row[0] for row in rows], waiting, known, refused,
+                                     **self._places(where, ids))
             rows.append((seq, known, taken))
 
         observe = getattr(self.engine, "checkpoint_publication", None) if durable else None
@@ -781,7 +865,7 @@ class Writer(object):
                 self._written(buffer, events[:known], refused)
             if verdict is None:
                 seq = self._note(buffer, events[known:], pending, rows, known, refused,
-                                 scope) if durable else None
+                                 scope, where) if durable else None
                 self._claimed(buffer, [row for row in rows if row[2] <= known], events, known)
                 self._hold(buffer, pending, events[known:],
                            None if items is None else items[known:], seq, known, refused)
@@ -931,7 +1015,10 @@ class Writer(object):
 
     def send(self, index: str, events: List[Dict[str, Any]],
              waiting: Optional[Callable[[], bool]] = None,
-             within: Optional[float] = None, scope: Optional[str] = None) -> bool:
+             within: Optional[float] = None, scope: Optional[str] = None,
+             where: Optional[Mapping] = None,
+             present: Optional[Callable[[Any], bool]] = None,
+             doubt: Optional[Doubt] = None) -> bool:
         """Write events that are kept safe somewhere else (the store's audit outbox),
         without buffering them. Returns True when every event was written or was a repeat
         of one already written; on False the caller keeps them and tries again later.
@@ -948,12 +1035,26 @@ class Writer(object):
         scope: a name for the place in the store where these events wait, when an
         index has more than one (the audit outbox is the index itself; a message a
         stopped server left has a scope of its own). The requests of a scope are
-        written down apart, so what is known of one place says nothing of another."""
+        written down apart, so what is known of one place says nothing of another.
+
+        where, present: for a caller that sends a part of the place at a time and
+        goes on past events it must leave there (`state`). where: the place of each
+        event in the store, by `_id`; it is written down with the request. present:
+        asked with a record of the journal (`Claim`) before anything is sent, it says
+        whether one of the record's events still waits in the store; a record of
+        which none does goes. Without `present` a record that names none of `events`
+        goes, which is right only where every `send` holds the whole place.
+
+        doubt: the events of the call that may be in the index already without this
+        writer or the journal knowing (`Doubt`). They are looked for in the index
+        first, and the ones it has are not sent: they count as written, and `state`
+        says so. False, with nothing sent, while the index cannot be asked."""
         buffer = self._buffer(index)
         events = list(events)
         patience = self.flush_seconds if within is None else max(
             0.0, min(float(within), self.flush_seconds))
-        return self._run(buffer, lambda: self._send_direct(buffer, events, waiting, scope),
+        return self._run(buffer, lambda: self._send_direct(buffer, events, waiting, scope,
+                                                           where, present, doubt),
                          patience=patience, events=events, counted=True) is True
 
     def unsure(self, index: str, events: List[Dict[str, Any]]) -> bool:
@@ -964,11 +1065,44 @@ class Writer(object):
             return any(event.get("_id") in buffer.held_ids for event in events
                        if event.get("_id") is not None)
 
+    def asks(self, index: str) -> bool:
+        """Whether the index can be asked for events by their `_id` (`Doubt`): the
+        engine has a search, and did not refuse the question the last time it was
+        put. False says that what was sent in doubt was sent without the question."""
+        buffer = self._buffer(index)
+        with self._lock:
+            return callable(getattr(self.engine, "search", None)) and not buffer.unasked
+
+    def state(self, index: str, events: List[Dict[str, Any]]) -> List[Optional[bool]]:
+        """What is known of each of these events, in their order, after a `send` of
+        them: True, the engine has it (this writer wrote it, or the engine said so
+        when it was asked); None, it is in a request the engine cannot tell of, and is
+        held; False, it is not written.
+
+        A caller whose `send` was False reads from this what it may take out of the
+        store, and what it leaves there while it sends the events behind: the held
+        ones are neither sent again on a guess nor in the way of the rest."""
+        buffer = self._buffer(index)
+        found = []      # type: List[Optional[bool]]
+        with self._lock:
+            claimed = set(item for ids in buffer.claims.values() for item in ids)
+            for event in events:
+                event_id = event.get("_id")
+                if event_id is not None and event_id in buffer.held_ids:
+                    found.append(None)
+                else:
+                    found.append(event_id is not None and (
+                        event_id in buffer.recent or event_id in buffer.kept
+                        or event_id in claimed))
+        return found
+
     def _send_direct(self, buffer: _Buffer, events: List[Dict[str, Any]],
                      waiting: Optional[Callable[[], bool]] = None,
-                     scope: Optional[str] = None) -> bool:
+                     scope: Optional[str] = None, where: Optional[Mapping] = None,
+                     present: Optional[Callable[[Any], bool]] = None,
+                     doubt: Optional[Doubt] = None) -> bool:
         if waiting is not None and self.journal is not None \
-                and not self._recall(buffer, events, scope):
+                and not self._recall(buffer, events, scope, present):
             return False
         if not self._ask_again(buffer):
             return False
@@ -984,10 +1118,133 @@ class Writer(object):
                     held = True     # the engine cannot say yet whether it has it
                 else:
                     fresh.append(event)
+        if doubt is not None and fresh:
+            # What nothing here knows of may be in the index all the same.
+            left = self._look(buffer, fresh, doubt)
+            if left is None:
+                return False
+            fresh = left
         for batch in self._batches(fresh):
-            if self._ingest(buffer, batch, None, waiting, scope) != len(batch):
+            if self._ingest(buffer, batch, None, waiting, scope, where) != len(batch):
                 return False
         return not held
+
+    # -- asking the index ------------------------------------------------------------
+
+    def _look(self, buffer: _Buffer, events: List[Dict[str, Any]],
+              doubt: Doubt) -> Optional[List[Dict[str, Any]]]:
+        """Before events are sent that may be in the index already (`Doubt`): ask the
+        index for them. Returns the events that are to be sent, in their order; the
+        ones the index has count as written and are left out. None when the index
+        cannot be asked now: nothing of the call may be sent then.
+
+        An engine that has no search is sent to without the question, and so is one
+        that cannot run it (status 400), which the log says once. An index that is not
+        there (status 404) holds nothing."""
+        search = getattr(self.engine, "search", None)
+        asked = [event.get("_id") for event in events if event.get("_id") is not None
+                 and (doubt.ids is None or event.get("_id") in doubt.ids)]
+        if not asked or not callable(search):
+            return events
+        wait = self._shown_after(buffer)
+        if wait is None:
+            return None
+        if wait and doubt.since is not None and self.now() - doubt.since < wait:
+            with self._lock:
+                began, buffer.biding = not buffer.biding, True
+            if began:
+                self._say("sysindex: %d events of the %s index that waited in the store "
+                          "may be in the index already. The engine shows what it has "
+                          "taken within %.0f seconds, so they are looked for, and sent "
+                          "when they are not there, once that time has passed"
+                          % (len(asked), buffer.name, wait))
+            return None
+        found = set()  # type: set
+        for first in range(0, len(asked), LOOK_IDS):
+            part = self._in_index(buffer, search, asked[first:first + LOOK_IDS], doubt)
+            if part is None:
+                return None
+            found.update(part)
+        with self._lock:
+            buffer.biding = False
+            if found:
+                buffer.counters["duplicates"] += len(found)
+                self._remember(buffer, found)
+        if not found:
+            return events
+        self._say("sysindex: %d events of the %s index that waited in the store were in "
+                  "the index already; they are not written a second time"
+                  % (len(found), buffer.name))
+        return [event for event in events if event.get("_id") not in found]
+
+    def _in_index(self, buffer: _Buffer, search: Callable[..., Any], ids: List[Any],
+                  doubt: Doubt) -> Optional[set]:
+        """Which of these `_id`s the index holds: one search for them all. When the
+        answer is as long as it was allowed to be, an event that is there several
+        times may have kept another out of it, so the ones not found are asked for
+        again, until an answer has room to spare. None when the engine fails."""
+        found, missing = set(), list(ids)   # type: set, List[Any]
+        while missing:
+            body = {"size": len(missing), "query": {"terms": {"_id": missing}}}
+            try:
+                answer = self._engine(buffer, search, [buffer.name], body, doubt.start,
+                                      doubt.end)
+                hits = answer["hits"]["hits"]
+                seen = set(hit["_source"].get("_id") for hit in hits).intersection(missing)
+            except Exception as err:  # noqa: BLE001 - the index did not say
+                if getattr(err, "status", None) == 404:
+                    # The index is not there, so it holds none of them. Sending is
+                    # what makes it, or what fails for the lack of it.
+                    return found
+                if getattr(err, "status", None) == 400:
+                    with self._lock:
+                        began, buffer.unasked = not buffer.unasked, True
+                    if began:
+                        self._say("sysindex: the engine cannot look for events of the %s "
+                                  "index by their id (%s: %s). Events that waited in the "
+                                  "store are sent without the question; one that a server "
+                                  "before this one stored is then in the index twice"
+                                  % (buffer.name, type(err).__name__, err))
+                    return found
+                self._failed(buffer, "the index could not be asked whether it holds %d "
+                                     "events that waited in the store, so they are not "
+                                     "sent: %s: %s" % (len(missing), type(err).__name__, err))
+                return None
+            with self._lock:
+                buffer.unasked = False
+            found.update(seen)
+            if not seen or len(hits) < len(missing):
+                break
+            missing = [item for item in missing if item not in found]
+        return found
+
+    def _shown_after(self, buffer: _Buffer) -> Optional[float]:
+        """Seconds after a write at which a search of the index shows it: 0 for an
+        engine that shows an event as soon as it has taken it. None when the engine
+        could not say how long it holds an event back; the log says so."""
+        declared = getattr(self.engine, "commits_immediately", None)
+        if declared is None:
+            # The engine of the tests shows an event at once and does not say so.
+            from trailgrep.engine.fake import FakeEngine
+            declared = isinstance(self.engine, FakeEngine)
+        if declared:
+            return 0.0
+        if buffer.shown is not None:
+            return buffer.shown
+        seconds = SHOWN_COMMIT_SECONDS
+        read = getattr(self.engine, "commit_timeout", None)
+        if callable(read):
+            try:
+                said = self._engine(buffer, read, buffer.name)
+            except Exception as err:  # noqa: BLE001 - asked again by the next sending
+                self._failed(buffer, "the engine could not say how long it holds an event "
+                                     "of the index back, so events that waited in the "
+                                     "store are not sent: %s: %s" % (type(err).__name__, err))
+                return None
+            if isinstance(said, (int, float)) and not isinstance(said, bool) and said > 0:
+                seconds = float(said)
+        buffer.shown = max(SHOWN_FLOOR_SECONDS, SHOWN_FACTOR * seconds + SHOWN_MARGIN_SECONDS)
+        return buffer.shown
 
     def _batches(self, events: List[Dict[str, Any]]) -> Iterable[List[Dict[str, Any]]]:
         batch = []  # type: List[Dict[str, Any]]

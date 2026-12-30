@@ -147,12 +147,53 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   a kill, or a second server that takes the work over, asks the engine about every
   request that is written down before it sends anything, so a batch that is already
   stored is not stored again, and a batch two servers hold is published by one of
-  them. The record is removed in the same transaction as the events. With an engine
-  that cannot name a request before it stores it (Quickwit, or the built-in engine
-  with `TRAILGREP_CHUNK_RECEIPTS` turned off) this covers a batch the engine could not
-  tell of, but a kill between the engine's answer and the removal from the store
-  stores the batch a second time after the restart: two copies with the same `_id`.
-  The same holds for what a stopped server left in the store.
+  them. The record is removed in the same transaction as the events.
+- **What waited when a server started is looked for in the index before it is sent.**
+  The metadata store does not always know what the index has. A server may have stored
+  a batch and been killed before it took the events out of the store, and only the
+  built-in engine, on an index with receipts, leaves a written request to ask about:
+  a release before this one wrote none, and neither does an engine that cannot name a
+  request before it stores it (Quickwit, or an index the built-in engine created with
+  `TRAILGREP_CHUNK_RECEIPTS` turned off). So the first pass of a server searches
+  `_audit` for the audit events that waited in the store when it started, by their
+  `_id` and within the seconds of their times. An event the index has leaves the store
+  without being sent; the others are sent. What a stopped server left in the store for
+  one of the three indexes is looked for in the same way. Events recorded after the
+  start are not searched for, so the usual writing costs no search. While the index
+  cannot be searched those events wait, and the server log says so. An engine that
+  shows an event only some time after it accepted it is asked when three commit
+  timeouts of the index and 10 seconds have passed since that first pass (40 seconds
+  with the default timeout), and what waited at the start is written then. Two things
+  this does not cover, both with an engine or an index that cannot name a request:
+  two servers that write the same events at the same moment (one that lost the worker
+  lease and has not noticed, and the one that took it) can both store them, and an
+  event that such an engine accepted and does not show within that time is sent again.
+- **After a restore the audit events of the restored store are compared with
+  `_audit`.** A backup holds the metadata store, and the events stay in the engine. An
+  audit event that waited in the store when the backup was made was written a moment
+  later, and after `trailgrep restore` the store says again that it waits. A restore
+  leaves a note in the store it puts back, and while its part `audit` is open nothing
+  in that store is taken on trust: every audit event a pass reads is searched for in
+  `_audit` before it is sent, also one recorded since the server started. The pass
+  that reaches the end of what waits with every search answered closes the part, in
+  the same transaction that takes its last events out of the store, so a server that
+  is killed in that pass leaves the part open for the next one. Until then health
+  lists the restore as not settled. A search that fails closes nothing, and the next
+  pass searches again. With an engine that cannot run the search the events are sent
+  without it and the part stays open.
+- **A batch the engine cannot confirm does not keep later audit events out of
+  `_audit`.** While the engine cannot say whether a batch of audit events from the
+  metadata store was stored, those events stay in the store, are asked about on every
+  pass and are never sent again on a guess. For `TRAILGREP_SYSINDEX_UNSURE_SECONDS`
+  nothing else is written to `_audit`. After that every pass reads on behind them and
+  copies the later events, oldest first, and each of those leaves the store when the
+  engine has it. When the engine can say what became of the batch, its events leave
+  the store too (it was stored), or are sent once, before anything newer (it was not).
+  A restart changes none of this: the request is written down in the store with the
+  places of its events, and the next server asks about it. An event that cannot be put
+  into the shape of the index stays in the same way, and what is behind it is copied.
+  A pass reads at most 10,000 events from the store, counting the ones that stay:
+  10,000 of those or more at the front would keep the later events waiting.
 - **Buffered events are sent at least once.** If the search engine stores a batch of
   usage or detection events but its answer is lost, the batch is sent again. Trailgrep
   remembers the last 20,000 event IDs per index and skips those.
@@ -160,7 +201,9 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   half of a surrogate pair, for example a text that was cut in the middle of an emoji.
   The event is stored with the replacement character U+FFFD in its place. An audit
   event that cannot be put into the shape of the index for another reason is not sent
-  and stays in the metadata store, and the server log says so at every pass.
+  and stays in the metadata store, and the server log says so at every pass. The
+  events recorded after it are copied all the same: the pass reads on behind it, as
+  it does behind a batch the engine cannot confirm.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.
@@ -172,5 +215,7 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
 ## Not tested
 
 The buffering, retry, drop accounting and event shapes are covered by unit tests against
-an in-memory engine that can be made to fail. Writing to a real Quickwit node, and the
-retention settings taking effect there, were not tested.
+an in-memory engine that can be made to fail. The search for events that waited at a
+start is tested against the built-in engine and the in-memory one. Writing to a real
+Quickwit node, that search on one, and the retention settings taking effect there, were
+not tested.

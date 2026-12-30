@@ -21,6 +21,12 @@ cannot come apart.
 A record claims its events: while it is open no other request for one of them is
 written down, so two processes that hold the same events cannot both publish them.
 
+A record can say where its events wait in the store (`where`: for the audit outbox
+the ids of their rows, which are given once and never again). A record whose events
+have all left the store says nothing any more and goes. Whoever sends a part of the
+events that wait at a time, and reads on past the ones it must leave, knows that from
+the record's own events only: that a later part names none of them means nothing.
+
 The rows are in the store's small outbox (`trailgrep.store.outbox`): they are not store
 records, so they have no version and make no audit event, and no schema changes.
 """
@@ -41,6 +47,17 @@ def _count(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
+def _places(value: Any) -> Optional[List[int]]:
+    """The places of a record as they may be written down: whole numbers, at least
+    one. None for anything else, which reads as "it named none"."""
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int):
+            return None
+    return list(value)
+
+
 class Claimed(Exception):
     """The events are not this request's to publish: another request for them is not
     settled, or they are no longer waiting in the store."""
@@ -50,18 +67,21 @@ class Claim(object):
     """One record: the ids of the events of a request that are not settled, what
     `resolve` takes, how many events of the request were settled before them and how
     many of those the engine refused (the counts of `pending` start at the first event
-    of the request), and when it was written (epoch seconds)."""
+    of the request), and when it was written (epoch seconds). where: the places of
+    those events in the store, as their sender named them; None when it named none."""
 
-    __slots__ = ("seq", "ids", "pending", "at", "known", "refused")
+    __slots__ = ("seq", "ids", "pending", "at", "known", "refused", "where")
 
     def __init__(self, seq: int, ids: List[str], pending: Dict[str, Any], at: float,
-                 known: int = 0, refused: int = 0) -> None:
+                 known: int = 0, refused: int = 0,
+                 where: Optional[List[int]] = None) -> None:
         self.seq = seq
         self.ids = ids
         self.pending = pending
         self.at = at
         self.known = known
         self.refused = refused
+        self.where = where
 
 
 class Journal(object):
@@ -81,19 +101,24 @@ class Journal(object):
             if isinstance(ids, list) and isinstance(pending, dict):
                 found.append(Claim(row["seq"], [str(item) for item in ids], pending,
                                    row["at"], _count(body.get("known")),
-                                   _count(body.get("refused"))))
+                                   _count(body.get("refused")), _places(body.get("where"))))
         return found
 
     def claim(self, index: str, ids: Iterable[str], pending: Dict[str, Any],
               mine: Iterable[int] = (), waiting: Optional[Callable[[], bool]] = None,
-              known: int = 0, refused: int = 0) -> int:
+              known: int = 0, refused: int = 0,
+              where: Optional[Iterable[int]] = None) -> int:
         """Write a request down and return the number of its record.
 
         Raises `Claimed`, and writes nothing, when an open record of the index that is
         not one of `mine` names one of the ids, or when `waiting` says that the events
         do not wait in the store any more (another process wrote and acknowledged
-        them). Both are looked at in the transaction that writes the record."""
+        them). Both are looked at in the transaction that writes the record.
+
+        where: the places of the events in the store (whole numbers), when the sender
+        can tell later from them whether the events still wait there."""
         wanted = [str(item) for item in ids]
+        places = _places(None if where is None else list(where))
         own, asked = set(mine), set(wanted)
         with self.store.transaction():
             for row in self.rows(index):
@@ -103,9 +128,11 @@ class Journal(object):
             if waiting is not None and not waiting():
                 raise Claimed("the events do not wait in the store any more: another "
                               "process has written them to the %s index" % index)
-            return self.outbox.add(TOPIC + index, {
-                "ids": wanted, "pending": dict(pending), "known": _count(known),
-                "refused": _count(refused)})
+            body = {"ids": wanted, "pending": dict(pending), "known": _count(known),
+                    "refused": _count(refused)}  # type: Dict[str, Any]
+            if places is not None:
+                body["where"] = places
+            return self.outbox.add(TOPIC + index, body)
 
     def close(self, seqs: Iterable[int]) -> int:
         """Remove records. Returns how many were there."""
