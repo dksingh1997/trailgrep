@@ -87,6 +87,39 @@ def stored_once(root, writer, other):
     assert len(looked.live()) == 1
 
 
+def interrupted(root, bucket):
+    """A publication whose writer died after its checkpoint was saved and before its
+    receipt was written: `(the other engine, what the checkpoint holds)`."""
+    writer, other = pair(root, bucket)
+    saved = []
+
+    def die(token, before, rejected):
+        saved.append(token)
+        raise Killed()
+
+    with writer.checkpoint_publication(die), pytest.raises(Killed):
+        writer.ingest("t", [event(1)])
+    token, = saved
+    return other, token
+
+
+def age(root, seconds):
+    """Make everything stored look `seconds` older than it is."""
+    for path in (root / "data").rglob("*"):
+        if path.is_file():
+            then = path.stat().st_mtime - seconds
+            os.utime(str(path), (then, then))
+
+
+def maintain(engine):
+    """One maintenance pass: a sweep of the index with its lock held."""
+    folder = engine._folder("t")
+    folder.refresh()
+    with folder.locked():
+        folder.sweep()
+    folder.refresh()
+
+
 def hide(monkeypatch, looks, error=None):
     """Make the folder fail the first `looks` attempts to open a reservation for
     changing it, as a shared folder does for a moment: with "no such file", or with
@@ -235,19 +268,11 @@ def test_with_no_wait_the_writer_looks_once_as_it_did(tmp_path, monkeypatch):
 @pytest.mark.parametrize("bucket", PLACES)
 def test_who_settles_the_publication_of_another_does_not_wait(tmp_path, monkeypatch, bucket):
     monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
-    writer, other = pair(tmp_path, bucket)
-    saved = []
-
-    def die(token, before, rejected):
-        saved.append(token)
-        raise Killed()
-
-    with writer.checkpoint_publication(die), pytest.raises(Killed):
-        writer.ingest("t", [event(1)])
+    other, token = interrupted(tmp_path, bucket)
     for path in (tmp_path / "data").rglob("added.*"):
         path.unlink()
     started = time.monotonic()
-    assert other.resolve("t", saved[0]) is None
+    assert other.resolve("t", token) is None
     assert time.monotonic() - started < NO_WAIT
 
 
@@ -369,3 +394,51 @@ def test_how_long_a_writer_looks_is_read_from_its_variable(monkeypatch, text, se
         monkeypatch.setenv(store.RECEIPT_WAIT_VARIABLE, text)
     assert store._receipt_wait_seconds() == seconds
     assert store.DEFAULT_RECEIPT_WAIT_SECONDS == 1.0 and store.RECEIPT_WAIT_MOST == 60.0
+
+
+# -- how long the proof of a cancellation is kept ---------------------------------------
+
+
+@pytest.mark.parametrize("bucket", PLACES)
+def test_the_proof_of_a_cancellation_is_kept_for_as_long_as_its_setting_says(
+        tmp_path, monkeypatch, bucket):
+    longer = 3 * store.UNACKED_SECONDS
+    monkeypatch.setattr(store, "VOID_SECONDS", longer)
+    other, token = interrupted(tmp_path, bucket)
+    # Nobody asks. One pass cancels the reservation, the next removes the segment.
+    for _ in range(2):
+        age(tmp_path, 2 * store.STALE_SECONDS)
+        maintain(other)
+    # Longer than a segment without a receipt is kept, the proof still stands.
+    age(tmp_path, store.UNACKED_SECONDS + store.STALE_SECONDS)
+    maintain(other)
+    assert list(receipts(tmp_path).values()) == [VOID]
+    assert other.resolve("t", token) is False
+    # Once it is older than the setting says, it goes. From then on nothing that is
+    # stored tells this publication from one that was published and emptied since,
+    # and the engine does not guess: it cannot be told, and nothing is in the index.
+    age(tmp_path, longer)
+    maintain(other)
+    assert receipts(tmp_path) == {}
+    assert other.resolve("t", token) is None
+    assert ids(other) == [] and count(other).meta["exact"]
+
+
+def test_how_long_the_proof_is_kept_is_read_from_its_own_variable(monkeypatch):
+    assert store.VOID_VARIABLE == "TRAILGREP_CHUNK_VOID_SECONDS"
+    kept = store.UNACKED_SECONDS
+    for text, seconds in [(None, kept), ("", kept), ("60", kept), (str(kept / 2), kept),
+                          (str(2 * kept), 2 * kept), ("1e12", store.KEPT_MOST),
+                          ("inf", store.KEPT_MOST), ("nan", kept), ("later", kept)]:
+        if text is None:
+            monkeypatch.delenv(store.VOID_VARIABLE, raising=False)
+        else:
+            monkeypatch.setenv(store.VOID_VARIABLE, text)
+        assert store._void_seconds() == seconds, text
+    # Never shorter than a segment without a receipt is kept, whatever that is set to.
+    monkeypatch.setenv(store.VOID_VARIABLE, "7200")
+    monkeypatch.setattr(store, "UNACKED_SECONDS", 86400.0)
+    assert store._void_seconds() == 86400.0
+    monkeypatch.setattr(store, "UNACKED_SECONDS", 3600.0)
+    assert store._void_seconds() == 7200.0
+    assert store.KEPT_MOST == 3650 * 86400.0
