@@ -798,8 +798,18 @@ def _alert_error(err: Any) -> ApiError:
 def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any],
                  alert_ids: Any) -> None:
     """A change of `case_id` changes a case as well: the alert joins or leaves its list.
-    So the caller needs the right to change cases, a case they may not see does not
-    exist for them, and they take no alert out of a case they may not see."""
+    So the caller needs the right to change cases, and for a caller with a limited data
+    scope the rules of the case routes hold here too:
+
+    - A case they may not see does not exist for them. It is refused here in the words
+      and at the place of an id that names no case, so that the two cannot be told
+      apart, whatever else the request holds.
+    - They take no alert out of a case they may not see.
+    - They put no alert into a case when their role hides a part of that alert: the
+      case would hold more than they may see, so it would be gone for them and they
+      could not take the alert out again.
+    - An alert they may not see at all is not judged here. The route answers for it as
+      for an alert that does not exist, whether or not it is in a case."""
     if "case_id" not in changes:
         return
     access = getattr(request, "access", None)
@@ -809,20 +819,30 @@ def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any],
     case_id = changes["case_id"]
     if view.unrestricted:
         return
-    if isinstance(case_id, str):
+    linking = isinstance(case_id, str) and bool(case_id.strip())
+    if linking:
         record = app.store.find("cases", case_id)
-        if record is not None and not view.case(app.store, record):
+        if record is None or not view.case(app.store, record):
             raise ApiError.bad_request("there is no case with id %s" % case_id,
                                        "invalid_alert_change", field="case_id")
-    elif case_id is None:
-        for alert_id in alert_ids:
-            alert = app.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
-            held = alert.body.get("case_id") if alert is not None else None
-            record = app.store.find("cases", held) if isinstance(held, str) else None
-            if record is not None and not view.case(app.store, record):
-                raise ApiError.forbidden(
-                    "The alert %s is in a case that holds more than you may see, so it "
-                    "cannot be taken out of that case here." % alert_id)
+    elif case_id is not None:
+        return                              # no case id: the change itself is refused
+    for alert_id in alert_ids:
+        alert = app.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
+        shown = view.alert(dict(alert.body, id=alert.id)) if alert is not None else None
+        if shown is None:
+            continue
+        if linking and shown.get("redacted"):
+            raise ApiError.forbidden(
+                "Your role hides a part of the alert %s, and a case is shown only to "
+                "those who may see all of its alerts. Somebody who may see all of the "
+                "alert can link it to the case." % alert_id)
+        held = None if linking else alert.body.get("case_id")
+        record = app.store.find("cases", held) if isinstance(held, str) else None
+        if record is not None and not view.case(app.store, record):
+            raise ApiError.forbidden(
+                "The alert %s is in a case that holds more than you may see, so it "
+                "cannot be taken out of that case here." % alert_id)
 
 
 def _view(request: Any) -> Any:
