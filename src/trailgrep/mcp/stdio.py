@@ -14,7 +14,9 @@ key, so the key's role decides what the agent can do and every call is audited t
 Framing follows the specification: one message per line, no embedded newlines, nothing
 on stdout that is not a message; diagnostics go to stderr. Requests run on worker
 threads so a `notifications/cancelled` for a request in flight is read while it runs;
-the response of a cancelled request is not written. End of input is the signal to exit.
+the response of a cancelled request is not written. The handshake `initialize` is the
+one request answered before the next line is read, so that what it agrees holds for the
+requests after it. End of input is the signal to exit.
 
 `--http HOST:PORT` serves the same bridge over HTTP on a local port for clients that
 only speak streamable HTTP. It forwards each POST to the API server with the client's
@@ -124,7 +126,12 @@ class StdioServer(object):
                 if request_id is not None and method is not None:
                     with self._state_lock:
                         self._running.add(request_id)
-                    if pool is not None:
+                    # The handshake is answered before the next line is read. What it
+                    # agrees (the revision the bridge then sends as a header) has to
+                    # hold for every request after it, also for a client that writes
+                    # its first lines all at once. It may not be cancelled either, so
+                    # nothing is lost by not reading on while it runs.
+                    if pool is not None and method != "initialize":
                         pool.submit(self._run, line, request_id)
                         continue
                 self._run(line, request_id if method is not None else None)

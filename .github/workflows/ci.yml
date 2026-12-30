@@ -1,9 +1,15 @@
 # Runs the test suite on every push to main and every pull request.
 #
-# Five jobs: the Python unit tests, the web and site tests (Node's built-in test runner),
-# the Rust chunk reader with the engine tests on it, the live tests on the built-in
-# engine, and the live tests against a real Quickwit node. Nothing here deploys anything
-# and the workflow only reads the repository.
+# Five kinds of job: the Python unit tests, the web and site tests (Node's built-in test
+# runner), the Rust chunk reader with the engine tests on it, the live tests on the
+# built-in engine, and the live tests against a real Quickwit node. Nothing here deploys
+# anything and the workflow only reads the repository.
+#
+# The unit tests run in four parts on each Python, eight jobs in all. In one job they
+# took 45 minutes, which is the limit of a job; `--part I/N` of tests/conftest.py gives
+# each job its share of the test files, and tests/test_parts.py checks that the parts
+# together are the whole suite. To split further, change the list `part` and the N of
+# the command to the same number.
 #
 # Python 3.9 has no build for the newest runner image, so that leg of the unit tests
 # names the last image that has one. The web and site tests name their files, because
@@ -24,12 +30,15 @@ concurrency:
 
 jobs:
   unit:
-    name: Unit tests (Python ${{ matrix.python }})
+    name: Unit tests (Python ${{ matrix.python }}, part ${{ matrix.part }} of 4)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        python: ["3.9", "3.12"]
+        part: [1, 2, 3, 4]
+        # Each entry adds the runner image to the jobs of its Python; it adds no job.
         include:
           - python: "3.9"
             os: ubuntu-24.04
@@ -42,8 +51,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install the only two packages the tests need
         run: python -m pip install "pyyaml>=6" "pytest>=7"
-      - name: Run the unit tests
-        run: python -m pytest tests -m "not integration" --ignore tests/web -o addopts="" -q -rf
+      - name: Run this part of the unit tests
+        run: python -m pytest tests -m "not integration" --ignore tests/web --part ${{ matrix.part }}/4 -o addopts="" -q -rf
 
   web:
     name: Web app and site tests
