@@ -115,7 +115,7 @@ from trailgrep.query.expr import compile_expr, truthy
 
 from . import evaluator as live
 from . import newvalue, screen, screenplan
-from .alerting import dedup_key, epoch, group_key, iso, sample_order
+from .alerting import dedup_key, epoch, group_key, inner_indexes, iso, sample_order
 from .evaluator import (LOOK_AHEAD, SAMPLE_FETCH, Evaluator, Outcome, _leading_wheres,
                         query_outcomes)
 from .packtables import waiting_for
@@ -213,6 +213,8 @@ class _Replay(Evaluator):
     def __init__(self, rule: Rule, store: Any, run: Callable[..., Any], **options: Any) -> None:
         self._run_query = run
         self._events: Optional[List[Dict[str, Any]]] = None
+        #: The indexes the read of the held events went over, when its result said so.
+        self._read_from: Optional[Tuple[str, ...]] = None
         self._negated: List[float] = []
         self._tests: List[Any] = []
         self._asked = 0
@@ -249,9 +251,13 @@ class _Replay(Evaluator):
         # from a part of its window, as the live rule's detection does.
         return self.incomplete > self._incomplete_before
 
-    def hold(self, rule: Rule, events: List[Dict[str, Any]]) -> None:
-        """Switch to replay: `events` are every event matching the rule's filter."""
+    def hold(self, rule: Rule, events: List[Dict[str, Any]], read_from: Any = None) -> None:
+        """Switch to replay: `events` are every event matching the rule's filter.
+        `read_from`: the indexes the read of them went over (`meta["indexes"]`), for a
+        window whose events do not all say which index they are in."""
         events = sorted(events, key=sample_order)                    # newest first
+        if isinstance(read_from, (list, tuple)) and read_from:
+            self._read_from = tuple(str(name) for name in read_from)
         self._events = events
         self._negated = [-(epoch(event.get("_time")) or 0.0) for event in events]
         self._tests = [compile_expr(stage.expr) for stage in _leading_wheres(rule.parsed.stages)]
@@ -342,8 +348,33 @@ class _Replay(Evaluator):
             return [event for event in kept
                     if all(truthy(test(event, None)) for test in self._tests)]
 
-        return query_outcomes(rule, result.records(), result.is_table, self.exceptions, slot,
-                              sample_events)
+        # Every index a group was computed from, not the indexes of its samples: an
+        # alert that is opened from this detection is shown only to a reader of them
+        # all. Where the events of a group are known exactly (filters, one `stats`,
+        # filters) they are that group's own; else every event of the window counts.
+        outcomes = query_outcomes(rule, result.records(), result.is_table, self.exceptions,
+                                  slot, sample_events, origin=self._came_from)
+        whole = self._came_from(kept)
+        inner = self._resolved(inner_indexes(rule))    # a subquery, a `let`
+        for outcome in outcomes:
+            found = whole if outcome.indexes is None else outcome.indexes
+            if found is not None and inner:
+                found = tuple(sorted(set(found).union(inner)))
+            outcome.indexes = found
+        return outcomes
+
+    def _came_from(self, events: Sequence[Dict[str, Any]]) -> Optional[Tuple[str, ...]]:
+        """Every index the held events of a window came from: the index of each of
+        them. Where one does not say its index, or the window holds none (a rule that
+        fires on silence), the indexes the read of the range went over; None when that
+        is not known either, and the detection then names every index of its rule."""
+        found = set()
+        for event in events:
+            name = event.get("_index")
+            if not isinstance(name, str) or not name:
+                return self._read_from
+            found.add(name)
+        return tuple(sorted(found)) if found else self._read_from
 
 
 def _meta(result: Any) -> Dict[str, Any]:
@@ -934,7 +965,7 @@ def backtest(rule: Rule, engine: Any, start: float, end: float, *, store: Any = 
                     % (events_read, " of %d" % events_matched if events_matched else "",
                        iso(complete_from)))
             if mode == "replay":
-                evaluator.hold(rule, found)
+                evaluator.hold(rule, found, meta.get("indexes"))
             if mode == "replay" and not _fires_on_silence(rule, lookups, end):
                 wanted = set()
                 for event in found:

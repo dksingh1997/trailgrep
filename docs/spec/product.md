@@ -308,7 +308,7 @@ and playbook routes, Home, the MCP tools, the AI analyst and compliance evidence
 
 | Part | Rule for an alert |
 |---|---|
-| Indexes | Shown only when the caller may read every index its events came from (`provenance.indexes` and the `_index` of each sample) |
+| Indexes | Shown only when the caller may read every index its events came from (`provenance.indexes` and the `_index` of each sample). `provenance.indexes` is taken from what was read, never from the samples: the indexes a search went over and those its subqueries name, the index of every event counted at ingest or held by a replay, the indexes of the member detections of a correlation rule (`provenance.indexes_from: "read"`). Where the read does not say it, it is every index the rule names (`"rule"`), `*` when it names none. A record without `indexes_from` was made before 30 Dec 2026 and is given the indexes of its rule when the detect service starts |
 | Restriction filter | Shown only when every sample event passes the caller's filter for its index |
 | Masked fields | Masked fields are removed from the sample events, with the normalised values computed from them (7.3). The title, summary fields, group values and runbook link are shown only when none of the event fields they were made from is masked. A withheld title becomes the rule's name |
 | Masked fields, text made from `ecs.*` | An alert keeps a few sample events, not the events its text came from, so text made from a normalised field cannot be traced. For a caller with masks, a group value or a summary field made from exactly one normalised field is shown only when a sample event the caller sees carries that value in that field; a title, a runbook link or any text made from several fields of which one is normalised is withheld |

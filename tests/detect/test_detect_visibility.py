@@ -3,7 +3,9 @@
 Alerts are kept in the control store, so the scope `App.query` applies to a search does
 not reach them by itself. `trailgrep.server.visibility` is the one rule, and these tests go
 through the real routes: indexes, the restriction filter and masked fields each decide
-what a caller sees of an alert, and the system fails closed on alerts of unknown origin.
+what a caller sees of an alert. An alert whose read did not say where its events came
+from names every index its rule names, and is shown to nobody who reads fewer; one that
+names no index at all is shown to nobody whose scope is limited.
 """
 
 import json
@@ -40,7 +42,9 @@ ROLES = [
 @pytest.fixture
 def env(tmp_path):
     """Three alerts of the spec rule: alice's and bob's events went to the index `prod`,
-    carol's to `lab`. A fourth, dave's, was made without saying where its event went."""
+    carol's to `lab`. A fourth, dave's, was made without saying where its event went:
+    it names every index its rule names (`*`, the rule names none), so it is shown to
+    a role that reads every index and to no other."""
     env = Env(tmp_path)
     for role in ROLES:
         env.app.store.create("roles", dict(role))
@@ -74,7 +78,10 @@ def test_a_detection_records_where_it_came_from(env):
               for record in env.app.store.list_all("alerts")}
     origin = stored["alice"]["provenance"]
     assert origin["indexes"] == ["prod"] and stored["carol"]["provenance"]["indexes"] == ["lab"]
-    assert stored["dave"]["provenance"]["indexes"] == []
+    assert origin["indexes_from"] == "read"
+    # dave's event did not say where it went: every index the rule names, and said so.
+    assert stored["dave"]["provenance"]["indexes"] == ["*"]
+    assert stored["dave"]["provenance"]["indexes_from"] == "rule"
     assert origin["title"] == ["requestParameters.userName", "userIdentity.arn"]
     assert origin["fields"] == [["sourceIPAddress"]] and origin["runbook"] == []
     assert origin["group"] == {"userIdentity.arn": ["userIdentity.arn"]}
@@ -122,7 +129,10 @@ def test_the_restriction_filter_hides_alerts_made_from_rows_it_hides(env):
 
 def test_a_masked_field_leaves_the_samples_and_the_text_made_from_it(env):
     seen = by_actor(env, role="no-ip")
-    assert sorted(seen) == ["alice", "bob", "carol"], "dave's alert has no known origin"
+    # The role reads every index, so also dave's alert, whose origin is every index.
+    assert sorted(seen) == ["alice", "bob", "carol", "dave"]
+    assert "sourceIPAddress" not in json.dumps(
+        env.ok("GET", "/v1/alerts/" + seen["dave"]["id"], role="no-ip")["sample_events"])
     page = env.ok("GET", "/v1/alerts/" + seen["alice"]["id"], role="no-ip")
     assert page["title"] == "Access key created for deploy-bot by " + arn("alice")
     assert page["fields"] == [] and "198.51.100.4" not in json.dumps(page)
@@ -146,7 +156,7 @@ def test_a_title_made_from_a_masked_field_becomes_the_rule_name(env):
 
 def test_a_masked_group_field_takes_the_group_and_the_entities_with_it(env):
     listed = env.ok("GET", "/v1/alerts", role="no-arn")
-    assert listed["total"] == 3
+    assert listed["total"] == 4
     for item in listed["items"]:
         assert item["group"] == {} and item["group_value"] is None and item["entities"] == []
         assert item["title"] == RULE_NAME and "group" in item["redacted"]
@@ -202,8 +212,13 @@ def test_provenance_follows_columns_back_to_the_fields_they_were_made_from():
         alert={"title": "{{ group.userIdentity.arn }} made keys for {{ names }}",
                "fields": [{"label": "IPs", "value": "{{ ips }}"},
                           {"label": "Count", "value": "{{ n }} in {{ window }}"}]}))
-    origin = provenance(rule, [{"_index": "b"}, {"_index": "a"}, {"_index": "b"}])
-    assert origin["indexes"] == ["a", "b"]
+    samples = [{"_index": "b"}, {"_index": "a"}, {"_index": "b"}]
+    origin = provenance(rule, samples, indexes=["a", "b", "c"])
+    assert origin["indexes"] == ["a", "b", "c"] and origin["indexes_from"] == "read"
+    # The samples are a few of the events: alone they do not say where all came from.
+    unknown = provenance(rule, samples)
+    assert unknown["indexes"] == ["*", "a", "b"] and unknown["indexes_from"] == "rule"
+    assert provenance(rule, samples, named=["a", "b", "z"])["indexes"] == ["a", "b", "z"]
     assert origin["title"] == ["requestParameters.userName", "userIdentity.arn"]
     assert origin["fields"] == [["sourceIPAddress"], []]
     assert origin["group"] == {"userIdentity.arn": ["userIdentity.arn"]}
@@ -212,8 +227,12 @@ def test_provenance_follows_columns_back_to_the_fields_they_were_made_from():
 def test_a_rule_that_names_its_indexes_gives_an_origin_without_samples():
     rule = load_rule(doc(query="_index=prod _type=aws:cloudtrail eventName=CreateAccessKey"))
     assert provenance(rule)["indexes"] == ["prod"]
+    assert provenance(rule)["indexes_from"] == "rule"
+    # A pattern does not say which index it was: the detection is held to all of it.
     rule = load_rule(doc(query="_index=prod-* eventName=CreateAccessKey"))
-    assert provenance(rule)["indexes"] == [], "a pattern does not say which index it was"
+    assert provenance(rule)["indexes"] == ["prod-*"]
+    rule = load_rule(doc(query="eventName=CreateAccessKey"))
+    assert provenance(rule)["indexes"] == ["*"]
 
 
 class _Scope(object):

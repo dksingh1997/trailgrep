@@ -345,6 +345,41 @@ the index pattern `*`. A narrower pattern, such as `v*` or `*-index`, reads a pa
 the indexes however many names it matches, and its holder is limited in every row of
 the table below.
 
+### Which indexes an alert names
+
+An alert keeps at most five sample events, so its samples cannot say where all of its
+events came from. The alert records that when it is made, from what was read, as
+`provenance.indexes`:
+
+| How the alert was made | The indexes it names |
+|---|---|
+| A rule that is counted at ingest | The index of every event that was counted for the group, also across a restart |
+| A rule that is run as a search | Every index the search went over, and every index that a subquery or a `let` in the rule names |
+| A check of past data that opens alerts | The index of every event the alert's group was made from, for a rule that is filters and at most one `stats`. For a rule with other stages: the index of every event of the window. For a rule whose windows are computed by the search engine: every index those searches went over |
+| A correlation rule | The indexes of every alert it is made of |
+
+Where what was read does not say it, the alert names every index its rule names, and
+`provenance.indexes_from` is `rule` instead of `read`. A rule that names no index reads
+all of them, so such an alert is shown only to a caller who may read every index
+(the built-in ones aside, which a rule reads only when it names them). This is the
+case for an event that reached a rule without the name of its index, for a rule that
+fired because nothing matched, and for counts that were stored before Trailgrep kept
+the index of every counted event. A correlation alert with such a part names every
+index its member rules name.
+
+An example. A rule counts failed sign-ins by user over every index and fires at six.
+alice has three in the index `secret` and, a little later, five in `prod`. The alert
+keeps her five newest events, all from `prod`, and names `prod` and `secret`. A role
+that reads `prod` only is not shown the alert: its count and the addresses in its
+title were made from events in `secret` as well.
+
+Alerts that an earlier version opened from a rule counted at ingest, or from a check of
+past data, name the indexes of their sample events alone, which can be too few. They
+are not changed by an upgrade: such an alert has no `indexes_from` in its `provenance`,
+and it is shown as before. The alerts of a live rule that was run as a search already name every
+index the search went over. An alert with no `provenance` at all (one that Trailgrep
+raised about itself) stays hidden from every caller whose scope is limited.
+
 ### Alerts of a rule that changes its events
 
 The rules above read the sample events as they are stored: a mask is a path in the

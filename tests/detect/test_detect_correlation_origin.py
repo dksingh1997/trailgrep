@@ -78,8 +78,9 @@ def test_a_correlation_alert_records_the_indexes_of_its_parts(env):
     assert sorted(stored) == ["alice", "carol", "dave"]
     assert stored["alice"]["provenance"]["indexes"] == ["prod"]
     assert stored["carol"]["provenance"]["indexes"] == ["lab", "prod"]
-    # One part of dave's does not say where it came from: neither does the whole.
-    assert stored["dave"]["provenance"]["indexes"] == []
+    # One part of dave's does not say where it came from: that part names every index
+    # its rule names (`*`, the rule names none), and the whole names it with it.
+    assert stored["dave"]["provenance"]["indexes"] == ["*", "prod"]
 
 
 def test_a_scoped_reader_sees_a_correlation_alert_whose_parts_are_all_in_scope(env):
@@ -98,8 +99,12 @@ def test_a_scoped_reader_sees_a_correlation_alert_whose_parts_are_all_in_scope(e
 
 
 def test_one_part_of_unknown_origin_makes_the_whole_unknown():
-    known = {"provenance": {"indexes": ["prod"]}}
-    assert _origins([known, {"provenance": {"indexes": ["lab", "prod"]}}]) == ("lab", "prod")
-    assert _origins([known, {"provenance": {"indexes": []}}]) == ()
-    assert _origins([known, {}]) == () and _origins([known, {"provenance": None}]) == ()
+    known = {"provenance": {"indexes": ["prod"], "indexes_from": "read"}}
+    named = {"provenance": {"indexes": ["lab", "prod"], "indexes_from": "rule"}}
+    assert _origins([known, named]) == ("lab", "prod")
+    assert _origins([known, {"provenance": {"indexes": [], "indexes_from": "read"}}]) is None
+    assert _origins([known, {}]) is None and _origins([known, {"provenance": None}]) is None
+    # A part recorded before detections said how their indexes were found: what it
+    # names may be the indexes of its samples alone.
+    assert _origins([known, {"provenance": {"indexes": ["lab"]}}]) is None
     assert _origins([]) == ()
