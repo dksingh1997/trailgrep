@@ -25,6 +25,7 @@ const CHART_HINT = "Drag across the bars to zoom into that time.";
 export function render(ctx) {
   let current = ctx;
   const storage = globalThis.localStorage || null;
+  const historyUser = () => ((current.store.get("me") || {}).user || {}).id || null; // whose queries this browser keeps
   const fromUrl = readUrl(ctx.query);
   const state = {
     text: fromUrl.text,
@@ -57,7 +58,7 @@ export function render(ctx) {
     onRun: () => run({ push: true }),
     suggest: (text, cursor) => current.api.suggestQuery({ query: text, cursor, start: state.range.start, end: state.range.end }, { cancelKey: "search-suggest" }),
     known: () => ({ fields: state.known.length ? state.known : state.fields, columns: state.result && state.result.columns ? state.result.columns : [] }),
-    history: () => mergeHistory(readHistory(storage), serverHistory),
+    history: () => mergeHistory(readHistory(storage, historyUser()), serverHistory),
   });
   const mac = /Mac|iPhone|iPad/.test((globalThis.navigator && globalThis.navigator.platform) || "");
   const runButton = button({ label: "Run", icon: "play", variant: "primary", kbd: (mac ? "\u2318" : "Ctrl") + "+Enter", title: "Run the query", onClick: () => run({ push: true }) });
@@ -324,7 +325,7 @@ export function render(ctx) {
       // Live has no time range and no limit to raise: the same switch, the new filter.
       syncUrl(Boolean(opts && opts.push) && (!ran || ran.text !== state.text));
       ran = { text: state.text, range: state.range };
-      pushHistory(storage, state.text);
+      pushHistory(storage, state.text, historyUser());
       startLive();
       return;
     }
@@ -342,7 +343,7 @@ export function render(ctx) {
     const textChanged = !ran || ran.text !== text;
     ran = { text, range };
     syncUrl(Boolean(opts && opts.push) && textChanged);
-    pushHistory(storage, text);
+    pushHistory(storage, text, historyUser());
     setRunning(true);
     results.setStale(true); // the previous result stays visible while this one loads
     if (!more) {
