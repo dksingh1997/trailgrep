@@ -67,6 +67,13 @@ def _count(value: Any) -> int:
     return max(0, value)
 
 
+class _Place(object):
+    """The store and the engine, for what asks for them as it asks an app."""
+
+    def __init__(self, store: Any, engine: Any) -> None:
+        self.store, self.engine = store, engine
+
+
 def create(app: Any) -> "SysIndexService":
     return SysIndexService(app.store, app.engine, now=app.now, log=getattr(app, "log", None),
                            config=getattr(app, "config", None))
@@ -151,10 +158,17 @@ class SysIndexService(object):
     def _create(self, name: str, days: Optional[int]) -> bool:
         """Have the engine create one index, on a thread of its own, and wait for it
         no longer than the writer waits for a request. True when the index is there.
-        While a creation has not come back no second one is started."""
+        While a creation has not come back no second one is started.
+
+        The period is decided with the gate of the index held and from its record
+        (`lifecycle.retention.create_index`): the record of a built-in index can be
+        under legal hold while the engine does not have the index (a new or an emptied
+        engine under a store that was kept), and then it is made without a period."""
         def run(box: Dict[str, Any]) -> None:
             try:
-                self.engine.create_index(name, retention_days=days, exist_ok=True)
+                from ..lifecycle import retention
+                retention.create_index(_Place(self.store, self.engine), name, days,
+                                       exist_ok=True)
                 box["made"] = True
             except Exception as err:  # noqa: BLE001 - the engine may not be up yet
                 box["error"] = "%s: %s" % (type(err).__name__, err)

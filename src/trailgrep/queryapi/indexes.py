@@ -376,6 +376,11 @@ class IndexManager(object):
         with holds.gate(self.app, name):
             if engine.index_exists(name):       # made while this request waited
                 raise conflict("An index named %s already exists." % name, "index_exists")
+            left = self.app.store.find(KIND, name)
+            if left is not None and left.body.get("legal_hold"):
+                # The engine never holds the period of an index that is under hold,
+                # not even for the moment until its record is written.
+                options["retention_days"] = None
             engine.create_index(name, **options)
             # The period was chosen here, so from now on the record says what the engine
             # holds.
@@ -387,7 +392,6 @@ class IndexManager(object):
             # A record left behind by an index that was removed elsewhere, in the engine
             # itself. Its legal hold stands: only a release ends a hold, so the index
             # made now is held as well and its period waits for the release.
-            left = self.app.store.find(KIND, name)
             if left is not None:
                 for kept in _HOLD_FIELDS:
                     if kept in left.body:

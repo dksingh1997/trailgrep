@@ -232,13 +232,29 @@ store.ack_audit([event["id"] for event in events])
 `_audit` index. It starts with the newest event, so a change made a second ago is on the
 first page whether or not it is indexed yet.
 
+- The order is by the millisecond of an event's time and, inside one millisecond, by
+  the event id, the greater first. Both are the same in the outbox and in the index, so
+  an event that is indexed while you read keeps its place and a pass over the pages
+  shows it once. The store makes the ids so that the events of one millisecond sort as
+  their times do. The ids an earlier build gave do not: those events are listed by id
+  inside their millisecond, each once all the same.
+- `next` names a place in that order: a millisecond and an event id. It stays short
+  whatever the log holds, also when thousands of events share one millisecond.
 - `truncated` says that older events match, or may. To read everything, follow `next`
   until `truncated` is false. A page can hold no event and still have a `next`.
+- A read takes the time its page needs, however many events wait: the outbox is
+  indexed by the order of the log. A page of 50 took 1.4 ms with a million events
+  waiting and 1.0 ms with a hundred thousand.
 - One read looks at 20,000 waiting events at most. `TRAILGREP_AUDIT_OUTBOX_SCAN` changes
   that number, from 100 to 1,000,000; it is read when the server starts. When more
   events wait and the page is not full yet, `note` says so and `next` goes on where the
   look stopped. This only happens when the background task is far behind and the filters
-  match few of the waiting events.
+  match few of the waiting events. The note counts the waiting events up to five times
+  that number and says "more than" from there on.
+- The index returns the events of one millisecond in no fixed order, so a read takes a
+  millisecond from it whole. One millisecond that holds more indexed events than a
+  search returns (`query_max_limit`, 10,000 unless set) cannot be read past: the answer
+  then has `truncated` true, `next` null and a `note` that says so. Narrow the filters.
 - A query of `_index=_audit` reads the index only. It shows an event once the background
   task has moved it.
 

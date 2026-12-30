@@ -223,9 +223,13 @@ answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 very large table takes longer than that. 409 `lookup_table_changed` means that the
 table's record was changed by something that does not take turns, for example a server
 of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. The turns are kept with
+the table again and repeat the request if it is still wanted. Adding rows answers the
+same when a threat feed replaced the table's file while the rows were being added: the
+rows are not written over what the feed put. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there.
+empty and stay there. Whatever writes a table's files, a threat feed too, also holds
+`lookups/.lock` for the moment it switches the table
+(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
 
 One kind of work is not taken up by the holder at once: alert deliveries that a request
 asks for, which today means the alerts opened from a backtest with `notify`. They are
@@ -276,6 +280,12 @@ the refusals, `GET /v1/status` answers `degraded` and gives the reason under
 `reasons.scheduler`, and the alert `system.platform.scheduler-stalled` says that the
 thread could not be started. Giving up the lease, stopping the server and a scheduler
 that is turned off end the asking.
+
+The platform watchdog of the health service has a thread of its own, started at the
+same moment, and it is asked for again in the same way when the system refused it.
+While it does not run, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
+retry setting.
 
 ## What is kept by each process
 

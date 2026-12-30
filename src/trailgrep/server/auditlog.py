@@ -6,48 +6,55 @@ A read therefore merges two places: events still waiting in the outbox, and the 
 which is queried **as the caller** through `app.query`. Without the index the outbox
 alone is read, and the response says so.
 
-The outbox. It is read from its newest event down, as the log is shown, and only as far
-as the page needs: the newest events that wait are the ones a reader came for, and
-there may be very many when the `sysindex` service does not run. One read looks at
-`OUTBOX_SCAN` waiting events at most. When that is not enough to fill the page or to
-reach the end of the outbox, the answer says `truncated` and `next` goes on from the
-millisecond the look stopped before, also when the page holds no event: an event that
-waits is never left out without a word. A look stops between two milliseconds and never
-inside one, so the read after it gets further than this one did.
+The order. The log is read newest first: by the millisecond of an event's time and,
+inside a millisecond, by its id, the greater first. Both are the same for an event in
+the outbox and for that event in the index, which keeps the time to the millisecond and
+nothing finer: an event keeps its place when it moves, so a reader that is between two
+pages sees it once. The ids the store gives carry the rest of the order
+(`trailgrep.store.audit.audit_id`): inside a millisecond they sort as the times do, and
+at one time as the events were written.
 
-Paging. A page ends at an event. The cursor of the page after it holds the millisecond
-of that event and the id of every event already shown that is in that millisecond. The
-next page is then made of the events of that millisecond and before, without the ones
-the cursor names:
+Paging. A cursor is a place in that order: the millisecond and the id of the last event
+shown, or the millisecond a read stopped before. It has one size whatever the log holds.
+The page after it is made of the events after that place:
 
-- The index is asked for exactly those (`_time<` the millisecond after, in the query).
-  Its time range has whole seconds only, and a second that holds more events than a
-  page would fill every page after the first with the newest events of that second,
-  which were shown already.
-- A millisecond, because that is how finely an engine orders events: inside one it
-  returns them as they arrived. A cursor that named a finer time would lose the events
-  of the millisecond that arrived earlier and are later. For the same reason two pages
-  that share a millisecond may each hold events of it that are later than some of the
-  other page's; no event is lost or shown twice.
+- The outbox is read in this order from the place on, and only as far as the page
+  needs: the newest events that wait are the ones a reader came for, and there may be
+  very many when the `sysindex` service does not run. One read looks at `OUTBOX_SCAN`
+  waiting events at most. When that is not enough to fill the page or to reach the end
+  of the outbox, the answer says `truncated` and `next` is the place of the last event
+  the read looked at, also when the page holds no event: an event that waits is never
+  left out without a word.
+- The index is asked for the events of the cursor's millisecond and before (`_time<`
+  the millisecond after, in the query: its time range has whole seconds only, and a
+  second that holds more events than a page would fill every page after the first with
+  the newest events of that second, which were shown already).
+- A millisecond is how finely an engine orders events: inside one it returns them as
+  they arrived. So where a search holds more than it returned, the oldest millisecond
+  it returned may be there in part only, and what is missing of it may come before what
+  is there. No event of that millisecond is shown then, and none that is older, from
+  either place: it comes with a later page. Where that leaves the page short, the
+  search is made again for more events, up to the most one search returns.
+- The same holds for the outbox: no event after the place where the look at it stopped
+  is shown yet.
 - Times are read as whole numbers of nanoseconds. An engine gives a time back without
   the zeros at its end (`.5Z` for the `.500000Z` that was written), so the same event
-  has two texts for one time, and an event must not move in the order when it goes
-  from the outbox to the index.
+  has two texts for one time.
 - An event is told from another by its id, so it is shown once whether it was read from
-  the outbox on one page and from the index on the next.
-- Where the index holds more than a search returned, no event older than the last one
-  it returned is shown yet: events that were not read may be newer than it. The same
-  holds for the outbox: no event older than where the look at it stopped is shown yet.
+  the outbox, from the index or from both.
 
-`truncated` says that older events match, or may. `next` is then the cursor, except
-when the page could show no event to go on from and the index is why (a search that
-stopped at its scan limit before it found one, or more events in one millisecond than
-one search returns): then `next` is null and `note` says so, which a client must not
-take for the end of the log. A client reads the whole log by following `next` until
-`truncated` is false; a page may hold no event and still have a `next`.
+`truncated` says that older events match, or may. `next` is then the cursor: the place
+of the last event shown or, when the page holds every event that could be placed, the
+place the read stopped at, so a page may hold no event and still have a `next`. `next`
+is null with `truncated` only when the index is why the read cannot go on (a search
+that stopped at its scan limit before it reached an event that was not shown, or more
+events in one millisecond than one search returns): `note` says so then, which a client
+must not take for the end of the log. A client reads the whole log by following `next`
+until `truncated` is false.
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -62,13 +69,27 @@ __all__ = ["read_audit", "audit_item", "QUIET_ACTIONS", "OUTBOX_SCAN",
 #: How many of the events that wait in the outbox one read looks at before it answers
 #: with what it has and a cursor to go on with (`_waiting`). A read that fills its page
 #: sooner stops sooner, so this only bounds a read whose filters match few of very many
-#: waiting events. The look goes on to the end of the millisecond it is in.
+#: waiting events.
 OUTBOX_SCAN_VARIABLE = "TRAILGREP_AUDIT_OUTBOX_SCAN"
 DEFAULT_OUTBOX_SCAN = 20000
 OUTBOX_SCAN_LEAST, OUTBOX_SCAN_MOST = 100, 1000000
 #: How many waiting events are taken out of the outbox at a time, at least and at most:
 #: the first lot is the size of the page, each one after it twice the one before.
 READ_LEAST, READ_MOST = 64, 2000
+#: How far the events that wait are counted for the note of a read that stopped at
+#: `OUTBOX_SCAN`: this many times that number, 100,000 as a rule. Where more wait, the
+#: note says "more than". Counting an event takes a hundredth of looking at it.
+BACKLOG_COUNT_TIMES = 5
+#: A search of the index that could not fill the page is made again for this many times
+#: the events (see the top of this file), up to the most the server lets one search
+#: return; that many where its setting cannot be read.
+SEARCH_GROWTH = 4
+SEARCH_MOST = 10000
+#: The longest id a cursor names. A longer one stands in a cursor, and in the order,
+#: as its start and a digest of the whole: a cursor has one size whatever an event is
+#: called.
+KEY_MOST = 160
+_KEY_DIGEST = 32
 
 
 def _outbox_scan() -> int:
@@ -159,16 +180,12 @@ _TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:[.,](
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _SECOND = 10 ** 9
 _MILLI = 10 ** 6
-#: Microseconds, the unit of the bounds the outbox is read between.
-_MICROS_A_SECOND = 10 ** 6
-_MICROS_A_MILLI = 1000
-#: How much of a time in the outbox names its millisecond: `2026-12-24T10:00:00.123`.
-_MILLI_TEXT = 23
-#: The first millisecond a cursor may not name: the year 10000.
+_MILLIS_A_SECOND = 1000
+#: The first millisecond no event is in: the year 10000.
 _LATEST = 253402300800 * 1000
 #: The mark of a cursor of this form. One of another form is refused: it is a cursor
 #: this endpoint gave out before, and the client starts again.
-_CURSOR = 2
+_CURSOR = 3
 
 
 def _nanos(text: Any) -> Optional[int]:
@@ -214,103 +231,90 @@ def _millis(event: Mapping[str, Any]) -> int:
     return _when(event) // _MILLI
 
 
-def _newest_first(event: Mapping[str, Any]) -> Tuple[int, int, str]:
-    """Sort key: time, then the order of writing for events that share a time. Events
-    still in the outbox carry its `id` and are newer than indexed ones of the same time."""
-    written = event.get("id")
-    return (_when(event), written if isinstance(written, int) else 0,
-            str(event.get("event_id") or ""))
-
-
 def _event_key(event: Mapping[str, Any]) -> str:
-    return str(event.get("event_id") or event.get("_id") or event.get("id"))
+    """The id an event is told by, and placed by inside its millisecond. The ids the
+    store gives have 30 characters; only an event that came into the index another way
+    can have one that is too long for a cursor."""
+    key = str(event.get("event_id") or event.get("_id") or event.get("id"))
+    if len(key) > KEY_MOST:
+        digest = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+        key = "%s~%s" % (key[:KEY_MOST - _KEY_DIGEST - 1], digest[:_KEY_DIGEST])
+    return key
 
 
-def _waiting(store: Any, wanted: Any, before: Optional[int], since: Optional[int],
-             need: int) -> Tuple[List[Dict[str, Any]], Optional[int], bool]:
-    """The events that wait in the outbox and are wanted, newest first: `(events, cut,
-    any)`.
+def _place(event: Mapping[str, Any]) -> Tuple[int, str]:
+    """Where an event stands in the log: `(millisecond, id)`, the greater the earlier in
+    it. The same in the outbox and in the index."""
+    return _millis(event), _event_key(event)
 
-    The look starts at the newest event and ends when it has `need` events, when the
-    outbox ends, or when it has looked at `OUTBOX_SCAN` events. In the last case `cut`
-    is the millisecond of the newest event it did not look at: every event that waits in
-    a later millisecond was looked at, none in that one or an earlier one. Otherwise
-    `cut` is None. A look ends between two milliseconds: a cursor names a millisecond,
-    and the read that follows starts with the events this one did not look at, so each
-    read gets further. One millisecond that holds more events than a look takes is
-    looked at whole for the same reason.
 
-    `before` and `since` are the microseconds the read is between; `wanted` decides.
-    any: whether an event waits between them at all.
+def _waiting(store: Any, wanted: Any, top: Optional[Tuple[int, str]], since: Optional[int],
+             need: int) -> Tuple[List[Dict[str, Any]], Optional[Tuple[int, str]], bool]:
+    """The events that wait in the outbox and are wanted, in the order of the log:
+    `(events, cut, any)`.
+
+    The look starts after the place `top` (None: at the newest event) and ends when it
+    has `need` events, when the outbox ends, or when it has looked at `OUTBOX_SCAN`
+    events and more wait. In the last case `cut` is the place of the last event it
+    looked at: every event that waits before that place in the log was looked at, none
+    after it. Otherwise `cut` is None.
+
+    `since` is the millisecond the read starts at; `wanted` decides. any: whether an
+    event waits between the two bounds at all.
     """
-    places = store.newest_audit(before, since, OUTBOX_SCAN + 1)
-    cut = None  # type: Optional[int]
-    if len(places) > OUTBOX_SCAN:
-        edge = places[-1][0]
-        whole = [place for place in places if place[0][:_MILLI_TEXT] != edge[:_MILLI_TEXT]]
-        cut = (_nanos(edge) or 0) // _MILLI
-        if whole:
-            places = whole
-        else:
-            # More events in one millisecond than a look takes: all of it is read, and
-            # the next look starts with the newest event before it, where there is one.
-            start = cut * _MICROS_A_MILLI
-            end = start + _MICROS_A_MILLI
-            places = store.newest_audit(end if before is None else min(before, end),
-                                        start if since is None else max(since, start), None)
-            older = store.newest_audit(start, since, 1)
-            cut = (_nanos(older[0][0]) or 0) // _MILLI if older else None
     found = []  # type: List[Dict[str, Any]]
-    step, at = max(need, READ_LEAST), 0
-    while at < len(places) and len(found) < need:
-        lot = places[at:at + step]
-        at += len(lot)
-        events = store.audit_events([outbox_id for _, outbox_id in lot])
-        for _, outbox_id in lot:
-            event = events.get(outbox_id)       # None: indexed since, the index has it
-            if event is not None and wanted(event):
+    place, looked, step, held = top, 0, max(need, READ_LEAST), False
+    while True:
+        room = OUTBOX_SCAN - looked
+        if room <= 0:
+            return found, (place if store.waiting_audit(place, since, 1) else None), held
+        asked = min(step, room)
+        lot = store.waiting_audit(place, since, asked)
+        held = held or bool(lot)
+        for event in lot:
+            place = _place(event)
+            if wanted(event):
                 found.append(event)
                 if len(found) >= need:
-                    break
+                    # The page is full: it ends before the place the look would end at.
+                    return found, None, held
+        looked += len(lot)
+        if len(lot) < asked:
+            return found, None, held
         step = min(step * 2, READ_MOST)
-    if len(found) >= need:
-        cut = None      # the page is full: it ends before the place the look would end
-    return found, cut, bool(places)
 
 
-def _read_cursor(cursor: Optional[str]) -> Tuple[Optional[int], Tuple[str, ...]]:
-    """`(millisecond, ids already shown in that millisecond)` of a cursor made by
-    `_cursor`. Nothing of a cursor is trusted: it comes back from the client."""
+def _read_cursor(cursor: Optional[str]) -> Optional[Tuple[int, str]]:
+    """The place `(millisecond, id)` of a cursor made by `_cursor`. Nothing of a cursor
+    is trusted: it comes back from the client."""
     if not cursor:
-        return None, ()
+        return None
     try:
-        mark, moment, keys = json.loads(
+        mark, moment, key = json.loads(
             base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8"))
-        good = (mark == _CURSOR and type(moment) is int and 0 <= moment < _LATEST
-                and isinstance(keys, list) and all(isinstance(key, str) for key in keys))
+        good = (type(mark) is int and mark == _CURSOR and type(moment) is int
+                and 0 <= moment <= _LATEST and isinstance(key, str) and len(key) <= KEY_MOST)
     except (ValueError, UnicodeError, TypeError):
         good = False
     if not good:
         raise ApiError.bad_request("`cursor` is not a cursor this endpoint gave out. Start "
                                    "again without it.", field="cursor")
-    return moment, tuple(keys)
+    return moment, key
 
 
-def _cursor(shown: List[Mapping[str, Any]], before: Tuple[str, ...], limit_time: Optional[int]
-            ) -> str:
-    """Where the next page starts: the millisecond of the last event shown, and every
-    event shown that is in that millisecond, so events that share it are neither
-    skipped nor shown twice."""
-    last = _millis(shown[-1])
-    keys = [_event_key(event) for event in shown if _millis(event) == last]
-    if limit_time is not None and limit_time == last:
-        keys.extend(before)
-    return _cursor_text(last, keys)
-
-
-def _cursor_text(moment: int, keys: List[str]) -> str:
-    text = json.dumps([_CURSOR, moment, keys], separators=(",", ":"))
+def _cursor(place: Tuple[int, str]) -> str:
+    """Where the next page starts: after this place. `(millisecond, id)` of the last
+    event shown, or `(millisecond, "")` for every event before a millisecond."""
+    text = json.dumps([_CURSOR, place[0], place[1]], separators=(",", ":"))
     return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _search_most(app: Any) -> int:
+    """The most events one search of the index returns to a caller."""
+    try:
+        return int(app.config["query_max_limit"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return SEARCH_MOST
 
 
 def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
@@ -337,18 +341,20 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
                                    field="outcome")
     first = app._epoch(start, "start")
     last = app._epoch(end, "end", upper=True)
-    after, shown_before = _read_cursor(cursor)
-    named = frozenset(shown_before)
-    if after is not None:
+    top = _read_cursor(cursor)
+    bound = None        # the first millisecond the index is not asked for
+    if top is not None:
+        # The millisecond of the cursor holds events after its place, unless the cursor
+        # stands before the whole of it.
+        bound = top[0] + 1 if top[1] else top[0]
         # Whole seconds for the range of the search; the query keeps to the millisecond.
-        upper = after // 1000 + 1
+        upper = max(1, -(-bound // _MILLIS_A_SECOND))
         last = min(last, upper) if last is not None else upper
 
     def shown(event: Mapping[str, Any]) -> bool:
-        """Whether an earlier page showed the event: it is newer than the last event of
-        that page, or one of those the cursor names at that event's own time."""
-        return after is not None and (_millis(event) > after
-                                      or _event_key(event) in named)
+        """Whether an earlier page showed the event: it does not stand after the place
+        of the cursor."""
+        return top is not None and _place(event) >= top
 
     def wanted(event: Mapping[str, Any]) -> bool:
         if shown(event):
@@ -373,24 +379,36 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
     note = None
     beyond = False      # the index holds, or may hold, matches this read did not return
     stopped = None      # what the search said when it stopped before it had read them
-    horizon = None      # the millisecond of the last event the index returned, if so
-    # The outbox, between the same bounds as `wanted` has: the millisecond of the cursor
-    # and the seconds of the range.
-    before = None if last is None else last * _MICROS_A_SECOND
-    if after is not None:
-        before = min(value for value in (before, (after + 1) * _MICROS_A_MILLI)
-                     if value is not None)
-    since = None if first is None else first * _MICROS_A_SECOND
+    front = None        # the place before which the index returned all it holds, if so
+    stuck = False       # the index returned nothing that leads further than the cursor
+    # The outbox, from the place of the cursor or the end of the range, whichever comes
+    # first in the log, down to the start of the range.
+    edge = top
+    if last is not None:
+        end_of_range = (last * _MILLIS_A_SECOND, "")
+        edge = end_of_range if edge is None else min(edge, end_of_range)
+    since = None if first is None else first * _MILLIS_A_SECOND
     # One event past the page says whether a page follows.
-    waiting, cut, held = _waiting(app.store, wanted, before, since, limit + 1)
+    waiting, cut, held = _waiting(app.store, wanted, edge, since, limit + 1)
     if held or app.store.drain_audit(1):
         sources.append("outbox")
     for event in waiting:
-        found[str(event.get("event_id") or event.get("id"))] = event
+        found[_event_key(event)] = event
     if cut is not None:
-        note = ("%d audit events wait to be indexed, more than one read looks at (%d). "
+        # Counted up to a number: a count of every one would take longer the more wait,
+        # which nothing else of a read does.
+        most = OUTBOX_SCAN * BACKLOG_COUNT_TIMES
+        waits = app.store.audit_backlog(most + 1)
+        note = ("%s audit events wait to be indexed, more than one read looks at (%d). "
                 "They are indexed once the sysindex service runs."
-                % (app.store.audit_backlog(), OUTBOX_SCAN))
+                % (waits if waits <= most else "More than %d" % most, OUTBOX_SCAN))
+
+    def placed(events: List[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+        """The events that have their place in the log for certain: nothing that was
+        not read, in the index or in the outbox, comes before them."""
+        return [event for event in events
+                if (front is None or _place(event) >= front)
+                and (cut is None or _place(event) >= cut)]
 
     if "audit" in app.engine.list_indexes():
         terms = ["_index=_audit"]
@@ -403,53 +421,70 @@ def read_audit(app: Any, request: Any, start: Any = None, end: Any = None,
                          % ((_quoted(actor),) * 3))
         for name in skip:
             terms.append("not action=%s" % _quoted(name))
-        if after is not None:
-            # The millisecond of the last event shown, and before. The time range above
-            # ends with a whole second, and the newest events of that second were shown:
-            # without this they would be the ones returned, and a second with more of
-            # them than a page holds would never be left.
-            terms.append('_time<"%s"' % _stamp((after + 1) * _MILLI))
-        # The events the cursor names come back once more, and one event past the page
-        # says whether a page follows.
-        result = app.query(request, " ".join(terms), first, last,
-                           limit=limit + len(shown_before) + 1, record=record)
+        if bound is not None:
+            # The millisecond of the cursor, and before. The time range above ends with a
+            # whole second, and the newest events of that second were shown: without
+            # this they would be the ones returned, and a second with more of them than
+            # a page holds would never be left.
+            terms.append('_time<"%s"' % _stamp(bound * _MILLI))
+        # One event past the page says whether a page follows, and the event the cursor
+        # names comes back once more.
+        ask = limit + 1 + (1 if top is not None and top[1] else 0)
+        most = max(ask, _search_most(app))
+        while True:
+            result = app.query(request, " ".join(terms), first, last, limit=ask,
+                               record=record)
+            meta = result.meta or {}
+            returned = result.events or []
+            beyond = bool(meta.get("more"))
+            front = None
+            if beyond:
+                # The index returns its newest matches. What it did not return is in the
+                # oldest millisecond it returned or older, so only the events of the
+                # milliseconds after that one have their place for certain.
+                oldest = min([_millis(event) for event in returned] or [_LATEST])
+                front = (oldest + 1, "")
+            merged = dict(found)
+            for event in returned:
+                if not shown(event):
+                    merged.setdefault(_event_key(event), event)
+            enough = len(placed(list(merged.values()))) >= limit
+            if (not beyond or enough or meta.get("partial") or len(returned) < ask
+                    or ask >= most or (cut is not None and cut > front)):
+                break
+            # The page is short because the search was cut inside a millisecond: more
+            # of the same search reaches the end of it.
+            ask = min(most, ask * SEARCH_GROWTH)
+        found = merged
         sources.append("index")
-        meta = result.meta or {}
-        beyond = bool(meta.get("more"))
         if meta.get("partial"):
             notes = meta.get("notes") or []
             stopped = str(notes[-1]) if notes else "the search stopped early"
-        returned = result.events or []
         if beyond:
-            horizon = min([_millis(event) for event in returned] or [_LATEST])
-        for event in returned:
-            if not shown(event):
-                found.setdefault(str(event.get("event_id") or event.get("_id")), event)
+            # Whether a read from `front` on would get further than this one did: not
+            # when every event the search returned is in one millisecond.
+            newest = max([_millis(event) for event in returned] or [-1])
+            start_of_read = top if top is not None else (newest + 1, "")
+            stuck = not returned or not front < start_of_read
     elif note is None and "outbox" not in sources:
         note = "The audit index has no events yet."
 
-    ordered = sorted(found.values(), key=_newest_first, reverse=True)
-    # The index returns its newest matches. Where it holds more, what it did not return
-    # is in the millisecond of the last event it did return or older, so an event older
-    # than that millisecond has no place yet: it comes with a later page. Nor has an
-    # event older than where the look at the outbox stopped: what waits there unread
-    # may be newer than it.
-    floor = None if cut is None else cut + 1
-    placed = [event for event in ordered
-              if (horizon is None or _millis(event) >= horizon)
-              and (floor is None or _millis(event) >= floor)]
-    page = placed[:limit]
+    ordered = sorted(found.values(), key=_place, reverse=True)
+    here = placed(ordered)
+    page = here[:limit]
     items = [audit_item(event) for event in page]
     truncated = beyond or cut is not None or len(ordered) > len(page)
-    if not truncated:
-        following = None
-    elif cut is not None and len(placed) == len(page) and (horizon is None or horizon < floor):
-        # Every event from where the look at the outbox stopped on is shown, and the
-        # index returned all it holds from there on: the next page starts at the first
-        # event that was not looked at, whether or not this page holds an event.
-        following = _cursor_text(cut, list(shown_before) if cut == after else [])
-    else:
-        following = _cursor(page, shown_before, after) if page else None
+    following = None
+    if truncated and len(here) > len(page):
+        following = _cursor(_place(page[-1]))
+    elif truncated and cut is not None and (front is None or cut > front):
+        # Every event before the place where the look at the outbox stopped is shown,
+        # and the index returned all it holds before it: the next page starts there,
+        # whether or not this page holds an event.
+        following = _cursor(cut)
+    elif truncated and front is not None and not stuck:
+        # The same where the search of the index is what stopped first.
+        following = _cursor(front)
     if cut is not None and following is not None:
         note = "%s `next` goes on where this read stopped." % (note,)
     if stopped is not None:
