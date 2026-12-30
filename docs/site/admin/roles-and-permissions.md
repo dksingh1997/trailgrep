@@ -403,6 +403,22 @@ Rights are read again on every request. Nothing is cached in a session or a key.
 Every refusal is written to the [audit log](audit.md) as `access.denied`, with the
 permission that was missing.
 
+## Two changes at the same moment
+
+A change of a user, a role or a service account looks at what is stored and writes in
+one step. Two such requests that arrive together take turns, and the second one decides
+on what the first one left. This holds between the requests of one server process and
+between the server processes that share a data directory.
+
+| Sent at the same moment | What you get |
+|---|---|
+| Two requests that would each remove an administrator (`DELETE /v1/users/{id}`, or `PATCH` with `active: false` or without the `admin` role), and only those two administrators exist | One answers 200. The other answers 409 `last_admin`. The workspace always keeps an administrator, and first-run setup does not open again |
+| An administrator takes a permission out of a role, and a holder of the role sends the role as it was | The holder's request is compared with the role as it is when it is written. After the administrator's change it gives more than it stores, so the ceiling applies: 403 `grant_exceeds_own_rights` |
+| `DELETE /v1/roles/{id}` and a request that gives that role to a user, a new user or a service account | Either the role is given and the deletion answers 409 `role_in_use`, or the role is deleted and the other request answers 400 because the role does not exist. Nobody keeps the name of a role that is gone |
+
+A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
+send it again.
+
 ## Checking access in code
 
 ```python
