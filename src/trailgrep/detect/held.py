@@ -17,15 +17,19 @@ the open digest of every sink and the alerts a rate limit held back for its summ
 process that was killed took them with it, and the alerts in them were never sent. Each
 of them is a row here from the moment it is accepted until its outcome is recorded:
 
-    queued    an alert `Deliverer.submit` accepted and no worker has finished with
-    resolve   the same for an alert that was closed: the message that says so
-    digest    an alert held for the digest of one sink
-    summary   an alert held back by the rate limit of one sink, for the summary
+    queued        an alert `Deliverer.submit` accepted and no worker has finished with
+    resolve       the same for an alert that was closed: the message that says so
+    digest        an alert held for the digest of one sink
+    summary       an alert held back by the rate limit of one sink, for the summary
+    resolve_held  a resolve one sink could not take when a worker offered it (its
+                  rate limit was used up, its circuit was open), until it can
 
 A closed alert has a kind of its own, so that nothing takes it for an alert that was
 opened: a process that knows only the other kinds does not send it as one. It waits for
 a worker like a queued alert, and wherever this text says so of a queued alert (`claim`,
-the limit of `hold`) it holds for both.
+the limit of `hold`) it holds for both. A resolve that waits for one sink is held once
+for it (`hold_once`), has a holder like an alert in a digest, and is removed by number
+(`drop`) with the delivery record that says what became of it.
 
 A row of a digest or a summary has no `batch` while its window is open. `take` gives
 the open rows of one sink a batch when they are sent, and `settle` removes the batch
@@ -69,10 +73,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 from trailgrep.store.lease import pid_gone, place_of
 
 __all__ = ["Journal", "Claimant", "Full", "journal_of", "gone", "QUEUED", "RESOLVE", "DIGEST",
-           "SUMMARY", "WORK"]
+           "SUMMARY", "RESOLVE_HELD", "WORK"]
 
 QUEUED, RESOLVE, DIGEST, SUMMARY = "queued", "resolve", "digest", "summary"
-KINDS = (QUEUED, RESOLVE, DIGEST, SUMMARY)
+RESOLVE_HELD = "resolve_held"
+KINDS = (QUEUED, RESOLVE, DIGEST, SUMMARY, RESOLVE_HELD)
 #: The kinds that wait for a worker. The others wait for a window of one sink.
 WORK = (QUEUED, RESOLVE)
 #: Rows changed by one statement (SQLite limits the variables of a statement).
@@ -185,7 +190,8 @@ def _parts(numbers: Sequence[int]) -> Iterator[List[int]]:
 
 
 def _ident(kind: str, body: Dict[str, Any]) -> Optional[str]:
-    """Which alert a row of a digest or a summary holds: the id of its detection."""
+    """Which alert a row holds that waits for one sink (for its digest, its summary,
+    or as a resolve): the id of its detection."""
     found = body.get("detection_id") if kind not in WORK else None
     return found if isinstance(found, str) and found else None
 
@@ -290,10 +296,11 @@ class Journal(object):
     def hold_once(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any],
                   now: Optional[float] = None, owner: Optional[Claimant] = None
                   ) -> Tuple[int, bool]:
-        """Write one alert that is held for the digest or the summary of a sink, unless
-        that sink holds this alert already: a row with the same detection id, open or
-        being sent, whoever holds it. Returns the number of the row and whether it was
-        written now. An alert without a detection id is always written."""
+        """Write one alert that is held for the digest or the summary of a sink (or a
+        resolve that waits for it), unless that sink holds this alert so already: a row
+        of this kind with the same detection id, open or being sent, whoever holds it.
+        Returns the number of the row and whether it was written now. An alert without
+        a detection id is always written."""
         text = self._text(kind, body)
         ident = _ident(kind, body)
         moment = self._now(now)
@@ -526,6 +533,29 @@ class Journal(object):
                 found = conn.execute("SELECT %s FROM detect_held WHERE kind = ? ORDER BY seq"
                                      % _COLUMNS, (kind,)).fetchall()
         return [self._row(row) for row in found]
+
+    def listed(self, kind: str, owner: Claimant) -> List[Tuple[int, str, float]]:
+        """The rows of one kind that a claimant holds, oldest first and without what
+        they hold: the number, the sink and `opened_at` of each. For a caller that
+        goes through many rows and reads only some (`read`)."""
+        with self._changing() as conn:
+            found = conn.execute(
+                "SELECT seq, sink_id, opened_at FROM detect_held WHERE owner = ? AND kind = ? "
+                "ORDER BY seq", (owner.name, kind)).fetchall()
+        return [(int(seq), str(sink_id), float(opened_at)) for seq, sink_id, opened_at in found]
+
+    def read(self, owner: Claimant, seq: int) -> Optional[Dict[str, Any]]:
+        """What one row holds, when it is this claimant's now; None when another one
+        took it over or its outcome is recorded (`owns`). A body that cannot be read
+        is `{}`."""
+        now = self._now()
+        with self._changing() as conn:
+            found = conn.execute("SELECT body FROM detect_held WHERE seq = ? AND owner = ?",
+                                 (int(seq), owner.name)).fetchone()
+            if found is None:
+                return None
+            self._seen(conn, owner, now)
+        return _body(found[0])
 
     def count(self, kind: Optional[str] = None) -> int:
         """How many rows there are, of one kind or of all."""
