@@ -25,7 +25,7 @@ What these endpoints are for is explained in [Administration](../../admin/index.
 | `POST` | `/v1/roles` | `users:manage` | Create a role. |
 | `GET` | `/v1/roles/{id}` | `users:read` | Read one role. |
 | `PUT` | `/v1/roles/{id}` | `users:manage` | Replace a role. |
-| `DELETE` | `/v1/roles/{id}` | `users:manage` | Delete a role. |
+| `DELETE` | `/v1/roles/{id}` | `users:manage` | Delete a role nobody holds. |
 | `GET` | `/v1/api-keys` | Any signed-in caller | `?unused_days=N` keeps the keys nobody has used for N days (or that were never used and are older than that); `?created_by=<user id>` keeps the keys that person made, for whomever. |
 | `POST` | `/v1/api-keys` | Any signed-in caller | Create an API key. |
 | `DELETE` | `/v1/api-keys/{id}` | Any signed-in caller | Revoke an API key. |
@@ -230,7 +230,7 @@ curl \
 
 ## DELETE /v1/roles/{id}
 
-Delete a role.
+Delete a role nobody holds. While anything still gives it, the answer is 409 `role_in_use`, and `in_use` in the error lists what: `kind` (`user`, `service_account`, `group`, `sso_connection`, `sso_user`, `scim_mapping`, `scim_user`, `api_key`), `count` and up to ten `names` of each.
 
 - Permission: `users:manage`.
 - Audit action: `role.delete`.
@@ -490,7 +490,7 @@ curl \
 
 ## PUT /v1/settings/{name}
 
-Store the value of one setting: `{"value": ...}`. The settings whose form is known (`alert_sla`, `entity_risk`) are checked first, and a value they could not use is refused with 400 and the path of what to change in `field`. With `version` (the one `GET` gave) the value is stored only while the setting is still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+Store the value of one setting: `{"value": ...}`. The settings whose form is known (`alert_sla`, `entity_risk`) are checked first, and a value they could not use is refused with 400 and the path of what to change in `field`. With `version` (the one `GET` gave) the value is stored only while the setting is still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored. `version: 0` says that `GET` answered 404: the value is stored only while there is still no setting of that name.
 
 - Permission: `settings:write`.
 - Audit action: `setting.update`.

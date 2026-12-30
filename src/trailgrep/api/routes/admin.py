@@ -29,14 +29,19 @@ the role still give what the caller sent, does anybody hold the role. The transa
 takes the write lock of the database, so two such requests take turns, between the
 threads of one server process and between the processes that share a data directory.
 The second one decides on what the first one left, never on a copy read before it.
+
+A request that is refused inside such a transaction leaves nothing of what it had
+written, and still leaves its audit event (`_deciding`).
 """
 
 import functools
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from trailgrep.api import ApiError, Request, Response
-from trailgrep.auth.errors import GrantExceedsOwn
 from trailgrep.auth.permissions import BUILTIN_ROLES
+from trailgrep.auth.roleuse import RoleUse
+from trailgrep.auth.roleuse import describe as describe_role_use
 from trailgrep.server.identity import (key_view, listing, page_args, record_view, role_body,
                                     role_body_problem, role_view,
                                     session_view, store_page, user_view)
@@ -58,6 +63,27 @@ def _stored(handler: Callable[[Any, Request], Any]) -> Callable[[Any, Request], 
         request.audited = True  # type: ignore[attr-defined]
         return result
     return run
+
+
+@contextmanager
+def _deciding(app: Any, request: Request) -> Iterator[None]:
+    """The one store transaction of a handler that reads, decides and writes.
+
+    A refusal undoes everything the request wrote, and must still be in the audit log:
+
+    - a refusal of the grant ceiling keeps its own event, with what was asked and why
+      (`GrantCeiling.deciding`);
+    - the store marks a request as audited when it writes the event of the route's
+      own action. When that write is undone with the rest, the mark goes too, so the
+      server writes its event for a refused request as it does for any other.
+    """
+    marked = getattr(request, "audited", False)
+    try:
+        with app.auth.ceiling.deciding():
+            yield
+    except BaseException:
+        request.audited = marked  # type: ignore[attr-defined]
+        raise
 
 
 def register(router: Any) -> None:
@@ -245,9 +271,11 @@ def update_user(app: Any, request: Request) -> Any:
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
-    with app.store.transaction():
+    with _deciding(app, request):
         # Read with the write lock held: whether this user is an administrator is asked
         # of the record as it is now, not as it was before another request changed it.
+        # A body that changes several things is one change: when one of them is
+        # refused, none of them is made.
         record = app.store.get("users", ident)
         if "roles" in body:
             roles = body["roles"]
@@ -336,7 +364,16 @@ def create_role(app: Any, request: Request) -> Any:
     body = _role_body(request.json_object())
     app.auth.ceiling.check(request.principal, [body], "create a role that gives more "
                            "than you hold")
-    record = app.store.create("roles", body, actor=request.principal)
+    # A role starts with nobody holding it. Its name may still be written on an
+    # account, a group or an API key from a role of that name that was deleted
+    # (`trailgrep.auth.roleuse`); in the transaction that creates the role the name is
+    # taken off them, so that none of them holds a role nobody gave it.
+    with app.store.transaction():
+        record = app.store.create("roles", body, actor=request.principal)
+        RoleUse(app.access).forget(
+            record.id, request.principal,
+            "a role named %s was created; the name was left from a role that is gone"
+            % record.id)
     return Response.created(role_view(record.body, 0, record), "/v1/roles/%s" % record.id)
 
 
@@ -345,48 +382,44 @@ def update_role(app: Any, request: Request) -> Any:
     _not_builtin(name, "changed")
     body = request.json_object()
     wanted = _role_body(body, name)
-    refused = None  # type: Optional[GrantExceedsOwn]
     # The role is read, compared with what was sent and written in one transaction. The
     # ceiling is skipped only when the role that is stored at the moment of the write
     # gives what was sent; a role read earlier may have been narrowed since, and
     # writing its old permissions back would hand out what the caller does not hold.
-    with app.store.transaction():
+    with _deciding(app, request):
         stored = app.store.find("roles", name)
-        try:
-            app.auth.ceiling.check_role_change(
-                request.principal, stored.body if stored is not None else None, wanted,
-                "change a role so that it gives more than you hold",
-                {"kind": "roles", "id": name})
-        except GrantExceedsOwn as err:
-            # Nothing was written but the audit event of the refusal. The transaction
-            # ends here without an error, so that the event stays.
-            refused = err
-        else:
-            record = app.store.update("roles", name, wanted, body.get("version"),
-                                      request.principal)
-    if refused is not None:
-        raise refused
+        app.auth.ceiling.check_role_change(
+            request.principal, stored.body if stored is not None else None, wanted,
+            "change a role so that it gives more than you hold",
+            {"kind": "roles", "id": name})
+        record = app.store.update("roles", name, wanted, body.get("version"),
+                                  request.principal)
     return role_view(record.body, _role_users(app).get(name, 0), record)
 
 
 def delete_role(app: Any, request: Request) -> Any:
+    """Delete a role nobody holds. While anything still gives it, the answer is 409
+    `role_in_use`, and `in_use` in the error lists what: `kind` (`user`,
+    `service_account`, `group`, `sso_connection`, `sso_user`, `scim_mapping`,
+    `scim_user`, `api_key`), `count` and up to ten `names` of each."""
     name = request.params["id"]
     _not_builtin(name, "deleted")
-    # Who holds the role is counted and the role is removed in one transaction. Whatever
-    # gives a role (a change of a user, a new user, a service account) checks that the
-    # role exists and writes the name in a transaction of its own, so the two take
-    # turns: the role is refused to the one, or the deletion is refused here.
+    uses = RoleUse(app.access)
+    # What gives the role is counted and the role is removed in one transaction.
+    # Whatever gives a role (a change of a user, a new user, a service account, a
+    # sign-in through single sign-on) looks the role up and writes the name in a
+    # transaction of its own, so the two take turns: the role is refused to the one,
+    # or the deletion is refused here. What carries the name and gets nothing from it
+    # (an API key whose owner lost the role) has the name taken off, so that nothing
+    # is left to come alive when a role of this name is created again.
     with app.store.transaction():
         app.store.get("roles", name)
-        holders = [record.body.get("username") for record in app.store.list_all("users")
-                   if name in (record.body.get("roles") or [])]
-        holders += ["group %s" % record.body.get("name")
-                    for record in app.store.list_all("groups")
-                    if name in (record.body.get("roles") or [])]
-        if holders:
+        found = uses.holders(name)
+        if found:
             raise ApiError.conflict(
-                "The role %s is still assigned to %s. Remove it from them first."
-                % (name, ", ".join(str(item) for item in holders[:10])), "role_in_use")
+                "The role %s is still in use: %s. Take it from them first."
+                % (name, describe_role_use(found)), "role_in_use", in_use=found)
+        uses.forget(name, request.principal, "the role %s was deleted" % name)
         app.store.delete("roles", name, actor=request.principal)
     return _deleted(name)
 
@@ -620,6 +653,8 @@ def put_setting(app: Any, request: Request) -> Any:
     use is refused with 400 and the path of what to change in `field`. With `version`
     (the one `GET` gave) the value is stored only while the setting is still at that
     version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+    `version: 0` says that `GET` answered 404: the value is stored only while there is
+    still no setting of that name.
 
     A setting is one value for the whole of what it configures, so writing it back
     from an older copy would undo what someone else changed or deleted since. Without

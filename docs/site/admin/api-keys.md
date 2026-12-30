@@ -70,6 +70,8 @@ The roles on a key are a ceiling, checked against the owner on every request:
 - If the owner loses a role, the key loses it at the same moment.
 - If the owner gains a role later, the key does **not** gain it.
 - If the owner is disabled or deleted, the key stops working and is deleted.
+- If a role is deleted, its name is taken off the key. A role that is created later
+  with the same name is not on the key, also when the owner is given that role.
 
 For automation, create a [service account](service-accounts.md) and give it exactly the
 roles the job needs:
