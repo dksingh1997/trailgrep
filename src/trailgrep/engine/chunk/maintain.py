@@ -529,26 +529,35 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
     if not pools and not force:
         return 0
     small = [segment for pool in pools for segment in pool]
+    from ...cluster.writerlimits import defer_merge, merge_room, merge_waits
+
+    # A merge holds what it reads in memory. One that nobody asked for reads no more
+    # than the node has room for: where many segments have gathered, several smaller
+    # merges are made of them, and what they write is merged again when it fits.
+    room = None if force else merge_room()
     groups: List[List[Segment]] = []
     for pool in pools:
         current: List[Segment] = []
-        whole = loose = read = 0
+        whole = loose = read = size = 0
         for segment in pool:
             more_whole, more_loose = _load(segment)
             # A merge reads the token indexes of its segments as one, which bounds the
             # number of chunks it can read.
             if current and (_merged_size(whole + more_whole, loose + more_loose)
                             > MAX_SEGMENT_CHUNKS
-                            or read + len(segment.chunks) > _MAX_MERGE_INPUT):
+                            or read + len(segment.chunks) > _MAX_MERGE_INPUT
+                            or (room is not None and size + segment.size > room)):
                 groups.append(current)
-                current, whole, loose, read = [], 0, 0, 0
+                current, whole, loose, read, size = [], 0, 0, 0, 0
             current.append(segment)
             whole += more_whole
             loose += more_loose
             read += len(segment.chunks)
+            size += segment.size
         if current:
             groups.append(current)
-    from ...cluster.writerlimits import defer_merge
+    if room is not None and pools and not any(len(group) > 1 for group in groups):
+        merge_waits()       # no two segments of a tier fit in the memory there is
 
     done = 0
     for group in groups:

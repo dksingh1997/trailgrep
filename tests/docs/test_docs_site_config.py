@@ -29,6 +29,7 @@ READ_ELSEWHERE = {
     "TRAILGREP_PRESSURE_CPU_SECONDS": "trailgrep/cluster/telemetry.py",
     "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_MERGE_FORCE_SEGMENTS": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_MERGE_MEMORY_FACTOR": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_CLUSTER_REQUIRE_TLS": "trailgrep/cluster/transport.py",
     "TRAILGREP_CLUSTER_TLS_CERT": "trailgrep/cluster/transport.py",
     "TRAILGREP_CLUSTER_TLS_KEY": "trailgrep/cluster/transport.py",
@@ -73,6 +74,7 @@ READ_ELSEWHERE = {
     # how much of it, and how long replaced files and listings are kept.
     "TRAILGREP_CHUNK_CACHE_DIR": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_CACHE_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES": "trailgrep/engine/chunk/remote.py",
     # What a search node keeps in memory of the replies it gave.
     "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": "trailgrep/cluster/searchnode.py",
     "TRAILGREP_CHUNK_GRACE_SECONDS": "trailgrep/engine/chunk/remote.py",

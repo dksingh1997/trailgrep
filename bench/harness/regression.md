@@ -353,13 +353,14 @@ Keep these constraints in mind when choosing values:
   batch per worker free (192 MiB, or 256 MiB with two workers), so a writer
   disk below about 512 MiB stalls it.
 - A writer caches parts of the segments it wrote under `/tmp`, up to
-  `TRAILGREP_CHUNK_CACHE_BYTES` (8 GiB by default). Free disk space does not
-  shrink that cache. Without a budget that fits the disk the cache grows
-  until the writer stops taking work, and the round fails on writer
-  readiness. Each worker process counts only its own writes, so with two
-  workers allow for twice the budget.
-- The reader cache budget stays 2 GiB. On a smaller disk the cache is full
-  once warm and later parts are fetched from the store each time.
+  `TRAILGREP_CHUNK_CACHE_BYTES` (8 GiB by default). The cache leaves
+  `TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES` (256 MiB) of its disk free and gives
+  room back to a writer that lacks it for a batch, so no budget has to be
+  set for a small disk; the `--set` lines above are from before it did and
+  are no longer needed. A round with a writer disk of 320 MiB and the
+  default budget passes.
+- The reader cache budget stays 2 GiB. On a smaller disk the cache turns
+  over: the parts used longest ago make room for new ones.
 - Only the links to the store are shaped. The image has no `tc`.
 
 `--plan shortage-smoke` is the same set of drills with short holds for a

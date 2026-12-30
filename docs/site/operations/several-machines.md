@@ -263,7 +263,8 @@ Set the following environment variables before starting the writer.
 | `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
 | `TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS` | 60 | One-shot pressure wait from 0 to 3600 seconds |
 | `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
-| `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input. Zero disables the fixed reserve only |
+| `TRAILGREP_MERGE_MEMORY_FACTOR` | 6 | How many times the bytes it reads an automatic merge is taken to need in memory, from 0 to 1024. A merge reads no more segments than fit in what the writer may still use below `TRAILGREP_PRESSURE_MEMORY_PERCENT` of its memory limit, and several smaller merges are made where more have gathered. The segment count above does not override it. Zero sizes no merge by memory |
+| `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input, and take it from the engine's cache of the bucket when that holds enough. Zero disables the fixed reserve only |
 | `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |
 | `TRAILGREP_METRICS_TOKEN` | Unset | A dedicated bearer token of at least 16 printable ASCII characters. When unset, the writer refuses metrics requests |
 

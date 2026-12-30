@@ -96,6 +96,7 @@ and created again is not taken for the one of the listing.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -129,7 +130,8 @@ except ImportError:  # pragma: no cover - not on Windows
 
 __all__ = ["Bucket", "Cache", "IndexBucket", "RemoteSource", "Vanished", "bucket_of",
            "open_bucket", "open_segment", "is_bucket_url", "warm", "warm_token_indexes",
-           "CACHE_DIR_VARIABLE", "CACHE_BYTES_VARIABLE", "GRACE_VARIABLE", "LIST_VARIABLE",
+           "CACHE_DIR_VARIABLE", "CACHE_BYTES_VARIABLE", "CACHE_FREE_VARIABLE",
+           "DEFAULT_CACHE_FREE", "GRACE_VARIABLE", "LIST_VARIABLE",
            "AS_BUCKET_VARIABLE", "FOOTERS_PREFIX", "FOOTERS_SUFFIX", "FOOTERS_SECONDS",
            "FOOTERS_MIN", "FOOTERS_SEGMENTS", "footers_name", "pack_footers",
            "read_footers", "TAIL_VARIABLE", "RUN_GAP_VARIABLE", "RUN_BYTES_VARIABLE",
@@ -143,6 +145,9 @@ __all__ = ["Bucket", "Cache", "IndexBucket", "RemoteSource", "Vanished", "bucket
 CACHE_DIR_VARIABLE = "TRAILGREP_CHUNK_CACHE_DIR"
 #: The most bytes the cache of one bucket holds: a number, or one with KB, MB, GB, TB.
 CACHE_BYTES_VARIABLE = "TRAILGREP_CHUNK_CACHE_BYTES"
+#: The bytes the cache leaves free on the disk it is on, written like the size above.
+#: 0: it may fill the disk, as far as its size lets it.
+CACHE_FREE_VARIABLE = "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES"
 #: Seconds a segment that a merge replaced stays in the bucket.
 GRACE_VARIABLE = "TRAILGREP_CHUNK_GRACE_SECONDS"
 #: Seconds a listing of an index, and its settings, may be used again.
@@ -151,6 +156,7 @@ LIST_VARIABLE = "TRAILGREP_CHUNK_LIST_SECONDS"
 AS_BUCKET_VARIABLE = "TRAILGREP_CHUNK_AS_BUCKET"
 
 DEFAULT_CACHE_BYTES = 8 << 30
+DEFAULT_CACHE_FREE = 256 << 20
 DEFAULT_GRACE_SECONDS = 300.0
 #: The lease of an index is the objects `<index>/rewrite.lease.<generation>`.
 LEASE_NAME = "rewrite"
@@ -247,6 +253,10 @@ _FOOTERS_NAME = struct.Struct("<H")
 _HANDOFF_SECONDS = 2.0
 #: A part in the cache is marked as used again at most this often.
 _TOUCH_SECONDS = 600.0
+#: What a disk answers that has no room left for a file.
+_NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
+#: Seconds for which the cache does not look again for room that it could not make.
+_ROOM_SECONDS = 5.0
 _CRC = struct.Struct("<I")
 
 
@@ -418,15 +428,28 @@ class Cache(object):
     The cache holds at most `limit` bytes: when a write takes it past that, the parts
     used longest ago are removed until it is at four fifths. A limit of 0 turns the
     cache off. Several processes may share one folder.
+
+    It also leaves `reserve` bytes of its disk free. A part that would take the disk
+    under that is kept only after the parts used longest ago have made room for it, so
+    a cache that is larger than its disk turns over like one that is at its limit; it
+    is not kept when they cannot make that room, which is when something else has
+    filled the disk. `release` gives room back to a program that asks for it: all the
+    cache holds is a copy of what the bucket has.
     """
 
-    def __init__(self, directory: str, limit: int) -> None:
+    def __init__(self, directory: str, limit: int, reserve: Optional[Any] = None) -> None:
         self.directory = directory
         self.limit = max(0, int(limit))
+        #: Bytes of its disk the cache leaves free (`CACHE_FREE_VARIABLE`).
+        self.reserve = _size(reserve, CACHE_FREE_VARIABLE, DEFAULT_CACHE_FREE)
         self._lock = threading.Lock()
         self._known: Optional[int] = None    # bytes in the folder when it was last walked
         self._added = 0                      # bytes written since
         self._ready = False
+        self._room_lock = threading.Lock()   # one walk for room at a time
+        #: The most free bytes that removing parts could make when it was last tried in
+        #: vain, and until when, on the clock that never goes back, more is not tried.
+        self._refused: Tuple[int, float] = (0, 0.0)
 
     def _prepare(self) -> bool:
         """Make the folder, for this user only. False when that cannot be done."""
@@ -488,21 +511,30 @@ class Cache(object):
         written, which is no error: the part is read from the bucket next time."""
         if self.limit <= 0 or not self._prepare():
             return None
-        path = self.path(group, segment, part)
-        temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
-        try:
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            with open(temporary, "wb") as out:
-                if sealed:
-                    out.write(_CRC.pack(zlib.crc32(data) & 0xffffffff))
-                out.write(data)
-            os.replace(temporary, path)
-        except OSError:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+        size = len(data) + (_CRC.size if sealed else 0)
+        if self.reserve > 0 and not self._reclaim(self.reserve + size):
             return None
+        path = self.path(group, segment, part)
+        for last in (False, True):
+            temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+            try:
+                os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                with open(temporary, "wb") as out:
+                    if sealed:
+                        out.write(_CRC.pack(zlib.crc32(data) & 0xffffffff))
+                    out.write(data)
+                os.replace(temporary, path)
+                break
+            except OSError as err:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                # A disk that is full although it looked free enough, or a cache with
+                # no reserve: the oldest parts go, and the part is written once more.
+                if last or err.errno not in _NO_ROOM \
+                        or not self._reclaim(self.reserve + size, full=True):
+                    return None
         with self._lock:
             self._added += len(data)
             full = self._known is None or self._known + self._added > self.limit
@@ -524,8 +556,62 @@ class Cache(object):
             else os.path.join(self.directory, group, segment)
         shutil.rmtree(path, ignore_errors=True)
 
-    def trim(self) -> int:
-        """Bring the cache under its limit and return the bytes it holds."""
+    def free(self) -> Optional[int]:
+        """The bytes free on the disk of the cache, or None when that cannot be told."""
+        path = self.directory
+        while True:
+            try:
+                return int(shutil.disk_usage(path).free)
+            except FileNotFoundError:
+                parent = os.path.dirname(path)
+                if parent == path:
+                    return None
+                path = parent
+            except OSError:
+                return None
+
+    def release(self, wanted: int) -> bool:
+        """Give room back: remove the parts used longest ago until the disk of the
+        cache has `wanted` bytes free. True when it has them, or cannot say; False when
+        all the cache holds would not make that much room, and it then keeps what it
+        holds. For a writer that is short of room for its next batch."""
+        return self._reclaim(int(wanted))
+
+    def _reclaim(self, wanted: int, full: bool = False) -> bool:
+        """Whether the disk has `wanted` bytes free, after removing the parts used
+        longest ago when it has not. `full`: the disk refused a write whatever it says
+        is free, so parts go in any case. A walk that could not make the room is not
+        repeated for `_ROOM_SECONDS`."""
+        free = self.free()
+        if free is None:
+            return not full
+        if full:
+            wanted = max(wanted, free + 1)
+        elif free >= wanted:
+            return True
+        with self._room_lock:
+            if not full:
+                free = self.free()
+                if free is None or free >= wanted:
+                    return True          # another thread made the room meanwhile
+            most, until = self._refused
+            if wanted > most and time.monotonic() < until:
+                return False
+            held = self.trim(wanted)
+            free = self.free()
+            if free is None or free >= wanted:
+                return True
+            # Not reached: all the cache holds would not make that room, or the disk
+            # does not give back what was removed. Less than that may still be asked.
+            most = free + held if wanted > free + held else free
+            self._refused = (most, time.monotonic() + _ROOM_SECONDS)
+            return False
+
+    def trim(self, wanted: int = 0) -> int:
+        """Bring the cache under its limit and return the bytes it holds. With
+        `wanted`, the parts used longest ago also go until the disk has that many
+        bytes free, and a fifth of the cache more so that the next parts fit without
+        another walk; none go for that when all of them would not make the room."""
         found: List[Tuple[float, int, str]] = []
         total = 0
         now = time.time()
@@ -547,8 +633,13 @@ class Cache(object):
                     continue
                 found.append((stat.st_mtime, stat.st_size, path))
                 total += stat.st_size
-        if total > self.limit:
-            goal = self.limit * 4 // 5
+        goal = self.limit * 4 // 5 if total > self.limit else total
+        if wanted > 0:
+            free = self.free()
+            short = wanted - free if free is not None else 0
+            if 0 < short <= total:
+                goal = min(goal, max(0, total - short - total // 5))
+        if goal < total:
             found.sort()
             for _, size, path in found:
                 if total <= goal:

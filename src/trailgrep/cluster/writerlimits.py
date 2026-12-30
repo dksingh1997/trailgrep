@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 from . import telemetry
 from .limits import number as _number
@@ -19,6 +19,7 @@ from .limits import number as _number
 MAX_INPUT = "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES"
 MIN_FREE = "TRAILGREP_INGEST_MIN_FREE_BYTES"
 STALL = "TRAILGREP_INGEST_STALL_SECONDS"
+MERGE_MEMORY = "TRAILGREP_MERGE_MEMORY_FACTOR"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -50,28 +51,83 @@ def _locations(destination: Any, state: Any) -> Iterable[str]:
             if isinstance(path, str) and path and "://" not in path}
 
 
-def disk_full(destination: Any, state: Any, anticipated: int) -> bool:
-    """Inspect existing mounts without creating paths or touching remote stores."""
-    floor = reserve() + anticipated
-    for path in _locations(destination, state):
-        while True:
-            try:
-                if shutil.disk_usage(path).free < floor:
-                    return True
-                break
-            except FileNotFoundError:
-                parent = os.path.dirname(path)
-                if path == parent:
-                    return True
-                path = parent  # an as-yet empty cache may have no directory
-            except OSError:
+def _short(path: str, floor: int) -> bool:
+    """Whether the mount of `path` has less than `floor` bytes free, or cannot say."""
+    while True:
+        try:
+            return shutil.disk_usage(path).free < floor
+        except FileNotFoundError:
+            parent = os.path.dirname(path)
+            if path == parent:
                 return True
+            path = parent
+        except OSError:
+            return True
+
+
+def disk_full(destination: Any, state: Any, anticipated: int) -> bool:
+    """Inspect existing mounts without creating paths or touching remote stores.
+
+    The engine's cache of the bucket holds copies only, so before a mount counts as
+    full the cache is asked to give room back, and the mount is looked at again.
+    """
+    floor = reserve() + anticipated
+    release = getattr(getattr(getattr(destination, "bucket", None), "cache", None),
+                      "release", None)
+    for path in _locations(destination, state):
+        if not _short(path, floor):
+            continue
+        if release is None:
+            return True
+        try:
+            release(floor)
+        except Exception:    # the cache is a help; what it cannot do is not an error
+            return True
+        if _short(path, floor):
+            return True
     return False
+
+
+def merge_factor() -> int:
+    """How many times the bytes it reads a merge is taken to need in memory. 0: merges
+    are not sized by the memory of the node."""
+    return _number(MERGE_MEMORY, 6, 0, 1024)
+
+
+def merge_room() -> Optional[int]:
+    """The bytes of segments one merge may read so that it fits in the memory this
+    node has left; None when nothing bounds it.
+
+    A merge holds the chunks it copies and sorts the words of what it writes in
+    memory: several times the bytes it reads (`merge_factor`). What the node has left
+    is what it may still use before it counts as short of memory
+    (`TRAILGREP_PRESSURE_MEMORY_PERCENT` of its limit). A merge that does not fit is
+    killed with its process, and the lock of its index stays taken until its lease
+    ends, so the next one is larger still: it is cut down to what fits instead.
+    """
+    factor = merge_factor()
+    if not factor:
+        return None
+    try:
+        used, limit, passive = telemetry._memory(telemetry._group())
+    except (OSError, ValueError):
+        return None
+    if not limit:
+        return None
+    share = getattr(telemetry.pressure, "memory", 0.9)
+    return max(0, int(limit * share) - max(0, used - passive)) // factor
+
+
+def merge_waits() -> None:
+    """Count an automatic merge that was not started."""
+    telemetry.inc("writer_merges_deferred_total")
 
 
 def defer_merge(folder: Any, bytes_in: int, segments: int = 0) -> bool:
     limit = _number("TRAILGREP_MERGE_FORCE_SEGMENTS", 256, 2, 1000000)
-    if (segments < limit and telemetry.pressure()) or disk_full(folder, None, bytes_in):
-        telemetry.inc("writer_merges_deferred_total")
+    room = merge_room()
+    if (segments < limit and telemetry.pressure()) or (room is not None and bytes_in > room) \
+            or disk_full(folder, None, bytes_in):
+        merge_waits()
         return True
     return False

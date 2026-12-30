@@ -564,8 +564,11 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   with a checksum and
   refused when it does not match, then read again from the bucket. The cache is
   trimmed by last use when it passes its limit
-  (`TRAILGREP_CHUNK_CACHE_BYTES`, 8 GiB). It holds nothing that is not in the bucket:
-  it can be deleted at any time. The engine refuses a cache folder that another user
+  (`TRAILGREP_CHUNK_CACHE_BYTES`, 8 GiB), and so that its disk keeps room
+  (`TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES`, 256 MiB): a part that would take the disk
+  under that is kept after older parts have made room, and not kept when they cannot.
+  A writer that lacks room for a batch asks the cache for it (`Cache.release`). It
+  holds nothing that is not in the bucket: it can be deleted at any time. The engine refuses a cache folder that another user
   can write to, since what is in it is trusted after the checksum.
 - **One query, one look.** The query layer makes several calls for one query: the index
   names, the settings, the kinds of the fields, a search to see what can be counted and
