@@ -386,7 +386,9 @@ MAX_OPENED_PER_RULE = 200
 
 def _job_or_404(app: Any, request: Any) -> Any:
     """The job, when the caller may read what it found: it was made under some data
-    scope, and only a caller who is not limited, or has that same scope, sees it."""
+    scope, and only a caller who has that same scope, or who is not limited and reads
+    every built-in index the account it was made as could read, sees it
+    (`Visibility.may_read_output`)."""
     job = _detect(app).hunts.get(request.params["id"])
     if job is None or not _view(request).may_read_output(job.made_under):
         raise ApiError.not_found("backtest")
@@ -572,8 +574,9 @@ def list_backtest_jobs(app: Any, request: Any) -> Any:
     """The checks of past data that are kept, newest first: each with its progress, its
     request and, once it is over, its `summary` (the lines of the rules are in
     `GET /v1/rules/backtest/{id}`). A caller sees the checks whose result they may
-    read: all of them when their role is not limited, else the ones made under the very
-    data scope they have."""
+    read: the ones made under the very data scope they have, and, when their role is not
+    limited, the ones made by an account that could read no built-in index (`_audit`,
+    `_usage`, `_detections`) that they do not read themselves."""
     from trailgrep.detect.hunt import KEEP_JOBS
     view = _view(request)
     limit = request.int_query("limit", KEEP_JOBS, minimum=1, maximum=KEEP_JOBS)

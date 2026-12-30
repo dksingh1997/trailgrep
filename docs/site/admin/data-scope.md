@@ -405,8 +405,25 @@ says so.
 
 The output of a run holds what one account's scope let through. Each kept run records a
 name for that scope: a hash of its index patterns, filters and masks, without role
-names. A caller reads the output when their own scope is not limited, or when it is the
-same scope. Every run in the API carries `readable`. When it is `false`, `download` is
+names, and the built-in indexes (`_audit`, `_usage`, `_detections`) the account could
+read. A caller reads the output in one of two cases:
+
+- Their scope is the same scope.
+- Their scope is not limited, and they read every built-in index that the account
+  the run was made as could read. `*` reaches no built-in index, so this is about
+  permissions: a run made by an administrator, who holds `audit:read`, `usage:read`
+  and `alerts:read`, is read only by a caller who holds all three, whatever index the
+  report reads. A `reader` or an `analyst` holds `alerts:read` alone and does not read
+  it. They read the runs of an account that holds no more than they do, so let such an
+  account own a report that is made for them (take ownership), or let them run it.
+
+A run that was kept before runs recorded the built-in indexes does not say which of
+them it may hold. It is read by the same scope, and otherwise only by a caller who is
+not limited and holds all three permissions. Nothing is rewritten in the kept runs. A
+kept check of past data (`GET /v1/rules/backtest`) follows the same rule, and answers
+404 for a check the caller may not read.
+
+Every run in the API carries `readable`. When it is `false`, `download` is
 `null`, `not_readable_reason` says whose access the run was made with, and the download
 route answers 403 with the code `run_not_readable`.
 
@@ -434,7 +451,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | The rule's query changed a field that the caller's restriction filter reads | The alert is not shown |
 | A caller whose scope cannot be read | Reads no index |
 | A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
-| A report run that does not say what scope it was made with | Readable only by callers who are not limited |
+| A report run or a kept check of past data that does not say what scope it was made with, or which built-in indexes its account could read | Readable only by callers who are not limited and hold `audit:read`, `usage:read` and `alerts:read` |
 | Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
 
