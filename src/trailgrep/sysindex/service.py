@@ -507,7 +507,9 @@ class SysIndexService(object):
     def drain_outbox(self, now: Optional[float] = None) -> int:
         """Move the store's audit outbox into the `_audit` index. Returns how many events
         were acknowledged. An event leaves the outbox only after the engine accepted it,
-        so an engine failure loses nothing; the next tick tries again.
+        so an engine failure loses nothing; the next tick tries again. An event that
+        cannot be put into the shape of the index was not sent and stays in the outbox
+        too: the log says so at every pass, and the events behind it are written.
 
         An event is stored once, also when the process stops or is killed between the
         engine's answer and the acknowledgement, and when a second process holds the
@@ -526,14 +528,16 @@ class SysIndexService(object):
             waiting = self.store.drain_audit(OUTBOX_BATCH)
             if not waiting:
                 break
-            docs = []
+            docs, ids = [], []
             for event in waiting:
                 try:
                     docs.append(shapes.finish(shapes.audit_event(event, moment), moment))
+                    ids.append(event["id"])
                 except ValueError as err:
-                    self._problem("an audit outbox event could not be indexed and was "
-                                  "skipped: %s" % (err,))
-            ids = [event["id"] for event in waiting]
+                    self._problem("an audit outbox event could not be indexed and stays "
+                                  "in the outbox: %s" % (err,))
+            if not ids:
+                break                   # nothing of what was read can be sent
             if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
                                     within=until - time.monotonic()):
                 break
