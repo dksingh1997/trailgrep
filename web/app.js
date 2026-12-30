@@ -11,6 +11,7 @@ import { createShell } from "./shell/shell.js";
 import { notFoundPage, forbiddenPage, crashedPage } from "./shell/syspages.js";
 import { errorPanel } from "./components/states.js";
 import { closeOverlays } from "./components/overlay.js";
+import { toast } from "./components/feedback.js";
 
 const appRoot = document.getElementById("app");
 let shell = null;
@@ -190,9 +191,16 @@ async function refreshHealth() {
 
 async function signOut() {
   try {
-    await api.logout({});
+    await api.logout({}, { quiet401: true });
   } catch (err) {
-    // Signing out locally is still right when the server cannot be reached.
+    // A session is over when the server says so. After a sign-out that failed it is
+    // still good there, and the sign-in page would only look like signed out: whoever
+    // loads this browser next would be signed in as this user. A session the server no
+    // longer knows (401) is over all the same.
+    if (err.status !== 401) {
+      toast("Could not sign out, so you are still signed in. " + err.message + " Try again before you leave this browser.", { kind: "error" });
+      return;
+    }
   }
   store.set("me", null);
   store.set("health", null);
