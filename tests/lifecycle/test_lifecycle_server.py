@@ -169,6 +169,77 @@ def test_the_audit_log_has_the_query_the_count_and_who(real, ask, person):
     assert events["events.delete_applied"]["actor"]["type"] == "system"
 
 
+class Killed(BaseException):
+    """The process dies here: no `except Exception` may clean up."""
+
+
+def deletions_audited(app):
+    return [event for event in audited(app) if event["action"] == "events.delete"]
+
+
+def test_a_deletion_whose_request_died_gets_its_audit_event_from_the_check(real, ask, person):
+    """The request is cut short when the engine has the delete request and before the
+    audit event: the deletion goes on, and the audit log must still say who and why."""
+    admin = person("root", "admin")
+    preview = data(ask("POST", URL, {"query": "user.name=alice", "dry_run": True},
+                       principal=admin))
+    audited(real)
+    written = real.audit
+
+    def audit(request, action, *args, **kwargs):
+        if action == "events.delete":
+            raise Killed()
+        return written(request, action, *args, **kwargs)
+
+    real.audit = audit
+    with pytest.raises(Killed):
+        ask("POST", URL, {"query": "user.name=alice", "reason": "Erasure request 7",
+                          "confirm": preview["count"]}, principal=admin)
+    real.audit = written
+    assert deletions_audited(real) == []
+    real.engine.mature()
+    real.services["lifecycle"].tick(real.now())
+    [event] = deletions_audited(real)
+    assert event["resource"] == {"id": "main"} and event["outcome"] == "success"
+    assert event["actor"]["name"] == "root" and event["actor"]["type"] == "user"
+    assert event["actor"]["user_id"] == admin.user_id and "ip" not in event["actor"]
+    detail = event["detail"]
+    assert detail["reason"] == "Erasure request 7" and detail["count"] == 10
+    assert detail["query"] == "user.name=alice" and detail["recovered"] is True
+    assert data(ask("GET", URL, principal=admin))["items"][0]["state"] == "applied"
+    real.services["lifecycle"].tick(real.now())
+    assert deletions_audited(real) == [], "the event was written a second time"
+
+
+def test_an_audit_event_the_server_could_not_write_is_written_by_the_check(real, ask, person):
+    """The server does not fail a request over its audit line: it logs the event it
+    lost and counts it. For a deletion the event is not lost: the check writes it."""
+    admin = person("root", "admin")
+    preview = data(ask("POST", URL, {"query": "user.name=alice", "dry_run": True},
+                       principal=admin))
+    audited(real)
+    record = real.store.record_audit
+    failing = [True]
+
+    def record_audit(actor, action, *args, **kwargs):
+        if action == "events.delete" and failing:
+            raise OSError("database or disk is full")
+        return record(actor, action, *args, **kwargs)
+
+    real.store.record_audit = record_audit
+    done = ask("POST", URL, {"query": "user.name=alice", "reason": "Erasure request 7",
+                             "confirm": preview["count"]}, principal=admin)
+    assert done.status == 201, data(done)
+    assert deletions_audited(real) == [] and real.audit_state["failed"] == 1
+    failing.pop()
+    real.services["lifecycle"].tick(real.now())
+    [event] = deletions_audited(real)
+    assert event["actor"]["name"] == "root" and event["detail"]["recovered"] is True
+    assert event["detail"]["reason"] == "Erasure request 7"
+    real.services["lifecycle"].tick(real.now())
+    assert deletions_audited(real) == []
+
+
 def test_built_in_roles_other_than_admin_cannot_delete_or_hold(real, ask, person):
     admin, analyst = person("root", "admin"), person("ann", "analyst")
     for body in ({"query": "user.name=alice", "dry_run": True},

@@ -2,8 +2,9 @@
 
     outbox = Outbox(store)
     outbox.add("case_event", {"event": "case.created", ...})    # inside the change
-    rows = outbox.take("case_event", 100)                       # [{"seq", "body", "at"}]
-    outbox.ack([row["seq"] for row in rows])                    # after they were handled
+    rows = outbox.take("case_event", 100)        # [{"seq", "body", "at", "started"}]
+    outbox.begin(rows[0]["seq"])                 # before the first of them is handled
+    outbox.ack([rows[0]["seq"]])                 # after it was handled
 
 A message added while a transaction is open is committed with it and undone with it, so
 "the case changed" and "tell the destinations" cannot come apart. Any server process
@@ -11,9 +12,16 @@ may add; the process that does the background work takes and acknowledges. A mes
 is handled at least once: a process that stops between `take` and `ack` leaves it for
 the next one.
 
+The message is the only thing that says the work is still to be done, so it is
+acknowledged when the work is done and its outcome is written down, not when the work
+is handed to something that lives in memory. `begin` writes down that the work on a
+message has started. The one that takes the message next (after a kill, or after an
+`ack` that failed) reads that as `started` and knows that a part of the work may be
+done: it looks at what is recorded before it does anything a second time.
+
 Rows are not store records: no version, no audit event. A topic keeps at most
 `MAX_ROWS` messages; `add` drops the oldest beyond that, so a topic nobody drains
-cannot grow without end.
+cannot grow without end. What was dropped that way is counted in `trimmed`.
 """
 
 import json
@@ -28,6 +36,9 @@ _TABLE = ("CREATE TABLE IF NOT EXISTS server_outbox ("
           "seq INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, body TEXT NOT NULL, "
           "at REAL NOT NULL)")
 _INDEX = "CREATE INDEX IF NOT EXISTS server_outbox_topic ON server_outbox (topic, seq)"
+#: Added after the first release of the outbox: when the work on a message began, NULL
+#: until then. A table made before has no such column.
+_STARTED = "ALTER TABLE server_outbox ADD COLUMN started REAL"
 
 
 class Outbox(object):
@@ -36,6 +47,9 @@ class Outbox(object):
     def __init__(self, store: Any):
         self.store = store
         self._adds = 0
+        #: Messages `add` removed unhandled because their topic held more than
+        #: `MAX_ROWS`, since this object was made.
+        self.trimmed = 0
 
     @staticmethod
     def _tables(conn: Any) -> None:
@@ -43,6 +57,9 @@ class Outbox(object):
         # undone, and the table made there is undone with it.
         conn.execute(_TABLE)
         conn.execute(_INDEX)
+        if "started" not in [row[1] for row in conn.execute(
+                "PRAGMA table_info(server_outbox)")]:
+            conn.execute(_STARTED)
 
     def add(self, topic: str, body: Dict[str, Any], now: Optional[float] = None) -> int:
         """Queue a message. Returns its sequence number. Raises ValueError for a body
@@ -61,29 +78,42 @@ class Outbox(object):
                                (topic, text, moment)).lastrowid
             self._adds += 1
             if self._adds % 100 == 1:
-                conn.execute(
+                self.trimmed += max(0, conn.execute(
                     "DELETE FROM server_outbox WHERE topic = ? AND seq <= ("
                     "SELECT seq FROM server_outbox WHERE topic = ? ORDER BY seq DESC "
-                    "LIMIT 1 OFFSET ?)", (topic, topic, MAX_ROWS))
+                    "LIMIT 1 OFFSET ?)", (topic, topic, MAX_ROWS)).rowcount)
         return int(seq)
 
     def take(self, topic: str, limit: int = 100) -> List[Dict[str, Any]]:
         """Up to `limit` waiting messages of a topic, oldest first. They stay in the
-        outbox until `ack`."""
+        outbox until `ack`. `started` is None for a message nobody began to handle, and
+        else when the first one did (`begin`)."""
         with self.store.transaction() as conn:
             self._tables(conn)
             rows = conn.execute(
-                "SELECT seq, body, at FROM server_outbox WHERE topic = ? ORDER BY seq LIMIT ?",
-                (topic, max(1, int(limit)))).fetchall()
+                "SELECT seq, body, at, started FROM server_outbox WHERE topic = ? "
+                "ORDER BY seq LIMIT ?", (topic, max(1, int(limit)))).fetchall()
         out = []
-        for seq, text, at in rows:
+        for seq, text, at, started in rows:
             try:
                 body = json.loads(text)
             except ValueError:
                 body = None
             out.append({"seq": int(seq), "body": body if isinstance(body, dict) else {},
-                        "at": float(at)})
+                        "at": float(at),
+                        "started": None if started is None else float(started)})
         return out
+
+    def begin(self, seq: int, now: Optional[float] = None) -> bool:
+        """Write down that the work on a message starts now. False when the message is
+        not in the outbox any more (it was acknowledged since it was taken): there is
+        nothing to do for it. The time of the first `begin` is kept."""
+        moment = float(self.store.now() if now is None else now)
+        with self.store.transaction() as conn:
+            self._tables(conn)
+            return conn.execute(
+                "UPDATE server_outbox SET started = COALESCE(started, ?) WHERE seq = ?",
+                (moment, int(seq))).rowcount > 0
 
     def ack(self, seqs: Sequence[int]) -> int:
         """Remove handled messages. Returns how many were there."""
