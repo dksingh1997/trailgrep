@@ -828,7 +828,7 @@ What to know before you rely on jobs:
 |---|---|
 | `POST /v1/query/histogram` | Counts over time for the filter of a query, for the bar chart above the results. `buckets` is the number of bars to aim for: 60 by default, at most 500. Without `start`, the range is the last 24 hours. With `"start": "all"`, the chart begins at the first matching event. `span_seconds` sets the size of a bucket outright. `more` is `true` when the scan limit stopped the query and the counts are too low |
 | `POST /v1/query/suggest` | Completions for the text before `cursor`: fields, values, stages, functions. 20 by default |
-| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields |
+| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields. The events shown after the event are the ones that follow it, also when the window after it holds more events than one query may read: `truncated` is then `true`, and the far end of the window is what is left out. When so many events follow within the first second that they cannot be read in order, none is shown after the event and `after_problem` says so in a sentence; choose a field to narrow them |
 | `GET /v1/indexes/{name}/fields` | The fields of an index with their type, how often they are present and their most common values, from a sample of the newest 1,000 events |
 
 The histogram of one address over the example day, in buckets of six hours:
