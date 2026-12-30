@@ -6,6 +6,10 @@ import argparse
 import gzip
 import json
 import os
+import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
@@ -358,14 +362,17 @@ def a_run():
     return events, [dict(record, client="client1", partial=False, exact=True) for record in answers]
 
 
-def judged(tmp_path, events, answers, logs=None):
+def judged(tmp_path, events, answers, logs=None, plan="smoke", only="kill", limits=None,
+           monitor=False, phases=("search", "merge", "sweep")):
     out = tmp_path / "run"
     (out / "logs").mkdir(parents=True)
     (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
-    ingest, search = drills.only_kinds(*drills.plan_of("smoke", 1), kinds="kill")
-    plan = dict(plan="smoke", seed=1, only="kill", writers=1, readers=1, monitor=False,
-                phases=["search", "merge", "sweep"], ingest=ingest, search=search,
+    ingest, search = drills.only_kinds(*drills.plan_of(plan, 1), kinds=only)
+    plan = dict(plan=plan, seed=1, only=only, writers=1, readers=1, monitor=monitor,
+                phases=list(phases), ingest=ingest, search=search,
                 merge_kills=[], commit="a" * 40)
+    if limits is not None:
+        plan["limits"] = limits
     (out / "plan.json").write_text(json.dumps(plan))
     with (out / "events.jsonl").open("a") as stream:
         print(json.dumps(dict(t=90, action="revision", commit=plan["commit"],
@@ -1052,6 +1059,168 @@ def test_report_refuses_container_errors_without_copying_them(tmp_path, filename
     assert "private file" not in json.dumps(report)
 
 
+# --------------------------------------------------------------------------- what a writer said
+
+LOST = "the lease of part 9 was lost"
+HALTED = ("ingest stopped at copy-03/flaws_cloudtrail07.json.gz: _Halted: the lease ended "
+          "before the publication checkpoint")
+SAVING = "_Halted: the lease ended while saving the publication checkpoint"
+UNREADABLE = ("ValueError: the state of an ingest job cannot be read: "
+              "_ingest/flaws-7a2d80fb/parts/p3.g2.state.json")
+REFUSED = ("S3Error: XMinioStorageFull (HTTP 507): Storage backend has reached its minimum "
+           "free drive threshold. Please delete a few objects to proceed.")
+WRITER_FAILED = "writer reported one or more errors"
+
+
+def said(*errors, ok=True, **more):
+    """What a writer prints when it ends, as `trailgrep node ingest` prints it."""
+    report = {"objects": 12, "events": 1102414, "raw_bytes": 1470669746, "failed": 0,
+              "bad_records": 0, "rejected": 0, "changed": 0, "parts": 6,
+              "busy_seconds": 282.942, "errors": list(errors), "files_seen": 200,
+              "files_matching": 200, "cpu_seconds": 188.205, "seconds": 348.894,
+              "workers": 1, "restarted": 0, "ok": ok, "job": "flaws-7a2d80fb",
+              "index": "flaws", "path": "s3://fleet/raw"}
+    report.update(more)
+    return json.dumps(report, indent=2) + "\n"
+
+
+def test_the_notices_of_a_writer_are_the_words_the_product_prints():
+    import inspect
+    from trailgrep.cluster import ingestnode
+    from trailgrep.ingest import runner
+
+    # If the product words one of these differently, the judge has to as well.
+    source = inspect.getsource(ingestnode)
+    for words in ('"the lease of part %d was lost"',
+                  '"the lease ended before the publication checkpoint"',
+                  '"the lease ended while saving the publication checkpoint"'):
+        assert words in source, words
+    assert ingestnode._Halted.__name__ == "_Halted"
+    assert '"ingest stopped at %s: %s"' in inspect.getsource(runner)
+    for text in (LOST, HALTED, SAVING, "the lease of part 63 was lost",
+                 HALTED.replace("before", "while saving"), SAVING.replace("while saving", "before")):
+        assert drills.LEASE_NOTICE.fullmatch(text), text
+    for text in (UNREADABLE, REFUSED, LOST + " and more", "ValueError: " + LOST, "",
+                 "the lease of part x was lost", "_Halted: stopped before the request was sent",
+                 "ingest stopped at a b: " + SAVING, "StaleJob: " + SAVING):
+        assert not drills.LEASE_NOTICE.fullmatch(text), text
+    # A store without room, as the store of the fleet answers and as the product says it.
+    from trailgrep.aws.s3 import S3Error
+    refused = S3Error(s3_standin.FULL_CODE, "no room", s3_standin.FULL_STATUS)
+    assert drills.STORE_FULL_NOTICE in "%s: %s" % (type(refused).__name__, refused)
+    assert drills.STORE_FULL_NOTICE in REFUSED and drills.STORE_FULL_NOTICE not in "S3Error: 507"
+
+
+@pytest.mark.parametrize("notices", [[LOST], [HALTED], [SAVING], [LOST, HALTED, LOST]])
+def test_a_writer_that_lost_a_lease_says_so_and_the_run_passes(tmp_path, notices):
+    # The seventeenth drill of the standard plan freezes a writer for longer than its
+    # lease: what it says then is what the plan asked for.
+    report = judged(tmp_path, *a_run(), logs={
+        "writer4.log": said(*notices), "writer1.log": said() + said(),
+        "again1.out": said(objects=0, events=0, parts=0), "again1.err": ""})
+    assert report["passed"] is True and report["hard_failures"] == []
+    summary = report["summary"]
+    assert summary["writer_error_reports"] == {}
+    assert summary["writer_lease_notices"] == {"writer4.log": len(notices)}
+    assert "writer_store_full_notices" not in summary
+    # What a writer said is counted and not copied.
+    for private in ("was lost", "_Halted", "copy-03", "flaws-7a2d80fb"):
+        assert private not in json.dumps(report)
+
+
+@pytest.mark.parametrize("name", ["writer4.log", "writer12.log", "again1.out", "again1.log"])
+@pytest.mark.parametrize("text, lease", [
+    (said(UNREADABLE), 0),
+    (said(LOST, UNREADABLE), 1),                   # a notice does not excuse what is beside it
+    (said(ok=False), 0),                           # no error named, and not ok
+    (said(LOST, ok=False), 1),
+    (said(ok=None), 0), (said(ok=1), 0), (said(ok="true"), 0),
+    (said().replace('  "ok": true,\n', ""), 0),    # a report that does not say
+    (said() + said(UNREADABLE) + said(), 0),       # the second of three, after a restart
+    (said(REFUSED), 0),                            # a full store in a run that made none
+    (said(LOST + " and the state was not read"), 0),
+    (said("ValueError: " + LOST), 0),
+    (said(7), 0), (said(None), 0), (said([LOST]), 0),
+    (said().replace('"errors": []', '"errors": "' + LOST + '"'), 0),
+    (said().replace('"errors": []', '"errors": {"0": "' + LOST + '"}'), 0),
+    (said()[:120] + '"errors": [\n    "boom', 0),  # cut short while it was written
+    ('{"said": ' + said(UNREADABLE) + "}", 0),     # inside something else
+    (said(parts=[{"errors": [UNREADABLE]}]), 0),   # and inside a report
+    (said().replace('"errors": []', '"errors": ["boom"], "errors": []'), 0),
+    ('WARNING {"errors": [' + json.dumps(UNREADABLE) + "]\n" + said(), 0),
+])
+def test_a_writer_that_said_it_failed_fails_the_run(tmp_path, name, text, lease):
+    report = judged(tmp_path, *a_run(), logs={name: text, "writer1.log": said()})
+    assert report["passed"] is False and report["hard_failures"] == [WRITER_FAILED]
+    summary = report["summary"]
+    assert summary["writer_error_reports"] == {name: 1}
+    assert summary.get("writer_lease_notices", {}) == ({name: lease} if lease else {})
+    assert "writer_store_full_notices" not in summary
+    # What a writer said can name files and addresses: only counts are in the report.
+    for private in ("state.json", "flaws-7a2d80fb", "boom", "Storage backend"):
+        assert private not in json.dumps(report)
+
+
+def test_every_report_of_a_writer_that_failed_is_counted(tmp_path):
+    report = judged(tmp_path, *a_run(), logs={
+        "writer2.log": said(UNREADABLE) + "started again\n" + said(LOST) + said(ok=False),
+        "writer3.log": "", "writer5.log": "no report at all\n", "again2.out": said(UNREADABLE),
+        "reader1.log": said(UNREADABLE), "client1.log": said(ok=False),
+        "merge.out": said(UNREADABLE)})
+    assert report["hard_failures"] == [WRITER_FAILED]
+    # Only the logs of writers hold the reports of writers.
+    assert report["summary"]["writer_error_reports"] == {"again2.out": 1, "writer2.log": 2}
+    assert report["summary"]["writer_lease_notices"] == {"writer2.log": 1}
+
+
+@pytest.mark.parametrize("kind", drills.SHORTAGE_KINDS)
+def test_a_write_the_store_refused_is_expected_only_of_a_run_that_made_it_full(tmp_path, kind):
+    events, answers, limits = short_run(kind)
+    logs = {"writer1.log": said(REFUSED, REFUSED), "writer2.log": said(LOST, REFUSED),
+            "again1.out": said(objects=0, events=0)}
+    report = short_judged(tmp_path, kind, events, answers, limits, logs=logs)
+    summary = report["summary"]
+    assert summary["writer_lease_notices"] == {"writer2.log": 1}
+    if kind == "store_full":
+        assert report["passed"] is True and report["hard_failures"] == []
+        assert summary["writer_error_reports"] == {}
+        assert summary["writer_store_full_notices"] == {"writer1.log": 2, "writer2.log": 1}
+    else:
+        assert report["passed"] is False and report["hard_failures"] == [WRITER_FAILED]
+        assert summary["writer_error_reports"] == {"writer1.log": 1, "writer2.log": 1}
+        assert "writer_store_full_notices" not in summary
+    # Also in a run that made the store full: a writer that did not get past it, and
+    # anything else a writer says.
+    for number, text in enumerate([said(REFUSED, ok=False), said(REFUSED, UNREADABLE),
+                                   said("S3Error: SlowDown (HTTP 503): try again"),
+                                   said("S3Error: 507")]):
+        report = short_judged(tmp_path / str(number), kind, events, answers, limits,
+                              logs={"writer1.log": text})
+        assert report["hard_failures"] == [WRITER_FAILED], text
+        assert report["summary"]["writer_error_reports"] == {"writer1.log": 1}
+
+
+def test_a_store_is_made_full_only_by_a_drill_that_is_played():
+    ingest, search = drills.plan_of("shortage", 1)
+    plan = dict(ingest=json.loads(json.dumps(ingest)), search=json.loads(json.dumps(search)),
+                phases=["ingest-drills", "merge", "search", "sweep"])
+    assert drills._makes_store_full(plan) is True
+    assert drills._makes_store_full(dict(plan, phases=["merge", "sweep"])) is False
+    for kinds in ("store_full", "throttle,store_full"):
+        only = drills.only_kinds(ingest, search, kinds=kinds)
+        assert drills._makes_store_full(dict(plan, ingest=only[0], search=only[1])) is True
+        assert drills._makes_store_full(dict(plan, ingest=only[0], search=[],
+                                             phases=["search"])) is False
+    only = drills.only_kinds(ingest, search, kinds="throttle,squeeze,kill")
+    assert drills._makes_store_full(dict(plan, ingest=only[0], search=only[1])) is False
+    for name in ("standard", "smoke", "store-away"):
+        ingest, search = drills.plan_of(name, 1)
+        assert drills._makes_store_full(dict(plan, ingest=ingest, search=search)) is False
+    for broken in ({}, dict(plan, ingest=None), dict(plan, search=[7]), dict(plan, phases=3),
+                   dict(ingest=[], search=[])):
+        assert drills._makes_store_full(broken) is False
+
+
 @pytest.mark.parametrize("defect", ["plan", "client", "events", "oracle", "revision"])
 def test_rejudging_cannot_relabel_or_change_recorded_inputs(tmp_path, defect):
     root = tmp_path / "run"
@@ -1198,3 +1367,1660 @@ def test_each_planner_must_answer_around_standard_faults(phase, missing):
     del data[missing]
     drills._client_coverage(begin, end, data, failures)
     assert failures and missing in failures[0]
+
+
+# --------------------------------------------------------------------------- what a run is held to
+
+
+SHORT = "drill shorter than requested "
+
+
+def a_run_with(kind, target, options, ended, begun=270):
+    """`a_run` whose drill when the files are in is this one, from `begun` to `ended`."""
+    events, answers = a_run()
+    for line in events:
+        if line["action"] == "drill_start":
+            line.update(kind=kind, target=target, options=options, t=begun)
+        elif line["action"] == "drill_end":
+            line.update(kind=kind, target=target, t=ended)
+    return events, answers
+
+
+@pytest.mark.parametrize("plan, kind, target, options, ended, short", [
+    ("smoke", "kill", "reader1", {"back_after": 6}, 276.0, False),
+    ("smoke", "kill", "reader1", {"back_after": 6}, 275.96, False),    # as near as a clock is
+    ("smoke", "kill", "reader1", {"back_after": 6}, 275.9, True),
+    ("smoke", "kill", "reader1", {"back_after": 6}, 270.5, True),
+    ("smoke", "pause", "reader2", {"hold": 8}, 278.0, False),
+    ("smoke", "pause", "reader2", {"hold": 8}, 277.9, True),
+    ("smoke", "stall", "reader3", {"hold": 8}, 290.0, False),
+    ("smoke", "stall", "reader3", {"hold": 8}, 274.0, True),
+    ("standard", "rolling", "readers", {"between": 12}, 282.0, False),
+    ("standard", "rolling", "readers", {"between": 12}, 281.9, True),
+    ("standard", "restart", "reader3", {}, 270.02, False),             # no time was asked for
+    ("standard", "restart", "reader3", {}, 270.005, True),             # and none was taken
+])
+def test_a_drill_that_was_over_before_its_time_fails_the_run(tmp_path, plan, kind, target,
+                                                            options, ended, short):
+    events, answers = a_run_with(kind, target, options, ended)
+    report = judged(tmp_path, events, answers, plan=plan, only=kind)
+    assert ((SHORT + target) in report["hard_failures"]) is short
+    assert report["drills"][0]["seconds"] == round(ended - 270, 1)
+    if plan == "smoke":
+        # Nothing else is wrong with the run: it passes when the drill took its time.
+        assert report["hard_failures"] == ([SHORT + target] if short else [])
+        assert report["passed"] is not short
+
+
+@pytest.mark.parametrize("kind", ["throttle", "store_full", "squeeze"])
+def test_a_shortage_that_was_over_before_its_time_fails_the_run(tmp_path, kind):
+    events, answers, limits = short_run(kind)
+    (start,) = [line for line in events if line["action"] == "drill_start"]
+    for line in events:
+        if line["action"] == "drill_end":
+            assert line["t"] - start["t"] >= start["options"]["hold"]
+            line["t"] = start["t"] + start["options"]["hold"] - 0.1
+        elif line["action"] == "shortage":
+            line["t"] = start["t"] + 0.01
+    events.sort(key=lambda line: line["t"])
+    report = short_judged(tmp_path, kind, events, answers, limits)
+    assert report["passed"] is False
+    assert report["hard_failures"] == [SHORT + start["target"]]
+
+
+TIMING = "ingest timing does not match the recorded events"
+
+
+@pytest.mark.parametrize("seconds, agrees", [
+    (100.0, True), (100.2, True), (99.8, True), (100.3, False), (99.7, False), (60.0, False),
+    (140.0, False), (0.0, False), (-100.0, False)])
+def test_what_an_ingest_says_it_took_is_what_lies_between_its_events(tmp_path, seconds, agrees):
+    # The files went in from 100 to 200 by the events of the run.
+    events, answers = a_run()
+    report = judged(tmp_path, change(events, "ingest_complete", seconds=seconds), answers)
+    assert report["hard_failures"] == ([] if agrees else [TIMING])
+    assert report["passed"] is agrees
+    if agrees:
+        assert report["summary"]["ingest_seconds"] == seconds
+
+
+@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), None, "100.0"])
+def test_a_time_that_is_no_time_is_no_evidence(tmp_path, seconds):
+    events, answers = a_run()
+    report = judged(tmp_path, change(events, "ingest_complete", seconds=seconds), answers)
+    assert report["passed"] is False and report["hard_failures"]
+
+
+OUTSIDE_INGEST, OUTSIDE_SEARCH = "fault outside ingestion", "fault outside search"
+WITH_INGEST_DRILLS = ("ingest-drills", "search", "merge", "sweep")
+
+
+def a_run_with_ingest_drills(first=104.0, second=112.0):
+    """`a_run` of the short plan with its two kills while the files go in (from 100 to
+    200), each over after six seconds, and an answer while each of them held."""
+    events, answers = a_run()
+    for begun, target in ((first, "writer1"), (second, "reader2")):
+        events += [
+            {"t": begun, "action": "drill_start", "phase": "ingest", "kind": "kill",
+             "target": target, "options": {"back_after": 5}},
+            {"t": begun + 6, "action": "drill_end", "phase": "ingest", "kind": "kill",
+             "target": target, "error": None, "states": {}}]
+    events.sort(key=lambda line: line["t"])
+    more = [dict(at=at, client="client1", query="count", n=n, seconds=0.2, partial=False,
+                 exact=True) for at, n in ((98.0, 0), (106.0, 40), (120.0, 50))]
+    return events, sorted(answers + more, key=lambda record: record["at"])
+
+
+@pytest.mark.parametrize("first, second, outside", [
+    (104.0, 112.0, 0), (100.0, 112.0, 0), (104.0, 193.9, 0),
+    (99.9, 112.0, 1),               # before the first writer was started
+    (96.0, 112.0, 1),
+    (104.0, 200.0, 1),              # when the last file was in
+    (104.0, 201.5, 1),
+    (97.0, 203.0, 2),
+])
+def test_a_drill_of_the_ingest_has_to_begin_while_the_files_go_in(tmp_path, first, second,
+                                                                 outside):
+    events, answers = a_run_with_ingest_drills(first, second)
+    report = judged(tmp_path, events, answers, phases=WITH_INGEST_DRILLS)
+    assert report["hard_failures"] == [OUTSIDE_INGEST] * outside
+    assert report["passed"] is (not outside)
+    assert [drill["phase"] for drill in report["drills"]].count("ingest") == 2
+
+
+@pytest.mark.parametrize("begun, ended, outside", [
+    (270.0, 280.0, False), (260.0, 270.0, False), (298.9, 305.0, False),
+    (259.9, 270.0, True),           # while the search was left alone
+    (251.0, 262.0, True),
+    (299.0, 306.0, True),           # when the search was over
+])
+def test_a_drill_of_the_search_has_to_begin_while_the_search_is_drilled(tmp_path, begun, ended,
+                                                                       outside):
+    # The search began at 250, was left alone until 260, and was over at 299.
+    events, answers = a_run_with("kill", "reader1", {"back_after": 6}, ended, begun)
+    events.sort(key=lambda line: line["t"])
+    report = judged(tmp_path, events, answers)
+    assert report["hard_failures"] == ([OUTSIDE_SEARCH] if outside else [])
+
+
+def by_action(events):
+    import collections
+    grouped = collections.defaultdict(list)
+    for line in events:
+        grouped[line["action"]].append(line)
+    return grouped
+
+
+def a_plan(name="standard", **changes):
+    plan = dict(plan=name, seed=1, only="", writers=1, readers=1, monitor=True,
+                phases=["ingest-drills", "merge", "search", "sweep"],
+                merge_kills=[3.0, 9.0], commit="a" * 40)
+    plan.update(changes)
+    ingest, search = drills.only_kinds(*drills.plan_of(name, 1), kinds="")
+    return dict(json.loads(json.dumps(dict(ingest=ingest, search=search))), **plan)
+
+
+ALL_OF_IT = "standard requires all monitored phases, drills and both merge kills"
+
+
+@pytest.mark.parametrize("changes", [
+    dict(only="kill"), dict(only="kill,pause,oom"),
+    dict(monitor=False), dict(monitor=None), dict(monitor=1), dict(monitor="true"),
+    dict(phases=["ingest-drills", "merge", "sweep"]), dict(phases=["merge", "search", "sweep"]),
+    dict(phases=["ingest-drills", "search", "sweep"]),
+    dict(phases=["ingest-drills", "merge", "search"]), dict(phases=[]),
+    dict(merge_kills=[]), dict(merge_kills=[3.0]), dict(merge_kills=[9.0]),
+    dict(merge_kills=[9.0, 3.0]), dict(merge_kills=[3.0, 9.0, 12.0]), dict(merge_kills=None),
+])
+def test_a_standard_run_is_the_whole_standard_plan_and_is_watched(changes):
+    def said(plan):
+        failures = []
+        drills._check_plan(plan, by_action(a_run()[0]), [], MANIFEST, failures)
+        return failures
+
+    assert ALL_OF_IT not in said(a_plan())
+    # The phases of a run are a set: the order they are named in is not what is asked.
+    assert ALL_OF_IT not in said(a_plan(phases=["sweep", "search", "merge", "ingest-drills"]))
+    assert ALL_OF_IT in said(a_plan(**changes))
+    # Any other plan may be played in part: that is what a short round is.
+    for name in ("smoke", "shortage", "store-away"):
+        assert ALL_OF_IT not in said(a_plan(name, **changes))
+
+
+def test_a_standard_run_that_is_not_all_of_it_fails_whatever_else_it_shows(tmp_path):
+    # Through the judge: a run that names the standard plan and was not watched.
+    report = judged(tmp_path, *a_run(), plan="standard", only="")
+    assert report["passed"] is False and ALL_OF_IT in report["hard_failures"]
+    assert report["plan"] == "standard" and report["monitor"] is False
+
+
+def a_watched_run():
+    """`a_run` of a plan that watches its nodes: what each was when the drill on it was
+    over, when the writers were stopped and at the end, and that it answered between."""
+    events, answers = a_run()
+    seen = {name: dict(up=True, ready=True) for name in ("writer1", "reader1")}
+    writer = dict(running=False, exit=0, restarts=2, oom_killed=False)
+    for line in events:
+        if line["action"] == "writers_stopped":
+            line["states"] = {"writer1": dict(writer)}
+        elif line["action"] == "stopped":
+            line["states"] = {"writer1": dict(writer), "reader1": _healthy(0),
+                              "store": _healthy(0)}
+        elif line["action"] == "drill_end":
+            line.update(states={"reader1": _healthy(1)},
+                        recovered={"reader1": dict(up=True, ready=True)})
+    events += [dict(t=t, action="node_sample", rc=0, nodes=json.loads(json.dumps(seen)))
+               for t in (105, 205, 285, 305)]
+    events.sort(key=lambda line: line["t"])
+    return events, answers
+
+
+NOT_RUNNING = "drill target not running after "
+
+
+def test_a_run_that_watches_its_nodes_passes_when_each_came_back(tmp_path):
+    report = judged(tmp_path, *a_watched_run(), monitor=True)
+    assert report["passed"] is True and report["hard_failures"] == []
+    (drill,) = report["drills"]
+    assert drill["ready"] == ["reader1"] and drill["states"] == {"reader1": _healthy(1)}
+    assert report["monitor"] is True and report["summary"]["node_samples"] == 4
+
+
+@pytest.mark.parametrize("state", [
+    dict(running=False), dict(running=None), dict(running="true"), dict(oom_killed=True),
+    dict(oom_killed=None), dict(exit=137), dict(exit=1), dict(exit=None), dict(restarts=None),
+    dict(restarts=-1), dict(restarts="0"), dict(restarts=1.0), dict(restarts=True)])
+def test_a_node_has_to_run_when_the_drill_on_it_is_over(tmp_path, state):
+    events, answers = a_watched_run()
+    for line in events:
+        if line["action"] == "drill_end":
+            line["states"]["reader1"].update(state)
+    report = judged(tmp_path, events, answers, monitor=True)
+    assert report["passed"] is False
+    assert report["hard_failures"] == [NOT_RUNNING + "reader1"]
+
+
+@pytest.mark.parametrize("states", [
+    {}, {"reader2": _healthy(0)}, {"reader1": _healthy(0), "reader2": _healthy(0)},
+    {"writer1": _healthy(0)}, {"reader1": {}}])
+def test_what_runs_after_a_drill_has_to_be_what_the_drill_was_on(tmp_path, states):
+    events, answers = a_watched_run()
+    for line in events:
+        if line["action"] == "drill_end":
+            line["states"] = states
+    report = judged(tmp_path, events, answers, monitor=True)
+    assert report["passed"] is False and NOT_RUNNING + "reader1" in report["hard_failures"]
+
+
+@pytest.mark.parametrize("target, plan, states, running", [
+    ("writer2", {}, {"writer2": _healthy(0)}, True),
+    ("writer2", {}, {"writer2": _healthy(9)}, True),         # how often is another rule's
+    ("writer2", {}, {"writer2": dict(_healthy(0), running=False)}, False),
+    ("writer2", {}, {"writer2": dict(_healthy(0), oom_killed=True)}, False),
+    ("writer2", {}, {"writer1": _healthy(0)}, False),
+    ("writer2", {}, {}, False),
+    ("reader1,reader2", {}, {"reader1": _healthy(0), "reader2": _healthy(0)}, True),
+    ("reader1,reader2", {}, {"reader1": _healthy(0)}, False),
+    ("reader1,reader2", {}, {"reader1": _healthy(0), "reader2": dict(_healthy(0), exit=137)},
+     False),
+    ("writers", dict(writers=2), {"writer1": _healthy(0), "writer2": _healthy(0)}, True),
+    ("writers", dict(writers=3), {"writer1": _healthy(0), "writer2": _healthy(0)}, False),
+    ("readers", dict(readers=1), {"reader1": _healthy(0)}, True),
+    ("readers", dict(readers=1), {"reader1": _healthy(0), "reader2": _healthy(0)}, False),
+    ("store", {}, {"store": _healthy(0)}, True),
+    ("store", {}, {"store": dict(_healthy(0), running=False)}, False),
+    ("client2", {}, {"client2": _healthy(0)}, True),
+])
+def test_every_target_of_a_drill_is_looked_at_when_it_is_over(target, plan, states, running):
+    start = dict(kind="kill", target=target)
+    ready = {name: dict(up=True, ready=True) for name in states}
+    hard = []
+    drills._check_recovered(start, dict(t=52, states=states, recovered=ready), plan,
+                            by_action([]), hard)
+    assert (NOT_RUNNING + target in hard) is not running
+    if running:
+        assert hard == []
+
+
+def a_run_to_its_end(tmp_path, monkeypatch, runtimes):
+    """`run` from its first word to its last with a fleet that does nothing: the out
+    folder, and what `run` came to (its status, or what it raised)."""
+    oracle = tmp_path / "oracle"
+    oracle.mkdir(parents=True, exist_ok=True)
+    (oracle / "manifest.json").write_text(json.dumps(MANIFEST))
+    out = tmp_path / "out"
+    args = drills._parser().parse_args(
+        ["run", "--raw", str(tmp_path / "raw"), "--oracle", str(oracle), "--out", str(out),
+         "--tree", "/checkout", "--tag", "x", "--plan", "smoke", "--quiet-seconds", "0"])
+    asked = iter(runtimes)
+    monkeypatch.setattr(drills, "_runtime", lambda fleet: dict(next(asked)))
+    monkeypatch.setattr(drills.Fleet, "setup", lambda fleet: os.makedirs(fleet.logs))
+    monkeypatch.setattr(drills.Fleet, "ingest_phase", lambda fleet, plan: True)
+    for name in ("stop_writers", "idle_writers", "compaction_phase", "teardown"):
+        monkeypatch.setattr(drills.Fleet, name, lambda fleet: None)
+    for name in ("audit", "search_phase", "sweep_phase"):
+        monkeypatch.setattr(drills.Fleet, name, lambda fleet, _: None)
+    try:
+        return out, drills.run(args)
+    except drills.DrillError as error:
+        return out, error
+
+
+RUNTIME = dict(commit="a" * 40, image_id="sha256:" + "d" * 64, library_sha256="e" * 64)
+
+
+@pytest.mark.parametrize("after", [
+    dict(commit="b" * 40),                      # another commit was checked out
+    dict(image_id="sha256:" + "f" * 64),        # the tag was given to another image
+    dict(library_sha256="0" * 64),              # the native library was built again
+    dict(library_sha256=None),
+])
+def test_what_a_run_ran_on_has_to_be_there_unchanged_at_its_end(tmp_path, monkeypatch, capsys,
+                                                               after):
+    out, came_to = a_run_to_its_end(tmp_path / "same", monkeypatch, [RUNTIME, RUNTIME])
+    # Nothing of a fleet was there, so the run fails: and it is judged and written down.
+    assert came_to == 1
+    assert {"plan.json", "capture.json", "report.json"} <= set(os.listdir(out))
+    assert json.loads((out / "plan.json").read_text())["commit"] == "a" * 40
+    capsys.readouterr()
+    out, came_to = a_run_to_its_end(tmp_path / "changed", monkeypatch,
+                                    [RUNTIME, dict(RUNTIME, **after)])
+    assert isinstance(came_to, drills.DrillError)
+    assert str(came_to) == "runtime changed during benchmark"
+    # What was measured is not known: nothing says that it was this commit.
+    assert not (out / "capture.json").exists() and not (out / "report.json").exists()
+    assert '"passed"' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("image_id", [
+    "trailgrep:local", "trailgrep-lab:" + "a" * 40, "d" * 64, "sha256:" + "d" * 63,
+    "sha256:" + "d" * 65, "sha256:" + "D" * 64, "sha256:" + "g" * 64, "md5:" + "d" * 64,
+    "sha256:" + "d" * 64 + "\n", " sha256:" + "d" * 64, "", None, 7])
+def test_an_image_is_named_by_what_it_holds_and_by_nothing_else(tmp_path, monkeypatch, image_id):
+    fleet = fleet_of(tmp_path, image="trailgrep:local", revision="a" * 40, library=None)
+    monkeypatch.setattr(fleet, "docker", lambda *args: json.dumps({"Id": image_id}))
+    monkeypatch.setattr(evidence, "checkout", lambda path: "a" * 40)
+    with pytest.raises(drills.DrillError):
+        drills._runtime(fleet)
+    # No container is started from a name that can be given to another image.
+    assert fleet.args.image == "trailgrep:local"
+
+
+def test_the_native_library_of_a_run_is_named_by_what_it_holds(tmp_path, monkeypatch):
+    import hashlib
+
+    library = tmp_path / "libtrailgrep_core.so"
+    library.write_bytes(b"\x7fELF as it was built")
+    image_id = "sha256:" + "d" * 64
+    labels = {"Config": {"Labels": {"org.opencontainers.image.revision": "c" * 40}}}
+    fleet = fleet_of(tmp_path, revision=None, library=str(library))
+    monkeypatch.setattr(fleet, "docker", lambda *args: json.dumps(dict(labels, Id=image_id)))
+    monkeypatch.setattr(evidence, "checkout", lambda path: "a" * 40)
+    first = drills._runtime(fleet)
+    assert first == dict(commit="a" * 40, image_id=image_id,
+                         library_sha256=hashlib.sha256(b"\x7fELF as it was built").hexdigest())
+    assert drills._runtime(fleet) == first
+    # Built again, it is another library, and the run that began with the first one sees it.
+    library.write_bytes(b"\x7fELF built once more")
+    second = drills._runtime(fleet)
+    assert second["library_sha256"] == hashlib.sha256(b"\x7fELF built once more").hexdigest()
+    assert second != first
+    # One that is not there is not a library that is unknown: the run does not start.
+    library.unlink()
+    with pytest.raises(drills.DrillError, match="cannot resolve"):
+        drills._runtime(fleet)
+    # With the code of the image the library of the image runs, and none is mounted.
+    fleet.args.code = "image"
+    assert drills._runtime(fleet) == dict(commit="c" * 40, image_id=image_id,
+                                          library_sha256=None)
+    fleet.args.code, fleet.args.library = "tree", None
+    assert drills._runtime(fleet)["library_sha256"] is None
+
+
+# --------------------------------------------------------------------------- shortages
+
+
+LIMITS = dict(writer_memory="1g", reader_memory="2g", writer_cpus=1.5, reader_cpus=3.0,
+              store_latency_ms=40.0, store_mb_per_second=8.0, writer_tmp_size="512m",
+              reader_cache_size="512m")
+USUAL = dict(writer_memory="4g", reader_memory="6g", writer_cpus=2.0, reader_cpus=4.0,
+             store_latency_ms=0.0, store_mb_per_second=0.0, writer_tmp_size=None,
+             reader_cache_size=None)
+STORE_COMMAND = ("from bench.harness.s3_standin import serve; "
+                 "serve('/bucket', 9444, host='0.0.0.0'%s).serve_forever()")
+
+
+@pytest.mark.parametrize("text, size", [
+    ("512m", 512 << 20), ("1g", 1 << 30), ("1G", 1 << 30), ("64MB", 64 << 20),
+    ("1.5GiB", 3 << 29), ("4096", 4096), ("2k", 2048), ("1 g", 1 << 30),
+    ("0", None), ("", None), ("lots", None), ("-1g", None), ("1gg", None), (None, None),
+])
+def test_an_amount_of_memory_is_read_as_docker_reads_it(text, size):
+    assert drills.limit_bytes(text) == size
+
+
+def test_the_limits_of_a_run_are_what_it_always_had_unless_the_command_line_says():
+    assert drills.limits_of(None) == USUAL == drills.limits_of(argparse.Namespace())
+    args = drills._parser().parse_args(["run", "--raw", "r", "--oracle", "o", "--out", "x"])
+    assert drills.limits_of(args) == USUAL
+    assert (args.writer_memory, args.reader_memory, args.writer_cpus, args.reader_cpus) \
+        == ("4g", "6g", 2.0, 4.0)
+    assert (args.store_latency_ms, args.store_mb_per_second) == (0.0, 0.0)
+    assert args.writer_tmp_size is None and args.reader_cache_size is None
+    args = drills._parser().parse_args([
+        "run", "--raw", "r", "--oracle", "o", "--out", "x", "--plan", "shortage",
+        "--writer-memory", "1g", "--reader-memory", "2g", "--writer-cpus", "1.5",
+        "--reader-cpus", "3", "--store-latency-ms", "40", "--store-mb-per-second", "8",
+        "--writer-tmp-size", "512m", "--reader-cache-size", "512m"])
+    assert args.plan == "shortage" and drills.limits_of(args) == LIMITS
+    for flag, value, said in (
+            ("writer_memory", "lots", "--writer-memory takes an amount as 512m or 2g"),
+            ("reader_memory", "0", "--reader-memory takes an amount"),
+            ("writer_tmp_size", "big", "--writer-tmp-size takes an amount"),
+            ("reader_cache_size", "-1", "--reader-cache-size takes an amount"),
+            ("writer_cpus", 0, "--writer-cpus takes a number above 0"),
+            ("reader_cpus", float("nan"), "--reader-cpus takes a number above 0"),
+            ("store_latency_ms", -1, "--store-latency-ms takes a number that is not below 0"),
+            ("store_mb_per_second", float("inf"), "--store-mb-per-second takes a number"),
+            ("store_mb_per_second", "8", "--store-mb-per-second takes a number")):
+        with pytest.raises(drills.DrillError, match=said):
+            drills.limits_of(argparse.Namespace(**{flag: value}))
+    # What a drill asks the store is a command of its own, in a container.
+    asked = drills._parser().parse_args(["store", "--endpoint", "http://store:9444", "--do",
+                                         "put", "--key", "drill/probe-1", "--bytes", "64"])
+    assert (asked.do, asked.key, asked.bytes) == ("put", "drill/probe-1", 64)
+    with pytest.raises(SystemExit):
+        drills._parser().parse_args(["store", "--endpoint", "e", "--do", "format"])
+
+
+def started(fleet, monkeypatch):
+    """The words of every `docker` call of a fleet none of whose containers start."""
+    calls = []
+    monkeypatch.setattr(fleet, "docker", lambda *words, **more: calls.append(list(words)) or "")
+    monkeypatch.setattr(fleet, "mark", lambda action, **more: None)
+    return calls
+
+
+def test_the_limits_of_a_run_reach_its_containers(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, tag="x", writers=2, **LIMITS)
+    assert fleet.allowed == LIMITS
+    calls = started(fleet, monkeypatch)
+    assert fleet.start_writer() == "writer1"
+    fleet.start_reader("reader1", 1)
+    wrote, read = calls
+    assert wrote[0] == "run" and pairs(wrote, "--name") == ["tgd-x-writer1"]
+    assert pairs(wrote, "--memory") == ["1g"] and pairs(wrote, "--memory-swap") == ["1g"]
+    assert pairs(wrote, "--cpus") == ["1.5"]
+    assert pairs(wrote, "--tmpfs") == [
+        "/tmp:rw,exec,mode=1777,size=536870912,uid=10001,gid=10001"]
+    assert pairs(read, "--name") == ["tgd-x-reader1"]
+    assert pairs(read, "--memory") == ["2g"] and pairs(read, "--memory-swap") == ["2g"]
+    assert pairs(read, "--cpus") == ["3"]
+    assert pairs(read, "--tmpfs") == [
+        "/var/lib/trailgrep/cache:rw,mode=0700,size=536870912,uid=10001,gid=10001"]
+    # The cache of a reader is where the disk with a size is.
+    env = dict(pair.split("=", 1) for pair in pairs(read, "-e"))
+    assert env["TRAILGREP_CHUNK_CACHE_DIR"] == drills.READER_CACHE == "/var/lib/trailgrep/cache"
+    assert drills.WRITER_TMP == "/tmp" and drills.NODE_USER == 10001
+    # What a drill that takes a share away gives back is what the run gave.
+    assert fleet.limits == {"writer1": (1.5, "1g"), "reader1": (3.0, "2g")}
+    # The store is as slow as the run says, and has a control file only for a plan
+    # that changes how it is.
+    command, mounts = fleet.store_words()
+    assert command == ["-c", STORE_COMMAND % (", latency_ms=40.0, mb_per_second=8.0",)]
+    assert mounts == [fleet.bucket + ":/bucket", fleet.raw + ":/bucket/fleet/raw:ro"]
+    fleet.store_control = True
+    command, mounts = fleet.store_words()
+    assert command == ["-c", STORE_COMMAND % (
+        ", latency_ms=40.0, mb_per_second=8.0, control='/control/store.json'",)]
+    assert mounts == [fleet.bucket + ":/bucket", fleet.raw + ":/bucket/fleet/raw:ro",
+                      fleet.control + ":/control:ro"]
+    # The writers that are started once more when nothing is left are writers.
+    again = []
+    monkeypatch.setattr(fleet, "once", lambda name, command, **options:
+                        again.append((name, options)) or (0, "{}"))
+    monkeypatch.setattr(fleet, "status", lambda: None)
+    fleet.idle_writers()
+    assert sorted(name for name, _ in again) == ["again1", "again2"]
+    assert all(options == {"cpus": 1.5, "memory": "1g", "tmpfs": fleet.disk("writer")}
+               for _, options in again)
+    # Clients and the container for looking at the fleet are not nodes: no disk for them.
+    assert "--tmpfs" not in fleet.words("client1", ["-m", "x"], cpus=2.0, memory="3g")
+
+
+def test_a_run_without_limits_starts_its_containers_as_it_always_did(tmp_path, monkeypatch):
+    args = drills._parser().parse_args(["run", "--raw", "r", "--oracle", "o", "--out", "x"])
+    flags = dict((name, getattr(args, name)) for name in USUAL)
+    plain = fleet_of(tmp_path, tag="x")              # as a run was before it had limits
+    given = fleet_of(tmp_path, tag="x", **flags)     # as the command line makes one now
+    given.key = plain.key
+    assert plain.allowed == given.allowed == USUAL
+    assert plain.store_control is False and plain.disk("writer") == plain.disk("reader") == []
+    words = []
+    for fleet in (plain, given):
+        calls = started(fleet, monkeypatch)
+        fleet.start_writer()
+        fleet.start_writer(2)
+        fleet.start_reader("reader1", 1)
+        fleet.start_reader("reader3", 3)
+        command, mounts = fleet.store_words()
+        words.append(calls + [fleet.words("store", command, alias="store", tree=True,
+                                          mounts=mounts)[1:]])
+    assert words[0] == words[1]
+    writer, second, reader, last, store = words[0]
+    shared = ["-v", "/checkout:/work:ro", "-v",
+              "/built/libtrailgrep_core.so:/native/libtrailgrep_core.so:ro"]
+    job = ["-m", "trailgrep", "node", "ingest", "s3://fleet/raw", "--source",
+           "aws:cloudtrail", "--index", "flaws", "--all-files", "--partitions", "64", "--json"]
+    assert writer[:writer.index("-e")] == [
+        "run", "--pull=never", "--no-healthcheck", "--name", "tgd-x-writer1", "-d",
+        "--restart", "on-failure", "--network", "tgd-x-net", "--cpus", "2", "--memory",
+        "4g", "--memory-swap", "4g"] + shared
+    assert writer[writer.index("--entrypoint"):] == [
+        "--entrypoint", "python", "trailgrep:local"] + job + [
+        "--workers", "1", "--batch-events", "16000", "--lease-seconds", "30", "--watch",
+        "--interval", "10"]
+    assert second[second.index("--workers") + 1] == "2"
+    assert reader[:reader.index("-e")] == [
+        "run", "--pull=never", "--no-healthcheck", "--name", "tgd-x-reader1", "-d",
+        "--restart", "on-failure", "--network", "tgd-x-net", "--network-alias", "reader1",
+        "--cpus", "4", "--memory", "6g", "--memory-swap", "6g"] + shared
+    assert reader[reader.index("--entrypoint"):] == [
+        "--entrypoint", "python", "trailgrep:local", "-m", "trailgrep", "node", "search",
+        "--listen", "0.0.0.0:8321", "--workers", "8"]
+    assert last[:last.index("-e")] == [
+        "run", "--pull=never", "--no-healthcheck", "--name", "tgd-x-reader3", "-d",
+        "--restart", "on-failure", "--network", "tgd-x-net", "--network-alias", "reader3",
+        "--cpus", "4", "--memory", "6g", "--memory-swap", "6g"] + shared + [
+        "-v", plain.control + ":/control:ro"]
+    assert store[:store.index("-e")] == [
+        "run", "--pull=never", "--no-healthcheck", "--name", "tgd-x-store", "-d",
+        "--network", "tgd-x-net", "--network-alias", "store"] + shared + [
+        "-v", plain.bucket + ":/bucket", "-v", plain.raw + ":/bucket/fleet/raw:ro"]
+    assert store[store.index("--entrypoint"):] == [
+        "--entrypoint", "python", "trailgrep:local", "-c", STORE_COMMAND % ("",)]
+    assert not any("--tmpfs" in one for one in words[0])
+    # The same environment, name for name: a limit is no setting of a node.
+    for one in words[0]:
+        assert sorted(pair.split("=", 1)[0] for pair in pairs(one, "-e")) == sorted(
+            set(plain.environment()) | ({"TRAILGREP_CHUNK_CACHE_DIR",
+                                         "TRAILGREP_CHUNK_CACHE_BYTES"}
+                                        if "search" in one else set()))
+
+
+class Stopped(Exception):
+    """Where a run would start its first container."""
+
+
+def run_to_the_first_container(tmp_path, monkeypatch, *words):
+    """`run` with these words on its command line, up to its first container: the out
+    folder, the fleets whose image was looked at, and the fleets that were set up."""
+    oracle = tmp_path / "oracle"
+    oracle.mkdir(parents=True, exist_ok=True)
+    (oracle / "manifest.json").write_text(json.dumps(MANIFEST))
+    out = tmp_path / "out"
+    args = drills._parser().parse_args(
+        ["run", "--raw", str(tmp_path / "raw"), "--oracle", str(oracle), "--out", str(out),
+         "--tree", "/checkout", "--tag", "x"] + list(words))
+    looked, made = [], []
+
+    def runtime(fleet):
+        looked.append(fleet)
+        return dict(commit="a" * 40, image_id="sha256:" + "d" * 64, library_sha256=None)
+
+    def setup(fleet):
+        made.append(fleet)
+        raise Stopped()
+
+    monkeypatch.setattr(drills, "_runtime", runtime)
+    monkeypatch.setattr(drills.Fleet, "setup", setup)
+    monkeypatch.setattr(drills.Fleet, "teardown", lambda fleet: None)
+    monkeypatch.setattr(drills.Fleet, "mark", lambda fleet, action, **more: None)
+    try:
+        drills.run(args)
+    except Stopped:
+        pass
+    return out, looked, made
+
+
+def test_a_run_writes_its_limits_down_only_when_they_are_not_the_usual_ones(tmp_path,
+                                                                           monkeypatch):
+    out, looked, made = run_to_the_first_container(tmp_path / "plain", monkeypatch)
+    text = (out / "plan.json").read_text()
+    ingest, search = drills.plan_of("standard", 1)
+    # Byte for byte what a run wrote before it could be given limits.
+    assert text == json.dumps({
+        "plan": "standard", "commit": "a" * 40, "image_id": "sha256:" + "d" * 64,
+        "library_sha256": None, "merge_kills": [3.0, 9.0], "monitor": False, "seed": 1,
+        "only": "", "set": {}, "ingest": ingest, "search": search,
+        "phases": ["ingest-drills", "merge", "search", "sweep"], "code": "tree",
+        "image": "trailgrep:local", "writers": 6, "readers": 3}, indent=1)
+    assert "limits" not in json.loads(text) and made[0].store_control is False
+    usual = evidence.checksum(out / "plan.json")
+    # One limit that is another, and all of them are written down.
+    out, _, made = run_to_the_first_container(tmp_path / "tight", monkeypatch,
+                                              "--writer-memory", "1g")
+    plan = json.loads((out / "plan.json").read_text())
+    assert list(plan)[-1] == "limits" and plan["limits"] == dict(USUAL, writer_memory="1g")
+    assert made[0].allowed == plan["limits"]
+    assert evidence.checksum(out / "plan.json") != usual
+    plan.pop("limits")
+    assert plan == json.loads(text)
+    out, _, made = run_to_the_first_container(
+        tmp_path / "short", monkeypatch, "--plan", "shortage", "--monitor",
+        "--writer-memory", "1g", "--reader-memory", "2g", "--writer-cpus", "1.5",
+        "--reader-cpus", "3", "--store-latency-ms", "40", "--store-mb-per-second", "8",
+        "--writer-tmp-size", "512m", "--reader-cache-size", "512m")
+    plan = json.loads((out / "plan.json").read_text())
+    assert plan["plan"] == "shortage" and plan["limits"] == LIMITS
+    assert [plan["ingest"], plan["search"]] == json.loads(json.dumps(
+        drills.plan_of("shortage", 1)))
+    # A plan that makes the store slow or full starts it with a control file.
+    assert made[0].store_control is True
+    assert made[0].store_words()[1][-1] == made[0].control + ":/control:ro"
+
+
+@pytest.mark.parametrize("words, said", [
+    (["--plan", "shortage"],
+     "fills the disk of writer2, which has a size only with --writer-tmp-size"),
+    (["--plan", "shortage", "--writer-tmp-size", "1g"],
+     "fills the disk of reader2, which has a size only with --reader-cache-size"),
+    (["--plan", "shortage-smoke", "--reader-cache-size", "512m"], "--writer-tmp-size"),
+    (["--plan", "shortage", "--only", "fill_disk", "--phases", "search,merge",
+      "--writer-tmp-size", "1g"], "--reader-cache-size"),
+    (["--plan", "shortage", "--writer-tmp-size", "1g", "--reader-cache-size", "512m",
+      "--writer-memory", "768m"],
+     "squeezes writer1 to 768m, which is not less than the 768m it has"),
+    (["--plan", "shortage-smoke", "--writer-tmp-size", "1g", "--reader-cache-size", "256m",
+      "--reader-memory", "512m"], "squeezes reader1 to 1g"),
+    (["--plan", "shortage", "--writer-tmp-size", "1g", "--reader-cache-size", "512m",
+      "--writer-memory", "1g"],
+     "which is memory of the node: --writer-tmp-size 1g is not less than the 1g it has"),
+    (["--writer-memory", "lots"], "--writer-memory takes an amount"),
+    (["--store-mb-per-second", "-1"], "--store-mb-per-second takes a number"),
+    (["--writer-cpus", "0"], "--writer-cpus takes a number above 0"),
+])
+def test_a_plan_the_limits_cannot_play_is_refused_before_anything_starts(tmp_path, monkeypatch,
+                                                                       words, said):
+    with pytest.raises(drills.DrillError, match=said):
+        run_to_the_first_container(tmp_path, monkeypatch, *words)
+    # Neither the image nor the checkout was looked at, and no folder was made.
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("words, control", [
+    (["--plan", "shortage", "--only", "throttle,squeeze,kill"], True),
+    (["--plan", "shortage", "--only", "squeeze,kill,pause,disconnect"], False),
+    (["--plan", "shortage", "--only", "store_full"], True),
+    (["--plan", "shortage", "--phases", "merge,sweep"], False),
+    (["--plan", "shortage", "--only", "fill_disk", "--phases", "search",
+      "--reader-cache-size", "512m"], False),
+    (["--plan", "standard"], False),
+    (["--plan", "store-away", "--set", "TRAILGREP_BUCKET_ATTEMPTS=8"], False),
+])
+def test_only_the_drills_that_are_played_need_their_limits(tmp_path, monkeypatch, words,
+                                                         control):
+    out, looked, made = run_to_the_first_container(tmp_path, monkeypatch, *words)
+    assert len(looked) == len(made) == 1 and (out / "plan.json").is_file()
+    assert made[0].store_control is control
+    assert ("control='/control/store.json'" in made[0].store_words()[0][1]) is control
+
+
+def test_drills_fit_the_limits_of_a_run_or_do_not():
+    fits = drills._fits
+    fits([("kill", "writer1", {}), ("pause", "store", {"hold": 3})], USUAL)
+    fits([("throttle", "store", {"hold": 3, "latency_ms": 100}), ("store_full", "store", {}),
+          ("squeeze", "writer1,reader2", {"memory": "768m"})], USUAL)
+    sized = dict(USUAL, writer_tmp_size="1g", reader_cache_size="512m")
+    fits([("fill_disk", "writers", {}), ("fill_disk", "reader1,reader2", {}),
+          ("fill_disk", "readers", {})], sized)
+    for drill, limits, said in (
+            (("fill_disk", "writers", {}), USUAL, "--writer-tmp-size"),
+            (("fill_disk", "reader1,writer1", {}), dict(USUAL, reader_cache_size="1g"),
+             "the disk of writer1"),
+            (("fill_disk", "store", {}), sized, "for writers and readers, not for store"),
+            (("fill_disk", "writer1", {}), dict(sized, writer_memory="1g"),
+             "--writer-tmp-size 1g is not less than the 1g it has"),
+            (("fill_disk", "reader1", {}), dict(sized, reader_cache_size="8g"),
+             "--reader-cache-size 8g is not less than the 6g it has"),
+            (("squeeze", "client1", {"memory": "1g"}), USUAL, "not for client1"),
+            (("squeeze", "reader1", {"memory": "6g"}), USUAL, "not less than the 6g it has"),
+            (("squeeze", "reader1", {"memory": "8g"}), USUAL, "squeezes reader1 to 8g"),
+            (("squeeze", "writer1", {"memory": "some"}), USUAL, "squeezes writer1 to some"),
+            (("squeeze", "writer1", {}), USUAL, "squeezes writer1 to None"),
+            (("throttle", "reader1", {"latency_ms": 100}), USUAL, "only the store"),
+            (("store_full", "writers", {}), USUAL, "only the store")):
+        with pytest.raises(drills.DrillError, match=said):
+            fits([drill], limits)
+    assert drills._played([(1, "kill", "w", {})], [("pause", "r", {})],
+                          ["search", "ingest-drills"]) == [("kill", "w", {}),
+                                                           ("pause", "r", {})]
+    assert drills._played([(1, "kill", "w", {})], [("pause", "r", {})], ["merge"]) == []
+
+
+def test_the_shortage_plans_make_each_thing_scarce_while_nodes_fail():
+    for name, most, nodes in (
+            ("shortage", 340, {"store"} | {"writer%d" % n for n in range(1, 7)}
+             | {"reader%d" % n for n in range(1, 4)}),
+            ("shortage-smoke", 30, {"store", "writer1", "writer2", "reader1", "reader2",
+                                    "reader3"})):
+        ingest, search = drills.plan_of(name, 7)
+        assert (ingest, search) == drills.plan_of(name, 1)        # no seed changes them
+        ingest.pop()
+        assert len(drills.plan_of(name, 1)[0]) == len(ingest) + 1  # and they are copies
+        ingest, search = drills.plan_of(name, 1)
+        for plan in ([line[1:] for line in ingest], search):
+            kinds = [kind for kind, _, _ in plan]
+            assert set(drills.SHORTAGE_KINDS) <= set(kinds), name
+            assert set(kinds) <= set(drills.SHORTAGE_KINDS) | {"kill", "pause", "disconnect"}
+            assert set(kinds) & {"kill", "pause", "disconnect"}, name
+            for kind, target, options in plan:
+                assert callable(getattr(drills.Fleet, "_" + kind)), kind
+                assert set(target.split(",")) <= nodes, (name, target)
+                assert (target == "store") == (kind in ("throttle", "store_full"))
+                if kind == "throttle":
+                    assert options["mb_per_second"] > 0 and options["latency_ms"] >= 100
+                if kind == "squeeze":
+                    assert 256 << 20 <= drills.limit_bytes(options["memory"]) < 2 << 30
+                assert options.get("hold", options.get("back_after")) > 0
+        # They come one after another while the files go in, the last one before the
+        # fastest round on 24 GB had them in (434 seconds), and no node is in two of
+        # them at once. A drill on the store takes a few seconds more than it holds.
+        times = [line[0] for line in ingest]
+        assert times == sorted(set(times)) and times[-1] <= most
+        busy = {}
+        for at, kind, target, options in ingest:
+            for node in target.split(","):
+                assert at >= busy.get(node, 0.0), (name, at, kind, node)
+                busy[node] = at + float(options.get("hold", options.get("back_after"))) \
+                    + (10 if node == "store" else 0)
+        # What a run needs to play them: a disk with a size for the writers and for the
+        # readers, and more memory than a squeeze leaves.
+        sized = dict(USUAL, writer_tmp_size="1g", reader_cache_size="512m")
+        played = drills._played(ingest, search, ["ingest-drills", "search"])
+        drills._fits(played, sized)
+        drills._fits(played, dict(sized, writer_memory="2g", reader_memory="2g"))
+        # The disk is memory of the node: one as large as that could not be filled.
+        with pytest.raises(drills.DrillError, match="which is memory of the node"):
+            drills._fits(played, dict(sized, writer_memory="1g"))
+        for missing in ("writer_tmp_size", "reader_cache_size"):
+            with pytest.raises(drills.DrillError, match="has a size only with"):
+                drills._fits(played, dict(sized, **{missing: None}))
+    kinds = [line[1] for line in drills.SHORTAGE_INGEST_PLAN]
+    assert {"kill", "pause", "disconnect"} <= set(kinds) \
+        and {"kill", "pause", "disconnect"} <= {line[0] for line in drills.SHORTAGE_SEARCH_PLAN}
+    # The plans that were there are what they were.
+    assert len(drills.INGEST_PLAN) == 17 and len(drills.SEARCH_PLAN) == 16
+    assert not set(drills.SHORTAGE_KINDS) & {
+        line[1] for line in drills.INGEST_PLAN + drills.AWAY_INGEST_PLAN
+        + drills.SMOKE_INGEST_PLAN}
+    assert not set(drills.SHORTAGE_KINDS) & {
+        line[0] for line in drills.SEARCH_PLAN + drills.AWAY_SEARCH_PLAN
+        + drills.SMOKE_SEARCH_PLAN}
+
+
+def test_a_round_can_be_only_the_shortages_of_some_kinds():
+    ingest, search = drills.plan_of("shortage", 1)
+    some, asked = drills.only_kinds(ingest, search, "throttle, store_full")
+    assert [line[1:3] for line in some] == [("throttle", "store"), ("store_full", "store"),
+                                            ("throttle", "store")]
+    assert [line[0] for line in some] == [20, 140, 260]
+    assert [line[:2] for line in asked] == [("throttle", "store"), ("store_full", "store"),
+                                            ("throttle", "store")]
+    memory, _ = drills.only_kinds(ingest, search, "squeeze,kill,pause,disconnect")
+    assert [line[1] for line in memory] == ["squeeze", "kill", "squeeze", "pause",
+                                            "disconnect", "squeeze"]
+    disk, _ = drills.only_kinds(ingest, search, "fill_disk")
+    assert [line[2] for line in disk] == ["writer2", "reader2", "writer6"]
+    # A kind of the standard plan is known here and a shortage there: none is played.
+    assert drills.only_kinds(ingest, search, "burn") == ([], [])
+    assert drills.only_kinds(*drills.plan_of("standard", 1), kinds="squeeze") == ([], [])
+    with pytest.raises(drills.DrillError, match="no drill is called melt"):
+        drills.only_kinds(ingest, search, "squeeze,melt")
+
+
+class FakeStore(object):
+    """What the container for looking at the fleet says of the store: a stand-in that
+    reads the control file of the fleet, without a network."""
+
+    def __init__(self, fleet):
+        self.fleet = fleet
+        self.started = (fleet.allowed["store_latency_ms"] / 1000.0,
+                        fleet.allowed["store_mb_per_second"] * float(1 << 20))
+        self.asked = []
+        self.seen = {"changes": 0, "damaged": 0, "slowed": 0, "slowed_seconds": 0.0,
+                     "full_refused": 0}
+        self.said = None            # what the control file said when it was last read
+        self.objects = set()
+        # Ways of not doing what a drill says: the file is not read, what it said is
+        # kept when it is gone, a write is answered at once, a write is taken when full.
+        self.deaf = self.sticky = self.fast = self.lenient = False
+
+    def now(self):
+        path = os.path.join(self.fleet.control, drills.STORE_CONTROL)
+        found = self.said if self.sticky else None
+        if not self.deaf and os.path.exists(path):
+            with open(path, "rb") as stream:
+                found = s3_standin.control_of(stream.read(), *self.started)
+        if found != self.said:
+            self.seen["changes"] += 1
+            self.said = found
+        return found
+
+    def __call__(self, *words, **more):
+        assert words[:6] == ("python", "-m", "bench.harness.fleet_drills", "store",
+                             "--endpoint", "http://store:9444")
+        options = dict(zip(words[6::2], words[7::2]))
+        self.asked.append(options)
+        found = self.now()
+        latency, rate, full = found or self.started + (False,)
+        do, key = options["--do"], options.get("--key")
+        if do == "weather":
+            out = dict(self.seen, control="applied" if found else "absent",
+                       latency_ms=round(latency * 1000.0, 3),
+                       mb_per_second=rate / float(1 << 20), full=full)
+        elif do == "put" and full and not self.lenient:
+            self.seen["full_refused"] += 1
+            out = {"status": 507, "seconds": 0.002, "bytes": int(options["--bytes"]),
+                   "code": "XMinioStorageFull"}
+        elif do == "put":
+            size = int(options["--bytes"])
+            seconds = 0.002 + (0.0 if self.fast else latency + (size / rate if rate else 0.0))
+            if found:
+                self.seen["slowed"] += 1
+                self.seen["slowed_seconds"] += seconds
+            self.objects.add(key)
+            out = {"status": 200, "seconds": round(seconds, 3), "bytes": size}
+        elif do == "get":
+            out = {"status": 200 if key in self.objects else 404, "seconds": 0.002, "bytes": 16}
+        else:
+            self.objects.discard(key)
+            out = {"status": 204, "seconds": 0.002, "bytes": 0}
+        return 0, json.dumps(out) + "\n"
+
+
+def store_fleet(tmp_path, monkeypatch, **more):
+    """A fleet whose store has a control file, that store, the events the fleet wrote
+    down, and what was slept."""
+    fleet = fleet_of(tmp_path, tag="x", **more)
+    os.makedirs(fleet.control)
+    fleet.store_control = True
+    fleet.store_seconds = 0
+    store = FakeStore(fleet)
+    events, slept = [], []
+    monkeypatch.setattr(fleet, "tool", store)
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: events.append((action, said)))
+    monkeypatch.setattr(drills.time, "sleep", slept.append)
+    return fleet, store, events, slept
+
+
+def test_a_throttle_slows_the_store_and_is_seen_in_a_write_that_is_timed(tmp_path, monkeypatch):
+    fleet, store, events, _ = store_fleet(tmp_path, monkeypatch)
+    control = os.path.join(fleet.control, "store.json")
+    held = []
+
+    def hold(seconds):
+        with open(control) as stream:
+            held.append((seconds, json.load(stream)))
+        store.seen["slowed"] += 5               # requests of the fleet that waited
+        store.seen["slowed_seconds"] += 2.5
+
+    monkeypatch.setattr(drills.time, "sleep", hold)
+    fleet._throttle(["store"], hold=7, mb_per_second=2.0, latency_ms=100)
+    # While it held, the control file said the pace. Afterwards nothing is left of it.
+    assert held == [(7, {"latency_ms": 100.0, "mb_per_second": 2.0})]
+    assert os.listdir(fleet.control) == [] and not fleet._store_busy.locked()
+    assert [said["--do"] for said in store.asked] == [
+        "weather", "put", "weather", "put", "weather", "weather", "delete"]
+    keys = {said["--key"] for said in store.asked if "--key" in said}
+    assert len(keys) == 1 and keys.pop().startswith("drill/probe-") and store.objects == set()
+    ((action, said),) = events
+    assert (action, said["kind"], said["targets"]) == ("shortage", "throttle", ["store"])
+    proof = said["proof"]
+    # Two megabytes at two megabytes a second, a tenth of a second late.
+    assert proof["applied"] == {"latency_ms": 100.0, "mb_per_second": 2.0}
+    assert proof["probe_bytes"] == 2 << 20 and proof["expected_seconds"] == 1.1
+    assert proof["seconds"] == 1.102 and proof["seconds_before"] == 0.002
+    assert proof["requests_slowed"] == 5 and proof["seconds_waited"] == 2.5
+    assert proof["restored"] is True
+    assert drills._proved("throttle", proof, {"hold": 7, "mb_per_second": 2.0,
+                                               "latency_ms": 100}, ["store"])
+
+
+@pytest.mark.parametrize("started, asked, applied, size", [
+    ((0.0, 0.0), dict(latency_ms=250), (250.0, 0.0), 1),
+    ((0.0, 0.0), dict(mb_per_second=0.5), (0.0, 0.5), 1 << 19),
+    ((0.0, 0.0), dict(mb_per_second=64.0), (0.0, 64.0), 4 << 20),
+    # Never faster than the run has the store throughout: the slower of the two.
+    ((40.0, 8.0), dict(mb_per_second=2.0, latency_ms=10), (40.0, 2.0), 2 << 20),
+    ((40.0, 8.0), dict(mb_per_second=16.0, latency_ms=100), (100.0, 8.0), 4 << 20),
+    ((40.0, 0.0), dict(mb_per_second=1.0), (40.0, 1.0), 1 << 20),
+])
+def test_a_throttle_is_the_slower_of_the_plan_and_the_run(tmp_path, monkeypatch, started,
+                                                         asked, applied, size):
+    fleet, store, events, slept = store_fleet(
+        tmp_path, monkeypatch, store_latency_ms=started[0], store_mb_per_second=started[1])
+    fleet._throttle(["store"], hold=3, **asked)
+    proof = events[0][1]["proof"]
+    assert (proof["applied"]["latency_ms"], proof["applied"]["mb_per_second"]) == applied
+    assert proof["probe_bytes"] == size and proof["seconds"] > proof["seconds_before"]
+    assert slept == [3] and os.listdir(fleet.control) == []
+    assert drills._proved("throttle", proof, dict(asked, hold=3), ["store"])
+
+
+@pytest.mark.parametrize("defect, said", [
+    ("deaf", "did not become what the drill told it"),
+    ("fast", "was not seen to be slower"),
+    ("sticky", "kept the pace of the drill"),
+    ("fickle", "pace of the store did not last"),
+    ("other", "only the store can be made slow or full"),
+    ("plain", "started without a control file"),
+    ("busy", "in another drill of its own"),
+    ("faint", "cannot be told from none"),
+    ("none", "that slow without the drill"),
+    ("same", "that slow without the drill"),
+    ("occupied", "not as it was started"),
+    ("silent", "did not answer the drill"),
+])
+def test_a_throttle_that_was_not_seen_is_no_throttle(tmp_path, monkeypatch, defect, said):
+    more = dict(store_latency_ms=100.0, store_mb_per_second=2.0) if defect == "same" else {}
+    fleet, store, events, _ = store_fleet(tmp_path, monkeypatch, **more)
+    control = os.path.join(fleet.control, "store.json")
+    names, options = ["store"], dict(hold=7, mb_per_second=2.0, latency_ms=100)
+    if defect in ("deaf", "fast", "sticky"):
+        setattr(store, defect, True)
+    elif defect == "fickle":        # something takes the control file away meanwhile
+        monkeypatch.setattr(drills.time, "sleep",
+                            lambda seconds: os.unlink(control) if seconds == 7 else None)
+    elif defect == "other":
+        names = ["reader1"]
+    elif defect == "plain":
+        fleet.store_control = False
+    elif defect == "busy":
+        fleet._store_busy.acquire()
+    elif defect == "faint":
+        options = dict(hold=7, latency_ms=10)
+    elif defect == "none":
+        options = dict(hold=7)
+    elif defect == "occupied":
+        with open(control, "w") as out:
+            out.write('{"full": true}')
+    elif defect == "silent":
+        monkeypatch.setattr(fleet, "tool", lambda *words, **more: (1, ""))
+    with pytest.raises(drills.DrillError, match=said):
+        fleet._throttle(names, **options)
+    # Whatever came of it: nothing is written down, the store is as it was started,
+    # and the next drill can have it.
+    assert events == [] and store.objects == set()
+    assert os.path.exists(control) == (defect == "occupied")
+    assert fleet._store_busy.locked() == (defect == "busy")
+
+
+def test_a_full_store_is_seen_in_a_write_that_is_refused(tmp_path, monkeypatch):
+    fleet, store, events, _ = store_fleet(tmp_path, monkeypatch)
+    control = os.path.join(fleet.control, "store.json")
+    held = []
+
+    def hold(seconds):
+        with open(control) as stream:
+            held.append((seconds, json.load(stream)))
+        store.seen["full_refused"] += 3         # writes of the fleet that were refused
+
+    monkeypatch.setattr(drills.time, "sleep", hold)
+    fleet._store_full(["store"], hold=7)
+    assert held == [(7, {"full": True})]
+    assert os.listdir(fleet.control) == [] and not fleet._store_busy.locked()
+    assert [said["--do"] for said in store.asked] == [
+        "weather", "put", "weather", "put", "get", "weather", "weather", "put", "delete"]
+    assert store.objects == set()
+    ((action, said),) = events
+    assert (action, said["kind"], said["targets"]) == ("shortage", "store_full", ["store"])
+    assert said["proof"] == {"refused_status": 507, "refused_code": "XMinioStorageFull",
+                             "read_status": 200, "restored_status": 200, "writes_refused": 3}
+    assert drills._proved("store_full", said["proof"], {"hold": 7}, ["store"])
+
+
+@pytest.mark.parametrize("defect, said", [
+    ("deaf", "did not become what the drill told it"),
+    ("lenient", "was not seen to be full"),
+    ("sticky", "took no write after the drill"),
+    ("fickle", "did not stay full"),
+    ("other", "only the store can be made slow or full"),
+    ("plain", "started without a control file"),
+    ("busy", "in another drill of its own"),
+    ("occupied", "not as it was started"),
+    ("silent", "did not answer the drill"),
+])
+def test_a_store_that_was_not_seen_to_be_full_was_not_full(tmp_path, monkeypatch, defect, said):
+    fleet, store, events, _ = store_fleet(tmp_path, monkeypatch)
+    control = os.path.join(fleet.control, "store.json")
+    names = ["store"]
+    if defect in ("deaf", "lenient", "sticky"):
+        setattr(store, defect, True)
+    elif defect == "fickle":
+        monkeypatch.setattr(drills.time, "sleep",
+                            lambda seconds: os.unlink(control) if seconds == 7 else None)
+    elif defect == "other":
+        names = ["writer1"]
+    elif defect == "plain":
+        fleet.store_control = False
+    elif defect == "busy":
+        fleet._store_busy.acquire()
+    elif defect == "occupied":
+        with open(control, "w") as out:
+            out.write('{"latency_ms": 500}')
+    elif defect == "silent":
+        monkeypatch.setattr(fleet, "tool", lambda *words, **more: (0, "not json"))
+    with pytest.raises(drills.DrillError, match=said):
+        fleet._store_full(names, hold=7)
+    assert events == []
+    assert os.path.exists(control) == (defect == "occupied")
+    assert fleet._store_busy.locked() == (defect == "busy")
+    # The object of the drill is deleted wherever the store let it be.
+    assert store.objects == set() or defect == "lenient"
+
+
+class FakeNodes(object):
+    """`docker` for the drills on a node: what was called, and an answer by the call."""
+
+    def __init__(self, fleet, **memory):
+        self.fleet = fleet
+        self.calls = []
+        self.memory = dict((name, drills.limit_bytes(size)) for name, size in memory.items())
+        self.had = dict(self.memory)
+        self.cpus = {}
+        self.pads = {}
+        self.fill = {"enospc": True, "bytes": 1 << 30, "free": 0, "size": 1 << 30,
+                     "before": 1 << 30}
+        self.state = "true 0 0 false"
+        self.squeezed_state = None      # what a node is while it has less than it had
+        self.kernel = None              # the limit the kernel says, when it is another
+        self.events = ""
+        # Ways of not doing it: an update changes nothing, a limit is not given back,
+        # a file that filled a disk is not deleted.
+        self.deaf = self.kept = self.stuck = False
+
+    def __call__(self, *words, **more):
+        self.calls.append(words)
+        if words[0] == "update":
+            name = words[-1][len(self.fleet.prefix):]
+            if "--cpus" in words:
+                self.cpus[name] = float(words[words.index("--cpus") + 1])
+            elif not self.deaf:
+                size = drills.limit_bytes(words[words.index("--memory") + 1])
+                if not (self.kept and size == self.had.get(name)):
+                    self.memory[name] = size
+        elif words[0] == "inspect":
+            name = words[-1][len(self.fleet.prefix):]
+            if "HostConfig.Memory" in words[2]:
+                return str(self.memory.get(name, 0))
+            if "HostConfig.NanoCpus" in words[2]:
+                return str(round(self.cpus.get(name, 0) * 1e9))
+            if self.squeezed_state and self.memory.get(name) != self.had.get(name):
+                return self.squeezed_state
+            return self.state
+        elif words[0] == "exec":
+            name, script = words[1][len(self.fleet.prefix):], words[4]
+            if script == drills._FILL:
+                if self.fill is None:
+                    return "OCI runtime exec failed"
+                self.pads[name] = self.fill["bytes"]
+                return "a warning of the interpreter\n" + json.dumps(self.fill)
+            if script == drills._EMPTY:
+                held = None if self.stuck else self.pads.pop(name, None)
+                return json.dumps({"held": held, "gone": not self.stuck, "free": 1 << 30})
+            if script == drills._CGROUP:
+                return json.dumps({"limit": self.kernel or self.memory.get(name),
+                                   "used": 300 << 20, "events": {"max": 2, "oom_kill": 0}})
+        elif words[0] == "events":
+            return self.events
+        return ""
+
+
+def node_fleet(tmp_path, monkeypatch, memory=None, **more):
+    fleet = fleet_of(tmp_path, tag="x", **more)
+    fleet.writers.append("writer1")
+    for name, size in (memory or {}).items():
+        fleet.limits[name] = (2.0, size)
+    nodes = FakeNodes(fleet, **(memory or {}))
+    events, slept = [], []
+    monkeypatch.setattr(fleet, "docker", nodes)
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: events.append((action, said)))
+    monkeypatch.setattr(drills.time, "sleep", slept.append)
+    return fleet, nodes, events, slept
+
+
+def test_a_disk_is_filled_to_its_last_block_and_given_back(tmp_path, monkeypatch):
+    fleet, nodes, events, slept = node_fleet(tmp_path, monkeypatch, writer_tmp_size="1g",
+                                             reader_cache_size="512m")
+    fleet._fill_disk(["writer1", "reader2"], hold=7)
+    script = ("python", "-c")
+    assert nodes.calls == [
+        ("exec", "tgd-x-writer1") + script + (drills._FILL, "/tmp", ".drill-pad"),
+        ("exec", "tgd-x-reader2") + script + (drills._FILL, "/var/lib/trailgrep/cache",
+                                               ".drill-pad"),
+        ("exec", "tgd-x-writer1") + script + (drills._EMPTY, "/tmp", ".drill-pad"),
+        ("exec", "tgd-x-reader2") + script + (drills._EMPTY, "/var/lib/trailgrep/cache",
+                                               ".drill-pad")]
+    assert slept == [7] and nodes.pads == {}
+    ((action, said),) = events
+    assert (action, said["kind"], said["targets"]) == ("shortage", "fill_disk",
+                                                       ["writer1", "reader2"])
+    assert said["proof"]["nodes"]["writer1"] == {
+        "folder": "/tmp", "enospc": True, "bytes": 1 << 30, "size": 1 << 30,
+        "free_before": 1 << 30, "free_when_full": 0, "held": 1 << 30, "gone": True,
+        "free_after": 1 << 30}
+    assert said["proof"]["nodes"]["reader2"]["folder"] == "/var/lib/trailgrep/cache"
+    assert drills._proved("fill_disk", said["proof"], {"hold": 7}, ["writer1", "reader2"])
+    assert not drills._proved("fill_disk", said["proof"], {"hold": 7}, ["writer1"])
+
+
+@pytest.mark.parametrize("defect, said", [
+    ("no size", "writer1 has no disk with a size to fill"),
+    ("one size", "reader2 has no disk with a size to fill"),
+    ("stranger", "client1 has no disk with a size to fill"),
+    ("room", "the disk of writer1 was not seen to be full"),
+    ("less", "the disk of writer1 was not seen to be full"),
+    ("silent", "the disk of writer1 was not seen to be full"),
+    ("restarted", "the disk of writer1 did not stay full"),
+    ("stuck", "the disk of writer1 was not given back"),
+])
+def test_a_disk_that_was_not_seen_to_be_full_was_not_full(tmp_path, monkeypatch, defect, said):
+    sizes = {"no size": {}, "one size": {"writer_tmp_size": "1g"}}.get(
+        defect, {"writer_tmp_size": "1g", "reader_cache_size": "512m"})
+    fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, **sizes)
+    names = ["writer1", "client1"] if defect == "stranger" else ["writer1", "reader2"]
+    if defect == "room":
+        nodes.fill = dict(nodes.fill, enospc=False)
+    elif defect == "less":
+        nodes.fill = dict(nodes.fill, bytes=-1)
+    elif defect == "silent":
+        nodes.fill = None
+    elif defect == "restarted":     # a node that starts again has a new and empty disk
+        monkeypatch.setattr(drills.time, "sleep", lambda seconds: nodes.pads.clear())
+    elif defect == "stuck":
+        nodes.stuck = True
+    with pytest.raises(drills.DrillError, match=said):
+        fleet._fill_disk(names, hold=7)
+    assert events == []
+    filled = [call for call in nodes.calls if call[4] == drills._FILL]
+    emptied = [call for call in nodes.calls if call[4] == drills._EMPTY]
+    if defect in ("no size", "one size", "stranger"):
+        assert nodes.calls == []        # nothing is done to a node when one cannot be filled
+    else:
+        # Whatever was written is deleted, on every node of the drill.
+        assert [call[1] for call in emptied] == ["tgd-x-writer1", "tgd-x-reader2"]
+        assert len(filled) == (2 if defect in ("restarted", "stuck") else 1)
+        assert nodes.pads == {} or defect == "stuck"
+
+
+def test_a_disk_its_node_had_filled_already_is_full_with_nothing_more(tmp_path, monkeypatch):
+    fleet, nodes, events, slept = node_fleet(tmp_path, monkeypatch, reader_cache_size="512m")
+    nodes.fill = {"enospc": True, "bytes": 0, "free": 0, "size": 512 << 20, "before": 0}
+    fleet._fill_disk(["reader2"], hold=7)
+    proof = events[0][1]["proof"]
+    assert proof["nodes"]["reader2"] == {
+        "folder": "/var/lib/trailgrep/cache", "enospc": True, "bytes": 0, "size": 512 << 20,
+        "free_before": 0, "free_when_full": 0, "held": 0, "gone": True, "free_after": 1 << 30}
+    assert slept == [7] and drills._proved("fill_disk", proof, {"hold": 7}, ["reader2"])
+
+
+def test_the_scripts_that_fill_a_disk_and_give_it_back_and_read_the_kernel(tmp_path):
+    for script in (drills._FILL, drills._EMPTY, drills._CGROUP):
+        compile(script, "<node>", "exec")
+
+    def said(script, *words):
+        done = subprocess.run([sys.executable, "-c", script] + list(words),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return done.returncode, (json.loads(done.stdout) if done.stdout.strip() else None)
+
+    # A disk with room for two megabytes, three blocks and a little: after that a
+    # write finds no room, as the kernel says it (a short write, then the error).
+    room = (2 << 20) + 3 * 4096 + 100
+    short = ("import errno,os\n"
+             "real,left=os.write,[%d]\n"
+             "def write(fd,data):\n"
+             "    if not left[0]: raise OSError(%s,'no room')\n"
+             "    took=real(fd,data[:left[0]])\n"
+             "    left[0]-=took\n"
+             "    return took\n"
+             "os.write=write\n")
+    code, found = said(short % (room, "errno.ENOSPC") + drills._FILL, str(tmp_path), drills.PAD)
+    assert code == 0 and found["enospc"] is True and found["bytes"] == room
+    assert found["before"] > 0 and set(found) == {"enospc", "bytes", "free", "size", "before"}
+    assert os.path.getsize(tmp_path / drills.PAD) == room and found["size"] > 0
+    assert oct(os.stat(tmp_path / drills.PAD).st_mode & 0o777) == "0o600"
+    # Deleted, it says how large it still was; deleted again, that it was not there.
+    code, found = said(drills._EMPTY, str(tmp_path), drills.PAD)
+    assert code == 0 and (found["held"], found["gone"]) == (room, True) and found["free"] > 0
+    assert not (tmp_path / drills.PAD).exists()
+    assert said(drills._EMPTY, str(tmp_path), drills.PAD)[1]["held"] is None
+    # Another failure of the disk is not a full disk: the script ends with it.
+    code, found = said(short % (4096, "errno.EIO") + drills._FILL, str(tmp_path), drills.PAD)
+    assert code != 0 and found is None
+    said(drills._EMPTY, str(tmp_path), drills.PAD)
+    # Where there is no such kernel there is no limit to read, and that is said.
+    code, found = said(drills._CGROUP)
+    assert code == 0 and set(found) == {"limit", "used", "events"}
+    assert isinstance(found["events"], dict)
+
+
+def test_a_squeeze_leaves_a_node_little_memory_and_gives_back_what_the_run_gave(tmp_path,
+                                                                              monkeypatch):
+    fleet, nodes, events, slept = node_fleet(tmp_path, monkeypatch,
+                                             memory={"writer1": "3g", "reader2": "5g"})
+    fleet._squeeze(["writer1", "reader2"], hold=0, memory="512m")
+    updates = [call for call in nodes.calls if call[0] == "update"]
+    assert updates == [
+        ("update", "--memory", "512m", "--memory-swap", "512m", "tgd-x-writer1"),
+        ("update", "--memory", "512m", "--memory-swap", "512m", "tgd-x-reader2"),
+        ("update", "--memory-swap", "3g", "--memory", "3g", "tgd-x-writer1"),
+        ("update", "--memory-swap", "5g", "--memory", "5g", "tgd-x-reader2")]
+    assert nodes.memory == {"writer1": 3 << 30, "reader2": 5 << 30}
+    ((action, said),) = events
+    assert (action, said["kind"], said["targets"]) == ("shortage", "squeeze",
+                                                       ["writer1", "reader2"])
+    assert said["proof"]["nodes"]["writer1"] == {
+        "limit_bytes": 512 << 20, "kernel_limit": 512 << 20, "restored_bytes": 3 << 30,
+        "used_before": 300 << 20, "used_at_start": 300 << 20, "used_at_end": 300 << 20,
+        "times_at_the_limit": 0, "oom_killed": False, "restarts": 0}
+    assert said["proof"]["nodes"]["reader2"]["restored_bytes"] == 5 << 30
+    assert drills._proved("squeeze", said["proof"], {"hold": 0, "memory": "512m"},
+                          ["writer1", "reader2"])
+    assert not drills._proved("squeeze", said["proof"], {"hold": 0, "memory": "1g"},
+                              ["writer1", "reader2"])
+
+
+@pytest.mark.parametrize("seen", ["events", "state"])
+def test_a_node_that_was_killed_while_it_was_squeezed_is_written_down(tmp_path, monkeypatch,
+                                                                     seen):
+    fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
+    if seen == "events":            # it came back before anyone looked
+        nodes.events = "oom"
+    else:
+        nodes.squeezed_state = "true 137 1 true"
+    fleet._squeeze(["writer1"], hold=0 if seen == "events" else 0.05, memory="512m")
+    proof = events[0][1]["proof"]["nodes"]["writer1"]
+    # Killed for its memory is what a squeeze may come to: it is no failure of the
+    # drill, and how often the node ran into its limit is then not known.
+    assert proof["oom_killed"] is True and proof["times_at_the_limit"] is None
+    assert nodes.memory == {"writer1": 4 << 30}
+    looked = [call for call in nodes.calls if call[0] == "events"]
+    assert looked and "event=oom" in looked[0] and "container=tgd-x-writer1" in looked[0]
+
+
+@pytest.mark.parametrize("defect, said", [
+    ("deaf", "memory limit did not change"),
+    ("kernel", "the kernel did not take the memory limit"),
+    ("down", "memory target was not running"),
+    ("more", "writer1 cannot be squeezed to 4g"),
+    ("word", "writer1 cannot be squeezed to some"),
+    ("stranger", "client1 cannot be squeezed to 512m"),
+    ("kept", "memory limit was not given back"),
+])
+def test_a_squeeze_that_was_not_in_force_is_no_squeeze(tmp_path, monkeypatch, defect, said):
+    fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
+    names, memory = ["writer1"], "512m"
+    if defect in ("deaf", "kept"):
+        setattr(nodes, defect, True)
+    elif defect == "kernel":
+        nodes.kernel = 4 << 30
+    elif defect == "down":
+        nodes.state = "false 137 0 false"
+    elif defect == "more":
+        memory = "4g"
+    elif defect == "word":
+        memory = "some"
+    elif defect == "stranger":
+        names = ["client1"]
+    with pytest.raises(drills.DrillError, match=said):
+        fleet._squeeze(names, hold=0, memory=memory)
+    assert events == []
+    updates = [call[1:] for call in nodes.calls if call[0] == "update"]
+    if defect in ("down", "more", "word", "stranger"):
+        assert updates == []            # nothing was taken, so nothing is given back
+    else:
+        # What the run gave is asked for again, whatever came of the squeeze.
+        assert updates[-1] == ("--memory-swap", "4g", "--memory", "4g", "tgd-x-writer1")
+        assert nodes.memory["writer1"] == (512 << 20 if defect == "kept" else 4 << 30)
+
+
+def test_a_share_that_a_drill_took_away_is_given_back_as_the_run_gave_it(tmp_path, monkeypatch):
+    fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, writer_memory="1g",
+                                         writer_cpus=1.5, reader_memory="2g", reader_cpus=3.0)
+    del fleet.writers[:]
+    writer = fleet.start_writer()
+    fleet.start_reader("reader1", 1)
+    assert fleet.limits == {"writer1": (1.5, "1g"), "reader1": (3.0, "2g")}
+    fleet._starve([writer], hold=0, cpus=0.05)
+    fleet._starve(["reader1"], hold=0, cpus=0.1)
+    nodes.events = "oom"
+    fleet._oom([writer], hold=0)
+    fleet._oom(["reader1"], hold=0)
+    fleet._squeeze(["reader1"], hold=0, memory="1g")
+    assert [call[1:] for call in nodes.calls if call[0] == "update"] == [
+        ("--cpus", "0.05", "tgd-x-writer1"), ("--cpus", "1.5", "tgd-x-writer1"),
+        ("--cpus", "0.1", "tgd-x-reader1"), ("--cpus", "3", "tgd-x-reader1"),
+        ("--memory", "64m", "--memory-swap", "64m", "tgd-x-writer1"),
+        ("--memory-swap", "1g", "--memory", "1g", "tgd-x-writer1"),
+        ("--memory", "64m", "--memory-swap", "64m", "tgd-x-reader1"),
+        ("--memory-swap", "2g", "--memory", "2g", "tgd-x-reader1"),
+        ("--memory", "1g", "--memory-swap", "1g", "tgd-x-reader1"),
+        ("--memory-swap", "2g", "--memory", "2g", "tgd-x-reader1")]
+
+
+def test_what_a_drill_asks_the_store_is_sent_once_and_said_in_one_line(tmp_path, capsys):
+    control = tmp_path / "store.json"
+    try:
+        server = s3_standin.serve(str(tmp_path / "bucket"), 0, control=str(control))
+    except PermissionError as err:
+        pytest.skip("a port on 127.0.0.1 cannot be bound here (%s)" % (err,))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    endpoint = "http://127.0.0.1:%d" % server.server_address[1]
+
+    def asked(*words):
+        assert drills.main(["store", "--endpoint", endpoint] + list(words)) == 0
+        (line,) = capsys.readouterr().out.splitlines()
+        return json.loads(line)
+
+    def weather(wanted):
+        end = time.monotonic() + 10
+        while True:
+            said = asked("--do", "weather")
+            if wanted(said):
+                return said
+            assert time.monotonic() < end, said
+            time.sleep(0.05)
+
+    try:
+        assert weather(lambda said: True)["control"] == "absent"
+        said = asked("--do", "put", "--key", "drill/probe-1", "--bytes", "1000")
+        assert (said["status"], said["bytes"]) == (200, 1000) and "code" not in said
+        assert said["seconds"] >= 0
+        # The object is in the bucket of the fleet, beside the index and the files.
+        assert os.path.getsize(tmp_path / "bucket" / "fleet" / "drill" / "probe-1") == 1000
+        said = asked("--do", "get", "--key", "drill/probe-1")
+        assert (said["status"], said["bytes"]) == (200, 1000)
+        control.write_text('{"full": true}')
+        assert weather(lambda said: said["full"] is True)["control"] == "applied"
+        said = asked("--do", "put", "--key", "drill/probe-1", "--bytes", "16")
+        assert (said["status"], said["code"]) == (507, "XMinioStorageFull")
+        assert server.counts["refused"] == 1 == server.seen["full_refused"]   # sent once
+        assert asked("--do", "get", "--key", "drill/probe-1")["status"] == 200
+        assert asked("--do", "delete", "--key", "drill/probe-1")["status"] == 204
+        said = asked("--do", "get", "--key", "drill/probe-1")
+        assert (said["status"], said["code"]) == (404, "NoSuchKey")
+        control.unlink()
+        weather(lambda said: said["control"] == "absent")
+        assert asked("--do", "put", "--key", "drill/probe-1", "--bytes", "16")["status"] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# --------------------------------------------------------------------------- a run with shortages
+
+
+PROOFS = {
+    "throttle": {"applied": {"latency_ms": 150.0, "mb_per_second": 1.0},
+                 "probe_bytes": 1 << 20, "seconds_before": 0.004, "seconds": 1.16,
+                 "expected_seconds": 1.15, "requests_slowed": 31, "seconds_waited": 12.5,
+                 "restored": True},
+    "store_full": {"refused_status": 507, "refused_code": "XMinioStorageFull",
+                   "read_status": 200, "restored_status": 200, "writes_refused": 4},
+    "fill_disk": {"nodes": {"reader2": {
+        "folder": "/var/lib/trailgrep/cache", "enospc": True, "bytes": 500 << 20,
+        "size": 512 << 20, "free_before": 500 << 20, "free_when_full": 0,
+        "held": 500 << 20, "gone": True, "free_after": 500 << 20}}},
+    "squeeze": {"nodes": {"reader1": {
+        "limit_bytes": 1 << 30, "kernel_limit": 1 << 30, "restored_bytes": 6 << 30,
+        "used_before": 650 << 20, "used_at_start": 700 << 20, "used_at_end": 900 << 20,
+        "times_at_the_limit": 4, "oom_killed": False, "restarts": 0}}},
+}
+SIZED = dict(USUAL, reader_cache_size="512m")
+
+
+def short_run(kind):
+    """`a_run` whose drills are those of one kind of the short shortage plan when the
+    files are in, each with what it wrote down: the events, the answers, the limits."""
+    events, answers = a_run()
+    events = [line for line in events if not line["action"].startswith("drill_")]
+    _, search = drills.only_kinds(*drills.plan_of("shortage-smoke", 1), kinds=kind)
+    for number, (_, target, options) in enumerate(search):
+        names = target.split(",")
+        proof = json.loads(json.dumps(PROOFS[kind]))
+        if "nodes" in proof:
+            proof["nodes"] = dict((name, dict(list(proof["nodes"].values())[0]))
+                                  for name in names)
+        begin = 270 + 12 * number
+        events += [
+            {"t": begin, "action": "drill_start", "phase": "search", "kind": kind,
+             "target": target, "options": options, "targets": names},
+            {"t": begin + 9, "action": "shortage", "kind": kind, "targets": names,
+             "proof": proof},
+            {"t": begin + 10, "action": "drill_end", "phase": "search", "kind": kind,
+             "target": target, "error": None, "states": {}}]
+    events.sort(key=lambda line: line["t"])
+    return events, answers, SIZED if kind == "fill_disk" else None
+
+
+def short_judged(tmp_path, kind, events, answers, limits, logs=None):
+    return judged(tmp_path, events, answers, logs=logs, plan="shortage-smoke", only=kind,
+                  limits=limits)
+
+
+@pytest.mark.parametrize("kind", drills.SHORTAGE_KINDS)
+def test_a_run_with_a_shortage_that_was_seen_passes_and_says_what_it_came_to(tmp_path, kind):
+    events, answers, limits = short_run(kind)
+    report = short_judged(tmp_path, kind, events, answers, limits)
+    assert report["passed"] is True and report["hard_failures"] == [] and not report["notes"]
+    assert report["plan"] == "shortage-smoke" and report["only"] == kind
+    assert [drill["kind"] for drill in report["drills"]] == [kind] * (
+        2 if kind == "fill_disk" else 1)
+    for drill in report["drills"]:
+        assert drill["error"] is None and drill["ok"] > 0
+        assert set(drill["shortage"]) == set(PROOFS[kind])
+    summary = report["summary"]
+    assert ("limits" in summary) == (kind == "fill_disk")
+    assert summary.get("limits") == limits
+    assert summary["shortage"] == {
+        "requests_the_store_slowed": 31 if kind == "throttle" else 0,
+        "seconds_they_waited": 12.5 if kind == "throttle" else 0.0,
+        "writes_a_full_store_refused": 4 if kind == "store_full" else 0,
+        "bytes_that_filled_a_disk": {"reader1": 500 << 20, "reader2": 1000 << 20,
+                                     "reader3": 500 << 20} if kind == "fill_disk" else {},
+        "squeezed": [{"node": "reader1", "phase": "search", "limit_bytes": 1 << 30,
+                      "used_before": 650 << 20,
+                      "used_at_start": 700 << 20, "used_at_end": 900 << 20,
+                      "times_at_the_limit": 4, "oom_killed": False, "restarts": 0}]
+        if kind == "squeeze" else [],
+        "killed_for_memory_while_squeezed": []}
+
+
+def test_a_run_without_shortages_says_nothing_of_them(tmp_path):
+    report = judged(tmp_path, *a_run())
+    assert report["passed"] is True
+    assert "limits" not in report["summary"] and "shortage" not in report["summary"]
+    assert all("shortage" not in drill for drill in report["drills"])
+    assert sorted(report["summary"]) == sorted([
+        "writer_error_reports", "merge_kills", "node_samples", "paired_recovery",
+        "ingest_seconds", "drills_skipped", "seconds_until_every_client_saw_every_event",
+        "answers", "while_ingesting", "search_quiet", "audits", "writers_at_the_stop",
+        "restarts", "tracebacks_in_logs", "most_memory_bytes"])
+
+
+def test_a_node_killed_for_its_memory_while_squeezed_is_a_note_and_no_failure(tmp_path):
+    events, answers, limits = short_run("squeeze")
+    for line in events:
+        if line["action"] == "shortage":
+            line["proof"]["nodes"]["reader1"].update(oom_killed=True, restarts=1,
+                                                     times_at_the_limit=None)
+    report = short_judged(tmp_path, "squeeze", events, answers, limits)
+    assert report["passed"] is True
+    assert report["notes"] == ["reader1 was killed for its memory while it was squeezed to 1g"]
+    assert report["summary"]["shortage"]["killed_for_memory_while_squeezed"] == ["reader1"]
+    assert report["summary"]["shortage"]["squeezed"][0]["restarts"] == 1
+
+
+def proof_of(events, number=0):
+    return [line for line in events if line["action"] == "shortage"][number]
+
+
+def lacking(events):
+    del events[events.index(proof_of(events))]
+
+
+SPOILED = [
+    ("squeeze", lacking, "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events).update(t=281),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events).update(t=269),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events).update(targets=["reader2"]),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events).update(kind="throttle"),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events).update(proof="it was tight"),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: events.append(dict(proof_of(events))),
+     "no proof of the shortage squeeze on reader1"),
+    ("squeeze", lambda events: proof_of(events)["proof"]["nodes"]["reader1"].update(
+        limit_bytes=2 << 30), "the shortage squeeze on reader1 was not what the plan asked"),
+    ("squeeze", lambda events: proof_of(events)["proof"]["nodes"]["reader1"].update(
+        kernel_limit=6 << 30), "the shortage squeeze on reader1 was not what the plan asked"),
+    ("squeeze", lambda events: proof_of(events)["proof"]["nodes"]["reader1"].update(
+        restored_bytes=1 << 30), "the shortage squeeze on reader1 was not what the plan asked"),
+    ("squeeze", lambda events: proof_of(events)["proof"]["nodes"]["reader1"].pop("oom_killed"),
+     "the shortage squeeze on reader1 was not what the plan asked"),
+    ("squeeze", lambda events: proof_of(events)["proof"].update(nodes={}),
+     "the shortage squeeze on reader1 was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"].update(seconds=0.5),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"].update(seconds_before=2.0),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"]["applied"].update(mb_per_second=4.0),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"]["applied"].update(mb_per_second=0.0),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"]["applied"].update(latency_ms=50.0),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"].update(restored=False),
+     "the shortage throttle on store was not what the plan asked"),
+    ("throttle", lambda events: proof_of(events)["proof"].update(probe_bytes="many"),
+     "the shortage throttle on store was not what the plan asked"),
+    ("store_full", lambda events: proof_of(events)["proof"].update(refused_status=200),
+     "the shortage store_full on store was not what the plan asked"),
+    ("store_full", lambda events: proof_of(events)["proof"].update(read_status=404),
+     "the shortage store_full on store was not what the plan asked"),
+    ("store_full", lambda events: proof_of(events)["proof"].update(restored_status=507),
+     "the shortage store_full on store was not what the plan asked"),
+    ("store_full", lambda events: proof_of(events)["proof"].update(writes_refused=-1),
+     "the shortage store_full on store was not what the plan asked"),
+    ("fill_disk", lambda events: proof_of(events)["proof"]["nodes"]["reader2"].update(
+        enospc=False), "the shortage fill_disk on reader2 was not what the plan asked"),
+    ("fill_disk", lambda events: proof_of(events)["proof"]["nodes"]["reader2"].update(
+        held=None), "the shortage fill_disk on reader2 was not what the plan asked"),
+    ("fill_disk", lambda events: proof_of(events)["proof"]["nodes"]["reader2"].update(
+        gone=False), "the shortage fill_disk on reader2 was not what the plan asked"),
+    ("fill_disk", lambda events: proof_of(events, 1)["proof"]["nodes"].pop("reader3"),
+     "the shortage fill_disk on reader1,reader2,reader3 was not what the plan asked"),
+    ("fill_disk", lambda events: change_in(events, "drill_end", error="DrillError"),
+     "the drill fill_disk on reader2 could not be done as planned: DrillError"),
+]
+
+
+def change_in(events, action, **fields):
+    for line in events:
+        if line["action"] == action:
+            line.update(fields)
+
+
+@pytest.mark.parametrize("kind, spoil, said", SPOILED)
+def test_a_shortage_that_is_not_written_down_as_planned_fails_the_run(tmp_path, kind, spoil,
+                                                                    said):
+    events, answers, limits = short_run(kind)
+    spoil(events)
+    report = short_judged(tmp_path, kind, events, answers, limits)
+    assert report["passed"] is False
+    assert any(failure.startswith(said) for failure in report["hard_failures"]), \
+        report["hard_failures"]
+    # What was not seen is not counted as a shortage of the run.
+    if "no proof" in said or "squeeze" in said:
+        assert report["summary"]["shortage"]["squeezed"] == []
+
+
+@pytest.mark.parametrize("kind, limits", [
+    ("fill_disk", None),                                    # a disk without a size
+    ("fill_disk", dict(USUAL, writer_tmp_size="1g")),       # the size of another disk
+    ("squeeze", dict(USUAL, reader_memory="1g")),           # no more than the squeeze left
+    ("squeeze", {"reader_memory": "6g"}),                   # not all of the limits
+    ("squeeze", dict(USUAL, reader_memory="lots")),
+    ("squeeze", dict(USUAL, reader_cpus="4")),
+    ("squeeze", dict(USUAL, another=1)),
+    ("squeeze", ["6g"]),
+])
+def test_a_plan_that_does_not_fit_the_limits_of_its_run_fails_it(tmp_path, kind, limits):
+    events, answers, _ = short_run(kind)
+    report = short_judged(tmp_path, kind, events, answers, limits)
+    assert report["passed"] is False
+    assert "the plan does not fit the limits of the run" in report["hard_failures"]
+
+
+def test_the_limits_of_a_run_cannot_be_changed_after_it(tmp_path):
+    events, answers, limits = short_run("fill_disk")
+    assert short_judged(tmp_path, "fill_disk", events, answers, limits)["passed"] is True
+    path = tmp_path / "run" / "plan.json"
+    plan = json.loads(path.read_text())
+    plan["limits"]["reader_cache_size"] = "64g"
+    path.write_text(json.dumps(plan))
+    report = drills.judge(str(tmp_path / "run"), MANIFEST)
+    assert report["passed"] is False
+    assert "capture or revision has changed" in report["hard_failures"]
+
+
+@pytest.mark.parametrize("kind", drills.SHORTAGE_KINDS)
+def test_what_fails_any_run_fails_a_run_with_shortages(tmp_path, kind):
+    """Nothing is asked less of a run because something was scarce in it."""
+    events, answers, limits = short_run(kind)
+    # A search that failed while the shortage held.
+    failed = [dict(record, error="EngineError: 507 XMinioStorageFull") if record["at"] == 272
+              else record for record in answers]
+    report = short_judged(tmp_path / "search", kind, events, failed, limits)
+    assert not report["passed"]
+    assert any(said.startswith("1 searches failed") for said in report["hard_failures"])
+    # A count above the truth.
+    wrong = [dict(record, n=101) if record["at"] == 276 else record for record in answers]
+    report = short_judged(tmp_path / "count", kind, events, wrong, limits)
+    assert any(said.startswith("1 answers were wrong") for said in report["hard_failures"])
+    # An event that is missing, or there twice, in the index.
+    lost = [dict(line, missing=1, rc=1) if line.get("label") == "after_sweep" else line
+            for line in events]
+    report = short_judged(tmp_path / "audit", kind, lost, answers, limits)
+    assert not report["passed"] and any("audit" in said for said in report["hard_failures"])
+    twice = [dict(line, extra=1, rc=1) if line.get("label") == "after_merge" else line
+             for line in events]
+    assert not short_judged(tmp_path / "twice", kind, twice, answers, limits)["passed"]
+    # A writer that said it failed, and a node that left a traceback.
+    report = short_judged(tmp_path / "writer", kind, events, answers, limits,
+                          logs={"writer1.log": '{"ok": true, "errors": ["ValueError: 507"]}'})
+    assert "writer reported one or more errors" in report["hard_failures"]
+    report = short_judged(tmp_path / "trace", kind, events, answers, limits,
+                          logs={"reader1.log": "Traceback (most recent call last):\n"})
+    assert "tracebacks in container logs" in report["hard_failures"]
+    # A drill of the plan that was not played, and one that was played twice.
+    fewer = [line for line in events if not (line["action"].startswith("drill_")
+                                             or line["action"] == "shortage")]
+    report = short_judged(tmp_path / "fewer", kind, fewer, answers, limits)
+    assert "missing or unexpected planned drills" in report["hard_failures"]
+    # No answer while the shortage held.
+    silent = [record for record in answers if not 270 <= record["at"] <= 300]
+    report = short_judged(tmp_path / "silent", kind, events, silent, limits)
+    assert any("could not be done as planned" in said for said in report["hard_failures"])
+
+
+def test_a_shortage_that_could_not_be_made_says_why_and_no_other_drill_does(tmp_path,
+                                                                           monkeypatch):
+    fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
+    fleet.drill("ingest", "fill_disk", "writer1", {"hold": 1})
+    end = events[-1][1]
+    assert (events[-1][0], end["error"]) == ("drill_end", "DrillError")
+    assert end["reason"] == "writer1 has no disk with a size to fill"
+    # What Docker said can name folders of this machine: it is not written down.
+    real = nodes.__call__
+
+    def refusing(*words, **more):
+        if words[0] == "update":
+            raise drills.DrillError("docker update --memory 512m: no such folder /srv/mine")
+        return real(*words, **more)
+
+    monkeypatch.setattr(fleet, "docker", refusing)
+    fleet.drill("ingest", "squeeze", "writer1", {"hold": 0, "memory": "512m"})
+    end = events[-1][1]
+    assert end["error"] == "DrillError" and "reason" not in end
+    # A drill that was there before says what it always said, and no more.
+    monkeypatch.setattr(fleet, "docker", nodes)
+    nodes.state = "false 0 0 false"
+    fleet.drill("ingest", "oom", "writer1", {"hold": 0})
+    end = events[-1][1]
+    assert sorted(end) == ["error", "kind", "phase", "recovered", "states", "target"]
+    assert end["error"] == "DrillError"
+
+
+def test_why_a_shortage_could_not_be_made_is_in_the_report(tmp_path):
+    events, answers, limits = short_run("fill_disk")
+    change_in(events, "drill_end", error="DrillError",
+              reason="the disk of reader2 was not seen to be full")
+    report = short_judged(tmp_path / "said", "fill_disk", events, answers, limits)
+    assert report["passed"] is False
+    assert ("the drill fill_disk on reader2 could not be done as planned: DrillError "
+            "(the disk of reader2 was not seen to be full)") in report["hard_failures"]
+    assert report["drills"][0]["reason"] == "the disk of reader2 was not seen to be full"
+    # Only what a shortage drill said of itself is taken for a reason.
+    events, answers = a_run()
+    for line in events:
+        if line["action"] == "drill_end":
+            line.update(error="DrillError", reason="something a drill never says")
+            break
+    report = judged(tmp_path / "plain", events, answers)
+    assert not report["passed"] and all("reason" not in drill for drill in report["drills"])
+    assert not any("something a drill never says" in said for said in report["hard_failures"])

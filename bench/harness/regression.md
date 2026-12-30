@@ -58,6 +58,15 @@ Store the per-run summaries in the layout below. Include candidate fleet
 reports for **both** monitored plans. Repeat the Docker procedure below to
 produce them. A report whose revision differs from the timed candidate fails.
 
+The candidate evidence must name `HEAD` and the baseline evidence its merge
+base. An earlier commit is accepted in place of either one when it is an
+ancestor of that commit and nothing differs between the two under `src`,
+`native`, `pyproject.toml`, `bench/harness` or `deploy`. A later commit that
+only changes documentation, tests or the website therefore keeps a 24 GB
+round valid, and the verdict names the measured commit in `notes`. A change
+to any measured path, a commit on another branch or one missing from the
+checkout fails with "does not match the measured Git comparison range".
+
 ```sh
 python3 -m bench.harness.regression \
   --base bench/out/evidence/base/*/metrics.json \
@@ -83,17 +92,31 @@ Inspect `aggregates.json` locally before sharing. It contains query families,
 aggregate timing and recovery details. Keep the local logs, bucket contents
 and source inventory private. The generated `dispatch.json` is compressed
 and encoded, **not encrypted**. Use the value of `evidence_bundle` as the
-manual workflow input at the measured candidate ref. The export enforces a
-64,000-character limit. For larger series run the full gate locally.
+manual workflow input at the measured candidate ref, or at a later commit
+that the rule above accepts. The export enforces a 64,000-character limit.
+For larger series run the full gate locally.
 
-The **Benchmark evidence** workflow checks out the candidate with full
-history. It recomputes the merge base against the repository's default
-branch and checks all report digests before scoring. The workflow produces
-`trailgrep-benchmark-evidence` with aggregates and a comparison for the
-same dispatch. There is no dependence on a caller-supplied artifact ID.
-The checksums detect changed evidence. They cannot authenticate an
-untrusted recording host or operator. Only dispatch bundles from trusted
-measurements. Ordinary pull requests exercise the gate with unit tests.
+When the comparison has hard failures the export exits with 2 and writes
+only `comparison.json`, which lists them. It writes no `aggregates.json`
+and no `dispatch.json`, so failed evidence cannot be dispatched. Captures
+that cannot be replayed at all leave no output directory.
+
+The **Benchmark evidence** workflow is a manual check, not a merge gate. It
+runs only when someone dispatches it (`workflow_dispatch`) with a bundle.
+No pull request, push or merge starts it, and it is not a required status
+check. Whoever releases must dispatch it and read the result. Ordinary pull
+requests exercise the rules of the gate with unit tests only.
+
+The workflow checks out the candidate with full history. It recomputes the
+merge base against the repository's default branch and checks all report
+digests before scoring. It uploads `trailgrep-benchmark-evidence` with the
+comparison for the same dispatch, and with the aggregates when there are no
+hard failures. On hard failures the job fails and `comparison.json` in the
+artifact lists them. A bundle that cannot be decoded produces the same file
+with the kind of error. There is no dependence on a caller-supplied
+artifact ID. The checksums detect changed evidence. They cannot
+authenticate an untrusted recording host or operator. Only dispatch bundles
+from trusted measurements.
 
 ## Reading the verdict
 
@@ -140,10 +163,38 @@ change in the additional storage percentage.
   The automatic paired crash plan has no quiet search phase. It must instead
   show both monitored pairs recovering, all four restart counts advancing
   once, and successful searches from both clients in each fault window.
-  Each tested node must recover and be ready near shutdown. A container
-  traceback or a nonempty writer error list fails the run. The standard
-  plan requires all phases, monitoring and both merge interruptions.
-  Partial runs cannot certify the standard plan.
+  Each tested node must recover and be ready near shutdown. At the end of
+  a standard drill every target must be running with at most three
+  container restarts. The two `oom` drills are exempt from that count:
+  Docker restarts the node until the drill restores its memory, five to
+  nine times in the recorded rounds. The node must still end the drill
+  running, with exit status 0 and not OOM-killed. A container
+  traceback fails the run. The standard plan requires all phases,
+  monitoring and both merge interruptions. Partial runs cannot certify the
+  standard plan.
+- Every writer report must be `ok` and name no error. The judge reads each
+  report in `logs/writer*.log` and in `logs/again*.out`, the output of the
+  writers started again after the last file. A writer restarted by a drill
+  prints several reports and each one counts. Two entries in `errors` are
+  expected notices and do not fail the run:
+  - A lost lease: `the lease of part N was lost`, or a `_Halted: the lease
+    ended before the publication checkpoint` or `... while saving the
+    publication checkpoint` message, alone or after `ingest stopped at
+    <file>: `. The standard plan freezes writers and cuts one off the
+    network for longer than the 30-second lease, so a standard report
+    normally holds at least one. The part moves to another writer and the
+    audits still require every event exactly once.
+  - A write that the store refused with `XMinioStorageFull (HTTP 507)`,
+    only when the plan plays a `store_full` drill. Neither required plan
+    does, so the gate refuses a report that counts one.
+
+  The judge counts the notices by log in `summary.writer_lease_notices`
+  and `summary.writer_store_full_notices`, which are absent when there are
+  none. Any other error, a report that is not `ok`, and an error list that
+  cannot be read as part of a report are counted in
+  `summary.writer_error_reports` and fail the run. Reports from before this
+  rule failed on any nonempty error list. Rerun `fleet_drills report` on
+  the saved capture to judge it again.
 
 The gate detects identical reports even if the revision is changed. It cannot
 prove run isolation or independence from aggregate JSON, authenticate the
@@ -221,6 +272,98 @@ paced clients' request rate as the maximum warm throughput.
 
 The [three-VM procedure](three-vm-validation.md) covers testing against
 external object storage, TLS, the eight-hour soak and provider cleanup.
+
+## Repeat a round short of memory, disk or bandwidth
+
+The same fleet can run short of memory, of disk space or of bandwidth to the
+store. These rounds are additional tests and cannot substitute for the two
+required plans. A run without the flags below starts the same containers
+and writes the same `plan.json` as before.
+
+Whole-run limits are flags of `run`. `--writer-memory` (4g),
+`--reader-memory` (6g), `--writer-cpus` (2) and `--reader-cpus` (4) set
+what a node gets. `--store-latency-ms` and `--store-mb-per-second` (both 0)
+make the S3 stand-in answer late and pass the bytes of each request
+slowly. `--writer-tmp-size` and `--reader-cache-size` (unset) mount a
+tmpfs of that size at the writer's `/tmp` and at the reader's cache
+folder. Limits other than the defaults are written to `plan.json`, covered
+by `capture.json` and repeated in the report summary.
+
+`--plan shortage` adds four drills between a kill, a pause and a
+disconnect, while the files go in and again when they are in:
+
+| Drill | What happens | Recorded proof |
+| --- | --- | --- |
+| `throttle` | The store serves at a given rate and latency for `hold` seconds | A timed write of the drill, and the requests the store slowed |
+| `store_full` | Every PUT answers 507 `XMinioStorageFull`; GET, HEAD, LIST and DELETE work | A refused write, a read that worked and a write accepted afterwards |
+| `fill_disk` | A file fills the node's tmpfs until ENOSPC and is deleted after `hold` seconds | The ENOSPC, the bytes written and the file still that size at the end |
+| `squeeze` | `docker update --memory` to a tight value, then the original limit | The limit Docker and the kernel report, and whether the node was OOM-killed |
+
+A drill without valid proof fails the run with its reason. An OOM kill
+during `squeeze` is recorded as a note. Every other rule of the judge is
+unchanged: each event exactly once, no count above the truth, no failed
+search and no writer error. A product failure under a shortage therefore
+fails the round. The one addition is the notice described under "What must
+be present": a writer that reports the 507 of a `store_full` drill and is
+still `ok` completed a later pass, and the audits still require every
+event exactly once. A writer that ends without getting past the refusal is
+not `ok` and fails the round.
+
+The plan is refused before any container starts when a disk it fills has
+no size, when that size is not below the node's memory, or when a squeeze
+is not below the node's limit. `--only` selects kinds, so a round can be
+short of one thing:
+
+```bash
+short=(--monitor --plan shortage)
+# memory
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-memory" --tag "$id-short-memory" \
+  --only squeeze,kill,pause,disconnect --writer-memory 1536m --reader-memory 2g
+# bandwidth
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-network" --tag "$id-short-network" \
+  --only throttle,kill,pause,disconnect \
+  --store-mb-per-second 8 --store-latency-ms 40
+# disk
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-disk" --tag "$id-short-disk" \
+  --only fill_disk,store_full,kill,pause,disconnect \
+  --writer-tmp-size 1g --reader-cache-size 1g \
+  --set TRAILGREP_CHUNK_CACHE_BYTES=256MiB
+# everything
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-all" --tag "$id-short-all" \
+  --writer-memory 3g --reader-memory 3g \
+  --store-mb-per-second 8 --store-latency-ms 40 \
+  --writer-tmp-size 768m --reader-cache-size 512m \
+  --set TRAILGREP_CHUNK_CACHE_BYTES=192MiB
+```
+
+Keep these constraints in mind when choosing values:
+
+- A tmpfs is memory of its container. What a node keeps there counts
+  against its limit, also during a `squeeze`, and a restarted node gets an
+  empty one.
+- The store paces each request separately and answers a PUT only after the
+  whole body has passed. The largest object must pass within
+  `TRAILGREP_BUCKET_REQUEST_SECONDS` (60 by default), which needs about
+  4 MB/s for a 170 MiB merged segment.
+- A writer stops taking work while `/tmp` has less than 128 MiB plus one
+  batch per worker free (192 MiB, or 256 MiB with two workers), so a writer
+  disk below about 512 MiB stalls it.
+- A writer caches parts of the segments it wrote under `/tmp`, up to
+  `TRAILGREP_CHUNK_CACHE_BYTES` (8 GiB by default). Free disk space does not
+  shrink that cache. Without a budget that fits the disk the cache grows
+  until the writer stops taking work, and the round fails on writer
+  readiness. Each worker process counts only its own writes, so with two
+  workers allow for twice the budget.
+- The reader cache budget stays 2 GiB. On a smaller disk the cache is full
+  once warm and later parts are fetched from the store each time.
+- Only the links to the store are shaped. The image has no `tc`.
+
+`--plan shortage-smoke` is the same set of drills with short holds for a
+few files, two writers and three readers.
 
 ## Validate the soak separately
 

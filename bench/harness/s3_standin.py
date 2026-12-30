@@ -25,6 +25,23 @@ came over: one for each request from a client that keeps none), and
 `GET /-/stats?reset=1` starts the count again; the count includes the requests of every
 process, which a single engine object cannot see.
 
+With `--control FILE` how the store is can be changed while it runs. While the file is
+there and says so, the store answers later, passes bytes more slowly, or has no room:
+
+    {"latency_ms": 250, "mb_per_second": 1, "full": true}
+
+Each of the three may be left out and is then what the stand-in was started with. A
+store that is full answers every PUT with 507 and the error MinIO gives when its drives
+are full (`XMinioStorageFull`), which is counted with `refused`; GET, HEAD, a listing
+and DELETE are answered as before. The file is looked at five times a second at most
+(its time, size and number: it is read again only when one of them changed), so write
+it under another name and rename it. A file that is not such an object, or names
+something else, changes nothing, and neither does one that is taken away again.
+`GET /-/weather` says what is in force and what came of it: how many requests waited
+because the file said so and for how long, and how many writes were refused for room.
+A request that waits for its bytes looks at the file again every quarter of a second,
+so a pace that is taken away lets go of the requests it held.
+
 It listens on 127.0.0.1 only and is not a server to keep data in.
 """
 
@@ -32,7 +49,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -56,6 +75,40 @@ _AUTH = re.compile(r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/([^/]+)
                    r"SignedHeaders=([^,]+), ?Signature=([0-9a-f]+)\Z")
 _COUNTS = ("list", "get", "head", "put", "delete", "missing", "refused", "bytes_out",
            "bytes_in", "connections", "disconnects")
+#: Seconds between two looks at the control file.
+CONTROL_SECONDS = 0.2
+#: The most that is read of a control file: one that is longer is not one.
+CONTROL_BYTES = 1 << 16
+#: The longest a request that is paced by a control file sleeps before it looks again
+#: at how the store is: a pace that is taken away lets go of the requests it held.
+SLICE_SECONDS = 0.25
+#: What a store without room answers a write with, as MinIO does when its drives are full.
+FULL_STATUS = 507
+FULL_CODE = "XMinioStorageFull"
+FULL_MESSAGE = ("Storage backend has reached its minimum free drive threshold. "
+                "Please delete a few objects to proceed.")
+_SEEN = ("changes", "damaged", "slowed", "slowed_seconds", "full_refused")
+
+
+def control_of(text: bytes, latency: float, rate: float) -> Optional[Tuple[float, float, bool]]:
+    """What a control file with this text makes of a store that was started with
+    `latency` seconds and `rate` bytes a second: `(latency, rate, full)`. None: the text
+    is not a control file, and nothing of it is taken."""
+    try:
+        said = json.loads(text.decode("utf-8"))
+    except ValueError:
+        return None
+    if not isinstance(said, dict) or set(said) - {"latency_ms", "mb_per_second", "full"}:
+        return None
+    for name in ("latency_ms", "mb_per_second"):
+        value = said.get(name, 0)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            return None
+    if type(said.get("full", False)) is not bool:
+        return None
+    return (said["latency_ms"] / 1000.0 if "latency_ms" in said else latency,
+            said["mb_per_second"] * float(1 << 20) if "mb_per_second" in said else rate,
+            said.get("full", False))
 
 
 class Standin(ThreadingHTTPServer):
@@ -63,7 +116,8 @@ class Standin(ThreadingHTTPServer):
     request_queue_size = 128
 
     def __init__(self, address: Tuple[str, int], root: str, latency: float = 0.0,
-                 rate: float = 0.0, keys: Optional[Credentials] = None) -> None:
+                 rate: float = 0.0, keys: Optional[Credentials] = None,
+                 control: Optional[str] = None) -> None:
         ThreadingHTTPServer.__init__(self, address, Handler)
         self.root = os.path.realpath(root)
         self.latency = latency          # seconds before the first byte of an answer
@@ -72,6 +126,13 @@ class Standin(ThreadingHTTPServer):
         self.counts = dict((name, 0) for name in _COUNTS)
         self.lock = threading.Lock()
         self.swap = threading.Lock()    # scans and changes to visible object names
+        self.control = control          # a file that says how the store is for now
+        self.seen: Dict[str, Any] = dict((name, 0) for name in _SEEN)
+        self.seen["slowed_seconds"] = 0.0
+        self._found: Optional[Tuple[float, float, bool]] = None    # what that file says
+        self._stamp: Optional[Tuple[int, int, int]] = None         # the file that was read
+        self._looked = -CONTROL_SECONDS
+        self._state = "none" if control is None else "absent"
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # Killing a client interrupts a keepalive socket in the stand-in.
@@ -84,6 +145,71 @@ class Standin(ThreadingHTTPServer):
         with self.lock:
             self.counts[name] += amount
 
+    def _look(self) -> None:
+        """Read the control file again when it is another file than the one that was
+        read. Called with the lock held."""
+        try:
+            stat = os.stat(self.control or "")
+            stamp: Optional[Tuple[int, int, int]] = (stat.st_mtime_ns, stat.st_size,
+                                                     stat.st_ino)
+        except OSError:
+            stamp = None
+        if stamp == self._stamp:
+            return
+        found, state = None, "absent"
+        if stamp is not None:
+            try:
+                with open(self.control or "", "rb") as stream:
+                    text = stream.read(CONTROL_BYTES + 1)
+            except OSError:
+                stamp = None            # gone this moment: not there, and looked at again
+            else:
+                if len(text) <= CONTROL_BYTES:
+                    found = control_of(text, self.latency, self.rate)
+                state = "damaged" if found is None else "applied"
+                if found is None:
+                    self.seen["damaged"] += 1
+        if found != self._found:
+            self.seen["changes"] += 1
+        self._stamp, self._found, self._state = stamp, found, state
+
+    def weather(self) -> Tuple[float, float, bool]:
+        """How the store is now: the seconds before the first byte of an answer, the
+        bytes a second of one request, and whether it has no room for a write. What the
+        control file says while it is there, otherwise what the stand-in was started
+        with."""
+        return self.told()[:3]
+
+    def told(self) -> Tuple[float, float, bool, bool]:
+        """`weather()`, and whether a control file says it."""
+        if self.control is None:
+            return self.latency, self.rate, False, False
+        now = time.monotonic()
+        with self.lock:
+            if now - self._looked >= CONTROL_SECONDS:
+                self._looked = now
+                self._look()
+            found = self._found
+        if found is None:
+            return self.latency, self.rate, False, False
+        return found[0], found[1], found[2], True
+
+    def slept(self, seconds: float, first: bool) -> None:
+        """A request waited this long because a control file said so: for the `first`
+        time, or once more."""
+        with self.lock:
+            self.seen["slowed"] += 1 if first else 0
+            self.seen["slowed_seconds"] += seconds
+
+    def report(self) -> Dict[str, Any]:
+        """What `GET /-/weather` answers."""
+        latency, rate, full = self.weather()
+        with self.lock:
+            out = dict(self.seen, control=self._state, latency_ms=round(latency * 1000.0, 3),
+                       mb_per_second=rate / float(1 << 20), full=full)
+        out["slowed_seconds"] = round(out["slowed_seconds"], 3)
+        return out
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -91,6 +217,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args: Any) -> None:   # one line per request is too much
         pass
+
+    _slowed = False         # whether this request has waited for a control file
+
+    def handle_one_request(self) -> None:
+        self._slowed = False
+        super().handle_one_request()
+
+    def _held(self, seconds: float) -> None:
+        self.server.slept(seconds, not self._slowed)
+        self._slowed = True
 
     # -- plumbing ---------------------------------------------------------------------
 
@@ -157,10 +293,37 @@ class Handler(BaseHTTPRequestHandler):
         return os.path.join(self.server.root, bucket, *key.split("/"))
 
     def _wait(self, sent: int = 0) -> None:
-        if sent and self.server.rate > 0:
+        if self.server.control is not None:
+            self._paced(sent)
+        elif sent and self.server.rate > 0:
             time.sleep(sent / self.server.rate)
         elif not sent and self.server.latency > 0:
             time.sleep(self.server.latency)
+
+    def _paced(self, sent: int) -> None:
+        """`_wait` for a stand-in with a control file: the pace is the one in force
+        when the wait begins and is looked at again every `SLICE_SECONDS`, so that a
+        request does not keep a pace that was taken away."""
+        server = self.server
+        if not sent:
+            latency, _, _, told = server.told()
+            if latency > 0:
+                time.sleep(latency)
+                if told:
+                    self._held(latency)
+            return
+        left, waited = float(sent), 0.0
+        while left > 0:
+            _, rate, _, told = server.told()
+            if rate <= 0:
+                break
+            pause = min(left / rate, SLICE_SECONDS)
+            time.sleep(pause)
+            left -= pause * rate
+            if told:
+                waited += pause
+        if waited:
+            self._held(waited)
 
     # -- operations -------------------------------------------------------------------
 
@@ -172,6 +335,14 @@ class Handler(BaseHTTPRequestHandler):
                     for name in self.server.counts:
                         self.server.counts[name] = 0
             self._send(200, {"Content-Type": "application/json"}, body)
+            return
+        if self.path.startswith("/-/weather"):
+            # Not through `_send` with a body: what is said of the store is not counted
+            # with the bytes the store served.
+            body = json.dumps(self.server.report(), sort_keys=True).encode("utf-8")
+            self._send(200, {"Content-Type": "application/json",
+                             "Content-Length": str(len(body))}, head=True)
+            self.wfile.write(body)
             return
         place = self._place() if self._signed() else None
         if place is None:
@@ -344,6 +515,13 @@ class Handler(BaseHTTPRequestHandler):
         if left or (claimed != "UNSIGNED-PAYLOAD" and claimed != digest.hexdigest()):
             self._refuse(400, "XAmzContentSHA256Mismatch", "The body is not what was signed.")
             return
+        if self.server.weather()[2]:
+            # No room: nothing is written, whatever the request was to replace.
+            self._wait()
+            with self.server.lock:
+                self.server.seen["full_refused"] += 1
+            self._refuse(FULL_STATUS, FULL_CODE, FULL_MESSAGE)
+            return
         self.server.count("put")
         self.server.count("bytes_in", length)
         self._wait()
@@ -411,10 +589,49 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(root: str, port: int, latency_ms: float = 0.0, mb_per_second: float = 0.0,
-          host: str = "127.0.0.1") -> Standin:
-    """A stand-in that is listening; call `serve_forever()` on it."""
+          host: str = "127.0.0.1", control: Optional[str] = None) -> Standin:
+    """A stand-in that is listening; call `serve_forever()` on it. `control`: a file
+    that changes how it is while it runs, as the text at the top says."""
     os.makedirs(root, exist_ok=True)
-    return Standin((host, port), root, latency_ms / 1000.0, mb_per_second * (1 << 20))
+    return Standin((host, port), root, latency_ms / 1000.0, mb_per_second * (1 << 20),
+                   control=control)
+
+
+def ask(endpoint: str, method: str, path: str, body: bytes = b"",
+        timeout: float = 120.0) -> Tuple[int, float, bytes]:
+    """One request to the stand-in at `endpoint`, signed with its keys and sent once:
+    the status, the seconds until the whole answer was read, and the answer. A client
+    of a bucket sends a request that failed again and waits in between; whoever has to
+    see what the store itself said, and how long it took, asks with this."""
+    parts = urlsplit(endpoint)
+    headers = sign_headers(method, endpoint.rstrip("/") + path, None,
+                           Credentials(ACCESS_KEY, SECRET_KEY), "us-east-1", "s3",
+                           hashlib.sha256(body).hexdigest(), s3=True)
+    link = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80,
+                                      timeout=timeout)
+    began = time.monotonic()
+    try:
+        link.request(method, path, body=body or None, headers=headers)
+        reply = link.getresponse()
+        said = reply.read()
+        return reply.status, time.monotonic() - began, said
+    finally:
+        link.close()
+
+
+def weather(endpoint: str, timeout: float = 30.0) -> Dict[str, Any]:
+    """What `GET /-/weather` of the stand-in at `endpoint` says."""
+    parts = urlsplit(endpoint)
+    link = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80,
+                                      timeout=timeout)
+    try:
+        link.request("GET", "/-/weather")
+        said = json.loads(link.getresponse().read().decode("utf-8"))
+    finally:
+        link.close()
+    if not isinstance(said, dict):
+        raise ValueError("not the weather of a stand-in")
+    return said
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -425,8 +642,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="wait before the first byte of every answer")
     parser.add_argument("--mb-per-second", type=float, default=0.0,
                         help="bytes pass at this rate per request; 0 for no limit")
+    parser.add_argument("--control", default=None, metavar="FILE",
+                        help="a file that changes the two above, or makes the store full, "
+                             "while it is there")
     args = parser.parse_args(argv)
-    server = serve(args.root, args.port, args.latency_ms, args.mb_per_second)
+    server = serve(args.root, args.port, args.latency_ms, args.mb_per_second,
+                   control=args.control)
     print("s3 stand-in on http://127.0.0.1:%d, buckets in %s, %g ms and %g MB/s a request"
           % (server.server_address[1], server.root, args.latency_ms, args.mb_per_second))
     sys.stdout.flush()

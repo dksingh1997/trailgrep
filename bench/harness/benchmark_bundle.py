@@ -3,6 +3,12 @@
 The manual GitHub job sees neither the source data nor the Docker logs. The
 operator must trust the recording host and review the aggregate files before
 sharing them. A checksum is an integrity check, not an identity credential.
+
+`--out` always receives `comparison.json` when there is a verdict. A verdict
+with hard failures names them there and the command exits with 2, without
+`aggregates.json` or `dispatch.json`: evidence that failed is never exported.
+A dispatch that cannot be read at all leaves the same file with the kind of
+error. Private captures that cannot be replayed leave nothing.
 """
 
 from __future__ import annotations
@@ -99,22 +105,35 @@ def main(argv=None):
     parser.add_argument("--base-ref")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
+    invalid = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError,
+               ArithmeticError, binascii.Error, zlib.error)
+    docs = None
     try:
         docs = replay(args.captures) if args.captures else _decode(os.environ["EVIDENCE_BUNDLE"])
         verdict = compare(docs, args.base_ref)
-        if verdict["hard_failures"]:
-            raise ValueError("incomplete or inconsistent comparison")
-        args.out.mkdir(parents=True, exist_ok=False)
-        (args.out / "comparison.json").write_text(json.dumps(verdict, indent=2) + "\n")
-        (args.out / "aggregates.json").write_text(json.dumps(docs, indent=2) + "\n")
+    except invalid as exc:
+        reason = "invalid benchmark evidence (%s)" % type(exc).__name__
         if args.captures:
-            dispatch = {"evidence_bundle": _encode(docs)}
-            (args.out / "dispatch.json").write_text(json.dumps(dispatch) + "\n")
-        print(json.dumps(verdict, indent=2))
-        return int(not verdict["passed"])
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError,
-            binascii.Error, zlib.error) as exc:
+            parser.error(reason)
+        # The manual job has nothing but its dispatch: say in the file it uploads why
+        # there is no comparison. Only the kind of error, never what the input held.
+        verdict = {"passed": False, "hard_failures": [reason], "soft_failures": [],
+                   "notes": [], "metrics": {}}
+    failed = bool(verdict["hard_failures"])
+    try:
+        args.out.mkdir(parents=True, exist_ok=False)
+        # A verdict with hard failures is written down before the command fails, so
+        # that whoever reads the output folder or the uploaded artifact sees them.
+        (args.out / "comparison.json").write_text(json.dumps(verdict, indent=2) + "\n")
+        if not failed:
+            (args.out / "aggregates.json").write_text(json.dumps(docs, indent=2) + "\n")
+            if args.captures:
+                dispatch = {"evidence_bundle": _encode(docs)}
+                (args.out / "dispatch.json").write_text(json.dumps(dispatch) + "\n")
+    except invalid as exc:
         parser.error("invalid benchmark evidence (%s)" % type(exc).__name__)
+    print(json.dumps(verdict, indent=2))
+    return 2 if failed else int(not verdict["passed"])
 
 
 if __name__ == "__main__":

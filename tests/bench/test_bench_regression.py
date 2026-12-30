@@ -1,10 +1,17 @@
 """Small synthetic inputs exercise the comparison rules, never the benchmark itself."""
 
 import json
+import os
+import shutil
+import subprocess
 
 import pytest
 
 from bench.harness import regression as gate
+
+#: What the gate asks Git, before the fixture below puts fixed commits in its place.
+REVISIONS = gate._revisions
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
 @pytest.fixture(autouse=True)
@@ -243,6 +250,102 @@ def test_fault_evidence_is_rechecked_even_if_harness_said_passed(tmp_path, case)
         with pytest.raises(gate.EvidenceError):
             gate._drills(auto)
 
+def test_a_node_without_memory_may_be_started_often_and_has_to_run_at_the_end(tmp_path):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    std = json.loads(drills[0].read_text())
+    ooms = [drill for drill in std["drills"] if drill["kind"] == "oom"]
+    assert [(drill["phase"], drill["target"]) for drill in ooms] == [
+        ("ingest", "writer5"), ("search", "reader2")]
+    # What the 24 GB rounds have at the end of the two: Docker started the node again
+    # until the drill gave its memory back.
+    for drill, name in zip(ooms, ("writer5", "reader2")):
+        drill["states"][name]["restarts"] = 8
+    gate._drills(std)
+    save(drills[0], std)
+    assert gate.compare(base, candidate, drills)["passed"] is True
+    ooms[0]["states"]["writer5"]["restarts"] = 400
+    gate._drills(std)
+    # It still has to be there, as itself, and not killed once more.
+    for state in (dict(running=False), dict(oom_killed=True), dict(exit=137), dict(restarts=-1),
+                  dict(restarts=True), dict(restarts=8.0), dict(restarts=None)):
+        broken = json.loads(json.dumps(std))
+        broken["drills"][std["drills"].index(ooms[1])]["states"]["reader2"].update(state)
+        with pytest.raises(gate.EvidenceError, match="missing running drill target"):
+            gate._drills(broken)
+    broken = json.loads(json.dumps(std))
+    del broken["drills"][std["drills"].index(ooms[0])]["states"]["writer5"]
+    with pytest.raises(gate.EvidenceError):
+        gate._drills(broken)
+
+
+@pytest.mark.parametrize("number", range(len(gate.fleet_drills.INGEST_PLAN)
+                                         + len(gate.fleet_drills.SEARCH_PLAN)))
+def test_any_other_drill_leaves_its_target_started_three_times_at_most(tmp_path, number):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    std = json.loads(drills[0].read_text())
+    drill = std["drills"][number]
+    name = sorted(drill["states"])[-1]
+    drill["states"][name]["restarts"] = gate.MOST_RESTARTS
+    gate._drills(std)
+    drill["states"][name]["restarts"] = gate.MOST_RESTARTS + 1
+    if drill["kind"] in gate.UNBOUNDED_RESTARTS:
+        gate._drills(std)
+        return
+    with pytest.raises(gate.EvidenceError, match="missing running drill target"):
+        gate._drills(std)
+    save(drills[0], std)
+    outcome = gate.compare(base, candidate, drills)
+    assert not outcome["passed"] and outcome["hard_failures"] and not outcome["metrics"]
+
+
+def test_only_a_drill_that_takes_memory_away_has_no_bound():
+    assert gate.UNBOUNDED_RESTARTS == ("oom", "squeeze") and gate.MOST_RESTARTS == 3
+    kinds = {kind for _, kind, _, _ in gate.fleet_drills.INGEST_PLAN}
+    kinds |= {kind for kind, _, _ in gate.fleet_drills.SEARCH_PLAN}
+    assert "oom" in kinds and "pause" in kinds and "squeeze" not in kinds
+    assert "squeeze" in gate.fleet_drills.SHORTAGE_KINDS
+
+
+@pytest.mark.parametrize("field, value, accepted", [
+    ("writer_lease_notices", {"writer4.log": 1}, True),
+    ("writer_lease_notices", {"writer4.log": 2, "writer2.log": 1, "again3.out": 1}, True),
+    ("writer_lease_notices", {}, False),          # the judge leaves out what it did not count
+    ("writer_lease_notices", {"writer4.log": 0}, False),
+    ("writer_lease_notices", {"writer4.log": True}, False),
+    ("writer_lease_notices", {"writer4.log": "1"}, False),
+    ("writer_lease_notices", {"reader1.log": 1}, False),
+    ("writer_lease_notices", ["writer4.log"], False),
+    ("writer_lease_notices", None, False),
+    ("writer_store_full_notices", {"writer1.log": 1}, False),
+    ("writer_store_full_notices", {}, False),
+    ("writer_error_reports", {"writer4.log": 1}, False),
+    ("writer_error_reports", {"again1.out": 1}, False),
+    ("writer_error_reports", None, False),
+    ("writer_error_reports", "absent", False),
+])
+def test_a_lost_lease_is_a_notice_and_any_other_writer_error_fails_the_gate(
+        tmp_path, field, value, accepted):
+    def changed(path):
+        report = json.loads(path.read_text())
+        if value == "absent":
+            del report["summary"][field]
+        else:
+            report["summary"][field] = value
+        return report
+
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    for path in drills:
+        if accepted:
+            gate._drills(changed(path))
+        else:
+            with pytest.raises(gate.EvidenceError):
+                gate._drills(changed(path))
+    # The same through the whole comparison, with the standard report changed.
+    save(drills[0], changed(drills[0]))
+    outcome = gate.compare(base, candidate, drills)
+    assert outcome["passed"] is accepted and bool(outcome["hard_failures"]) is not accepted
+
+
 @pytest.mark.parametrize("defect", ["swapped", "zero", "relabelled", "mixed base", "fixture",
                                      "merge kills", "no readiness", "unmonitored", "skew", "dead"])
 def test_gate_binds_reports_to_captures_and_the_git_range(tmp_path, defect):
@@ -281,12 +384,41 @@ def test_gate_binds_reports_to_captures_and_the_git_range(tmp_path, defect):
         assert "base includes multiple revisions" in outcome["hard_failures"]
 
 
+@pytest.mark.parametrize("group, number", [("base", 0), ("base", 2), ("candidate", 1),
+                                           ("drills", 0), ("drills", 1)])
+def test_a_report_that_was_changed_after_it_was_sealed_is_no_evidence(tmp_path, group, number):
+    files = dict(base=series(tmp_path), candidate=series(tmp_path, True),
+                 drills=reports(tmp_path))
+    assert gate.compare(**files)["passed"] is True
+    path = files[group][number]
+    sealed = json.loads(path.read_text())
+    label = "%s[%d] missing or invalid capture checksum" % (group, number + 1)
+
+    def refused(report):
+        path.write_text(json.dumps(report))             # as it is: not sealed again
+        outcome = gate.compare(**files)
+        assert outcome["passed"] is False and not outcome["metrics"]
+        assert outcome["hard_failures"][0] == label
+        # Only this report is at fault, and the plan it was the only report of.
+        assert [said for said in outcome["hard_failures"] if "[" in said] == [label]
+
+    # Something the gate does not read: the report is still not the one that was sealed.
+    refused(dict(sealed, operator_note="looked at by hand"))
+    refused({key: value for key, value in sealed.items() if key != "report_sha256"})
+    refused(dict(sealed, report_sha256="0" * 64))
+    refused(dict(sealed, capture_sha256="1" * 64))
+    # Sealed again, it is evidence again: a seal says that nothing changed since.
+    save(path, dict(sealed, operator_note="looked at by hand"))
+    assert gate.compare(**files)["passed"] is True
+
+
 def test_gate_prohibits_tolerance_larger_than_the_published_budget():
     with pytest.raises(ValueError, match="tolerance"):
         gate.compare([], [], [], 99)
 
 
-def test_bundle_validates_private_export_and_rechecks_on_the_candidate(tmp_path, monkeypatch):
+def test_bundle_validates_private_export_and_rechecks_on_the_candidate(tmp_path, monkeypatch,
+                                                                      capsys):
     from bench.harness import benchmark_bundle as bundle
 
     def docs_from(paths):
@@ -304,10 +436,81 @@ def test_bundle_validates_private_export_and_rechecks_on_the_candidate(tmp_path,
     assert bundle.main(["--out", str(result)]) == 0
     assert not (result / "dispatch.json").exists()
     assert (result / "comparison.json").read_text() == (exported / "comparison.json").read_text()
+    # At another revision the comparison is written down with what failed, and nothing
+    # else: the job that uploads the folder shows why it failed.
     monkeypatch.setattr(gate, "_revisions", lambda ref: {"base": "a" * 40, "candidate": "e" * 40})
-    with pytest.raises(SystemExit):
-        bundle.main(["--out", str(tmp_path / "wrong-revision")])
-    assert not (tmp_path / "wrong-revision").exists()
+    wrong = tmp_path / "wrong-revision"
+    capsys.readouterr()
+    assert bundle.main(["--out", str(wrong)]) == 2
+    assert [path.name for path in wrong.iterdir()] == ["comparison.json"]
+    verdict = json.loads((wrong / "comparison.json").read_text())
+    assert verdict == json.loads(capsys.readouterr().out)
+    assert verdict["passed"] is False and not verdict["metrics"]
+    assert verdict["hard_failures"] == [
+        "candidate does not match the measured Git comparison range"]
+
+
+def test_a_comparison_that_failed_is_written_down_and_never_exported(tmp_path, monkeypatch,
+                                                                    capsys):
+    from bench.harness import benchmark_bundle as bundle
+
+    def docs_from(paths):
+        return [json.loads(path.read_text()) for path in paths]
+
+    drills = reports(tmp_path)
+    std = json.loads(drills[0].read_text())
+    std["summary"]["tracebacks_in_logs"] = {"reader1.log": 1}
+    docs = dict(base=docs_from(series(tmp_path)), candidate=docs_from(series(tmp_path, True)),
+                drills=[json.loads(save(drills[0], std).read_text()),
+                        json.loads(drills[1].read_text())])
+    # The export of a private capture: nothing that could be dispatched is left.
+    monkeypatch.setattr(bundle, "replay", lambda root: docs)
+    exported = tmp_path / "local"
+    assert bundle.main(["--captures", str(tmp_path / "private"), "--out", str(exported)]) == 2
+    assert [path.name for path in exported.iterdir()] == ["comparison.json"]
+    verdict = json.loads((exported / "comparison.json").read_text())
+    assert verdict == json.loads(capsys.readouterr().out)
+    assert verdict["passed"] is False and not verdict["metrics"]
+    assert verdict["hard_failures"] == [
+        "drills[1] incomplete drills or logged tracebacks",
+        "need both standard and automatic paired recovery reports"]
+    # The manual job with the same reports as its dispatch.
+    monkeypatch.setenv("EVIDENCE_BUNDLE", bundle._encode(docs))
+    result = tmp_path / "ci"
+    assert bundle.main(["--out", str(result)]) == 2
+    assert [path.name for path in result.iterdir()] == ["comparison.json"]
+    assert (result / "comparison.json").read_text() == (exported / "comparison.json").read_text()
+    # What is there is never written over, whatever the verdict.
+    before = (result / "comparison.json").read_text()
+    with pytest.raises(SystemExit) as stopped:
+        bundle.main(["--out", str(result)])
+    assert stopped.value.code == 2 and (result / "comparison.json").read_text() == before
+
+
+@pytest.mark.parametrize("payload, kind", [
+    ("not base64 at all !", "Error"), ("", "ValueError"), (None, "KeyError"),
+    ("eJyrVkrLz1eyUkpKLFKqBQAdegQ0", "ValueError"),          # base64, and no report stream
+    ("x" * 64001, "ValueError"),
+])
+def test_a_dispatch_that_cannot_be_read_says_so_in_the_comparison(tmp_path, monkeypatch,
+                                                                 capsys, payload, kind):
+    from bench.harness import benchmark_bundle as bundle
+
+    if payload is None:
+        monkeypatch.delenv("EVIDENCE_BUNDLE", raising=False)
+    else:
+        monkeypatch.setenv("EVIDENCE_BUNDLE", payload)
+    out = tmp_path / "comparison"
+    assert bundle.main(["--out", str(out)]) == 2
+    assert [path.name for path in out.iterdir()] == ["comparison.json"]
+    verdict = json.loads((out / "comparison.json").read_text())
+    assert verdict == json.loads(capsys.readouterr().out)
+    assert verdict == {"passed": False, "soft_failures": [], "notes": [], "metrics": {},
+                       "hard_failures": ["invalid benchmark evidence (%s)" % kind]}
+    # Private captures that cannot be replayed leave nothing, as before.
+    with pytest.raises(SystemExit) as stopped:
+        bundle.main(["--captures", str(tmp_path / "none"), "--out", str(tmp_path / "local")])
+    assert stopped.value.code == 2 and not (tmp_path / "local").exists()
 
 
 def test_only_original_captures_can_generate_a_bundle(tmp_path):
@@ -337,3 +540,242 @@ def test_dispatch_bound_and_integrity(tmp_path):
     assert "private" not in json.dumps(published)
     assert gate.evidence.verified(published)
     gate._drills(published)
+
+
+# --------------------------------------------------------------------------- the history
+
+
+def git(repo, *words):
+    """Git in a checkout of a test, with nothing of the machine's own settings."""
+    env = dict(os.environ, GIT_AUTHOR_NAME="lab", GIT_AUTHOR_EMAIL="lab@example.invalid",
+               GIT_COMMITTER_NAME="lab", GIT_COMMITTER_EMAIL="lab@example.invalid",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(name, None)
+    done = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull,
+                           "-c", "core.fileMode=true", *words], cwd=repo, env=env, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return done.stdout.strip()
+
+
+def commit(repo, message, files=(), gone=()):
+    """One more commit of this checkout: these files with this text, without those."""
+    for name, text in dict(files).items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    if files:
+        git(repo, "add", "--", *files)
+    if gone:
+        git(repo, "rm", "-r", "-q", "--", *gone)
+    git(repo, "commit", "-q", "--allow-empty", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+TREE = {"src/trailgrep/engine.py": "1\n", "native/core/lib.rs": "1\n", "pyproject.toml": "1\n",
+        "bench/harness/judge.py": "1\n", "deploy/docker/Dockerfile": "1\n",
+        "docs/guide.md": "1\n", "tests/test_engine.py": "1\n", "bench/results/round.md": "1\n",
+        "web/index.html": "1\n", "README.md": "1\n"}
+
+
+@pytest.fixture(scope="module")
+def first_history(tmp_path_factory):
+    repo = tmp_path_factory.mktemp("history") / "checkout"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    base = commit(repo, "what main has", TREE)
+    git(repo, "checkout", "-q", "-b", "candidate")
+    return repo, base, commit(repo, "what was measured", {"src/trailgrep/engine.py": "2\n"})
+
+
+@pytest.fixture
+def history(tmp_path, monkeypatch, first_history):
+    """A checkout as the gate finds one: `main`, and a branch with one commit that was
+    measured. Each test has a copy of its own, and the gate asks Git itself in it."""
+    first, base, measured = first_history
+    repo = tmp_path / "checkout"
+    shutil.copytree(first, repo, symlinks=True)
+    monkeypatch.setattr(gate, "ROOT", repo)
+    monkeypatch.setattr(gate, "_revisions", REVISIONS)
+    return repo, base, measured
+
+
+def evidence_at(tmp_path, base, candidate):
+    """Three timed runs of each side and both drill reports, recorded at these commits."""
+    def at(paths, revision):
+        return [save(path, dict(json.loads(path.read_text()), commit=revision))
+                for path in paths]
+
+    tmp_path.mkdir(exist_ok=True)
+    return (at(series(tmp_path), base), at(series(tmp_path, True), candidate),
+            at(reports(tmp_path), candidate))
+
+
+OUTSIDE = "does not match the measured Git comparison range"
+
+
+@needs_git
+def test_evidence_of_the_commit_that_is_checked_out_is_taken_without_a_note(tmp_path, history):
+    repo, base, measured = history
+    assert gate._revisions("main") == dict(base=base, candidate=measured, drills=measured)
+    outcome = gate.compare(*evidence_at(tmp_path, base, measured), base_ref="main")
+    assert outcome["passed"] is True and outcome["notes"] == []
+    assert outcome["revisions"] == {"base": [base] * 3, "candidate": [measured] * 3}
+
+
+@needs_git
+def test_a_commit_that_changes_nothing_that_was_measured_keeps_the_evidence(tmp_path, history):
+    repo, base, measured = history
+    commit(repo, "say what the round found", {
+        "docs/guide.md": "2\n", "bench/results/round.md": "2\n", "CHANGELOG.md": "new\n"})
+    head = commit(repo, "tests and the website", {"tests/test_engine.py": "2\n",
+                                                 "web/index.html": "2\n", "README.md": "2\n"},
+                  gone=["docs/guide.md"])
+    assert head != measured and gate._revisions("main")["candidate"] == head
+    outcome = gate.compare(*evidence_at(tmp_path, base, measured), base_ref="main")
+    assert outcome["passed"] is True and outcome["hard_failures"] == []
+    assert outcome["metrics"]["warm_qps"]["delta_pct"] == 0
+    # It says which commit was measured, and that it is not the one that is checked out.
+    assert outcome["revisions"]["candidate"] == [measured] * 3
+    assert outcome["notes"] == ["candidate was measured at %s, an ancestor of %s with the "
+                                "same measured files" % (measured, head)]
+    # A change that was taken back leaves the same files, and the evidence with them.
+    commit(repo, "try something", {"src/trailgrep/engine.py": "3\n"})
+    assert OUTSIDE in str(gate.compare(*evidence_at(tmp_path / "tried", base, measured),
+                                       base_ref="main")["hard_failures"])
+    commit(repo, "and take it back", {"src/trailgrep/engine.py": "2\n"})
+    assert gate.compare(*evidence_at(tmp_path / "back", base, measured),
+                        base_ref="main")["passed"] is True
+
+
+@needs_git
+@pytest.mark.parametrize("files, gone", [
+    ({"src/trailgrep/engine.py": "3\n"}, ()),
+    ({"src/trailgrep/planner.py": "new\n"}, ()),
+    ({"native/core/lib.rs": "2\n"}, ()),
+    ({"pyproject.toml": "2\n"}, ()),
+    ({"bench/harness/judge.py": "2\n"}, ()),
+    ({"bench/harness/new_rule.py": "new\n"}, ()),
+    ({"deploy/docker/Dockerfile": "2\n"}, ()),
+    ({"deploy/kubernetes/node.yaml": "new\n"}, ()),
+    ({}, ("native",)), ({}, ("deploy/docker/Dockerfile",)), ({}, ("pyproject.toml",)),
+    ({"docs/guide.md": "2\n", "src/trailgrep/engine.py": "2\n\n"}, ()),
+])
+def test_a_commit_that_changes_what_was_measured_voids_the_evidence(tmp_path, history, files,
+                                                                    gone):
+    repo, base, measured = history
+    commit(repo, "only words", {"docs/guide.md": "3\n"})
+    assert gate.compare(*evidence_at(tmp_path / "before", base, measured),
+                        base_ref="main")["passed"] is True
+    head = commit(repo, "something that runs", files, gone)
+    outcome = gate.compare(*evidence_at(tmp_path / "after", base, measured), base_ref="main")
+    assert outcome["passed"] is False and not outcome["metrics"] and outcome["notes"] == []
+    assert outcome["hard_failures"] == ["candidate " + OUTSIDE]
+    # Measured again at that commit, it is evidence again.
+    assert gate.compare(*evidence_at(tmp_path / "again", base, head),
+                        base_ref="main")["passed"] is True
+
+
+@needs_git
+def test_a_file_that_may_be_run_is_another_file(tmp_path, history):
+    repo, base, measured = history
+    (repo / "src/trailgrep/engine.py").chmod(0o755)
+    git(repo, "update-index", "--chmod=+x", "--", "src/trailgrep/engine.py")
+    commit(repo, "the same bytes, and they may be run")
+    outcome = gate.compare(*evidence_at(tmp_path, base, measured), base_ref="main")
+    assert outcome["hard_failures"] == ["candidate " + OUTSIDE]
+
+
+@needs_git
+def test_only_a_commit_this_history_leads_from_is_taken(tmp_path, history):
+    repo, base, measured = history
+    words = commit(repo, "only words", {"docs/guide.md": "2\n"})
+    # The same files on another branch: that branch was not measured as part of this one.
+    git(repo, "checkout", "-q", "-b", "elsewhere", base)
+    aside = commit(repo, "the same change, made again", {"src/trailgrep/engine.py": "2\n"})
+    git(repo, "checkout", "-q", "candidate")
+    assert git(repo, "rev-parse", aside + ":src") == git(repo, "rev-parse", measured + ":src")
+    assert gate._holds_for(aside, words) is False and gate._holds_for(measured, words) is True
+    outcome = gate.compare(*evidence_at(tmp_path / "aside", base, aside), base_ref="main")
+    assert outcome["hard_failures"] == ["candidate " + OUTSIDE]
+    # A commit that comes after the one that is checked out, and one nobody has.
+    git(repo, "checkout", "-q", "--detach", measured)
+    assert gate._holds_for(words, measured) is False
+    outcome = gate.compare(*evidence_at(tmp_path / "later", base, words), base_ref="main")
+    assert outcome["hard_failures"] == ["candidate " + OUTSIDE]
+    for unknown in ("d" * 40, "0" * 40, "", None, "HEAD", "candidate", "--all", measured[:12],
+                    measured.upper(), measured + "\n", 7):
+        assert gate._holds_for(unknown, measured) is False, unknown
+        assert gate._holds_for(measured, unknown) is False, unknown
+    assert gate._holds_for(measured, measured) is True and gate._holds_for(base, base) is True
+    # An ancestor in which a measured file was another: main, for the candidate.
+    assert gate._holds_for(base, measured) is False
+
+
+@needs_git
+def test_the_base_may_be_an_older_main_with_the_same_measured_files(tmp_path, history):
+    repo, base, measured = history
+    git(repo, "checkout", "-q", "main")
+    newer = commit(repo, "words on main", {"docs/guide.md": "main\n"})
+    git(repo, "checkout", "-q", "candidate")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    head = git(repo, "rev-parse", "HEAD")
+    assert gate._revisions("main") == dict(base=newer, candidate=head, drills=head)
+    outcome = gate.compare(*evidence_at(tmp_path / "words", base, measured), base_ref="main")
+    assert outcome["passed"] is True and sorted(outcome["notes"]) == [
+        "base was measured at %s, an ancestor of %s with the same measured files" % (base, newer),
+        "candidate was measured at %s, an ancestor of %s with the same measured files"
+        % (measured, head)]
+    # Main moves on with something that runs: its old measurement is not its own any more.
+    git(repo, "checkout", "-q", "main")
+    commit(repo, "main changes the harness", {"bench/harness/judge.py": "main\n"})
+    git(repo, "checkout", "-q", "candidate")
+    git(repo, "merge", "-q", "--no-edit", "main")
+    outcome = gate.compare(*evidence_at(tmp_path / "moved", base, measured), base_ref="main")
+    assert outcome["passed"] is False and not outcome["metrics"]
+    assert outcome["hard_failures"] == ["base " + OUTSIDE, "candidate " + OUTSIDE]
+
+
+@needs_git
+def test_a_branch_with_nothing_of_its_own_has_nothing_to_compare(tmp_path, history):
+    repo, base, measured = history
+    git(repo, "checkout", "-q", "main")
+    with pytest.raises(gate.EvidenceError, match="need distinct candidate and merge base"):
+        gate._revisions("main")
+    outcome = gate.compare(*evidence_at(tmp_path / "main", base, measured), base_ref="main")
+    assert outcome["passed"] is False and not outcome["metrics"]
+    assert outcome["hard_failures"][0] == "need distinct candidate and merge base commits"
+    # The same when the branch is merged, and main is at the candidate.
+    git(repo, "merge", "-q", "--ff-only", "candidate")
+    assert git(repo, "rev-parse", "HEAD") == measured
+    with pytest.raises(gate.EvidenceError, match="need distinct candidate and merge base"):
+        gate._revisions("main")
+    # A name that is no commit of this checkout is no base.
+    git(repo, "checkout", "-q", "candidate")
+    with pytest.raises(gate.EvidenceError, match="cannot resolve"):
+        gate._revisions("no-such-branch")
+
+
+@needs_git
+def test_the_manual_job_takes_a_dispatch_of_an_older_commit_with_the_same_files(
+        tmp_path, history, monkeypatch, capsys):
+    from bench.harness import benchmark_bundle as bundle
+
+    repo, base, measured = history
+    paths = evidence_at(tmp_path, base, measured)
+    docs = dict(zip(("base", "candidate", "drills"),
+                    ([json.loads(path.read_text()) for path in group] for group in paths)))
+    monkeypatch.setenv("EVIDENCE_BUNDLE", bundle._encode(docs))
+    commit(repo, "the changelog of the round", {"CHANGELOG.md": "what was measured\n"})
+    assert bundle.main(["--base-ref", "main", "--out", str(tmp_path / "later")]) == 0
+    verdict = json.loads((tmp_path / "later" / "comparison.json").read_text())
+    assert verdict["passed"] is True and len(verdict["notes"]) == 1
+    assert sorted(path.name for path in (tmp_path / "later").iterdir()) == [
+        "aggregates.json", "comparison.json"]
+    capsys.readouterr()
+    commit(repo, "a fix after the round", {"src/trailgrep/engine.py": "fixed\n"})
+    assert bundle.main(["--base-ref", "main", "--out", str(tmp_path / "fixed")]) == 2
+    verdict = json.loads((tmp_path / "fixed" / "comparison.json").read_text())
+    assert verdict["hard_failures"] == ["candidate " + OUTSIDE]
+    assert [path.name for path in (tmp_path / "fixed").iterdir()] == ["comparison.json"]

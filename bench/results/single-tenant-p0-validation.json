@@ -9,6 +9,8 @@
     "source_sha256_matches": 200
   },
   "gate": {
+    "historical": true,
+    "evidence": "Verdict of the original median-only gate on the historical runs. Their fleet reports lack the measured revision and several fault checks, so the current gate does not accept them and this verdict certifies no revision.",
     "passed": true,
     "hard_failures": [],
     "soft_failures": [],
@@ -5105,6 +5107,10 @@
         }
       ],
       "tracebacks": {},
+      "writer_error_reports": {"writer3.log": 1},
+      "writer_lease_notices": {},
+      "writer_reported": ["ValueError: the state of an ingest job cannot be read (part 43)"],
+      "writer_report_evidence": "The historical verdict passed with this report in the log. The writer ended with ok true. The current judge fails a run on a writer error that is no lost-lease notice.",
       "storage": {
         "bytes": {
           "segments": 2203370253,
@@ -5286,6 +5292,10 @@
       "paired_recovery": [],
       "signal_windows": [],
       "tracebacks": {},
+      "writer_error_reports": {},
+      "writer_lease_notices": {"writer4.log": 1},
+      "writer_reported": ["the lease of part 7 was lost"],
+      "writer_report_evidence": "The historical verdict passed with this report in the log. The writer ended with ok true. The current judge counts a lost-lease notice and does not fail a run on it.",
       "storage": {
         "bytes": {
           "segments": 2209410329,
@@ -5904,6 +5914,10 @@
         }
       ],
       "tracebacks": {},
+      "writer_error_reports": {"writer4.log": 1},
+      "writer_lease_notices": {},
+      "writer_reported": ["ValueError: the state of an ingest job cannot be read (part 12)"],
+      "writer_report_evidence": "The historical verdict passed with this report in the log. The writer ended with ok true. The current judge fails a run on a writer error that is no lost-lease notice.",
       "storage": {
         "bytes": {
           "other": 291797,
@@ -6085,6 +6099,10 @@
       "paired_recovery": [],
       "signal_windows": [],
       "tracebacks": {},
+      "writer_error_reports": {},
+      "writer_lease_notices": {"writer4.log": 1},
+      "writer_reported": ["the lease of part 36 was lost"],
+      "writer_report_evidence": "The historical verdict passed with this report in the log. The writer ended with ok true. The current judge counts a lost-lease notice and does not fail a run on it.",
       "storage": {
         "bytes": {
           "segments": 2207914199,
@@ -6999,7 +7017,13 @@
     },
     "native_rust_tests_passed": 60,
     "prometheus_rules": 17,
-    "optional_canary_rules": 3
+    "optional_canary_rules": 3,
+    "monitoring_evidence": "The two rule counts are those of the historical promtool run. The monitoring directory now holds the counts under current_monitoring.",
+    "current_monitoring": {
+      "prometheus_rules": 19,
+      "optional_canary_rules": 4,
+      "grafana_panels": 24
+    }
   },
   "suites": {
     "python": {

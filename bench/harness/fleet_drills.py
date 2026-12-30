@@ -44,6 +44,15 @@ What is checked:
   search slow, and may not make it fail. Only a search before the first writer has
   made the index is allowed to say that there is none.
 
+- what every writer said of itself when it ended, in its log and, for the writers
+  that are started once more, in what they printed: each report has to be `ok`, and
+  may name nothing in `errors` but a lease it lost (the plan makes that happen: a
+  writer that is frozen or cut off for longer than its lease loses it, and another
+  goes on from what is written down) and, in a run whose plan makes the store full, a
+  write the store refused then. The report counts these notices by log
+  (`writer_lease_notices`, `writer_store_full_notices`); any other error, a report
+  that is not `ok` and a traceback in a log fail the run.
+
 Answers that took long are counted for every drill, so the report says what a failure
 costs in availability and not only that nothing was lost. `report` writes
 `report.json` again from what a run left in `--out`.
@@ -56,6 +65,52 @@ search of those 20 seconds fails. `--set TRAILGREP_BUCKET_ATTEMPTS=8` gives ever
 and client of the fleet eight attempts, whose waits add up to at least 25.75 seconds,
 and the same checks then have to hold. `--set` takes any `TRAILGREP_` setting the
 harness does not set itself, once for each.
+
+A run can also be short of something. Throughout, by what it is started with:
+
+    --writer-memory 1g --reader-memory 2g     what a node may hold (4g and 6g)
+    --writer-cpus 1 --reader-cpus 2           its processors (2 and 4)
+    --store-latency-ms 40                     the store waits before every answer
+    --store-mb-per-second 8                   and passes the bytes of each request slowly
+    --writer-tmp-size 1g                      a writer's temporary files and
+    --reader-cache-size 512m                  a reader's cache are on a disk of this size
+
+and for a while, by the drills of `--plan shortage` (`shortage-smoke` on a few files),
+which come with a kill, a freeze and a cut-off network in between:
+
+- `throttle`: the store answers late and slowly, as a link with too little room does;
+- `store_full`: the store refuses every write with 507, the error MinIO gives when
+  its drives are full, and still answers every read, listing and delete;
+- `fill_disk`: a file takes what is free on the disk of a node, to the last block;
+- `squeeze`: a node is given little memory, enough that it should live.
+
+Each of these writes down what shows that it happened (a write to the store that is
+timed or refused, the write that found no room, the limit the kernel had), and the
+report has it with the drill; a drill without it was not done, and says why. A node
+that was killed for its memory while it was squeezed is a note in the report. What is
+checked is what is checked of every run, and nothing less. Limits other than the
+usual ones are in `plan.json` and in the summary of the report. `--only` takes the
+new kinds as well: `--plan shortage --only squeeze,kill,pause,disconnect` is a round
+that is short of memory only, and needs no disk with a size.
+
+The store is slow for each request by itself: six writers at 2 MB/s move 12 MB/s
+between them. The answer to a write waits for the whole of it, so with
+`--store-mb-per-second` the largest object has to pass within
+`TRAILGREP_BUCKET_REQUEST_SECONDS` (60): at least 4 MB/s for a merged segment of
+170 MiB, or `--set` the time. A disk with a size is a tmpfs, which is memory: what a
+node keeps there counts as memory it holds, also while it is squeezed, and a plan
+that fills a disk no smaller than the memory of its node is refused, because the
+node would be killed before the disk was full. A node that starts again has a new
+and empty disk. A writer stops taking work while its temporary files have less than
+128 MiB and a batch for each worker free (192 MiB, 256 MiB for the writer with two),
+so a disk for them is of use from about 512 MiB. A writer keeps parts of the segments
+it wrote in a cache under its temporary files, up to `TRAILGREP_CHUNK_CACHE_BYTES`
+(8 GiB when nothing says less), and what is free on the disk does not make that
+cache smaller: on a disk with a size, `--set` it to what fits, or the writer comes to
+a stop that is its own doing. The cache of a reader may hold 2 GiB whatever its
+disk: on a smaller one it is full once it is warm, and a part that finds no room is
+fetched from the store each time. The links between the nodes and the clients are
+not made slow, only those to the store; the image has no `tc`.
 
 The nodes run the code of this checkout (mounted read-only) in the image
 `deploy/docker/Dockerfile` builds, or with `--code image` the code that image has.
@@ -87,7 +142,10 @@ from . import evidence as provenance
 
 __all__ = ["FIELDS", "fingerprint", "describe", "prepare", "truth", "judge", "plan_of",
            "INGEST_PLAN", "SEARCH_PLAN", "SMOKE_INGEST_PLAN", "SMOKE_SEARCH_PLAN",
-           "AWAY_INGEST_PLAN", "AWAY_SEARCH_PLAN", "settings_of", "main"]
+           "AWAY_INGEST_PLAN", "AWAY_SEARCH_PLAN", "SHORTAGE_INGEST_PLAN",
+           "SHORTAGE_SEARCH_PLAN", "SHORTAGE_SMOKE_INGEST_PLAN",
+           "SHORTAGE_SMOKE_SEARCH_PLAN", "SHORTAGE_KINDS", "settings_of", "limits_of",
+           "limit_bytes", "main"]
 
 #: The fields of an event that are compared with the file.
 FIELDS = ("eventID", "eventName", "eventTime", "errorCode")
@@ -115,8 +173,36 @@ SETTLE_SECONDS = 15.0
 MEMORY_SECONDS = 15.0
 #: The status of a node that SIGTERM stopped before it had begun: 128 and the signal.
 STOPPED_AT_START = 143
+#: The drills that make something scarce instead of taking a node away: the store slow
+#: or without room, the disk of a node full, the memory of a node tight.
+SHORTAGE_KINDS = ("throttle", "store_full", "fill_disk", "squeeze")
+#: Where a writer and a reader keep what `--writer-tmp-size` and `--reader-cache-size`
+#: give a size, and the user the image runs as, whose folders the two have to be.
+WRITER_TMP = "/tmp"
+READER_CACHE = "/var/lib/trailgrep/cache"
+NODE_USER = 10001
+#: The file in the control folder of a run that says how the store is for now, and the
+#: file a drill fills a disk with.
+STORE_CONTROL = "store.json"
+PAD = ".drill-pad"
+#: What a store without room answers a write with (`s3_standin.FULL_STATUS`).
+STORE_FULL_STATUS = 507
+#: The most a drill writes to the store to see how fast it is, and the shortest time
+#: such a write has to take by the pace of a drill for the pace to be seen in it.
+PROBE_BYTES = 4 << 20
+PROVABLE_SECONDS = 0.05
 _UNITS = {"B": 1, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3, "TB": 1000 ** 4,
           "KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40}
+
+
+def limit_bytes(text: Any) -> Optional[int]:
+    """`512m`, `1g` or `1.5GiB`, as `docker run --memory` takes an amount: its bytes,
+    with 1024 to a `k`. None: not such an amount, or none at all."""
+    found = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?) ?([kmgt]?)i?b?", str(text).strip().lower())
+    if found is None:
+        return None
+    size = int(float(found.group(1)) * (1 << (10 * " kmgt".index(found.group(2) or " "))))
+    return size if size > 0 else None
 
 
 def memory_bytes(text: str) -> Optional[int]:
@@ -207,9 +293,141 @@ SMOKE_SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
     ("stop_process", "reader2", {"hold": 8}),
 ]
 
+#: Shortages while the files go in, with a writer killed, one frozen for longer than
+#: its lease and one cut off in between: the store slow (a megabyte or two a second for
+#: each request, and every answer late), the store without room for a write, the disk
+#: of a writer and of a reader full, the memory of a writer and of a reader tight. A
+#: tight memory is one a node should live with: most of what a writer (0.4 to 1.5 GiB)
+#: and a reader (0.6 to 1.8 GiB) held at most in the rounds on 24 GB. The last one
+#: comes before the fastest of those rounds had its files in (434 seconds).
+SHORTAGE_INGEST_PLAN: List[Tuple[float, str, str, Dict[str, Any]]] = [
+    (20, "throttle", "store", {"hold": 45, "mb_per_second": 2.0, "latency_ms": 100}),
+    (50, "squeeze", "writer1", {"hold": 45, "memory": "768m"}),
+    (80, "fill_disk", "writer2", {"hold": 40}),
+    (110, "kill", "writer3", {"back_after": 20}),
+    (140, "store_full", "store", {"hold": 30}),
+    (185, "squeeze", "reader1", {"hold": 40, "memory": "1g"}),
+    (210, "fill_disk", "reader2", {"hold": 40}),
+    (235, "pause", "writer4", {"hold": LEASE_SECONDS + 25}),
+    (260, "throttle", "store", {"hold": 40, "mb_per_second": 1.0, "latency_ms": 250}),
+    (285, "disconnect", "writer5", {"hold": LEASE_SECONDS + 20}),
+    (310, "fill_disk", "writer6", {"hold": 40}),
+    (335, "squeeze", "writer2", {"hold": 40, "memory": "768m"}),
+]
+
+#: The same when every file is in, on the store and on the readers, one after another.
+SHORTAGE_SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
+    ("throttle", "store", {"hold": 40, "mb_per_second": 2.0, "latency_ms": 100}),
+    ("squeeze", "reader1", {"hold": 40, "memory": "1g"}),
+    ("fill_disk", "reader2", {"hold": 40}),
+    ("kill", "reader3", {"back_after": 20}),
+    ("store_full", "store", {"hold": 30}),
+    ("throttle", "store", {"hold": 40, "mb_per_second": 0.5, "latency_ms": 400}),
+    ("pause", "reader1", {"hold": 40}),
+    ("fill_disk", "reader1,reader2,reader3", {"hold": 40}),
+    ("squeeze", "reader2,reader3", {"hold": 40, "memory": "1g"}),
+    ("disconnect", "reader2", {"hold": 30}),
+]
+
+#: The shortages on a few files, with two writers and three readers: they show that
+#: the harness can make each of them and can tell that it did. The writer that is
+#: killed keeps a part for the rest of its lease, so the files are not in before the
+#: last of these.
+SHORTAGE_SMOKE_INGEST_PLAN: List[Tuple[float, str, str, Dict[str, Any]]] = [
+    (3, "throttle", "store", {"hold": 6, "mb_per_second": 1.0, "latency_ms": 100}),
+    (5, "squeeze", "writer1", {"hold": 6, "memory": "512m"}),
+    (9, "fill_disk", "writer2", {"hold": 6}),
+    (15, "kill", "writer1", {"back_after": 4}),
+    (20, "store_full", "store", {"hold": 5}),
+    (23, "fill_disk", "reader2", {"hold": 5}),
+    (26, "squeeze", "reader1", {"hold": 5, "memory": "1g"}),
+    (29, "pause", "writer2", {"hold": 6}),
+]
+SHORTAGE_SMOKE_SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
+    ("throttle", "store", {"hold": 6, "mb_per_second": 1.0, "latency_ms": 150}),
+    ("fill_disk", "reader2", {"hold": 6}),
+    ("squeeze", "reader1", {"hold": 6, "memory": "1g"}),
+    ("store_full", "store", {"hold": 5}),
+    ("kill", "reader3", {"back_after": 5}),
+    ("fill_disk", "reader1,reader2,reader3", {"hold": 6}),
+]
+
 
 class DrillError(RuntimeError):
     """The harness could not do what the plan says."""
+
+
+def limits_of(args: Any) -> Dict[str, Any]:
+    """What the nodes and the store of a run are given, by the command line or as it
+    always was: the memory and the processors of a writer and of a reader, the size of
+    the disk a writer has its temporary files on and a reader its cache (None: the
+    disk of the container, which has no size), and how slow the store is throughout."""
+    def given(name: str, default: Any) -> Any:
+        value = getattr(args, name, None)
+        return default if value is None or value == "" else value
+
+    found: Dict[str, Any] = {
+        "writer_memory": str(given("writer_memory", WRITER_MEMORY)),
+        "reader_memory": str(given("reader_memory", READER_MEMORY)),
+        "writer_cpus": given("writer_cpus", WRITER_CPUS),
+        "reader_cpus": given("reader_cpus", READER_CPUS),
+        "store_latency_ms": given("store_latency_ms", 0.0),
+        "store_mb_per_second": given("store_mb_per_second", 0.0),
+        "writer_tmp_size": given("writer_tmp_size", None),
+        "reader_cache_size": given("reader_cache_size", None)}
+    for name in ("writer_memory", "reader_memory", "writer_tmp_size", "reader_cache_size"):
+        if found[name] is not None:
+            found[name] = str(found[name])
+            if limit_bytes(found[name]) is None:
+                raise DrillError("--%s takes an amount as 512m or 2g, not %r"
+                                 % (name.replace("_", "-"), found[name]))
+    for name, least in (("writer_cpus", None), ("reader_cpus", None),
+                        ("store_latency_ms", 0.0), ("store_mb_per_second", 0.0)):
+        value = found[name]
+        if type(value) not in (int, float) or not math.isfinite(value) or (
+                value <= 0 if least is None else value < least):
+            raise DrillError("--%s takes a number%s, not %r"
+                             % (name.replace("_", "-"),
+                                " above 0" if least is None else " that is not below 0", value))
+        found[name] = float(value)
+    return found
+
+
+def _fits(played: Iterable[Tuple[str, str, Dict[str, Any]]], limits: Dict[str, Any]) -> None:
+    """Refuse drills that the limits of a run cannot play: a disk that is filled has to
+    have a size, and a smaller one than the memory of its node, which it is part of; a
+    node that is squeezed has to have had more; and only the store is made slow or
+    full."""
+    for kind, target, options in played:
+        if kind in ("throttle", "store_full"):
+            if target != "store":
+                raise DrillError("only the store can be made slow or full, not %s" % (target,))
+            continue
+        if kind not in ("fill_disk", "squeeze"):
+            continue
+        for name in target.split(","):
+            role = "writer" if name.startswith("writer") else \
+                "reader" if name.startswith("reader") else None
+            if role is None:
+                raise DrillError("the drill %s is for writers and readers, not for %s"
+                                 % (kind, name))
+            if kind == "fill_disk":
+                flag = "writer_tmp_size" if role == "writer" else "reader_cache_size"
+                if not limits.get(flag):
+                    raise DrillError("the plan fills the disk of %s, which has a size only "
+                                     "with --%s" % (name, flag.replace("_", "-")))
+                if limit_bytes(limits[flag]) >= (limit_bytes(limits[role + "_memory"]) or 0):
+                    # The disk is memory of the node: it would be killed, not full.
+                    raise DrillError("the plan fills the disk of %s, which is memory of the "
+                                     "node: --%s %s is not less than the %s it has"
+                                     % (name, flag.replace("_", "-"), limits[flag],
+                                        limits[role + "_memory"]))
+            else:
+                wanted = limit_bytes(options.get("memory", ""))
+                has = limits[role + "_memory"]
+                if wanted is None or wanted >= (limit_bytes(has) or 0):
+                    raise DrillError("the plan squeezes %s to %s, which is not less than "
+                                     "the %s it has" % (name, options.get("memory"), has))
 
 
 # --------------------------------------------------------------------------- the truth
@@ -494,6 +712,28 @@ def sweep(args: Any) -> int:
     return 0
 
 
+def store(args: Any) -> int:
+    """What a drill asks the store, as one line of JSON: how it is (`weather`), or a
+    write, a read or a delete of an object of the drill's own. The request is signed
+    and sent once, so that what the store said is seen, and how long it took, and not
+    what a client makes of it after its attempts."""
+    from . import s3_standin
+
+    if args.do == "weather":
+        out = s3_standin.weather(args.endpoint)
+    else:
+        body = bytes(args.bytes) if args.do == "put" else b""
+        status, seconds, said = s3_standin.ask(args.endpoint, args.do.upper(),
+                                               "/%s/%s" % (BUCKET, args.key), body)
+        out = {"status": status, "seconds": round(seconds, 3),
+               "bytes": len(body) if args.do == "put" else len(said)}
+        code = re.search(rb"<Code>([A-Za-z0-9]{1,60})</Code>", said) if status >= 300 else None
+        if code is not None:
+            out["code"] = code.group(1).decode("ascii")
+    print(json.dumps(out), flush=True)
+    return 0
+
+
 _HEALTH = ("import json,sys,urllib.request\n"
            "bad=0\n"
            "for url in sys.argv[1:]:\n"
@@ -530,6 +770,56 @@ _BURN = ("import multiprocessing,sys,time\n"
          "[job.join() for job in jobs]\n"
          "if not all(job.exitcode == 0 for job in jobs): sys.exit(2)\n"
          "print('burn complete')\n")
+#: Fills the folder named with one file until the disk has no room, and says what it
+#: wrote and what was free before. The file stays: `_EMPTY` deletes it and says how
+#: large it still was.
+_FILL = ("import errno,json,os,sys\n"
+         "pad=os.path.join(sys.argv[1],sys.argv[2])\n"
+         "block=bytes(1<<20)\n"
+         "space=os.statvfs(sys.argv[1])\n"
+         "before=space.f_bavail*space.f_frsize\n"
+         "wrote,full=0,False\n"
+         "fd=os.open(pad,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)\n"
+         "try:\n"
+         "    for size in (1<<20,4096):\n"
+         "        while True:\n"
+         "            try:\n"
+         "                wrote+=os.write(fd,block[:size])\n"
+         "            except OSError as err:\n"
+         "                if err.errno!=errno.ENOSPC: raise\n"
+         "                full=True\n"
+         "                break\n"
+         "finally:\n"
+         "    os.close(fd)\n"
+         "space=os.statvfs(sys.argv[1])\n"
+         "print(json.dumps({'enospc':full,'bytes':wrote,'free':space.f_bavail*space.f_frsize,\n"
+         "                  'size':space.f_blocks*space.f_frsize,'before':before}))\n")
+_EMPTY = ("import json,os,sys\n"
+          "pad=os.path.join(sys.argv[1],sys.argv[2])\n"
+          "try:\n"
+          "    held=os.path.getsize(pad)\n"
+          "    os.unlink(pad)\n"
+          "except FileNotFoundError:\n"
+          "    held=None\n"
+          "space=os.statvfs(sys.argv[1])\n"
+          "print(json.dumps({'held':held,'gone':not os.path.exists(pad),\n"
+          "                  'free':space.f_bavail*space.f_frsize}))\n")
+#: What the kernel says of the memory of a container: its limit, what it holds, and
+#: how often it ran into the limit (`max`) and lost a process to it (`oom_kill`).
+_CGROUP = ("import json\n"
+           "def read(name):\n"
+           "    try:\n"
+           "        with open('/sys/fs/cgroup/'+name) as stream: return stream.read()\n"
+           "    except OSError:\n"
+           "        return ''\n"
+           "def number(text):\n"
+           "    return int(text) if text.strip().isdigit() else None\n"
+           "events={}\n"
+           "for line in read('memory.events').splitlines():\n"
+           "    words=line.split()\n"
+           "    if len(words)==2 and words[1].isdigit(): events[words[0]]=int(words[1])\n"
+           "print(json.dumps({'limit':number(read('memory.max')),\n"
+           "                  'used':number(read('memory.current')),'events':events}))\n")
 
 
 # --------------------------------------------------------------------------- the fleet
@@ -602,6 +892,9 @@ def _paired_plan(automatic: bool) -> List[Tuple[int, str, str, Dict[str, Any]]]:
 class Fleet(object):
     """The containers of one run, and what is done to them."""
 
+    #: Seconds the store is given to become what a drill told it to be.
+    store_seconds = 30.0
+
     def __init__(self, args: Any) -> None:
         self.args = args
         self.out = os.path.abspath(args.out)
@@ -626,6 +919,12 @@ class Fleet(object):
         self.readers = ["reader%d" % (n + 1,) for n in range(args.readers)]
         self.clients: List[str] = []
         self.limits: Dict[str, Tuple[float, str]] = {}
+        #: What a writer, a reader and the store are given throughout (`limits_of`).
+        self.allowed = limits_of(args)
+        #: Whether the store is started with a control file: `run` says so for a plan
+        #: that makes the store slow or full.
+        self.store_control = False
+        self._store_busy = threading.Lock()
         self.next_writer = 0
         self._lock = threading.Lock()
         self._events = os.path.join(self.out, "events.jsonl")
@@ -711,7 +1010,7 @@ class Fleet(object):
               cpus: Optional[float] = None, memory: Optional[str] = None,
               restart: bool = False, detach: bool = True, network: bool = True,
               mounts: Iterable[str] = (), env: Optional[Dict[str, str]] = None,
-              tree: bool = False) -> List[str]:
+              tree: bool = False, tmpfs: Iterable[str] = ()) -> List[str]:
         """`docker run ...` for one container of the fleet."""
         out = ["docker", "run", "--pull=never", "--no-healthcheck", "--name",
                self.prefix + name, "-d" if detach else "--rm"]
@@ -735,6 +1034,8 @@ class Fleet(object):
             out += ["-v", os.path.join(self.tree, "bench") + ":/drill/bench:ro"]
         for mount in mounts:
             out += ["-v", mount]
+        for disk in tmpfs:
+            out += ["--tmpfs", disk]
         merged = self.environment()
         if tree and self.args.code != "tree":
             merged["PYTHONPATH"] = "/work/src:/work"
@@ -801,16 +1102,42 @@ class Fleet(object):
         self.docker("network", "create", "--internal", self.network)
         self.mark("network", name=self.network, code=self.args.code, image=self.args.image)
         self.watch_memory()
-        self.start("store", ["-c", "from bench.harness.s3_standin import serve; "
-                             "serve('/bucket', %d, host='0.0.0.0').serve_forever()"
-                             % (STORE_PORT,)], alias="store", tree=True,
-                   mounts=[self.bucket + ":/bucket",
-                           self.raw + ":/bucket/%s/raw:ro" % (BUCKET,)])
+        command, mounts = self.store_words()
+        self.start("store", command, alias="store", tree=True, mounts=mounts)
         self.start("tools", ["-c", "import time; time.sleep(10**7)"])
         for number, name in enumerate(self.readers, 1):
             self.start_reader(name, number)
         if not self.wait_readers(60):
             raise DrillError("reader fleet did not become healthy")
+
+    def store_words(self) -> Tuple[List[str], List[str]]:
+        """The command of the store and what is mounted into it. The store is as slow
+        as the run was told (`--store-latency-ms`, `--store-mb-per-second`), and has a
+        control file when a drill of the plan is to change how it is."""
+        more = ""
+        if self.allowed["store_latency_ms"]:
+            more += ", latency_ms=%r" % (self.allowed["store_latency_ms"],)
+        if self.allowed["store_mb_per_second"]:
+            more += ", mb_per_second=%r" % (self.allowed["store_mb_per_second"],)
+        mounts = [self.bucket + ":/bucket", self.raw + ":/bucket/%s/raw:ro" % (BUCKET,)]
+        if self.store_control:
+            more += ", control='/control/%s'" % (STORE_CONTROL,)
+            mounts.append(self.control + ":/control:ro")
+        return ["-c", "from bench.harness.s3_standin import serve; "
+                      "serve('/bucket', %d, host='0.0.0.0'%s).serve_forever()"
+                % (STORE_PORT, more)], mounts
+
+    def disk(self, role: str) -> List[str]:
+        """The disk with a size of a writer (its temporary files) or of a reader (its
+        cache), as `docker run --tmpfs` takes it: none unless the run was given a size.
+        It is memory: what a node keeps there counts as memory the node holds."""
+        size = self.allowed["writer_tmp_size" if role == "writer" else "reader_cache_size"]
+        if not size:
+            return []
+        folder, mode = (WRITER_TMP, "exec,mode=1777") if role == "writer" \
+            else (READER_CACHE, "mode=0700")
+        return ["%s:rw,%s,size=%d,uid=%d,gid=%d" % (folder, mode, limit_bytes(size),
+                                                     NODE_USER, NODE_USER)]
 
     def start_reader(self, name: str, number: int) -> None:
         words = ["node", "search", "--listen", "0.0.0.0:%d" % (READER_PORT + number,),
@@ -825,8 +1152,9 @@ class Fleet(object):
             mounts = [self.control + ":/control:ro"]
         else:
             words = ["-m", "trailgrep"] + words
-        self.start(name, words, alias=name, cpus=READER_CPUS, memory=READER_MEMORY,
-                   restart=True, env=env, mounts=mounts)
+        self.start(name, words, alias=name, cpus=self.allowed["reader_cpus"],
+                   memory=self.allowed["reader_memory"], restart=True, env=env,
+                   mounts=mounts, tmpfs=self.disk("reader"))
 
     def reader_urls(self) -> List[str]:
         return ["http://%s:%d" % (name, READER_PORT + number)
@@ -853,7 +1181,9 @@ class Fleet(object):
             str(LEASE_SECONDS), "--watch", "--interval", "10"]
         env = {"TRAILGREP_NODE_METRICS_LISTEN": "0.0.0.0:8292"} if getattr(
             self.args, "monitor", False) else {}
-        self.start(name, words, cpus=WRITER_CPUS, memory=WRITER_MEMORY, restart=True, env=env)
+        self.start(name, words, cpus=self.allowed["writer_cpus"],
+                   memory=self.allowed["writer_memory"], restart=True, env=env,
+                   tmpfs=self.disk("writer"))
         return name
 
     def wait_index(self, seconds: float = 15.0) -> None:
@@ -919,6 +1249,7 @@ class Fleet(object):
                   targets=names)
         recovered = {}
         error = None
+        more: Dict[str, Any] = {}
         try:
             replacement = getattr(self, "_" + kind)(names, **options)
             if kind == "replace":
@@ -928,8 +1259,13 @@ class Fleet(object):
         except Exception as err:  # noqa: BLE001 - the plan goes on, the report says it
             # Docker timeout exceptions can contain the full environment.
             error = type(err).__name__
+            if kind in SHORTAGE_KINDS and isinstance(err, DrillError) \
+                    and not str(err).startswith("docker "):
+                # What a shortage drill says of itself names nodes and amounts only.
+                more["reason"] = str(err)[:200]
         self.mark("drill_end", phase=phase, kind=kind, target=target, error=error,
-                  states={name: self.state(name) for name in names}, recovered=recovered)
+                  states={name: self.state(name) for name in names}, recovered=recovered,
+                  **more)
 
     def _wait_targets(self, names: List[str]) -> dict:
         # Store and planner recovery are checked via live client queries and Docker.
@@ -1088,6 +1424,303 @@ class Fleet(object):
             if "oom" not in events.splitlines():
                 raise DrillError("no observed memory-pressure kill")
         self.mark("memory_pressure", targets=names)
+
+    # -- what is made scarce ---------------------------------------------------------------
+
+    def _asked(self, *words: str, timeout: float = 150.0) -> Dict[str, Any]:
+        """What the store answered a question of a drill (`store` below), asked from
+        the container that is there for looking at the fleet."""
+        try:
+            code, said = self.tool("python", "-m", "bench.harness.fleet_drills", "store",
+                                   "--endpoint", "http://store:%d" % (STORE_PORT,), *words,
+                                   timeout=timeout)
+            found = json.loads(said.strip().splitlines()[-1]) if code == 0 else None
+        except (subprocess.TimeoutExpired, ValueError, IndexError):
+            found = None
+        if not isinstance(found, dict):
+            raise DrillError("the store did not answer the drill")
+        return found
+
+    def _weather(self, wanted: Any = None) -> Dict[str, Any]:
+        """What the store says of itself, once `wanted` holds of it."""
+        until = time.monotonic() + self.store_seconds
+        while True:
+            said = self._asked("--do", "weather")
+            if wanted is None or wanted(said):
+                return said
+            if time.monotonic() >= until:
+                raise DrillError("the store did not become what the drill told it to be")
+            time.sleep(0.25)
+
+    def _tell_store(self, said: Optional[Dict[str, Any]]) -> None:
+        """Put the control file of the store in place, or take it away (None)."""
+        path = os.path.join(self.control, STORE_CONTROL)
+        if said is None:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            return
+        with open(path + ".new", "w") as out:
+            json.dump(said, out)
+        os.replace(path + ".new", path)
+
+    def _own_store(self, names: List[str]) -> str:
+        """The store for one drill that changes how it is: the name of an object of
+        the drill's own. The caller gives the store back (`_store_busy`)."""
+        if names != ["store"]:
+            raise DrillError("only the store can be made slow or full")
+        if not self.store_control:
+            raise DrillError("the store was started without a control file")
+        if not self._store_busy.acquire(False):
+            raise DrillError("the store is in another drill of its own")
+        return "drill/probe-" + os.urandom(4).hex()
+
+    def _throttle(self, names: List[str], hold: float = 30.0, mb_per_second: float = 0.0,
+                  latency_ms: float = 0.0) -> None:
+        """The store answers late and passes the bytes of every request slowly, as a
+        link with too little room does, and is what it was after `hold` seconds. Never
+        faster than the run has it throughout: of what the plan says and what the store
+        was started with, the slower. That it was slower is seen in what the store says
+        of itself and in a write of the drill's own, which is timed."""
+        key = self._own_store(names)
+        try:
+            before = self._weather()
+            if before.get("control") != "absent":
+                raise DrillError("the store is not as it was started")
+            latency = round(max(float(latency_ms), float(before["latency_ms"])), 3)
+            rates = [rate for rate in (float(mb_per_second), float(before["mb_per_second"]))
+                     if rate > 0]
+            rate = min(rates) if rates else 0.0
+            if (latency, rate) == (before["latency_ms"], before["mb_per_second"]):
+                raise DrillError("the store is that slow without the drill")
+            size = int(min(PROBE_BYTES, max(1.0, rate * (1 << 20)))) if rate else 1
+            expected = latency / 1000.0 + (size / (rate * (1 << 20)) if rate else 0.0)
+            if expected < PROVABLE_SECONDS:
+                raise DrillError("a pace that cannot be told from none")
+            first = self._asked("--do", "put", "--key", key, "--bytes", str(size))
+            if first.get("status") != 200:
+                raise DrillError("the store took no write before the drill")
+            restored = False
+            try:
+                self._tell_store({"latency_ms": latency, "mb_per_second": rate})
+                applied = self._weather(lambda said: (
+                    said.get("control"), said.get("latency_ms"), said.get("mb_per_second"))
+                    == ("applied", latency, rate))
+                probe = self._asked("--do", "put", "--key", key, "--bytes", str(size))
+                if probe.get("status") != 200 or not probe.get("seconds", 0) >= 0.8 * expected:
+                    raise DrillError("the store was not seen to be slower")
+                time.sleep(hold)
+                after = self._weather()
+                if (after.get("control"), after.get("latency_ms"), after.get("mb_per_second"),
+                        after.get("changes")) != ("applied", latency, rate,
+                                                  applied.get("changes")):
+                    raise DrillError("the pace of the store did not last")
+            finally:
+                self._tell_store(None)
+                try:
+                    self._weather(lambda said: said.get("control") == "absent")
+                    restored = True
+                except DrillError:
+                    pass
+                try:
+                    self._asked("--do", "delete", "--key", key)
+                except DrillError:
+                    pass
+            if not restored:
+                raise DrillError("the store kept the pace of the drill")
+        finally:
+            self._store_busy.release()
+        # The requests of the fleet that waited: the write of the drill was one more.
+        self.mark("shortage", kind="throttle", targets=names, proof={
+            "applied": {"latency_ms": latency, "mb_per_second": rate},
+            "probe_bytes": size, "seconds_before": first.get("seconds"),
+            "seconds": probe["seconds"], "expected_seconds": round(expected, 3),
+            "requests_slowed": after["slowed"] - applied["slowed"] - 1,
+            "seconds_waited": round(max(0.0, after["slowed_seconds"]
+                                        - applied["slowed_seconds"] - probe["seconds"]), 3),
+            "restored": True})
+
+    def _store_full(self, names: List[str], hold: float = 30.0) -> None:
+        """The store has no room for `hold` seconds: every write is refused with 507
+        and what is there is still read, listed and deleted. That it was full is seen
+        in a write of the drill's own that is refused, and that it has room again in
+        the same write when it is taken."""
+        key = self._own_store(names)
+        try:
+            before = self._weather()
+            if before.get("control") != "absent" or before.get("full") is not False:
+                raise DrillError("the store is not as it was started")
+            if self._asked("--do", "put", "--key", key, "--bytes", "16").get("status") != 200:
+                raise DrillError("the store took no write before the drill")
+            taken = None
+            try:
+                self._tell_store({"full": True})
+                applied = self._weather(lambda said: said.get("control") == "applied"
+                                        and said.get("full") is True)
+                refused = self._asked("--do", "put", "--key", key, "--bytes", "16")
+                read = self._asked("--do", "get", "--key", key)
+                if (refused.get("status"), read.get("status")) != (STORE_FULL_STATUS, 200):
+                    raise DrillError("the store was not seen to be full")
+                time.sleep(hold)
+                after = self._weather()
+                if after.get("full") is not True or after.get("changes") != applied.get(
+                        "changes"):
+                    raise DrillError("the store did not stay full")
+            finally:
+                self._tell_store(None)
+                try:
+                    self._weather(lambda said: said.get("control") == "absent"
+                                  and said.get("full") is False)
+                    taken = self._asked("--do", "put", "--key", key, "--bytes",
+                                        "16").get("status")
+                except DrillError:
+                    pass
+                try:
+                    self._asked("--do", "delete", "--key", key)
+                except DrillError:
+                    pass
+            if taken != 200:
+                raise DrillError("the store took no write after the drill")
+        finally:
+            self._store_busy.release()
+        # The write of the drill itself is one the store refused.
+        self.mark("shortage", kind="store_full", targets=names, proof={
+            "refused_status": refused["status"], "refused_code": refused.get("code"),
+            "read_status": read["status"], "restored_status": taken,
+            "writes_refused": after["full_refused"] - applied["full_refused"] - 1})
+
+    def _disk_of(self, name: str) -> str:
+        """Where in the container the disk of a node is that has a size."""
+        if name in self.writers and self.allowed["writer_tmp_size"]:
+            return WRITER_TMP
+        if name in self.readers and self.allowed["reader_cache_size"]:
+            return READER_CACHE
+        raise DrillError("%s has no disk with a size to fill" % (name,))
+
+    def _in_node(self, name: str, script: str, *words: str, timeout: float = 120.0) -> Dict[
+            str, Any]:
+        """What a script that runs in a node says: its last line, which is JSON, or
+        nothing when the node could not run it."""
+        try:
+            said = self.docker("exec", self.prefix + name, "python", "-c", script, *words,
+                               check=False, timeout=timeout)
+            found = json.loads(said.strip().splitlines()[-1])
+        except (subprocess.TimeoutExpired, ValueError, IndexError):
+            found = None
+        return found if isinstance(found, dict) else {}
+
+    def _fill_disk(self, names: List[str], hold: float = 30.0) -> None:
+        """The disk of a node is full: a file takes what was free, to the last block,
+        and is deleted after `hold` seconds. Only a disk that was given a size can be
+        filled (`--writer-tmp-size`, `--reader-cache-size`). That it was full is what
+        the write said that found no room, and that it stayed full is the file, which
+        is as large when it is deleted as when it was written. A disk the node had
+        filled itself is full as well: the file is then small, or empty."""
+        folders = dict((name, self._disk_of(name)) for name in names)
+        filled: Dict[str, Dict[str, Any]] = {}
+        emptied: Dict[str, Dict[str, Any]] = {}
+        try:
+            for name in names:
+                found = self._in_node(name, _FILL, folders[name], PAD, timeout=900)
+                if found.get("enospc") is not True or type(found.get("bytes")) is not int \
+                        or found["bytes"] < 0:
+                    raise DrillError("the disk of %s was not seen to be full" % (name,))
+                filled[name] = found
+            time.sleep(hold)
+        finally:
+            for name in names:
+                emptied[name] = self._in_node(name, _EMPTY, folders[name], PAD)
+        for name in names:
+            if emptied[name].get("gone") is not True:
+                raise DrillError("the disk of %s was not given back" % (name,))
+            if emptied[name].get("held") != filled[name]["bytes"]:
+                raise DrillError("the disk of %s did not stay full" % (name,))
+        self.mark("shortage", kind="fill_disk", targets=names, proof={"nodes": dict(
+            (name, {"folder": folders[name], "enospc": True, "bytes": filled[name]["bytes"],
+                    "size": filled[name].get("size"), "free_before": filled[name].get("before"),
+                    "free_when_full": filled[name].get("free"),
+                    "held": emptied[name]["held"], "gone": True,
+                    "free_after": emptied[name].get("free")}) for name in names)})
+
+    def _squeeze(self, names: List[str], hold: float = 30.0, memory: str = "512m") -> None:
+        """A node is given little memory for `hold` seconds, enough that it should
+        live, and then what it had. That the limit was in force is what Docker and the
+        kernel say of the container; whether the node was killed for its memory
+        meanwhile is written down and is no failure of the drill."""
+        wanted = limit_bytes(memory)
+        for name in names:
+            if wanted is None or name not in self.limits or wanted >= (
+                    limit_bytes(self.limits[name][1]) or 0):
+                raise DrillError("%s cannot be squeezed to %s" % (name, memory))
+        before = dict((name, self.state(name)) for name in names)
+        if not all(_running(state) for state in before.values()):
+            raise DrillError("memory target was not running")
+        since = "%.9f" % time.time()
+        changed: List[str] = []
+        seen: Dict[str, Dict[str, Any]] = dict(
+            (name, {"before": self._in_node(name, _CGROUP, timeout=30)}) for name in names)
+        killed = set()
+        lasted = True
+        try:
+            for name in names:
+                self.docker("update", "--memory", memory, "--memory-swap", memory,
+                            self.prefix + name)
+                changed.append(name)
+            for name in names:
+                if self._inspect(name, ".HostConfig.Memory") != str(wanted):
+                    raise DrillError("memory limit did not change")
+                seen[name]["start"] = self._in_node(name, _CGROUP, timeout=30)
+                if seen[name]["start"].get("limit") not in (None, wanted):
+                    raise DrillError("the kernel did not take the memory limit")
+            until = time.monotonic() + hold
+            while time.monotonic() < until:
+                for name in names:
+                    if self.state(name).get("oom_killed") is True:
+                        killed.add(name)
+                time.sleep(1.0)
+            for name in names:
+                seen[name]["end"] = self._in_node(name, _CGROUP, timeout=30)
+                lasted = lasted and self._inspect(name, ".HostConfig.Memory") == str(wanted)
+        finally:
+            failed = []
+            for name in changed:
+                had = self.limits[name][1]
+                try:
+                    self.docker("update", "--memory-swap", had, "--memory", had,
+                                self.prefix + name)
+                    if not self.state(name).get("running"):
+                        self.docker("start", self.prefix + name)
+                except DrillError:
+                    failed.append(name)
+        if failed or not all(self._inspect(name, ".HostConfig.Memory")
+                             == str(limit_bytes(self.limits[name][1])) for name in names):
+            raise DrillError("memory limit was not given back")
+        if not lasted:
+            raise DrillError("memory limit did not last")
+        proof: Dict[str, Any] = {}
+        for name in names:
+            # A quick restart can reset State.OOMKilled before the next look.
+            events = self.docker("events", "--since", since, "--until", "%.9f" % time.time(),
+                                 "--filter", "container=" + self.prefix + name, "--filter",
+                                 "event=oom", "--format", "{{.Action}}", check=False,
+                                 timeout=10)
+            if "oom" in events.splitlines():
+                killed.add(name)
+            start, end = seen[name].get("start") or {}, seen[name].get("end") or {}
+            reached = None
+            if name not in killed and "max" in (start.get("events") or {}) \
+                    and "max" in (end.get("events") or {}):
+                reached = end["events"]["max"] - start["events"]["max"]
+            proof[name] = {
+                "limit_bytes": wanted, "kernel_limit": start.get("limit"),
+                "restored_bytes": limit_bytes(self.limits[name][1]),
+                "used_before": (seen[name].get("before") or {}).get("used"),
+                "used_at_start": start.get("used"), "used_at_end": end.get("used"),
+                "times_at_the_limit": reached, "oom_killed": name in killed,
+                "restarts": (self.state(name).get("restarts") or 0)
+                - (before[name].get("restarts") or 0)}
+        self.mark("shortage", kind="squeeze", targets=names, proof={"nodes": proof})
 
     def _disconnect(self, names: List[str], hold: float = 30.0) -> None:
         for name in names:
@@ -1250,7 +1883,9 @@ class Fleet(object):
                                    + self.job_words() + ["--workers", "1",
                                                          "--lease-seconds",
                                                          str(LEASE_SECONDS)],
-                                   cpus=WRITER_CPUS, memory=WRITER_MEMORY)
+                                   cpus=self.allowed["writer_cpus"],
+                                   memory=self.allowed["writer_memory"],
+                                   tmpfs=self.disk("writer"))
             try:
                 report = json.loads(said[said.index("{"):])
             except ValueError:
@@ -1352,6 +1987,8 @@ def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str,
                                            List[Tuple[str, str, Dict[str, Any]]]]:
     """The two plans of a run. `standard`: as written above. `smoke`: the short ones.
     `store-away`: the store goes away, for longer than five attempts of a request wait.
+    `shortage`: the store slow and without room, disks full and memory tight, with three
+    of the standard drills in between; `shortage-smoke`: the same on a few files.
     `shuffled`: the standard drills in another order and on other nodes, by `seed`. Two
     drills on the same node never overlap (the later one waits for the earlier one to
     end), and a writer that was replaced is not named again; a drill on every writer
@@ -1362,6 +1999,10 @@ def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str,
         return list(INGEST_PLAN), list(SEARCH_PLAN)
     if name == "store-away":
         return list(AWAY_INGEST_PLAN), list(AWAY_SEARCH_PLAN)
+    if name == "shortage":
+        return list(SHORTAGE_INGEST_PLAN), list(SHORTAGE_SEARCH_PLAN)
+    if name == "shortage-smoke":
+        return list(SHORTAGE_SMOKE_INGEST_PLAN), list(SHORTAGE_SMOKE_SEARCH_PLAN)
     if name != "shuffled":
         raise DrillError("no plan is called %r" % (name,))
     rng = random.Random(seed)
@@ -1437,11 +2078,21 @@ def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
     wanted = set(word.strip() for word in (kinds or "").split(",") if word.strip())
     if not wanted:
         return ingest, search
-    known = set(line[1] for line in INGEST_PLAN) | set(line[0] for line in SEARCH_PLAN)
+    known = set(line[1] for line in INGEST_PLAN) | set(line[0] for line in SEARCH_PLAN) \
+        | set(SHORTAGE_KINDS)
     if wanted - known:
         raise DrillError("no drill is called %s" % (", ".join(sorted(wanted - known)),))
     return ([line for line in ingest if line[1] in wanted],
             [line for line in search if line[0] in wanted])
+
+
+def _played(ingest: Iterable[Tuple[float, str, str, Dict[str, Any]]],
+            search: Iterable[Tuple[str, str, Dict[str, Any]]],
+            phases: Iterable[str]) -> List[Tuple[str, str, Dict[str, Any]]]:
+    """The drills of the two plans that a run with these phases plays."""
+    phases = list(phases)
+    return ([tuple(line[1:]) for line in ingest] if "ingest-drills" in phases else []) \
+        + ([tuple(line) for line in search] if "search" in phases else [])
 
 
 def _runtime(fleet: Fleet) -> dict:
@@ -1481,19 +2132,26 @@ def run(args: Any) -> int:
         plan_name = "paired-auto" if automatic else "paired"
         ingest_plan, search_plan = _paired_plan(automatic), []
     fleet = Fleet(args)
+    phases = args.phases.split(",")
+    # A plan that the limits of the run cannot play is refused before anything starts.
+    played = _played(ingest_plan, search_plan, phases)
+    _fits(played, fleet.allowed)
+    fleet.store_control = any(kind in ("throttle", "store_full") for kind, _, _ in played)
     runtime = _runtime(fleet)
     revision = runtime["commit"]
     os.makedirs(args.out)
     fleet.environment()         # refuses a setting of the harness before anything starts
-    phases = args.phases.split(",")
+    written = {"plan": plan_name, **runtime, "merge_kills": args.merge_kills,
+               "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only,
+               "set": _public_settings(given),
+               "ingest": ingest_plan,
+               "search": search_plan, "phases": phases, "code": args.code,
+               "image": args.image, "writers": args.writers, "readers": args.readers}
+    if fleet.allowed != limits_of(None):
+        # A run with the limits it always had says nothing of them, as it always did.
+        written["limits"] = fleet.allowed
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": plan_name, **runtime, "merge_kills": args.merge_kills,
-                   "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only,
-                   "set": _public_settings(given),
-                   "ingest": ingest_plan,
-                   "search": search_plan, "phases": phases, "code": args.code,
-                   "image": args.image, "writers": args.writers, "readers": args.readers},
-                  out, indent=1)
+        json.dump(written, out, indent=1)
     root = Path(fleet.out)
     fleet.mark("revision", commit=revision, plan_sha256=provenance.checksum(root / "plan.json"))
     try:
@@ -1755,6 +2413,10 @@ def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: l
         ingest, search = only_kinds(*plan_of(plan["plan"], plan["seed"]), kinds=plan["only"])
     if json.loads(json.dumps([ingest, search])) != [plan["ingest"], plan["search"]]:
         hard.append("plan does not match its named drill schedule")
+    try:
+        _fits(_played(ingest, search, phases), _limits(plan))
+    except DrillError:
+        hard.append("the plan does not fit the limits of the run")
     expected = [("ingest", *x[1:]) for x in ingest if "ingest-drills" in phases]
     expected += [("search", *x) for x in search if "search" in phases]
     observed = [(e["phase"], e["kind"], e["target"], e["options"]) for e in events["drill_start"]]
@@ -1815,6 +2477,108 @@ def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: l
             hard.append(who + " did not verify the final count")
         if "search" in phases and not any(events["search_start"][0]["t"] <= r["at"] <= end for r in own):
             hard.append(who + " has no verified search coverage")
+
+
+def _limits(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """The limits a run had: what its plan wrote down, or, when it wrote nothing, what
+    a run always had. DrillError: what it wrote down is not what a run writes."""
+    written = plan.get("limits")
+    if written is None:
+        return limits_of(None)
+    if not isinstance(written, dict) or set(written) != set(limits_of(None)):
+        raise DrillError("not the limits of a run")
+    found = limits_of(argparse.Namespace(**written))
+    if found != written:
+        raise DrillError("not the limits of a run")
+    return found
+
+
+def _proved(kind: str, proof: Dict[str, Any], options: Dict[str, Any],
+            targets: List[str]) -> bool:
+    """Whether what a drill wrote down shows the shortage its plan asked for."""
+    if kind == "throttle":
+        applied = proof["applied"]
+        latency, rate = float(applied["latency_ms"]), float(applied["mb_per_second"])
+        asked = float(options.get("mb_per_second", 0.0))
+        expected = latency / 1000.0 + (proof["probe_bytes"] / (rate * (1 << 20))
+                                       if rate > 0 else 0.0)
+        return (latency >= float(options.get("latency_ms", 0.0))
+                and (asked <= 0 or 0 < rate <= asked) and expected >= PROVABLE_SECONDS
+                and proof["seconds"] >= 0.8 * expected
+                and proof["seconds"] > proof["seconds_before"] and proof["restored"] is True)
+    if kind == "store_full":
+        return (proof["refused_status"] == STORE_FULL_STATUS and proof["read_status"] == 200
+                and proof["restored_status"] == 200
+                and type(proof["writes_refused"]) is int and proof["writes_refused"] >= 0)
+    nodes = proof["nodes"]
+    if sorted(nodes) != sorted(targets):
+        return False
+    if kind == "fill_disk":
+        return all(node["enospc"] is True and type(node["bytes"]) is int and node["bytes"] >= 0
+                   and node["held"] == node["bytes"] and node["gone"] is True
+                   for node in nodes.values())
+    wanted = limit_bytes(options["memory"])
+    return wanted is not None and all(
+        node["limit_bytes"] == wanted and node["kernel_limit"] in (None, wanted)
+        and type(node["restored_bytes"]) is int and node["restored_bytes"] > wanted
+        and type(node["oom_killed"]) is bool for node in nodes.values())
+
+
+def _check_shortage(start: Dict[str, Any], end: Dict[str, Any], proofs: List[Dict[str, Any]],
+                    hard: List[str]) -> Optional[Dict[str, Any]]:
+    """A drill that makes something scarce writes down that it was scarce, once and
+    while the drill ran: without that, or when it shows something else than the plan
+    asked for, the drill was not done."""
+    kind, targets = start["kind"], start.get("targets")
+    own = [proof for proof in proofs if proof.get("kind") == kind
+           and proof.get("targets") == targets and start["t"] <= proof["t"] <= end["t"]]
+    if len(own) != 1 or not isinstance(own[0].get("proof"), dict):
+        hard.append("no proof of the shortage %s on %s" % (kind, start["target"]))
+        return None
+    try:
+        good = _proved(kind, own[0]["proof"], start["options"], targets)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        good = False
+    if not good:
+        hard.append("the shortage %s on %s was not what the plan asked for"
+                    % (kind, start["target"]))
+        return None
+    return own[0]["proof"]
+
+
+def _shortages(drills: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What the shortages of a run came to, of the drills whose proof held."""
+    out: Dict[str, Any] = {"requests_the_store_slowed": 0, "seconds_they_waited": 0.0,
+                           "writes_a_full_store_refused": 0, "bytes_that_filled_a_disk": {},
+                           "squeezed": [], "killed_for_memory_while_squeezed": []}
+    for item in drills:
+        proof = item.get("shortage")
+        if not isinstance(proof, dict):
+            continue
+        if item["kind"] == "throttle":
+            if type(proof.get("requests_slowed")) is int:
+                out["requests_the_store_slowed"] += proof["requests_slowed"]
+            if type(proof.get("seconds_waited")) in (int, float):
+                out["seconds_they_waited"] = round(
+                    out["seconds_they_waited"] + proof["seconds_waited"], 3)
+        elif item["kind"] == "store_full":
+            out["writes_a_full_store_refused"] += proof["writes_refused"]
+        else:
+            for name, node in sorted(proof["nodes"].items()):
+                if item["kind"] == "fill_disk":
+                    filled = out["bytes_that_filled_a_disk"]
+                    filled[name] = filled.get(name, 0) + node["bytes"]
+                    continue
+                out["squeezed"].append({
+                    "node": name, "phase": item["phase"], "limit_bytes": node["limit_bytes"],
+                    "used_before": node.get("used_before"),
+                    "used_at_start": node.get("used_at_start"),
+                    "used_at_end": node.get("used_at_end"),
+                    "times_at_the_limit": node.get("times_at_the_limit"),
+                    "oom_killed": node["oom_killed"], "restarts": node.get("restarts")})
+                if node["oom_killed"] and name not in out["killed_for_memory_while_squeezed"]:
+                    out["killed_for_memory_while_squeezed"].append(name)
+    return out
 
 
 def _fleet_health(plan, events, hard):
@@ -1881,6 +2645,81 @@ def _check_recovered(start, end, plan, events, hard):
             if name.startswith(("writer", "reader")) and not _ready(
                     end.get("recovered", {}).get(name, {})):
                 hard.append("missing post-fault readiness for " + name)
+
+
+#: What a writer may say in the `errors` of its report and still have done its part: a
+#: lease that ended while its holder was held up (paused, cut off, behind a slow store).
+#: The part is another node's then, which goes on from what is written down, so the
+#: writer stays `ok`. These are the texts of `trailgrep.cluster.ingestnode`: the part
+#: that was lost, and what a batch says that was on its way when the lease ended.
+LEASE_NOTICE = re.compile(
+    r"the lease of part [0-9]+ was lost"
+    r"|(?:ingest stopped at \S+: )?_Halted: the lease ended "
+    r"(?:before|while saving) the publication checkpoint")
+#: And, only in a run whose plan makes the store full, the write the store refused
+#: then, as `trailgrep.aws.s3.S3Error` says it: the code and the status.
+STORE_FULL_NOTICE = "XMinioStorageFull (HTTP %d)" % (STORE_FULL_STATUS,)
+#: The logs that hold the reports of writers: of a writer of the fleet (`keep_log`),
+#: and of one that was started once more when nothing was left (`once`).
+_REPORT_LOG = re.compile(r"(?:writer|again)[0-9]+[.](?:log|out)")
+#: A list of errors that is not empty, as text: what is asked where no report can be
+#: read around it.
+_ERRORS_SAID = re.compile(r'"errors"\s*:\s*\[\s*(?![\s\]])')
+
+
+def _reports(text: str) -> List[Tuple[Dict[str, Any], int, int]]:
+    """The reports in what a writer printed, each with where it begins and ends: a JSON
+    object that has `errors`. A writer that was started again prints one more, and what
+    it said on the standard error stands between them."""
+    found, decoder = [], json.JSONDecoder()
+    at = text.find("{")
+    while at >= 0:
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            at = text.find("{", at + 1)
+            continue
+        if isinstance(value, dict) and "errors" in value:
+            found.append((value, at, end))
+        at = text.find("{", end)
+    return found
+
+
+def _writer_said(text: str, store_full: bool) -> Tuple[int, int, int]:
+    """What the reports in the log of a writer come to: how many of them fail the run,
+    and how many notices of a lost lease and of a full store they hold.
+
+    A report fails the run when it is not `ok`, or when it names an error that is no
+    such notice; a write the store refused is one only when `store_full`. So does a list
+    of errors that is in no report that can be read: one that was cut short, or that
+    stands inside something else."""
+    bad = lease = full = 0
+    last, apart = 0, []
+    for report, begin, end in _reports(text):
+        apart.append(text[last:begin])
+        last = end
+        errors = report["errors"]
+        fine = (report.get("ok") is True and isinstance(errors, list)
+                and len(_ERRORS_SAID.findall(text, begin, end)) == (1 if errors else 0))
+        for said in errors if isinstance(errors, list) else ():
+            if isinstance(said, str) and LEASE_NOTICE.fullmatch(said):
+                lease += 1
+            elif isinstance(said, str) and store_full and STORE_FULL_NOTICE in said:
+                full += 1
+            else:
+                fine = False
+        bad += not fine
+    apart.append(text[last:])
+    return bad + sum(len(_ERRORS_SAID.findall(piece)) for piece in apart), lease, full
+
+
+def _makes_store_full(plan: Dict[str, Any]) -> bool:
+    """Whether a drill that a run with this plan plays leaves the store without room."""
+    try:
+        return any(line[0] == "store_full" for line in
+                   _played(plan["ingest"], plan["search"], plan["phases"]))
+    except (KeyError, TypeError, IndexError):
+        return False
 
 
 def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
@@ -2087,6 +2926,13 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                 item["ready"] = sorted(event.get("recovered", {}))
             if plan.get("plan") == "standard":
                 _client_coverage(begun, event, by_client, hard)
+            if event["kind"] in SHORTAGE_KINDS and event.get("error", True) is None:
+                item["shortage"] = _check_shortage(begun, event, by_action["shortage"], hard)
+                if event["kind"] == "squeeze" and item["shortage"]:
+                    for name, node in sorted(item["shortage"]["nodes"].items()):
+                        if node["oom_killed"]:
+                            notes.append("%s was killed for its memory while it was squeezed "
+                                         "to %s" % (name, begun["options"].get("memory")))
             duration = event["t"] - begun["t"]
             options = begun["options"]
             minimum = options.get("hold", options.get("back_after", options.get("between", 0)))
@@ -2094,8 +2940,12 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                 hard.append("drill shorter than requested " + event["target"])
             item.update(_window(records, begun["t"], event["t"] + SETTLE_SECONDS))
             if "error" not in event or event["error"] is not None or not item["ok"]:
+                why = event["error"]
+                if event["kind"] in SHORTAGE_KINDS and isinstance(event.get("reason"), str):
+                    why = "%s (%s)" % (why, event["reason"][:200])
+                    item["reason"] = event["reason"][:200]
                 hard.append("the drill %s on %s could not be done as planned: %s"
-                             % (event["kind"], event["target"], event["error"]))
+                             % (event["kind"], event["target"], why))
             drills.append(item)
     if starts:
         hard.append("unfinished drills")
@@ -2122,20 +2972,30 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if firsts and all(first is not None for first in firsts):
             converged = round(max(firsts) - complete, 1)
     traces: Dict[str, int] = {}
-    writer_errors = {}
+    writer_errors: Dict[str, int] = {}
+    lease_notices: Dict[str, int] = {}
+    store_full_notices: Dict[str, int] = {}
+    store_full = _makes_store_full(plan)
     for name in sorted(os.listdir(logs)):
+        reports = bool(_REPORT_LOG.fullmatch(name))
+        if not reports and not name.endswith((".log", ".err")):
+            continue
+        with open(os.path.join(logs, name), errors="replace") as stream:
+            text = stream.read()
         if name.endswith((".log", ".err")):
-            with open(os.path.join(logs, name), errors="replace") as stream:
-                text = stream.read()
-                count = text.count("Traceback (most recent call last)")
-                # Structured writer output may contain several reports after restarts.
-                # Never copy exception text or paths into the public summary.
-                if re.fullmatch(r"writer[0-9]+[.]log", name):
-                    errors = len(re.findall(r'"errors"\s*:\s*\[\s*(?![\s\]])', text))
-                    if errors:
-                        writer_errors[name] = errors
+            count = text.count("Traceback (most recent call last)")
             if count:
                 traces[name] = count
+        if reports:
+            # A writer prints one report each time it ends, and a fleet writer may have
+            # been started again. Every one is read: it has to be `ok`, and what it
+            # names in `errors` has to be a notice that is expected of this run.
+            # Never copy exception text or paths into the public summary: only counts.
+            bad, lease, full = _writer_said(text, store_full)
+            for counts, number in ((writer_errors, bad), (lease_notices, lease),
+                                   (store_full_notices, full)):
+                if number:
+                    counts[name] = number
     if writer_errors:
         hard.append("writer reported one or more errors")
     if traces:
@@ -2160,6 +3020,18 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         "tracebacks_in_logs": traces,
         "most_memory_bytes": dict(sorted(peaks.items())),
     }
+    # What only a run with other limits or with shortages has: a run without them says
+    # what it always said, and nothing more.
+    if plan.get("limits") is not None:
+        summary["limits"] = plan["limits"]
+    if any(item["kind"] in SHORTAGE_KINDS for item in drills):
+        summary["shortage"] = _shortages(drills)
+    # The notices in the reports of writers, by log: a lease that was lost, and in a run
+    # that made the store full, a write it refused. They fail nothing and are counted.
+    if lease_notices:
+        summary["writer_lease_notices"] = lease_notices
+    if store_full_notices:
+        summary["writer_store_full_notices"] = store_full_notices
     report = {"passed": not hard, "hard_failures": hard, "notes": notes, "summary": summary,
               "commit": plan.get("commit"), "plan": plan.get("plan"),
               "phases": plan.get("phases"), "only": plan.get("only"),
@@ -2204,7 +3076,27 @@ def _parser() -> argparse.ArgumentParser:
     fleet.add_argument("--readers", type=int, default=3)
     fleet.add_argument("--reader-workers", type=int, default=8)
     fleet.add_argument("--plan", default="standard",
-                       help="standard, shuffled (with --seed), store-away or smoke")
+                       help="standard, shuffled (with --seed), store-away, shortage, "
+                            "smoke or shortage-smoke")
+    fleet.add_argument("--writer-memory", default=WRITER_MEMORY, metavar="AMOUNT",
+                       help="what a writer may hold, as docker run takes it (%(default)s)")
+    fleet.add_argument("--reader-memory", default=READER_MEMORY, metavar="AMOUNT",
+                       help="what a reader may hold (%(default)s)")
+    fleet.add_argument("--writer-cpus", type=float, default=WRITER_CPUS,
+                       help="the processors of a writer (%(default)s)")
+    fleet.add_argument("--reader-cpus", type=float, default=READER_CPUS,
+                       help="the processors of a reader (%(default)s)")
+    fleet.add_argument("--store-latency-ms", type=float, default=0.0,
+                       help="the store waits this long before every answer, throughout")
+    fleet.add_argument("--store-mb-per-second", type=float, default=0.0,
+                       help="the bytes of every request to the store pass at this rate, "
+                            "throughout; 0 for no limit")
+    fleet.add_argument("--writer-tmp-size", default=None, metavar="AMOUNT",
+                       help="a writer has its temporary files on a disk of this size "
+                            "(a tmpfs at %s)" % (WRITER_TMP,))
+    fleet.add_argument("--reader-cache-size", default=None, metavar="AMOUNT",
+                       help="a reader has its cache on a disk of this size (a tmpfs at "
+                            "%s)" % (READER_CACHE,))
     fleet.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                        help="a TRAILGREP_ setting for every node and client of the fleet, "
                             "as TRAILGREP_BUCKET_ATTEMPTS=8; may be given several times")
@@ -2250,6 +3142,12 @@ def _parser() -> argparse.ArgumentParser:
     sweeps = commands.add_parser("sweep")
     sweeps.add_argument("--engine-url", required=True)
     sweeps.add_argument("--index", required=True)
+
+    stores = commands.add_parser("store")
+    stores.add_argument("--endpoint", required=True)
+    stores.add_argument("--do", required=True, choices=("weather", "put", "get", "delete"))
+    stores.add_argument("--key", default="drill/probe")
+    stores.add_argument("--bytes", type=int, default=1)
     return parser
 
 
@@ -2270,7 +3168,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.words and args.words[0] == "--":
             args.words = args.words[1:]
         return reader(args)
-    return {"client": client, "audit": audit, "sweep": sweep}[args.command](args)
+    return {"client": client, "audit": audit, "sweep": sweep, "store": store}[
+        args.command](args)
 
 
 if __name__ == "__main__":
