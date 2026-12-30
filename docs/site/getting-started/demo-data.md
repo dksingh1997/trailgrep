@@ -453,6 +453,12 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   rules are evaluated four times per rule window, not at every scheduled run, so a few
   alerts that two live weeks would raise more than once appear once. Nothing is sent to
   sinks.
+- The same holds for the work on the alerts. The demo acknowledges and closes its alerts
+  the way a request does, as of the time each change would have been made, but it sends
+  no [resolve notification](../detections/sinks.md). Sinks of your own that are switched
+  on hear nothing while the demo is loaded. After the load a demo alert is an alert like
+  any other: when you close one yourself, a sink of yours that supports resolve
+  notifications is told, although it was never sent that alert.
 - Five rules that compare with a list they build in a subsearch, or with a
   threat-intelligence list, are not replayed: `okta.admin-console-first-access`,
   `google-workspace.oauth-app-first-seen`, `network.dns.newly-seen-domain`,

@@ -1094,7 +1094,8 @@ class DetectService(object):
 
     # -- alerts ------------------------------------------------------------------
 
-    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
+    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                     notify: bool = True, now: Optional[float] = None
                      ) -> Optional[Dict[str, Any]]:
         """Apply a triage change to an alert. None when there is no such alert.
 
@@ -1107,10 +1108,10 @@ class DetectService(object):
         that is in another case. Nothing of the change is kept then.
 
         This is the one place where an alert is closed (the routes for one alert and
-        for several, a playbook step, and the server itself in `clear_system` all come
-        here), so it is where the sinks are told: a change that closes an alert that
-        was not closed hands it to the delivery queue as a resolve. Closing a closed
-        alert changes no status and tells nobody.
+        for several, a playbook step, the server itself in `clear_system` and the demo
+        data all come here), so it is where the sinks are told: a change that closes an
+        alert that was not closed hands it to the delivery queue as a resolve. Closing
+        a closed alert changes no status and tells nobody.
 
         The close and the row of its resolve in the delivery journal are one write
         transaction of the store, the way an alert is opened (`delivery.raise_alert`):
@@ -1119,13 +1120,21 @@ class DetectService(object):
         that is closed and that no sink will be told about. The status the alert had
         is read inside that transaction, so of two closes at the same moment (two
         requests, two processes) one finds the alert open and queues the resolve; the
-        other waits for it, finds the alert closed and queues nothing."""
-        if not isinstance(changes, dict) or changes.get("status") != "closed":
-            return self._change_alert(alert_id, changes, actor)
+        other waits for it, finds the alert closed and queues nothing.
+
+        `notify=False` and `now` are for the demo data alone (`trailgrep.demo.activity`).
+        Its alerts are two weeks of history that no sink was ever sent, worked as of
+        the time somebody would have worked them: `now` is that moment, in epoch
+        seconds, instead of this service's clock, and with `notify=False` a close
+        writes no resolve and tells no sink, as the demo promises of everything it
+        loads. A request cannot ask for either: the routes and the playbook step pass
+        the changes and the actor, nothing else."""
+        if not notify or not isinstance(changes, dict) or changes.get("status") != "closed":
+            return self._change_alert(alert_id, changes, actor, now)
         handed = None
         with self.deliverer.transaction():
             before = self.detections.get_alert(alert_id)
-            alert = self._change_alert(alert_id, changes, actor)
+            alert = self._change_alert(alert_id, changes, actor, now)
             if alert is not None and before is not None \
                     and before.get("status") != "closed" and alert.get("status") == "closed":
                 handed = self._closed(alert)
@@ -1139,14 +1148,16 @@ class DetectService(object):
                           "%s: %s" % (alert.get("id"), type(err).__name__, err))
         return alert
 
-    def _change_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
-                      ) -> Optional[Dict[str, Any]]:
+    def _change_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """The change of `update_alert` itself: the alert alone, or the alert and its
-        case in one store transaction."""
+        case in one store transaction. It is stamped with `now`, or with this service's
+        clock when that is None."""
+        moment = self.now() if now is None else float(now)
         cases = getattr(self.app, "services", None) or {}
         move = getattr(cases.get("cases"), "move_alert", None)
         if not isinstance(changes, dict) or "case_id" not in changes or not callable(move):
-            return self.detections.update_alert(alert_id, changes, actor, self.now())
+            return self.detections.update_alert(alert_id, changes, actor, moment)
         from trailgrep.store.errors import StoreError
         from .store import AlertError
         case_id = changes["case_id"]
@@ -1163,7 +1174,7 @@ class DetectService(object):
                     raise
                 raise AlertError(err.message, "case_id", err.status)
             if rest:
-                return self.detections.update_alert(alert_id, rest, actor, self.now())
+                return self.detections.update_alert(alert_id, rest, actor, moment)
             return self.detections.get_alert(alert_id)
 
     def _closed(self, alert: Dict[str, Any]

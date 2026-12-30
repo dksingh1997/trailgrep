@@ -472,6 +472,10 @@ record per sink with `action` set to `resolve`. A sink whose routing does not ta
 alert skips the notification with the same reason as the alert. A notification that
 waited when the server stopped or was killed is sent after the next start.
 
+The [demo data](../getting-started/demo-data.md) is the one exception. Its alerts are
+two weeks of history that no sink was sent, and the ones it closes while it is loaded
+are closed without a notification.
+
 The close and its notification are written to the metadata store together. A server that
 is killed while an alert is being closed leaves the alert closed with its notification
 waiting, or leaves the alert as it was. It never leaves a closed alert that no sink will
