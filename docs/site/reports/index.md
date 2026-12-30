@@ -168,6 +168,21 @@ engine cannot count them, the numbers read `10 of at least 11 rows`: `at_least` 
 `true`, and the columns of the CSV file are `rows_returned_at_least` and
 `rows_left_out_at_least`.
 
+A drawing can leave groups out too, and the page says which it keeps, because that
+differs by chart: `Not all of the result is drawn.` followed by the rule of the chart.
+A chart over time keeps the series with the largest totals, a pie the largest slices
+and a map table the countries with the largest values. A chart over names keeps the
+first groups the query returned, and a heatmap the first columns the query returned
+and the rows with the largest totals, so sort the query to choose them. The table
+under the chart holds every row the section kept.
+
+A single number made from a result with several rows is the number of the first row.
+The page says `This number is from the first of the 8 rows the query returned.`, the
+summary line reads `1 (the first of 8 rows)`, and `total_rows` on the part's data holds
+the count. Where the section also kept its limit of the rows, the line reads
+`1 (the first row, 3 of 8 rows kept)`. In a dashboard section such a panel is a part that keeps one row of
+several, so it is listed in `cut` like a table that shows some of its rows.
+
 A run that kept its limit of rows is not a failure. It is delivered, and it says so
 everywhere. A result that does not cover every matching event is a failure: see
 "Results that are not complete" under "Runs".
@@ -465,7 +480,10 @@ A report with such a part is not a success:
 - `incomplete` on the run lists every such part: `id`, `title`, `code` and `message`.
   `code` is `partial_result`, `unverified_publication` (segments were left out), or
   `lower_bound` (a single number that counts the events that were read, where more
-  match and the engine cannot count them). `errors` counts these parts too.
+  match and nothing counted them: a filter the engine cannot count on its own, or a
+  query with a stage after its filter, cut at the section's limit). The page prints
+  `at least` above such a number and the summary line reads `at least 3`. End the
+  query with `| count` and the number is the count. `errors` counts these parts too.
 - The run is not delivered, as for any failed run.
 - The output is kept and marked. The HTML page prints `Incomplete:` and the reason
   above the part, in the place and color of a failure. The JSON document carries

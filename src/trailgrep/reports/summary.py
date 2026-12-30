@@ -144,9 +144,18 @@ def headline(section: Mapping[str, Any]) -> str:
                            rows_said(rows, returned, bound) if returned > rows
                            else _plural(rows, "row"))
     elif len(blocks) == 1 and blocks[0].get("kind") == "stat" and not failed:
-        text = number((blocks[0].get("data") or {}).get("value"))
+        data = blocks[0].get("data") or {}
+        text = number(data.get("value"))
+        if data.get("at_least") is True:
+            text = "at least " + text       # the events that were read, and more match
         cut = blocks[0].get("cut")
-        if returned > rows and isinstance(cut, Mapping) and cut.get("figure") is True:
+        several = data.get("total_rows")
+        if isinstance(several, int) and not isinstance(several, bool) and several > 1:
+            # The number is the first row's of a result with several rows. Where the
+            # section kept its limit of them, the line says that as well.
+            text += " (the first row, %s kept)" % rows_said(rows, returned, bound) \
+                if returned > rows else " (the first of %s)" % _plural(several, "row")
+        elif returned > rows and isinstance(cut, Mapping) and cut.get("figure") is True:
             # The number was worked out from the rows the section kept. (A count of
             # events is the engine's own, whatever the limit, and says nothing here.)
             text += " (from the first %s)" % rows_said(rows, returned, bound)
