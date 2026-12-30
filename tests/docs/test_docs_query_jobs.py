@@ -4,6 +4,8 @@
 say how many jobs one caller and the whole server take, how much memory the rows of jobs
 may take, and what a job looks like when its rows were dropped. The numbers are compared
 with the server's settings, and the statements are made true on the real server app.
+The same pages and `admin/data-scope.md` say that the rows of a job are shown only while
+the caller's access is the one they were read under.
 """
 
 import os
@@ -133,3 +135,44 @@ def test_docs_query_jobs_a_job_that_does_not_fit_keeps_what_fits(tmp_path):
              if "`query_jobs_max_result_bytes`" in note]
     assert len(notes) == 1, cut["result"]["meta"]["notes"]
     assert "only the first %d events are kept" % cut["total_rows"] in notes[0]
+
+
+def test_docs_query_jobs_rows_follow_the_callers_access(tmp_path):
+    """saved-and-jobs.md: "The rows are shown only while your access is still the same.
+    After any change of it ... the job shows the status `failed` with the code
+    `access_changed`, in the list too, and its rows are dropped. ... Run the query
+    again: it reads what you may read now." errors.md lists the code under "Errors
+    inside a job", and admin/data-scope.md says it of every answer the server keeps."""
+    server = api.Server(str(tmp_path / "access"))
+    try:
+        pat = server.person("pat", indexes=["cloudtrail", "okta"])
+        body = dict(api.DAY, query="alice")
+        job = answer(server.send("POST", "/v1/query/jobs", body, pat))
+        server.wait(job["job_id"])
+        url = "/v1/query/jobs/%s?limit=1000" % job["job_id"]
+        before = answer(server.send("GET", url, principal=pat))
+        server.app.store.patch("roles", "role-pat", {"indexes": ["okta"]})
+        after = answer(server.send("GET", url, principal=pat))
+        listed = answer(server.send("GET", "/v1/query/jobs", principal=pat))["items"]
+        held = server.app.services["queryapi"].jobs.stats()
+        again = answer(server.send("POST", "/v1/query/jobs", body, pat))
+        server.wait(again["job_id"])
+        now = answer(server.send("GET", "/v1/query/jobs/%s?limit=1000" % again["job_id"],
+                                 principal=pat))
+    finally:
+        server.close()
+
+    def indexes(view):
+        return sorted(set(event["_index"] for event in view["result"]["events"]))
+
+    assert before["status"] == "done" and indexes(before) == ["cloudtrail", "okta"], before
+    assert after["status"] == "failed" and after["error"]["code"] == "access_changed", after
+    assert after["total_rows"] == 0 and after["result"] is None
+    assert "Run the query again" in after["error"]["message"]
+    assert [(item["job_id"], item["status"], item["error"]["code"], item["total_rows"])
+            for item in listed] == [(job["job_id"], "failed", "access_changed", 0)]
+    assert held == {"active": 0, "holding": 0, "bytes": 0}
+    assert now["status"] == "done" and indexes(now) == ["okta"], now
+    for name in (("query", "saved-and-jobs.md"), ("query", "errors.md"),
+                 ("admin", "data-scope.md")):
+        assert "`access_changed`" in page(*name), name

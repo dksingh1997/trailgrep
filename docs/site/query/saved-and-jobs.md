@@ -731,6 +731,14 @@ What to know before you rely on jobs:
 
 - **A job is yours.** It belongs to the user or API key that created it. Anyone else
   gets 404, whatever their role.
+- **Rows follow your access.** A job reads its rows with the access you have while it
+  runs: the indexes your roles open, their filters and their hidden fields. The rows
+  are shown only while your access is still the same. After any change of it (a role
+  was edited, a role was taken from you or given to you) the job shows the status
+  `failed` with the code `access_changed`, in the list too, and its rows are dropped.
+  A job that is running ends in the same way. Run the query again: it reads what you
+  may read now. A job that has not started is not ended. It runs with the access you
+  have when it starts.
 - **Ten at a time.** You may have ten jobs queued or running. The eleventh is refused
   with status 429 and the code `too_many_jobs`, also when many requests arrive at the
   same moment. A job that ended or that you cancelled no longer counts. The server

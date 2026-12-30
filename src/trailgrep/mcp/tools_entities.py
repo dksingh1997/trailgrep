@@ -269,7 +269,7 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["note"] = ("No event mentions this entity in the range. first_last_seen checks "
                        "a longer period; search_entities finds the exact value.")
         return out
-    result_id = ctx.cache.put(ctx.owner, events, [], meta, text, start, end, False)
+    result_id = ctx.keep(events, [], meta, text, start, end, False)
     out["result_id"] = result_id
     out["first_seen"] = events[0].get("_time")
     out["last_seen"] = events[-1].get("_time")

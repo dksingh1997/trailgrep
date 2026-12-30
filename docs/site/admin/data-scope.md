@@ -378,11 +378,22 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
 | A caller whose scope cannot be read | Reads no index |
 | A report run that does not say what scope it was made with | Readable only by callers who are not limited |
+| Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
 
 Rights are read again on every request. Removing a role takes effect on the holder's
 next request, inside an open session too. Every refusal is written to the
 [audit log](audit.md) as `access.denied` with the reason.
+
+Rows that the server keeps for a caller follow the same rule. The rows of a
+[background query job](../query/saved-and-jobs.md) and a result that an agent pages
+through with [`fetch_results`](../ai/tools.md) were read before the request that asks
+for them. They are kept with a name for the scope they were read under: a hash of its
+index patterns, filters and masks, without role names. They are shown again only while
+the caller's scope has that name. After any change of the scope, also one that only
+widens it, the job shows `failed` with the code `access_changed`, the agent's result is
+gone, and the rows are dropped. The query is run again and reads what the caller may
+read now.
 
 ## Worked example: a contractor
 

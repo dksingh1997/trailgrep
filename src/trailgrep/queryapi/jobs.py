@@ -24,6 +24,17 @@ result away. The job is then `cancelled`, not `failed`.
 Ownership. A job belongs to the principal that created it (the API key, or the user's
 sessions). Anyone else gets "no such job", whatever their role.
 
+Access. The rows of a job were read under the owner's data scope of that moment: the
+indexes their roles open, the filters on them and the fields that are hidden. For every
+query a worker makes it reads the owner's rights once, runs the query under exactly
+those (`held.current`, `app.query(..., access=...)`) and keeps the mark of that scope
+with the rows. The rows are shown only to a caller whose scope is that one now. When it
+is not (a role was changed, the account was disabled) the job ends as `failed` with the
+code `access_changed` and its rows are dropped; the query can be run again. This is
+checked when the job is read, when the jobs are listed and, for a job that runs, before
+and after each query it makes, so a job never holds rows of two scopes. A job that has
+read nothing yet is not ended: it runs under the scope of the moment it runs.
+
 Limits. One caller may have `query_jobs_max_per_owner` jobs queued or running (a server
 setting; ten when it is not set). The next one is refused with 429 `too_many_jobs`. The
 whole process takes `query_jobs_max_active` of them (a hundred); past that a new job of
@@ -56,6 +67,7 @@ start of its range, from one count of what is left; it is never a guess from row
 `more` is false while the job has not finished.
 """
 
+import inspect
 import json
 import math
 import queue
@@ -70,6 +82,7 @@ from ..query.result import new_meta
 from . import settings
 from .errors import QueryApiError, bad_request, not_found
 from .export import can_slice
+from .held import current, scope_mark
 from .timerange import rfc3339
 
 __all__ = ["JobManager", "time_slices", "weigh", "KIND", "ACTIVE", "DEFAULT_ROWS", "MAX_PAGE"]
@@ -101,6 +114,17 @@ GAP_NOTE = _GAP + " (%d), so its oldest events were left out; use a shorter time
 CROWDED_NOTE = ("The memory the server keeps for the rows of query jobs is full (the server "
                 "setting `query_jobs_max_result_bytes`), so only the first %d %s are kept; "
                 "remove jobs whose rows you have read, or narrow the query.")
+ACCESS_CHANGED = {
+    "code": "access_changed",
+    "message": "What you may read changed after this job read its rows: an index, a filter "
+               "or a hidden field of your roles. The rows were dropped. Run the query "
+               "again."}
+ACCESS_ENDED = {
+    "code": "access_changed",
+    "message": "The account, session or API key this job ran as is no longer active, so "
+               "its rows were dropped. Run the query again once you are signed in."}
+#: `_view` was not told the caller's data scope: it compares nothing and shows no rows.
+_UNASKED = object()
 RESULT_DROPPED = {
     "code": "result_dropped",
     "message": "The server needed the memory this job's rows took for newer results (the "
@@ -119,6 +143,16 @@ def _setting(app: Any, name: str, default: int) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
         return value
     return default
+
+
+def _takes(function: Any, parameter: str) -> bool:
+    """True when `function` takes the keyword `parameter`."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+    return parameter in parameters or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values())
 
 
 def weigh(row: Any) -> int:
@@ -144,6 +178,14 @@ def time_slices(start: int, end: int) -> List[Tuple[int, int]]:
     return slices
 
 
+class _AccessChanged(Exception):
+    """The owner's data scope is not the one the job's rows were read under."""
+
+    def __init__(self, error: Dict[str, Any]):
+        Exception.__init__(self, error["message"])
+        self.error = error
+
+
 class _Run(object):
     """What a job holds in memory: who runs it, its rows and its signals."""
 
@@ -155,6 +197,9 @@ class _Run(object):
         self.columns = None  # type: Optional[List[str]]
         self.rows = []  # type: List[Any]   table rows, or events when `columns` is None
         self.meta = new_meta()
+        #: The mark of the data scope every query of the job ran under (`held`). None
+        #: until the first of them has returned: until then nothing is held.
+        self.scope = None  # type: Optional[str]
         #: About the bytes of memory the rows take (`weigh`).
         self.size = 0
         #: The job is done and holds its result: one that may be dropped to make room.
@@ -240,15 +285,18 @@ class JobManager(object):
         record = self._owned(principal, job_id)
         if offset < 0 or limit < 1:
             raise bad_request("`offset` must be 0 or more and `limit` at least 1.", "offset")
-        return self._view(record, offset, min(limit, MAX_PAGE))
+        return self._view(record, offset, min(limit, MAX_PAGE),
+                          self._scope_now(principal, [record]))
 
     def list(self, principal: Any, limit: int = 50, cursor: Optional[str] = None) -> Dict[str, Any]:
         """The caller's jobs, newest first, without rows."""
         page = self.app.store.list(KIND, {"record": "job", "owner": principal.id}, limit,
                                    cursor, order="desc")
         now = self.app.now()
-        items = [self._view(self._lost(record) or record) for record in page.items
+        shown = [self._lost(record) or record for record in page.items
                  if not self._expired(record, now)]
+        mark = self._scope_now(principal, shown)
+        items = [self._view(record, mark=mark) for record in shown]
         total = self.app.store.count(KIND, {"record": "job", "owner": principal.id})
         return {"items": items, "total": total, "next": page.next_cursor}
 
@@ -401,6 +449,16 @@ class JobManager(object):
         except NotFoundError:
             pass
 
+    # -- access ------------------------------------------------------------------
+
+    def _scope_now(self, principal: Any, records: List[Any]) -> Any:
+        """The mark of the caller's data scope as it is now, to compare with the scope
+        the rows of these jobs were read under (`_view`). `_UNASKED` when none of the
+        jobs can hold rows: then nobody's rights are read."""
+        if not any(record.body.get("status") in ACTIVE + ("done",) for record in records):
+            return _UNASKED
+        return scope_mark(self.app, principal)
+
     # -- memory ------------------------------------------------------------------
 
     def _release(self, run: _Run) -> None:
@@ -475,8 +533,40 @@ class JobManager(object):
             return None
         return choice[1], choice[2]
 
-    def _view(self, record: Any, offset: Optional[int] = None,
-              limit: Optional[int] = None) -> Dict[str, Any]:
+    def _view(self, record: Any, offset: Optional[int] = None, limit: Optional[int] = None,
+              mark: Any = _UNASKED) -> Dict[str, Any]:
+        """The job as the API shows it; with `offset`, also one page of its rows.
+
+        `mark` is the caller's data scope now (`_scope_now`). A job whose rows were read
+        under another scope is ended here, under the lock the rows are read under: its
+        rows are dropped, a search that still runs for it stops at its next check, and
+        it is shown as failed with `access_changed`. Rows are shown only when a mark
+        was given and is the one they were read under."""
+        size = limit or DEFAULT_PAGE
+        shown = None  # type: Optional[Tuple[Optional[List[str]], List[Any], int, Dict[str, Any]]]
+        ended = None  # type: Optional[Dict[str, Any]]
+        with self._lock:
+            run = self._runs.get(record.id)
+            if run is not None and mark is not _UNASKED and run.gone is None \
+                    and run.scope is not None and run.scope != mark \
+                    and record.body.get("status") in ACTIVE + ("done",):
+                # No mark (the account is not active) is equal to none.
+                ended = run.gone = ACCESS_ENDED if mark is None else ACCESS_CHANGED
+                run.cancel.set()
+                self._release(run)
+                self._active.pop(record.id, None)
+            gone = run.gone if run is not None else None
+            if offset is not None and run is not None and gone is None \
+                    and mark is not _UNASKED and record.body.get("status") in ("running", "done"):
+                meta = dict(run.meta)
+                for name in ("notes", "indexes"):
+                    if isinstance(meta.get(name), list):
+                        meta[name] = list(meta[name])  # the worker may still add to them
+                shown = (run.columns, run.rows[offset:offset + size], len(run.rows), meta)
+                self._touch(run)
+        if ended is not None:
+            record = self._end(record.id, "failed", ended, over=ACTIVE + ("done",),
+                               keep_times=True) or record
         body = record.body
         view = {"job_id": record.id, "status": body.get("status"),
                 "progress": body.get("progress"), "query": body.get("query"),
@@ -487,19 +577,6 @@ class JobManager(object):
                 "started_at": rfc3339(body.get("started_at")),
                 "finished_at": rfc3339(body.get("finished_at")),
                 "expires_at": rfc3339(body.get("expires_at"))}  # type: Dict[str, Any]
-        size = limit or DEFAULT_PAGE
-        shown = None  # type: Optional[Tuple[Optional[List[str]], List[Any], int, Dict[str, Any]]]
-        with self._lock:
-            run = self._runs.get(record.id)
-            gone = run.gone if run is not None else None
-            if offset is not None and run is not None and gone is None \
-                    and body.get("status") in ("running", "done"):
-                meta = dict(run.meta)
-                for name in ("notes", "indexes"):
-                    if isinstance(meta.get(name), list):
-                        meta[name] = list(meta[name])  # the worker may still add to them
-                shown = (run.columns, run.rows[offset:offset + size], len(run.rows), meta)
-                self._touch(run)
         if gone is not None and body.get("status") in ACTIVE + ("done",):
             # The rows were taken away and the store's record has not caught up. A job
             # must never look done with no rows when it was done with rows.
@@ -554,6 +631,8 @@ class JobManager(object):
         error = None  # type: Optional[Dict[str, Any]]
         try:
             self._run_query(job_id, run, record.body)
+        except _AccessChanged as err:
+            error = err.error
         except QueryError as err:
             error = {"code": "invalid_query", "message": err.message, "position": err.position}
         except EngineError as err:
@@ -595,9 +674,31 @@ class JobManager(object):
              options: Dict[str, Any]) -> Any:
         """One query as the job's owner, which stops at its next check once the job's
         cancel signal is set. A budget inside this one (the server opens one for every
-        query) keeps the signal and adds its own deadline."""
+        query) keeps the signal and adds its own deadline.
+
+        The owner's rights are read once, here, and the query runs under exactly those,
+        so the job knows the data scope of what it is about to keep. That scope must be
+        the one every earlier query of the job ran under, and it must still be the
+        owner's scope when the query has returned; else `_AccessChanged` is raised and
+        the job keeps nothing. (An app whose `query` takes no `access` reads the rights
+        for itself; the two looks around the call then stand in for it.)"""
+        access, mark = current(self.app, run.principal)
+        if run.scope is not None and mark != run.scope:
+            # Something was read already, under another scope: read no further.
+            raise _AccessChanged(ACCESS_ENDED if mark is None else ACCESS_CHANGED)
+        if access is not None and _takes(self.app.query, "access"):
+            options = dict(options, access=access)
         with searchguard.budget(NO_DEADLINE, run.cancel.is_set):
-            return self.app.query(run.principal, text, start, end, limit=limit, **options)
+            # An account that is not active reads nothing: the app refuses it.
+            result = self.app.query(run.principal, text, start, end, limit=limit, **options)
+        after = scope_mark(self.app, run.principal)
+        if after is None:
+            raise _AccessChanged(ACCESS_ENDED)
+        if after != mark:
+            raise _AccessChanged(ACCESS_CHANGED)
+        with self._lock:
+            run.scope = mark
+        return result
 
     def _run_query(self, job_id: str, run: _Run, job: Dict[str, Any]) -> None:
         from ..query import parse

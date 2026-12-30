@@ -102,6 +102,7 @@ failure is in the job: `status` is `failed` and `error` holds a code and a messa
 | `engine_error` | The search engine did not answer | Start the job again |
 | `internal_error` | Something went wrong in the server | Start the job again |
 | `job_lost` | The server restarted before you read the result. Rows are kept in memory only | Start the job again |
+| `access_changed` | What you may read changed after the job read its rows: an index, a filter or a hidden field of your roles. Or the account, session or API key that started the job is no longer active. The rows were dropped. See [Saved queries, history, export and jobs](saved-and-jobs.md) | Start the job again. It reads what you may read now |
 | `result_dropped` | The job was done, and the server needed the memory of its rows for newer results. See [Saved queries, history, export and jobs](saved-and-jobs.md) | Start the job again, and read its rows when it is done |
 
 A refusal for missing access appears in the job's `error` with the same code that

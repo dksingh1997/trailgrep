@@ -114,7 +114,7 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     is_table = bool(getattr(result, "is_table", False))
     meta = result.meta or {}
     columns = list(result.columns or []) if is_table else []
-    result_id = ctx.cache.put(ctx.owner, rows, columns, meta, text, start, end, is_table)
+    result_id = ctx.keep(rows, columns, meta, text, start, end, is_table)
     kept = min(len(rows), MAX_ROWS_PER_RESULT)
     out = {
         "result_id": result_id,
@@ -224,7 +224,7 @@ def _project(row: Dict[str, Any], fields: List[str], is_table: bool) -> Dict[str
 )
 def fetch_results(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     result_id = args["result_id"]
-    entry = ctx.cache.get(ctx.owner, result_id)
+    entry = ctx.kept(result_id)
     if entry is None:
         raise ToolError("There is no result %s for you; it expired or never existed."
                         % result_id, code="unknown_result",
