@@ -876,23 +876,40 @@ class IndexFolder(object):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
-        """Write the settings, with the lock held. `new`: they are the first of an
-        index that is being created. In a folder the lock is all it takes: a file is
-        replaced when the call says so and not later. In a bucket a request can arrive
-        late, and the write is one that is done only on the settings that were read
-        (`IndexBucket.write_meta`)."""
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
+        """Write the settings, with the lock held. In a folder the lock is all it
+        takes to change them: a file is replaced when the call says so and not later.
+        In a bucket a request can arrive late, and the write is one that is done only
+        on the settings that were read (`IndexBucket.write_meta`).
+
+        `new`: they are the first of an index that is being created. Those are linked
+        into place, which a folder does only when no file has the name. False when
+        one has: another creator wrote its settings first, they stay as they are, and
+        nothing was written. The lock keeps two creators apart only where both see
+        it, and the look that found no settings can have been answered wrongly
+        (`asked`); the first settings once replaced whatever was there, and with them
+        the identity of an index that held events."""
         temporary = "%s.%d.%s.tmp" % (self.meta_path, os.getpid(), os.urandom(4).hex())
         try:
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump(meta, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, self.meta_path)
+            if new:
+                try:
+                    os.link(temporary, self.meta_path)     # fails when there are settings
+                except FileExistsError:
+                    if not _linked(temporary, self.meta_path):
+                        return False
+                finally:
+                    _drop(temporary)
+            else:
+                os.replace(temporary, self.meta_path)
             sync_folder(self.path)
         except OSError as err:
             raise EngineError("chunk engine: cannot write the settings of the index %s: %s"
                               % (self.name, err))
+        return True
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:
@@ -950,7 +967,14 @@ class IndexFolder(object):
             try:
                 handle = open(path, "a+")
             except FileNotFoundError:
-                # No folder: the index was deleted, perhaps while this waited.
+                # No folder: the index was deleted, perhaps while this waited. That
+                # is taken from the settings and from nothing else: when they are
+                # there, it was the folder that was answered "not there".
+                if self.exists():
+                    raise EngineError("chunk engine: cannot lock the index %s: its folder "
+                                      "was said not to be there, and its settings are. "
+                                      "Nothing was changed. Run the call again."
+                                      % (self.name,), status=503)
                 raise EngineError("index %r not found" % (self.name,), status=404)
             except OSError as err:
                 raise EngineError("chunk engine: cannot lock the index %s: %s"
@@ -2321,17 +2345,30 @@ class IndexFolder(object):
             raise EngineError("chunk engine: cannot remove the receipt %s of the index "
                               "%s: %s" % (name, self.name, err))
 
-    def start(self, uid: Optional[str]) -> None:
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
         """With the lock held, before the settings of a new index are written: write
         its first commit record, which names no segment. From its first moment the
         index has a record, so that one found without a record is known to have lost
-        it. What an index of the name that is gone left of records is removed."""
+        it. Returns the name of that record, and the names of the records that were
+        stored before it, for `started`.
+
+        Those are what an index of the name that is gone left, or the records of
+        another creator that is at work at the same moment: which, the first settings
+        decide (`write_meta`). They were once removed here, and a creator that then
+        found the settings of the other one in place had taken its record away."""
         records = self._records()
         record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
-        self._drop_records([name for _, name in records])
+        return name_of(record.number, record.index), [name for _, name in records]
+
+    def started(self, record: str, older: Sequence[str], made: bool) -> None:
+        """After `start` and the write of the first settings. `made`: this call wrote
+        them, so the records that were there before it are of nothing and go. Not
+        `made`: another creator's settings are there and its index is the index; the
+        record of this call goes, by its name, and nothing else."""
+        self._drop_records(older if made else [record])
 
     def _records(self) -> List[Tuple[int, str]]:
         """The commit records that are stored now, as `(number, name)`, in order."""
