@@ -8,7 +8,9 @@
 
 Every service that defines `tick(now)` and a `TICK_SECONDS` gets a job. A job that raises
 is logged and counted; the others still run. A job that is still running when it comes
-due again is skipped, so one slow tick never blocks another and never piles up.
+due again is skipped, so one slow tick never blocks another and never piles up. A job
+whose thread cannot be started is not running: it is counted as failed and tried again
+after `START_RETRY_SECONDS`.
 
 Housekeeping jobs: ended sessions are purged, the store's audit outbox and the app's
 usage events are handed to the `sysindex` service when it is running, and case events
@@ -27,13 +29,17 @@ from trailgrep.core.diagnostics import failure_trace
 from . import context
 
 __all__ = ["Scheduler", "Job", "drain_audit", "drain_usage", "drain_cases",
-           "SESSION_PURGE_SECONDS", "DRAIN_SECONDS"]
+           "SESSION_PURGE_SECONDS", "DRAIN_SECONDS", "START_RETRY_SECONDS"]
 
 SESSION_PURGE_SECONDS = 300.0
 DRAIN_SECONDS = 5.0
 DRAIN_BATCH = 500
 DRAIN_ROUNDS = 20
 POLL_SECONDS = 0.5
+#: How long a job waits to be tried again when the thread of its run could not be
+#: started, or its own interval when that is shorter. Long enough that a system out of
+#: threads is not asked for one by every job twice a second.
+START_RETRY_SECONDS = 5.0
 
 
 class Job(object):
@@ -54,6 +60,9 @@ class Job(object):
         self.already_run = 0
         self.last_started = None  # type: Optional[float]
         self.last_error = None  # type: Optional[str]
+        #: The interval whose run key this process took for a run that never started
+        #: (`Scheduler._not_started`); None when there is none.
+        self.unstarted = None  # type: Optional[int]
         self.lock = threading.Lock()
 
     def status(self) -> Dict[str, Any]:
@@ -180,6 +189,12 @@ class Scheduler(object):
         if claim is None:
             return True
         slot = int(now // job.seconds)
+        unstarted, job.unstarted = job.unstarted, None
+        if unstarted == slot:
+            # The key of this interval is this process's own, taken for a run whose
+            # thread could not be started. Nothing ran for it: asked again, the key
+            # would say the interval is covered.
+            return True
         try:
             first = bool(claim(job.name, slot, now))
         except Exception as err:  # noqa: BLE001
@@ -216,11 +231,37 @@ class Scheduler(object):
             return
         self._workers = [worker for worker in self._workers if worker.is_alive()]
         for job in list(self.jobs):
+            before = job.last_started
             if self._claim(job, moment):
-                worker = threading.Thread(target=self._run, args=(job, moment),
-                                          name="trailgrep-job-%s" % job.name, daemon=True)
-                self._workers.append(worker)
-                worker.start()
+                try:
+                    worker = threading.Thread(target=self._run, args=(job, moment),
+                                              name="trailgrep-job-%s" % job.name,
+                                              daemon=True)
+                    worker.start()
+                except Exception as err:  # noqa: BLE001 - "can't start new thread"
+                    self._not_started(job, moment, before, err)
+                else:
+                    self._workers.append(worker)
+
+    def _not_started(self, job: Job, now: float, before: Optional[float],
+                     err: Exception) -> None:
+        """The thread of a run could not be started. `_run` takes the running mark off,
+        and it will never run: left on, the mark would have every later run of the job
+        skipped as "still running" for as long as the process lives. The job is not
+        running, it is counted as failed, and it is due again soon. Never raises."""
+        with job.lock:
+            job.running = False
+            job.last_started = before
+            job.next_due = now + min(job.seconds, START_RETRY_SECONDS)
+            # The run key of the interval is taken and nothing ran for it.
+            job.unstarted = int(now // job.seconds) if self.claim_slot is not None else None
+        job.failures += 1
+        try:
+            job.last_error = failure_trace(err)
+            self.app.log("scheduled job %s could not be started: %s"
+                         % (job.name, job.last_error))
+        except Exception:  # noqa: BLE001 - the other jobs of the pass still start
+            pass
 
     def _loop(self) -> None:
         while not self._stop.is_set():
