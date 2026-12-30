@@ -228,6 +228,15 @@ server runs, the health of the connection says so as well.
 Avro, Protobuf and schema-registry framing are not decoded. Such a record becomes
 unreadable text in `message`.
 
+A JSON record can hold text that is not valid Unicode: half of a surrogate pair,
+written as `"\ud83d"`, which is what is left of an emoji that was cut in two. Such an
+event cannot be written to a file, now or on any later try. The runner leaves it out,
+counts it in `runner.stats.not_writable`, and goes on: the other events of the read
+are stored and the position moves past it. A reader that the server runs keeps the
+event in the connection's [rejected records](../rejected-records.md) as
+`record_not_writable`. Before, the runner took the failed write for a store that
+refuses writes and tried the same event again for ever.
+
 ## Limits
 
 | Limit | Affects | What to do |
