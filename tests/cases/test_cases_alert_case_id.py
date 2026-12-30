@@ -239,3 +239,35 @@ def test_an_alert_that_names_a_case_which_does_not_list_it_is_put_right(app):
     app.store.patch("alerts", three, {"case_id": a})
     assert patch(app, three, {"case_id": None}).status == 200
     assert stored(app, three)["case_id"] is None and page(app, a)["alert_ids"] == [one]
+
+
+def test_a_case_the_caller_may_not_see_is_not_changed_through_an_alert(app):
+    """A caller with a limited data scope sees a case only when they may see all of it.
+    Through an alert they neither add to a case they may not see (for them there is no
+    such case) nor take an alert out of one."""
+    from trailgrep.api.routes import detections as routes
+
+    one, two = alert(app, 1), alert(app, 2)
+    hidden = case(app, "Case A", alerts=[two])
+    open_case = case(app, "Case B")
+
+    class Narrow(object):
+        unrestricted = False
+
+        def case(self, store, record):
+            return record.id != hidden
+
+    class Request(object):
+        access = AllowAll()
+
+    with pytest.raises(routes.ApiError) as caught:
+        routes._case_change(app, Request(), Narrow(), {"case_id": hidden}, [one])
+    assert caught.value.status == 400 and "there is no case" in str(caught.value)
+    with pytest.raises(routes.ApiError) as caught:
+        routes._case_change(app, Request(), Narrow(), {"case_id": None}, [one, two])
+    assert caught.value.status == 403
+    # what they may see is theirs to change, and a change without `case_id` asks nothing
+    routes._case_change(app, Request(), Narrow(), {"case_id": open_case}, [one])
+    routes._case_change(app, Request(), Narrow(), {"case_id": None}, [one])
+    routes._case_change(app, Request(), Narrow(), {"status": "closed"}, [two])
+    assert page(app, hidden)["alert_ids"] == [two]

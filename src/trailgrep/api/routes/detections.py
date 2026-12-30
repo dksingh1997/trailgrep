@@ -777,10 +777,11 @@ def _alert_error(err: Any) -> ApiError:
     return ApiError.bad_request(err.message, "invalid_alert_change", field=err.field)
 
 
-def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any]) -> None:
+def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any],
+                 alert_ids: Any) -> None:
     """A change of `case_id` changes a case as well: the alert joins or leaves its list.
-    So the caller needs the right to change cases, and a case they may not see does not
-    exist for them."""
+    So the caller needs the right to change cases, a case they may not see does not
+    exist for them, and they take no alert out of a case they may not see."""
     if "case_id" not in changes:
         return
     access = getattr(request, "access", None)
@@ -788,11 +789,22 @@ def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any]) -> 
         raise ApiError.forbidden("Linking an alert to a case, or unlinking it, changes "
                                  "the case. Your role does not allow changing cases.")
     case_id = changes["case_id"]
-    if isinstance(case_id, str) and not view.unrestricted:
+    if view.unrestricted:
+        return
+    if isinstance(case_id, str):
         record = app.store.find("cases", case_id)
         if record is not None and not view.case(app.store, record):
             raise ApiError.bad_request("there is no case with id %s" % case_id,
                                        "invalid_alert_change", field="case_id")
+    elif case_id is None:
+        for alert_id in alert_ids:
+            alert = app.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
+            held = alert.body.get("case_id") if alert is not None else None
+            record = app.store.find("cases", held) if isinstance(held, str) else None
+            if record is not None and not view.case(app.store, record):
+                raise ApiError.forbidden(
+                    "The alert %s is in a case that holds more than you may see, so it "
+                    "cannot be taken out of that case here." % alert_id)
 
 
 def _view(request: Any) -> Any:
@@ -979,7 +991,7 @@ def update_alert(app: Any, request: Any) -> Any:
     view = _view(request)
     _visible_alert(service, view, request.params["id"])   # 404 before anything changes
     changes = _changes(request.json_object())
-    _case_change(app, request, view, changes)
+    _case_change(app, request, view, changes, [request.params["id"]])
     try:
         alert = service.update_alert(request.params["id"], changes, request.principal)
     except AlertError as err:
@@ -1003,7 +1015,7 @@ def update_alerts(app: Any, request: Any) -> Any:
     if len(ids) > 500:
         raise ApiError.bad_request("Change at most 500 alerts at once.", field="ids")
     changes = _changes(body)
-    _case_change(app, request, view, changes)
+    _case_change(app, request, view, changes, ids)
     sla = _Sla(app)
     updated, failed = [], []
     for alert_id in dict.fromkeys(ids):
