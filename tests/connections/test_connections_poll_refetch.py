@@ -573,6 +573,40 @@ def test_the_runs_a_missing_pushed_file_is_looked_for_can_be_set(monkeypatch):
         assert running._gone_attempts() == wanted, text
 
 
+def test_the_polls_a_lost_event_is_waited_for_can_be_set(monkeypatch):
+    name = "TRAILGREP_CONNECTIONS_REFETCH_POLLS"
+    monkeypatch.delenv(name, raising=False)
+    assert running._refetch_polls() == 5 == running.REFETCH_POLLS
+    for text, wanted in [("7", 7), (" 12 ", 12), ("1", 1), ("0", 5), ("-4", 5),
+                         ("many", 5), ("2.5", 5), ("", 5), ("5000", 1000), ("1000", 1000)]:
+        monkeypatch.setenv(name, text)
+        assert running._refetch_polls() == wanted, text
+    # The other number is read by itself: neither takes the value of the other.
+    monkeypatch.setenv("TRAILGREP_CONNECTIONS_GONE_ATTEMPTS", "9")
+    monkeypatch.setenv(name, "4")
+    assert (running._gone_attempts(), running._refetch_polls()) == (9, 4)
+
+
+@pytest.mark.parametrize("polls", [1, 3])
+def test_a_lost_event_is_waited_for_over_as_many_polls_as_are_set(
+        app, api, svc, transport, clock, engine, monkeypatch, polls):
+    monkeypatch.setattr(running, "REFETCH_POLLS", polls)
+    per_file(monkeypatch, 1)
+    connection_id, keys = waiting_poll(api, svc, transport, clock, engine, [1, 2])
+    store_of(svc).delete(keys[0])
+    run(svc, clock)                        # the poll is forgotten and asked for again
+    assert svc.state.get(connection_id)["refetch"]["polls"] == polls
+    transport.quiet([])                    # the vendor does not send the event again
+    for number in range(1, polls):
+        run(svc, clock)
+        assert said(api, connection_id) == "", number
+        assert svc.state.get(connection_id)["refetch"]["polls"] == polls - number
+    run(svc, clock)                        # the last poll that waits for it
+    assert "1 events" in said(api, connection_id) and "not indexed" in said(api, connection_id)
+    assert "refetch" not in svc.state.get(connection_id)
+    assert stored(app) == ["uuid-2"]
+
+
 def test_an_answer_gives_each_event_once():
     from trailgrep.connections.runtime import (
         Answer, event_id, not_among, pack_ids, unpack_ids)

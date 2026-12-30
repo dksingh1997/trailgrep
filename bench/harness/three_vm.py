@@ -46,7 +46,7 @@ def require(ok, message):
 
 
 class Lab:
-    def __init__(self, root):
+    def __init__(self, root, *, scale=False):
         self.root = root.resolve()
         conf = json.loads((root / 'lab.json').read_text())
         run, self.vm = conf['run'], conf['vm']
@@ -61,9 +61,10 @@ class Lab:
         require(re.fullmatch('trailgrep-lab:[a-f0-9]{7,64}', self.image), 'Pin the image tag')
         store = conf['store']
         require(re.fullmatch('(?:s3|gs|az)://[a-z0-9][a-z0-9.-]+', store), 'Use a bucket root')
-        self.prefix = run + '-' + self.vm
+        self.scale = scale
+        self.prefix = run + ('-scale-' if scale else '-') + self.vm
         self.label = 'trailgrep.lab=' + self.prefix
-        self.base = store + '/' + run
+        self.base = store + '/' + run + ('/scale' if scale else '')
         self.index = self.base + '/index'
         self.out = self.root / run
         self.common = [
@@ -83,6 +84,9 @@ class Lab:
             '-e', 'TRAILGREP_CLUSTER_TLS_KEY=/trust/node.key']
         self.job = [self.base + '/raw', '--source', 'aws:cloudtrail', '--index', 'flaws',
                     '--all-files', '--partitions', '64', '--json']
+        if scale:
+            self.job[2] = 'custom:json'
+            self.job[4] = 'scale'
         self.writer = ['node', 'ingest', *self.job, '--workers', '1', '--batch-events', '16000',
                        '--lease-seconds', '30']
 
@@ -149,6 +153,9 @@ class Lab:
             time.sleep(0.5)
 
     def run(self, action):
+        if self.scale:
+            require(action in ('probe', 'start', 'inspect', 'crash', 'stop-writers',
+                               'stop-reader', 'remove', 'status'), 'Invalid scale step')
         signing = ['--env-file', self.root / 'signing.env']
         evidence = ['-v', str(self.out) + ':/evidence']
         if action == 'probe':
@@ -192,7 +199,7 @@ class Lab:
             if action == 'stop-clients':
                 require(self.vm == 'a', 'Run this step on A')
             roles = {'stop-writers': ROLES[1:], 'stop-clients': CLIENTS, 'stop-reader': ('reader',),
-                     'remove': ROLES + (CLIENTS if self.vm == 'a' else ())}[action]
+                     'remove': ROLES + (CLIENTS if self.vm == 'a' and not self.scale else ())}[action]
             for role in roles:
                 self.owned(role)
             for role in roles:

@@ -445,7 +445,6 @@ const BY_HAND = {
   "pages/detections/rules.js listRules": "pages itself with `next`",
   "pages/library/queries.js listSavedQueries": "pages itself with `next` and shows the server's total",
   "pages/connections/rejects.js listConnectionRejects": "pages itself with `next` and shows the server's total",
-  "pages/settings/audit.js getAudit": "the newest entries of a period; says \u201cnewest entries shown\u201d when there are more, and the filters ask the server",
   "pages/search/index.js getQueryHistory": "not a list on screen: the last 50 queries, recalled one at a time with Alt+Up",
   "pages/entities/index.js searchEntities": "pages itself with `next`",
   "pages/entities/detail.js getEntityTimeline": "pages itself with `next`",

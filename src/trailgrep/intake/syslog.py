@@ -14,7 +14,10 @@ whole messages however the bytes were cut up on the way.
 
 Size. A message longer than `max_bytes` is skipped and reported, never buffered: an
 over-long line is discarded up to its newline, an over-long counted frame is skipped by
-its count. The buffer therefore never holds more than one message and one read.
+its count. The buffer therefore never holds more than one message and one read. The
+limit counts a line without its ending (the CR, NUL and LF bytes at its end), and it
+counts the same wherever the reads fall: a line of exactly `max_bytes` that ends in
+CR LF is a message also when one read ends after the CR.
 
 A count that makes no sense (a letter where the count should be, or a frame larger than
 `MAX_SKIP_BYTES`) means the two ends disagree about where messages start. There is no
@@ -167,11 +170,21 @@ class Framer(object):
             self._discarded += len(buffer)
             del buffer[:]
         elif len(buffer) > self.max_bytes:
-            # No newline within the limit: the rest of this line is thrown away as it
-            # arrives, and counted once when its newline does.
-            self._discarding = True
-            self._discarded = len(buffer)
-            del buffer[:]
+            # No newline within the limit. The limit counts the line without its
+            # ending (`_line` takes CR, NUL and LF off the end), so it is counted the
+            # same way here, wherever a read ended: between a CR and its LF too.
+            if len(buffer.rstrip(_STRIP)) > self.max_bytes:
+                # The rest of this line is thrown away as it arrives, and counted
+                # once when its newline does.
+                self._discarding = True
+                self._discarded = len(buffer)
+                del buffer[:]
+            else:
+                # Only its ending is over the limit so far. One byte of the ending is
+                # kept beyond the limit and no more, so a sender that goes on sending
+                # CR or NUL cannot make the buffer grow; a byte of text after them
+                # makes the line too long, as it would in one read.
+                del buffer[self.max_bytes + 1:]
 
     # -- octet-counted ---------------------------------------------------------------
 
