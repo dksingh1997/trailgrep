@@ -584,14 +584,16 @@ def check_sinks(app: Any, now: float) -> Dict[str, Any]:
 
 
 def _describe(engine: Any, names: Sequence[str]
-              ) -> Tuple[Optional[int], Optional[int], List[Dict[str, Any]]]:
-    """(events, bytes, per index) when the engine can describe its indexes."""
+              ) -> Tuple[Optional[int], Optional[int], List[Dict[str, Any]], int]:
+    """(events, bytes, per index, indexes counted) when the engine can describe its
+    indexes. At most `MAX_INDEXES_DESCRIBED` are asked about, one call each; the last
+    figure says how many of `names` the two sums cover, so that sums over a part are
+    never shown as the engine's."""
     describe = getattr(engine, "describe", None)
     if not callable(describe):
         return None, None, [{"name": name, "events": None, "size_bytes": None}
-                            for name in names]
-    events = size = 0
-    known = False
+                            for name in names], 0
+    events = size = counted = 0
     rows = []
     for name in list(names)[:MAX_INDEXES_DESCRIBED]:
         row = {"name": name, "events": None, "size_bytes": None}  # type: Dict[str, Any]
@@ -603,17 +605,17 @@ def _describe(engine: Any, names: Sequence[str]
                 if isinstance(count, (int, float)) and not isinstance(count, bool):
                     row["events"] = int(count)
                     events += int(count)
-                    known = True
                 if isinstance(stored, (int, float)) and not isinstance(stored, bool):
                     row["size_bytes"] = int(stored)
                     size += int(stored)
-                    known = True
         except Exception:  # noqa: BLE001 - one index that cannot be described
             pass
+        if row["events"] is not None and row["size_bytes"] is not None:
+            counted += 1
         rows.append(row)
-    if not known:
-        return None, None, rows
-    return events, size, rows
+    if not any(row["events"] is not None or row["size_bytes"] is not None for row in rows):
+        return None, None, rows, 0
+    return events, size, rows, counted
 
 
 def engine_provider(app: Any, engine: Any = None) -> Optional[str]:
@@ -705,15 +707,23 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
                         provider=provider, indexes=len(ordinary), integrity=totals,
                         system_indexes=len(names) - len(ordinary), events=events,
                         size_bytes=size, per_index=rows)
+        counted = len(ordinary)
     else:
-        events, size, rows = _describe(engine, ordinary)
+        events, size, rows, counted = _describe(engine, ordinary)
+    # The sums cover a part when the engine was asked about the first indexes only, or
+    # when one of them could not be described: then they are a floor, and say so.
+    partial = events is not None and counted < len(ordinary)
     summary = "Reachable, %s" % plural(len(ordinary), "index", "indexes")
     if events is not None:
-        summary += ", %s events, %s" % ("{:,}".format(events), human_bytes(size))
+        summary += ", %s%s events, %s" % ("at least " if partial else "",
+                                          "{:,}".format(events), human_bytes(size))
+    if partial:
+        summary += " (counted in %d of them)" % counted
     return make("engine", name, "ok", summary, None, None, path, reachable=True, url=url,
                 provider=provider, indexes=len(ordinary),
                 system_indexes=len(names) - len(ordinary), events=events, size_bytes=size,
-                per_index=rows)
+                per_index=rows, partial=partial,
+                indexes_counted=counted if events is not None else None)
 
 
 def _number(value: Any) -> Optional[float]:

@@ -129,6 +129,13 @@ stopped answering for one, is `fail` like an engine that refuses: the summary re
 engine part of `GET /v1/status`, of Home, of the metric `trailgrep_engine_up` and of
 the engine alert below.
 
+`events` and `size_bytes` at the top are sums over the indexes. With an engine that
+describes its indexes one call at a time (Quickwit), at most 200 indexes are asked
+about. When the sums do not cover every index, because there are more than 200 or
+because one could not be described, `partial` is `true`, `indexes_counted` says how many
+indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB (counted
+in 200 of them)". The built-in engine sums every index; `per_index` lists the first 200.
+
 ### Ingest
 
 The delay of a source is the time between the moment its data became available and
