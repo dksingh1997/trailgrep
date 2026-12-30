@@ -444,6 +444,7 @@ A delete without the confirmation. `expected` is the body to send:
 | `start` | `s3` | `"now"`: skip the file that is already there and read only new ones |
 | `backfill` | `s3` | `true`, `{"last": "7d"}` or `{"since": ..., "until": ...}`, to start a [backfill](backfill.md) at once |
 | `keep_rejects` | all, on create and change | `false`: never keep the text of a record the connection could not use. See [Rejected records](rejected-records.md) |
+| `state` | all, on create | `"paused"`: create the connection paused. It collects nothing, not even once, until `POST /v1/connections/{id}/resume`. Without it, or with `"active"`, the connection starts at once |
 | `connection_id` | test, discover, preview, estimate | Start from a saved connection, secrets included, so an edit page can test without asking for the secret again |
 
 Secrets are stored encrypted and never returned. A read shows which secret fields are

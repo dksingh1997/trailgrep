@@ -401,7 +401,7 @@ reports:
 | `lookups` | Lookup table definitions: columns, key and description. Never the rows |
 | `sinks` | Alert destinations, with their routing: severity, tags and rules |
 | `storage_accounts` | The cloud accounts that connections read from |
-| `connections` | Connections, with the index rules and collect rules that belong to them |
+| `connections` | Connections, with the index rules and collect rules that belong to them, whether the text of rejected records is kept (`keep_rejects`) and whether the connection is paused (`state`: `active` or `paused`). Both are always written, so `config diff` reports a connection that was paused, resumed or switched at the server. `apply` creates a paused connection paused: it never collects on the new server |
 | `index_rules`, `collect_rules` | The rules that do not belong to a connection |
 | `saved_queries` | Saved queries |
 | `dashboards` | Dashboards with their panels and variables |
