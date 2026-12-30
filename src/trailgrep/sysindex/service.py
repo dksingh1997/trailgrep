@@ -79,6 +79,9 @@ class SysIndexService(object):
         self._nonce = os.urandom(6).hex()
         self._sequence = 0
         self._reports = {}  # type: Dict[str, int]
+        # The loss report of an index that was sent and is not known to be written:
+        # the event and the counts it reports. It is sent again as it is.
+        self._reporting = {}  # type: Dict[str, Any]
         self._lock = threading.Lock()
         self._last_error = None  # type: Optional[str]
         # The creation of an index that is with the engine: its name, its thread and
@@ -293,24 +296,41 @@ class SysIndexService(object):
         return self.writer.flush()
 
     def _report_losses(self, now: float) -> int:
-        """Write one `sysindex.drop` audit event per index that lost events."""
+        """Write one `sysindex.drop` audit event per index that lost events.
+
+        A report says what was lost when it was made, and has an id of its own. One
+        that could not be written (the engine failed, or could not tell) is sent again
+        as it is, and only its own counts are taken off when it is written: what was
+        lost meanwhile is in the next report. Made anew with the newer counts under
+        the same id, it was taken for a repeat of the one already stored, and the
+        newer losses were marked as reported without being written anywhere."""
         written = 0
-        for index, counts in sorted(self.writer.take_unreported().items()):
+        for index in sorted(set(self._reporting) | set(self.writer.take_unreported())):
             entry = resolve_index(index)
             query_name = entry.query_name if entry else index
-            number = self._reports.get(index, 0)
-            key = "%s#%s#%d" % (self._nonce, index, number)
-            doc = shapes.finish(shapes.drop_report(query_name, counts, now, key), now)
-            if not self.writer.send(AUDIT, [doc]):
-                break
-            self.writer.mark_reported(index, counts)
-            self._reports[index] = number + 1
-            written += 1
-            if self.log is not None:
-                self.log("sysindex: %d events for %s were dropped and %d were refused by "
-                         "the engine; recorded in _audit as sysindex.drop"
-                         % (counts.get("dropped") or 0, query_name,
-                            counts.get("rejected") or 0))
+            # First the report that waits, then one for what was lost since.
+            for _ in range(2):
+                waiting = self._reporting.get(index)
+                if waiting is None:
+                    counts = self.writer.take_unreported().get(index)
+                    if not counts:
+                        break
+                    number = self._reports.get(index, 0)
+                    self._reports[index] = number + 1
+                    key = "%s#%s#%d" % (self._nonce, index, number)
+                    doc = shapes.finish(shapes.drop_report(query_name, counts, now, key), now)
+                    waiting = self._reporting[index] = (doc, dict(counts))
+                doc, counts = waiting
+                if not self.writer.send(AUDIT, [doc]):
+                    return written
+                del self._reporting[index]
+                self.writer.mark_reported(index, counts)
+                written += 1
+                if self.log is not None:
+                    self.log("sysindex: %d events for %s were dropped and %d were refused "
+                             "by the engine; recorded in _audit as sysindex.drop"
+                             % (counts.get("dropped") or 0, query_name,
+                                counts.get("rejected") or 0))
         return written
 
     def tick(self, now: Optional[float] = None) -> Dict[str, Any]:
