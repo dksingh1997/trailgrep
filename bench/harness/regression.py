@@ -27,6 +27,12 @@ MOST_RESTARTS = 3
 #: fast the node fills what it is left with: five to nine times in the 24 GB rounds.
 #: The node still has to be running at the end, with status 0 and not killed.
 UNBOUNDED_RESTARTS = ("oom", "squeeze")
+#: What a run measures: the product and the native library, what they are installed
+#: with, the harness that drives and judges the run, and the image and deployment
+#: files. A commit that changes none of these changes nothing that was measured.
+MEASURED_PATHS = ("src", "native", "pyproject.toml", "bench/harness", "deploy")
+#: The checkout whose history the evidence is held against: the one this file is in.
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class EvidenceError(ValueError):
@@ -260,10 +266,8 @@ def _unique_keys(pairs):
 
 
 def _revisions(base_ref):
-    root = Path(__file__).resolve().parents[2]
-
     def git(*args):
-        return subprocess.check_output(["git", *args], cwd=root, text=True,
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True,
                                        stderr=subprocess.DEVNULL).strip()
 
     try:
@@ -283,6 +287,35 @@ def _revisions(base_ref):
     _require(evidence.revision(head) and evidence.revision(base) and head != base,
              "need distinct candidate and merge base commits")
     return {"base": base, "candidate": head, "drills": head}
+
+
+def _holds_for(commit, expected):
+    """Whether evidence recorded at `commit` certifies `expected`: the same commit, or
+    an ancestor of it when nothing that a run measures (`MEASURED_PATHS`) differs
+    between the two. A commit of documentation or tests after a 24 GB round then does
+    not void the round. Anything that cannot be shown, such as a commit that this
+    checkout does not have, is refused."""
+    if not (evidence.revision(commit) and evidence.revision(expected)):
+        return False
+    if commit == expected:
+        return True
+
+    def git(*args):
+        done = subprocess.run(["git", *args], cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL)
+        return done.returncode, done.stdout.strip()
+
+    try:
+        if git("merge-base", "--is-ancestor", commit, expected)[0] != 0:
+            return False
+        # What a commit has at a path, by mode and by the name of its content: two
+        # commits that list the same there have the same files, byte for byte. A path
+        # that a commit does not have is not listed, so it has to be missing in both.
+        then, now = (git("ls-tree", revision, "--", *MEASURED_PATHS)
+                     for revision in (commit, expected))
+        return then == now and then[0] == 0 and bool(then[1])
+    except OSError:
+        return False
 
 
 def compare(base, candidate, drills=(), tolerance=5.0, *, base_ref=None):
@@ -352,8 +385,11 @@ def compare(base, candidate, drills=(), tolerance=5.0, *, base_ref=None):
     for group, commits in revisions.items():
         if len(set(commits)) > 1:
             hard.append(f"{group} includes multiple revisions")
-        elif commits and commits[0] != expected.get(group):
+        elif commits and not _holds_for(commits[0], expected.get(group)):
             hard.append(f"{group} does not match the measured Git comparison range")
+        elif commits and commits[0] != expected[group]:
+            notes.append(f"{group} was measured at {commits[0]}, an ancestor of "
+                         f"{expected[group]} with the same measured files")
     if set(revisions["base"]) & set(revisions["candidate"]):
         hard.append("base and candidate must be distinct revisions")
     for phase, seconds in durations.items():
