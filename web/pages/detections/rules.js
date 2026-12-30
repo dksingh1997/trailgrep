@@ -61,7 +61,7 @@ export function rulesView(context) {
     },
     { key: "hits_7d", label: "Alerts, 7 d", width: 90, optional: 2, align: "right", render: (row) => formatNumber(row.hits_7d || 0) },
     { key: "last_fired_at", label: "Last fired", width: 120, render: (row) => (row.last_fired_at ? timeAgo(row.last_fired_at) : h("span", { class: "dim" }, "Never")) },
-    { key: "pack_id", label: "Pack", width: 140, optional: 1, render: (row) => (row.pack_id ? badge(row.pack_id) : h("span", { class: "dim" }, "Custom")) },
+    { key: "pack_id", label: "Pack", width: 164, optional: 1, render: (row) => (row.pack_id ? badge(row.pack_id) : h("span", { class: "dim" }, "Custom")) },
   ];
 
   function hasFilters() {

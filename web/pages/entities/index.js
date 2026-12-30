@@ -117,7 +117,7 @@ export function render(context) {
   el.append(formEl, summary, notes, slot);
 
   const columns = [
-    { key: "kind", label: "Kind", width: 100, render: (row) => badge(ENTITY_KIND_LABELS[row.kind] || row.kind) },
+    { key: "kind", label: "Kind", width: 116, render: (row) => badge(ENTITY_KIND_LABELS[row.kind] || row.kind) },
     { key: "value", label: "Entity", primary: true, render: (row) => {
         // A kind this version does not know has no page to open: its value is shown as text.
         const href = entityHref(ctx, row.kind, row.value);
@@ -131,7 +131,7 @@ export function render(context) {
     { key: "risk", label: "Risk", width: 124, risk: true, render: (row) => riskCell(row) },
     { key: "first_seen_at", label: "First seen", optional: 1, width: 100, render: (row) => timeAgo(row.first_seen_at) },
     { key: "last_seen_at", label: "Last seen", width: 100, render: (row) => timeAgo(row.last_seen_at) },
-    { key: "watched", label: "Watched", width: 80, render: (row) => (row.watched ? badge("Watched", { tone: "accent" }) : "") },
+    { key: "watched", label: "Watched", width: 96, render: (row) => (row.watched ? badge("Watched", { tone: "accent" }) : "") },
   ];
 
   function draw(page) {
