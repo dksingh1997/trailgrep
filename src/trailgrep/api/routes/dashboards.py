@@ -148,8 +148,12 @@ def take_ownership(app: Any, request: Any) -> Any:
     body = request.json_object(required=False)
     if body:
         raise ApiError.bad_request("This request takes no body.", field=sorted(body)[0])
-    before = service.get(request.params["id"], request)       # 404 when the caller cannot see it
-    record = service.take_ownership(request.params["id"], request.principal, viewer=request)
+    # One store transaction, so the owner before is the one it is taken from, also when
+    # two people take it at the same moment.
+    with app.store.transaction():
+        before = service.get(request.params["id"], request)   # 404 when the caller cannot see it
+        record = service.take_ownership(request.params["id"], request.principal,
+                                        viewer=request)
     app.audit(request, "dashboard.take_ownership",
               {"kind": "dashboards", "id": record.id, "name": record.body.get("name")},
               {"previous_owner": before.body.get("owner"),
