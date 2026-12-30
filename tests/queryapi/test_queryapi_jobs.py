@@ -251,13 +251,17 @@ def test_a_sliced_job_reads_newest_first_and_stops_when_it_has_enough(api, jobs,
     jobs.wait(job["job_id"])
     done = read(api, job["job_id"])
     assert done["total_rows"] == 20 and done["progress"] == 1.0
-    assert len(seen.calls) == 3                   # 8 + 7 + the 5 still wanted
-    assert [call["limit"] for call in seen.calls] == [20, 12, 5]
+    # Three slices are read: 8 + 7 + the 5 still wanted. The thirteen slices before
+    # them are not read; what matches in them is counted, once and with no event.
+    assert [call["limit"] for call in seen.calls] == [20, 12, 5, 0]
     ends = [call["end"] for call in seen.calls]
     assert ends[0] == NOW and ends == sorted(ends, reverse=True)
-    # The last query said more events match than it was asked for: the job is cut.
+    assert (seen.calls[3]["start"], seen.calls[3]["end"]) == (NOW - 7200, seen.calls[2]["start"])
+    # The last slice said more events match than it was asked for: the job is cut.
     assert done["more"] is True and done["result"]["meta"]["more"] is True
     assert done["result"]["meta"]["partial"] is False
+    # And the number beside it is of the whole range, not of the three slices.
+    assert done["result"]["meta"]["matched"] == 120 and done["result"]["meta"]["exact"] is True
 
 
 def test_a_job_that_fills_up_on_a_slice_edge_counts_what_is_left(api, jobs, gate):

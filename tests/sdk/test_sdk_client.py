@@ -182,8 +182,16 @@ def test_paginate_stops_at_the_limit_without_another_request():
 
 
 def test_paginate_does_not_loop_on_a_repeated_cursor():
+    """Nor does it end quietly: the list was not read to its end."""
     client, transport = client_of((200, {"items": [{"id": 1}], "next": "same"}))
-    assert [item["id"] for item in client.paginate("/v1/cases")] == [1, 1]
+    read = []
+    with pytest.raises(ApiError) as caught:
+        for item in client.paginate("/v1/cases"):
+            read.append(item["id"])
+    assert read == [1, 1] and len(transport.calls) == 2
+    assert caught.value.code == "incomplete_result" and caught.value.details["rows"] == 2
+    client, transport = client_of((200, {"items": [{"id": 1}], "next": "same"}))
+    assert [item["id"] for item in client.paginate("/v1/cases", allow_partial=True)] == [1, 1]
     assert len(transport.calls) == 2
 
 
@@ -212,14 +220,14 @@ def test_audit_iter_does_not_end_quietly_where_the_server_cannot_read_on():
         for item in client.audit.iter():
             read.append(item["id"])
     assert read == ["a3"]                                # what came before the stop is kept
-    assert caught.value.code == "incomplete_response" and note in caught.value.message
+    assert caught.value.code == "incomplete_result" and note in caught.value.message
 
     # A server that gives the same cursor again would be asked for ever.
     client, transport = client_of(
         (200, {"items": [{"id": "a3"}], "truncated": True, "next": "c-1"}))
     with pytest.raises(ApiError) as caught:
         list(client.audit.iter())
-    assert caught.value.code == "incomplete_response" and len(transport.calls) == 2
+    assert caught.value.code == "incomplete_result" and len(transport.calls) == 2
 
 
 def test_audit_iter_stops_at_the_limit_asked_for():
@@ -697,6 +705,15 @@ def test_alert_metrics_and_response_targets():
     client.alerts.set_sla({"critical": {"resolve_minutes": 240}})
     assert (transport.last["method"], transport.last["path"]) == ("PUT", "/v1/alerts/sla")
     assert transport.last["body"] == {"value": {"critical": {"resolve_minutes": 240}}}
+
+
+def test_a_setting_is_put_with_the_version_that_was_read():
+    client, transport = client_of((200, {}))
+    client.settings.put("auth", {"lockout_threshold": 5})
+    assert (transport.last["method"], transport.last["path"]) == ("PUT", "/v1/settings/auth")
+    assert transport.last["body"] == {"value": {"lockout_threshold": 5}}
+    client.settings.put("auth", {"lockout_threshold": 6}, version=4)
+    assert transport.last["body"] == {"value": {"lockout_threshold": 6}, "version": 4}
 
 
 def test_service_accounts_and_their_keys():

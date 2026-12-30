@@ -191,6 +191,10 @@ async function refreshHealth() {
 }
 
 async function signOut() {
+  // Whose queries this browser keeps, read before the server is asked. While its answer
+  // is on the way, another request of the page can be told that the session is over
+  // (onUnauthenticated in boot), and `me` names nobody by the time this goes on.
+  const user = ((store.get("me") || {}).user || {}).id;
   try {
     await api.logout({}, { quiet401: true });
   } catch (err) {
@@ -203,8 +207,9 @@ async function signOut() {
       return;
     }
   }
-  // While `me` still names the user: the queries they ran are not the next person's.
-  forgetHistory(globalThis.localStorage || null);
+  // The queries they ran are not the next person's. The user is named, so that the list
+  // goes also from a storage that cannot be listed.
+  forgetHistory(globalThis.localStorage || null, user);
   store.set("me", null);
   store.set("health", null);
   router.navigate("/login");

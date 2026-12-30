@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
@@ -85,7 +85,6 @@ DEFAULT_LAG_SECONDS = 30
 DEFAULT_CATCH_UP_SECONDS = 86400
 #: Seconds of catch-up work in one tick; the rest goes on at the next tick.
 DEFAULT_CATCH_UP_BUDGET_SECONDS = 20.0
-ALERT_SCAN = 5000
 #: Days of history checked against a threat-intelligence feed that has new indicators.
 DEFAULT_THREAT_HUNT_DAYS = 30
 #: Alerts one such check opens at most, when the setting lets it open any.
@@ -562,51 +561,36 @@ class DetectService(object):
     def alert_stats(self, now: Optional[float] = None, days: int = 7,
                     visible: Any = None) -> Dict[str, Dict[str, Any]]:
         """Per rule: alerts in the last `days`, when it last fired, false-positive share.
-        `visible` is `Visibility.alert` of a caller whose data scope is limited: only the
-        alerts and detections it gives are counted (None: every one)."""
+        The store counts them over every alert of those days (`alert_counts`), so a
+        rule's figures do not depend on how many alerts other rules opened since.
+        `visible` is `Visibility.alert` of a caller whose data scope is limited: then
+        every alert and detection of those days is read, and only the ones it gives are
+        counted (None: every one, counted by the store)."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
-        alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000)
-        seen = 0
-        while True:
-            page, cursor = alerts
-            for alert in page:
-                seen += 1
-                if visible is not None and visible(alert) is None:
-                    continue            # outside the caller's data scope: not counted
-                row = out.setdefault(str(alert.get("rule_id")), {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = alert.get("time") or alert.get("created_at")
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
-                if alert.get("resolution"):
-                    row["judged"] += 1
-                    row["false_positive"] += alert["resolution"] == "false_positive"
-                if alert.get("status") == "closed":
-                    row["closed"] = row.get("closed", 0) + 1
-                    row["closed_false_positive"] = row.get("closed_false_positive", 0) + (
-                        alert.get("resolution") == "false_positive")
-            if cursor is None or seen >= ALERT_SCAN:
-                break
-            alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000,
-                                                 cursor=cursor)
+        since = now - days * 86400
         # A staging rule raises no alerts; what it would have raised is what counts.
         staging = [rule.id for rule in self.rules() if rule.status == "staging"]
-        if staging:
-            for found in self.detections.list_detections(
-                    rule_ids=staging, start=now - days * 86400, time_field="_time",
-                    suppressed=False, limit=1000):
-                if found.get("status") != "staging":
-                    continue
-                if visible is not None and visible(found) is None:
-                    continue
-                row = out.setdefault(str(found.get("rule_id")), {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = found.get("_time")
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
+        if visible is not None:
+            counted, staged = self._counts_seen(visible, since, staging)
+        else:
+            counted = self.detections.alert_counts(start=since)
+            staged = self.detections.detection_counts(staging, start=since, status="staging") \
+                if staging else {}
+        for rule_id, found in counted.items():
+            row = out[rule_id] = {
+                "hits_7d": found["alerts"], "last_fired_at": found["last_fired_at"],
+                "judged": found["judged"], "false_positive": found["false_positive"]}
+            if found["closed"]:
+                row["closed"] = found["closed"]
+                row["closed_false_positive"] = found["closed_false_positive"]
+        for rule_id, found in staged.items():
+            row = out.setdefault(rule_id, {
+                "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
+            row["hits_7d"] += found["detections"]
+            fired = found["last_fired_at"]
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
         for row in out.values():
             row["alerts_per_day"] = round(row["hits_7d"] / float(days), 2)
             row["false_positive_share"] = round(row["false_positive"] / float(row["judged"]), 2) \
@@ -620,6 +604,43 @@ class DetectService(object):
                 or (row["judged"] >= MIN_JUDGED
                     and row["false_positive"] / float(row["judged"]) >= NOISY_FALSE_POSITIVE_RATE))
         return out
+
+    def _counts_seen(self, visible: Any, since: float, staging: Sequence[str]
+                     ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        """What `alert_counts` and `detection_counts` of the store give, for a caller
+        whose data scope is limited: every alert and every staging detection since
+        `since` is read, and only the ones `visible` gives are counted."""
+        alerts: Dict[str, Dict[str, Any]] = {}
+        for alert in self.detections.all_alerts(start=since):
+            if visible(alert) is None:
+                continue            # outside the caller's data scope: not counted
+            row = alerts.setdefault(str(alert.get("rule_id")), {
+                "alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+                "closed": 0, "closed_false_positive": 0})
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        detections: Dict[str, Dict[str, Any]] = {}
+        if staging:
+            for found in self.detections.list_detections(
+                    rule_ids=staging, start=since, time_field="_time", suppressed=False):
+                if found.get("status") != "staging" or visible(found) is None:
+                    continue
+                row = detections.setdefault(str(found.get("rule_id")),
+                                            {"detections": 0, "last_fired_at": None})
+                row["detections"] += 1
+                fired = found.get("_time")
+                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                    row["last_fired_at"] = fired
+        return alerts, detections
 
     def _restore_runs(self) -> None:
         """After a restart a rule that ran before still has a last run: the one the
@@ -797,8 +818,10 @@ class DetectService(object):
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,
                  **options: Any) -> Dict[str, Any]:
         """Backtest a stored or an unsaved rule with the stored exceptions of its id.
-        `run(query, start, end, limit)` searches as the caller; without one the search
-        is the service's own, as the system (`systemquery`). `detections` stands in for
+        `run(query, start, end, limit, after=None)` searches as the caller; without one
+        the search is the service's own, as the system (`systemquery`). A search that
+        takes `after`, the cursor of an earlier result, reads a window on that holds
+        more matching events than one read returns. `detections` stands in for
         the detections store a correlation rule reads (the route passes the ones the
         caller may see). Other options go to `backtest`: `step`, `max_events`, ..."""
         exceptions = [dict(record.body, id=record.id)
@@ -809,9 +832,11 @@ class DetectService(object):
             system_run = self._system_run
             max_scan = options.get("max_scan", BACKTEST_MAX_SCAN)
 
-            def run(query: Any, low: float, high: float, limit: int) -> Any:
+            def run(query: Any, low: float, high: float, limit: int,
+                    after: Any = None) -> Any:
+                on = {} if after is None else {"after": after}
                 return system_run(query, engine, low, high, limit, max_scan=max_scan,
-                                  lookups=lookups, now=high)
+                                  lookups=lookups, now=high, **on)
         report = backtest(rule, engine, start, end,
                           store=detections if detections is not None else self.detections,
                           exceptions=exceptions, lookups=lookups,
@@ -923,6 +948,13 @@ class DetectService(object):
             pass
         return job
 
+    def _alerting(self, rule_id: str) -> bool:
+        """Whether the stored rule is active at this moment. A check of past data runs
+        for a long time on the rules it loaded when it began; one of them may have been
+        paused, sent back to staging or deleted since."""
+        found = self.store.find("rules", rule_id)
+        return found is not None and (found.body.get("status") or "active") == "active"
+
     def open_backtest_alerts(self, rule: Rule, found: Dict[str, Any], notify: bool = False,
                              actor: Any = None, backtest_id: Optional[str] = None,
                              budget: Optional[int] = None) -> Dict[str, int]:
@@ -937,10 +969,15 @@ class DetectService(object):
         `existing`. A match from inside a maintenance window of the rule or its pack is
         recorded as `muted`, as it would have been then. `budget` caps how many are
         opened; the rest are `not_opened`.
+
+        `rule` is the copy the backtest ran on. Whether the rule is active is asked of
+        the store again here, and once more in the transaction that opens each alert:
+        a rule that was paused or deleted while the backtest ran opens nothing, and
+        what is left when it is paused halfway is `not_opened`.
         Returns `{"opened", "existing", "muted", "not_opened"}`."""
         from .store import _actor_name
         counts = {"opened": 0, "existing": 0, "muted": 0, "not_opened": 0}
-        if rule.status != "active":
+        if rule.status != "active" or not self._alerting(rule.id):
             return counts               # only an active rule raises alerts
         now = self.now()
         with self._lock:
@@ -976,8 +1013,14 @@ class DetectService(object):
                     else:
                         counts["muted" if muted is not None else "existing"] += 1
                     continue
-                # The detection and its alert together, so that neither is left alone.
-                alert = self.detections.add_alerted(record)
+                # The detection and its alert together, so that neither is left alone,
+                # and the rule read with them: a pause that was answered is seen here.
+                with self.store.transaction():
+                    live = self._alerting(rule.id)
+                    alert = self.detections.add_alerted(record) if live else None
+                if not live:
+                    counts["not_opened"] += 1
+                    continue
                 if alert is None:
                     counts["existing"] += 1
                     continue

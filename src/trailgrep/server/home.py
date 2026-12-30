@@ -13,6 +13,7 @@ None hands the panel back to the store-based default written here.
 """
 
 import math
+import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
@@ -76,42 +77,101 @@ def _view(request: Any) -> Any:
     return Visibility.of(request)
 
 
-def _open_alerts(app: Any, view: Any, severities: Any) -> Dict[str, Any]:
-    """Open alerts the caller may see, counted by severity, and when the oldest was made.
-    A caller with a limited data scope is counted alert by alert (up to ALERT_SCAN), so a
-    number on Home never says more than their alert list does."""
+#: The most open alerts Home reads to count the ones a caller with a limited data scope
+#: may see. Their alert list reads every alert, so the default is far above what a
+#: deployment keeps open; a count that stopped here says so (`open_truncated`).
+OPEN_SCAN_VARIABLE = "TRAILGREP_HOME_OPEN_ALERT_SCAN"
+DEFAULT_OPEN_SCAN = 100000
+OPEN_SCAN_RANGE = (1000, 10000000)
+#: The severities of the "needs attention" item.
+URGENT = ("critical", "high")
+
+
+def _open_scan() -> int:
+    """`TRAILGREP_HOME_OPEN_ALERT_SCAN`, read once when the program starts: from 1,000
+    to 10,000,000 open alerts; the default (100,000) when it is not set or is no whole
+    number."""
+    text = os.environ.get(OPEN_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_OPEN_SCAN
+    except ValueError:
+        found = DEFAULT_OPEN_SCAN
+    return max(OPEN_SCAN_RANGE[0], min(found, OPEN_SCAN_RANGE[1]))
+
+
+OPEN_SCAN: int = _open_scan()
+
+
+def _open_alerts(app: Any, view: Any) -> Dict[str, Any]:
+    """Open alerts the caller may see, by severity, and when the oldest of each severity
+    was made:
+
+        {"counts": {severity: n}, "oldest": {severity: time or None},
+         "truncated": bool, "scanned": int or None}
+
+    A caller with a limited data scope is counted alert by alert, as their alert list
+    is made, so a number on Home says neither more nor less than that list does. Every
+    open alert is read, newest first, however many there are that the caller may not
+    see. Only past `OPEN_SCAN` alerts does the reading stop, and then `truncated` is
+    true: the counts are of the alerts read, a lower bound, and whoever shows them must
+    say so."""
     store = app.store
-    counts = {severity: 0 for severity in severities}
-    oldest = None
+    counts = {severity: 0 for severity in SEVERITIES}
+    oldest = {severity: None for severity in SEVERITIES}  # type: Dict[str, Any]
     if view.unrestricted:
-        for severity in severities:
-            counts[severity] = store.count("alerts", {"status": "open", "severity": severity})
-        if sum(counts.values()):
-            page = store.list("alerts", {"status": "open", "severity": list(severities)}, 1)
-            oldest = page.items[0].created_at if page.items else None
-        return {"counts": counts, "oldest": oldest, "truncated": False}
+        for severity in SEVERITIES:
+            filters = {"status": "open", "severity": severity}
+            counts[severity] = store.count("alerts", filters)
+            if counts[severity] and severity in URGENT:
+                page = store.list("alerts", filters, 1)
+                oldest[severity] = page.items[0].created_at if page.items else None
+        return {"counts": counts, "oldest": oldest, "truncated": False, "scanned": None}
+    limit = max(1, int(OPEN_SCAN))
     seen = 0
     cursor = None
-    filters = {"status": "open", "severity": list(severities)}
-    while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+    filters = {"status": "open", "severity": list(SEVERITIES)}
+    while True:
+        page = store.list("alerts", filters, min(1000, limit - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             severity = record.body.get("severity")
             if severity in counts and view.alert(record.body) is not None:
                 counts[severity] += 1
-                if oldest is None or record.created_at < oldest:
-                    oldest = record.created_at
+                if oldest[severity] is None or record.created_at < oldest[severity]:
+                    oldest[severity] = record.created_at
         cursor = page.next_cursor
-        if cursor is None:
+        if cursor is None or seen >= limit:
             break
-    return {"counts": counts, "oldest": oldest, "truncated": cursor is not None}
+    return {"counts": counts, "oldest": oldest, "truncated": cursor is not None,
+            "scanned": seen}
+
+
+def _open_now(app: Any, request: Any) -> Dict[str, Any]:
+    """`_open_alerts` for the caller of `request`, read once for one answer of Home: two
+    panels show these counts, and they must show the same ones. `home` forgets them
+    before it builds an answer (`_open_forget`), so no answer shows an earlier count."""
+    found = getattr(request, "_home_open_alerts", None)
+    if found is None:
+        found = _open_alerts(app, _view(request))
+        try:
+            request._home_open_alerts = found
+        except AttributeError:      # a caller that is no `Request`: counted each time
+            pass
+    return found
+
+
+def _open_forget(request: Any) -> None:
+    try:
+        del request._home_open_alerts
+    except AttributeError:
+        pass
 
 
 def _alerts(app: Any, request: Any) -> Dict[str, Any]:
     store, now = app.store, app.now()
     view = _view(request)
-    open_counts = _open_alerts(app, view, SEVERITIES)["counts"]
+    open_found = _open_now(app, request)
+    open_counts = dict(open_found["counts"])
     days = {}  # type: Dict[str, Dict[str, Any]]
     for back in range(ALERT_DAYS - 1, -1, -1):
         day = day_of(now - back * 86400)
@@ -150,7 +210,10 @@ def _alerts(app: Any, request: Any) -> Dict[str, Any]:
             break
     waits.sort()
     median = int(waits[len(waits) // 2]) if waits else None
+    # `truncated` is of the 14 days; `open_truncated` is of the open alerts, which are
+    # counted over every day: true when their count stopped before the last open alert.
     return {"days": list(days.values()), "median_ack_seconds": median, "open": open_counts,
+            "open_truncated": bool(open_found["truncated"]),
             "total_14d": shown, "truncated": cursor is not None}
 
 
@@ -354,15 +417,31 @@ def _needs_attention(app: Any, request: Any) -> Dict[str, Any]:
     store, now = app.store, app.now()
     items = []  # type: List[Dict[str, Any]]
     if _can(request, "alerts:read") and app.services.get("detect") is not None:
-        found = _open_alerts(app, _view(request), ("critical", "high"))
+        found = _open_now(app, request)
         critical, high = found["counts"]["critical"], found["counts"]["high"]
-        if critical + high:
+        cut = bool(found["truncated"])
+        # A count that stopped early is a lower bound, also when it is 0: the item
+        # stays and says so, where "nothing needs attention" would not be known.
+        if critical + high or cut:
+            since = [found["oldest"][severity] for severity in URGENT
+                     if found["oldest"][severity]]
+            detail = "%d critical, %d high" % (critical, high)
+            if cut:
+                detail += " among the newest %s open alerts. Older open alerts were " \
+                          "not counted: open the alert list to see them all." \
+                          % format(int(found["scanned"] or 0), ",")
+            title = "%d open critical and high alerts" % (critical + high)
+            if cut:
+                title = "At least " + title if critical + high else \
+                    "Open critical and high alerts were not all counted"
             items.append({
-                "kind": "alerts", "severity": "critical" if critical else "high",
-                "title": "%d open critical and high alerts" % (critical + high),
-                "detail": "%d critical, %d high" % (critical, high),
+                "kind": "alerts",
+                "severity": "critical" if critical else "high",
+                "title": title,
+                "detail": detail,
                 "count": critical + high,
-                "since": found["oldest"],
+                "at_least": cut,
+                "since": min(since) if since else None,
                 "link": _link("/alerts", status="open", severity="critical,high"),
                 "action": "Review alerts"})
     if _can(request, "health:read"):
@@ -439,6 +518,7 @@ def _panel(app: Any, request: Any, name: str, service_name: Optional[str],
 
 def home(app: Any, request: Any) -> Dict[str, Any]:
     """Everything Home shows, for this caller."""
+    _open_forget(request)       # the open alerts are counted anew for every answer
     out = {"generated_at": timestamp(app.now()), "panels": [],
            "reasons": {}}  # type: Dict[str, Any]
     shown = []  # type: List[str]
@@ -522,8 +602,13 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
+    stalled = getattr(app.scheduler, "expected", False) and not app.scheduler.running
+    if stalled:
+        reasons["scheduler"] = ("The scheduler is meant to run in this process and does "
+                                "not: no scheduled job runs. The server keeps trying to "
+                                "start it.")
     overall = "down" if engine["status"] != "ok" else \
-        "degraded" if skipped or any(job["last_error"] for job in jobs) else "ok"
+        "degraded" if skipped or stalled or any(job["last_error"] for job in jobs) else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),

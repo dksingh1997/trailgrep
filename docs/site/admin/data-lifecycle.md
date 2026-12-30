@@ -159,6 +159,7 @@ curl -X DELETE http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
 | The engine's retention | Removed from the engine when the hold is placed, so the engine keeps every event. `retention.engine_days` is `null` in the answer. Put back when the hold is released |
 | `DELETE /v1/indexes/{name}` | Refused with 409 `legal_hold` |
 | `POST /v1/indexes/{name}/deletions`, preview or real | Refused with 409 `legal_hold` |
+| Removing the demo data, `DELETE /v1/demo` or `trailgrep demo --remove`, while one of the demo's own indexes is held | Refused with 409 `legal_hold`. Nothing of the demo is removed |
 | `PATCH /v1/indexes/{name}` with a new `retention_days` | Saved, not applied: `applied` is `false` and `notes` says why. The new period reaches the engine when the hold is released |
 | A second `POST /v1/indexes/{name}/legal-hold` | Refused with 409 `legal_hold`. Release and place again to change the reason |
 | The daily comparison with the engine | Removes a retention period that someone put back in the engine |
@@ -199,27 +200,37 @@ still removes old events until the server's next attempt succeeds.
 
 For one index, these take turns: placing and releasing a hold, deleting the index,
 creating it, deleting matching events, the removal of old events, and every change of
-its description or retention. One of them decides at a time, and it reads the index's
-record again when its turn comes. This holds between the threads of one server process
-and between the server processes that share a data directory. So a hold that answered
-200 is in force from that moment, whatever was sent together with it:
+its description or retention. Removing the demo data takes the turn of each of the
+demo's own indexes before it removes anything. One of them decides at a time, and it
+reads the index's record again when its turn comes. This holds between the threads of
+one server process and between the server processes that share a data directory. So a
+hold that answered 200 is in force from that moment, whatever was sent together with
+it:
 
 | Sent at the same moment | The hold | The other request |
 |---|---|---|
 | `DELETE /v1/indexes/{name}`, and the deletion is first | 404 `not_found`. The index is gone and no hold is recorded | 200 |
 | `DELETE /v1/indexes/{name}`, and the hold is first | 200 | 409 `legal_hold`. The index and its events are kept |
+| `DELETE /v1/demo` for a demo index, and the removal is first | 404 `not_found`. The index is gone with the demo | 200 |
+| `DELETE /v1/demo` for a demo index, and the hold is first | 200 | 409 `legal_hold`. The whole demo is kept |
 | `PATCH /v1/indexes/{name}` with a description or `retention_days` | 200 | 200. The hold stays. A new period is saved and reaches the engine when the hold is released |
-| `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200 |
+| `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200. A new period is in the record and in the search engine afterwards, whichever of the two was first |
+| `DELETE /v1/indexes/{name}/legal-hold` twice | 200 for one of them, with one `index.hold_release` in the audit log | 409 `no_legal_hold` |
 
 A hold never answers 200 for an index whose deletion also answered 200, and a change of
-another setting never removes a hold or puts a released one back. An index that is
-created under a name whose record is still held, because the index was removed in the
-search engine itself, is held from its first event.
+another setting never removes a hold or puts a released one back. A retention period
+that was saved while the hold was on, or at the moment it is released, is in the record
+and in the search engine once both requests have answered: the release never writes
+back an older copy of the record. An index that is created under a name whose record
+is still held, because the index was removed in the search engine itself, is held from
+its first event.
 
 A request waits for its turn for up to 30 seconds. Then it answers 503 `index_busy`:
 nothing was changed and nothing was sent to the engine, so send it again. A deletion of
 matching events that got this answer is listed as `failed` with a note that says so,
-and hides no event. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
+and hides no event. No delete request is sent for it later either: the once-a-minute
+check looks at a deletion again when its own turn comes, and sends only for one that
+is still pending. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
 wait) where the deletion of a very large index takes longer than that.
 
 409 `index_changed` means that the record of the index was changed by something that
@@ -585,7 +596,7 @@ as the caller, `size_bytes` is null and `pending_deletion_events` is 0.
 | `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days` |
 | `index.hold_release` | Hold released | `reason`, `held_since`, `held_by`, `hold_reason`, `reference` |
 | `events.delete_preview` | Preview | `query`, `start`, `end`, `count` |
-| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies` |
+| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies`; `recovered` and `asked_at` when it was written late |
 | `events.delete_applied` | The engine has removed the events | `deletion_id`, `query`, `count`, `rounds` |
 | `budget.update` | Budget changed | `from`, `to` |
 | `budget.threshold` | A threshold was crossed | `threshold`, `month`, `month_to_date_gb`, `monthly_gb`, `projected_gb` |
@@ -595,6 +606,22 @@ One request leaves one `index.update`. A hold and its release leave their own ev
 and, beside it, one `index.update` for the change of the stored index record, whose
 `detail` says `legal_hold: placed` or `released`. The first change of an index that
 the server has stored nothing about also leaves one `index.create`.
+
+Every deletion that hides or removes events has its `events.delete`, with the person
+who asked and the reason. The request writes it once the search engine has the delete
+request. If the server stops before that, or the audit log cannot be written at that
+moment, the deletion still goes on, because it is stored. The check that runs once a
+minute then writes the event:
+
+- its detail has `recovered: true` and `asked_at`, the time the deletion was asked for;
+- its actor is the one who asked, without the address and the session of the request;
+- it is written once, whichever server process writes it.
+
+A request that made the deletion and could not write its audit event is answered 201,
+not 500: the events are hidden and the engine has the request. `events.delete_applied`
+is written together with the end of the deletion, in one change of the store. A
+deletion that failed before a delete request was sent hides nothing and has no
+`events.delete`: its request was answered with the error.
 
 The query text of a deletion is in the audit log. When the filter itself is the
 sensitive value, for example a leaked key, restrict who holds `audit:read`.

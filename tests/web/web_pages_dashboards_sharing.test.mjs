@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { installDom, textOf, tick, findByText, fire, key, type } from "./fakedom.mjs";
 import { WEB, a11yProblems } from "./helpers.mjs";
 import { mount, overlays, toasts } from "./payloads/alerts/pagekit.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const { document } = installDom();
 const index = await import(join(WEB, "pages", "dashboards", "index.js"));
@@ -232,7 +232,7 @@ test("inside the app, against the real server: the owner shares a dashboard with
   const made = await app.until(() => app.document.getElementById("overlays").querySelector('[role="dialog"] input[name="name"]'), "the dialog");
   type(made, "Shared with analysts");
   fire(made.closest("form"), "submit");
-  await app.until(() => /^#\/dashboards\/[^/]+\/edit/.test(app.hash()), "the editor");
+  await app.until(() => /^#\/dashboards\/[^/]+\/edit/.test(app.hash()), "the editor", SERVER_WORK_WAIT_MS);
   const id = app.hash().split("/")[2];
   app.go("#/dashboards/" + id);
   const change = await app.until(() => findByText(app.main(), "Change sharing", "button"), "the sharing bar");
