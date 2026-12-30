@@ -46,6 +46,17 @@ What happens when the engine fails. The events are never shown again on a guess:
   engine, asked for the index by name, says it does not exist; or a complete count of
   the matching events is exactly zero.
 
+A legal hold stops a deletion where it stands. The request looks at the hold when it
+comes in, and whatever sends a delete request looks again at that moment, with the
+gate of the index held (`_send`, `holds.gate`): the request of a deletion that was on
+its way when the hold was written, the next round of a pending one, and the request
+the engine did not confirm. Under a hold none of them is sent. The deletion stays
+`pending` and says why,
+its events stay hidden and stay in the index, and it goes on when the hold is released.
+A count that finds nothing left still ends it: that removes nothing. What a hold cannot
+do is take back a delete task an engine already has and applies late; `holds.place`
+says so in its answer (`waiting`).
+
 A deletion follows the name of its index. While it is pending, matching events inside
 its time range are hidden and removed in an index that was deleted and made again
 under the same name too, as events that arrive late are. What the engine reported
@@ -69,7 +80,7 @@ from ..store.records import actor_dict, new_id
 from . import holds
 from .querytext import TIME_STYLES, Untranslatable, bounded, to_text
 
-__all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts"]
+__all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts", "waiting"]
 
 SETTING = "lifecycle.deletions"
 FIELDS = ("query", "start", "end", "reason", "dry_run", "confirm")
@@ -91,9 +102,20 @@ HARMLESS_SECONDS = 60.0
 COPY_EVENTS = 10000     # events whose ids are looked for in alerts and cases
 COPY_RECORDS = 5000     # records read of each kind
 COPY_KINDS = ("alerts", "detections", "cases")
+#: How the note of a pending deletion begins while a legal hold keeps its requests back.
+HELD = "The index is under legal hold"
 _UNRESOLVED = (ast.Subquery, ast.InSet, ast.TableVar, ast.Var, ast.ToScalar)
 _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined with and, "
           "or and not, for example user.email=\"alice@example.com\".")
+
+
+class _Held(Exception):
+    """A delete request was not sent: the index is under legal hold. `body` is the
+    record of the index."""
+
+    def __init__(self, body: Dict[str, Any]):
+        Exception.__init__(self, "the index is under legal hold")
+        self.body = body
 
 
 def _system() -> Any:
@@ -165,6 +187,31 @@ def pending_counts(app: Any) -> Dict[str, int]:
             if isinstance(number, int) and not isinstance(number, bool) and number > 0:
                 counts[name] = counts.get(name, 0) + number
     return counts
+
+
+def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
+    """`(pending deletions of the index, those of them whose delete task the engine has
+    taken and not applied to every split)`, from the stored list as it is now. For the
+    answer of a hold: it keeps back every further request, and cannot take back a task
+    an engine that applies late already has. An engine that cannot say counts as one
+    that may still remove."""
+    value = app.store.get_setting(SETTING, None)
+    found = value.get("items") if isinstance(value, dict) else None
+    pending = [item for item in found or []
+               if isinstance(item, dict) and item.get("state") == "pending"
+               and item.get("index") == public]
+    sent = [item for item in pending if item.get("opstamp") is not None]
+    if not sent:
+        return len(pending), 0
+    try:
+        marks = [split["delete_opstamp"] for split in app.engine.splits(engine_name)]
+    except Exception:  # noqa: BLE001 - then it is not known that the tasks are done
+        return len(pending), len(sent)
+    behind = [item for item in sent
+              if any(not isinstance(mark, int) or isinstance(mark, bool)
+                     or not isinstance(item["opstamp"], int) or mark < item["opstamp"]
+                     for mark in marks)]
+    return len(pending), len(behind)
 
 
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -576,8 +623,19 @@ class Deletions(object):
                   "opstamp": None,
                   "copies": {kind: item["copies"].get(kind) for kind in COPY_KINDS}}
         try:
-            task = app.engine.delete_matching(engine_name, item["engine_query"], start, end)
+            task = self._send(engine_name, item, start, end)
             opstamp = task["opstamp"]
+        except _Held as stopped:
+            # The hold was written after this request came in and before its delete
+            # request left. Nothing was sent, so nothing is hidden either.
+            self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "note": "The index was put under legal hold while "
+                                              "this deletion was being made. No delete "
+                                              "request was sent, and no event was hidden "
+                                              "or deleted."},
+                         actor=request.principal)
+            holds.require_none(stopped.body, public, "no event in it can be deleted")
+            raise
         except Exception as err:  # noqa: BLE001 - told apart below
             if _refused(err):
                 # The engine turned the request down before it did anything.
@@ -656,8 +714,13 @@ class Deletions(object):
             behind = [split for split in splits if split["delete_opstamp"] < item["opstamp"]]
             progress = {"splits": len(splits), "splits_done": len(splits) - len(behind)}
             if behind:
+                changes = {}  # type: Dict[str, Any]
                 if item.get("progress") != progress:
-                    self._change(item["id"], {"progress": progress})
+                    changes["progress"] = progress
+                if _stopped(item) and holds.held(self.app, name) is None:
+                    changes["note"] = None      # the hold that kept it back is released
+                if changes:
+                    self._change(item["id"], changes)
                 return "pending"
         left = _whole(engine.count_delete_query(name, item["engine_query"], start, end))
         if left == 0:
@@ -683,13 +746,18 @@ class Deletions(object):
                 and now - float(item.get("attempt_epoch") or 0.0) < RETRY_SECONDS:
             return "pending"    # left for a person; sent again once in a while
         try:
-            task = engine.delete_matching(name, item["engine_query"], start, end)
+            task = self._send(name, item, start, end)
             opstamp = task["opstamp"]
+        except _Held as stopped:
+            self._kept_back(item, stopped.body)
+            return "pending"
         except Exception as err:  # noqa: BLE001 - it may have removed some of them
             self._attempted(item, now, attempts + 1, err)
             return "pending"
         changes = {"opstamp": opstamp, "rounds": rounds + 1, "attempts": 0,
                    "stuck": False}  # type: Dict[str, Any]
+        if _stopped(item):
+            changes["note"] = None      # a hold kept it back, and is released
         if uid:
             changes["index_uid"] = uid
         if progress is not None:
@@ -707,6 +775,29 @@ class Deletions(object):
                                "first; it was sent again and the engine took it.")
         self._change(item["id"], changes)
         return "requeued"
+
+    def _send(self, name: str, item: Dict[str, Any], start: Optional[int],
+              end: Optional[int]) -> Dict[str, Any]:
+        """Send the delete request of a deletion: the one place a request that removes
+        events leaves from. The hold is looked at here, with the gate held, whatever
+        was checked when the deletion was asked for: `_Held` when the index is under
+        legal hold now, and then nothing was sent."""
+        with holds.gate(name):
+            body = holds.held(self.app, name)
+            if body is not None:
+                raise _Held(body)
+            return self.app.engine.delete_matching(name, item["engine_query"], start, end)
+
+    def _kept_back(self, item: Dict[str, Any], body: Dict[str, Any]) -> None:
+        """Say on a pending deletion that a legal hold keeps its delete requests back."""
+        since = holds.view(body)["at"]
+        note = ("%s%s, so no delete request is sent for this deletion. The matching events "
+                "the index still holds stay there, hidden from queries. The deletion goes "
+                "on when the hold is released." % (HELD, " since %s" % since if since else ""))
+        if item.get("note") != note:
+            self._change(item["id"], {"note": note})
+            self.app.log("lifecycle: the deletion %s sends no delete request: the index %s "
+                         "is under legal hold" % (item.get("id"), item.get("index")))
 
     def _attempted(self, item: Dict[str, Any], now: float, attempts: int, err: BaseException,
                    actor: Any = None) -> None:
@@ -734,6 +825,12 @@ class Deletions(object):
                                    "count": item.get("count"), "rounds": item.get("rounds")})
         except Exception:  # noqa: BLE001 - the deletion is done either way
             pass
+
+
+def _stopped(item: Dict[str, Any]) -> bool:
+    """True when the note of the deletion is the one a legal hold left on it."""
+    note = item.get("note")
+    return isinstance(note, str) and note.startswith(HELD)
 
 
 def _holds(value: Any, ids: Any, depth: int = 0) -> bool:
