@@ -69,7 +69,10 @@ The roles on a key are a ceiling, checked against the owner on every request:
 
 - If the owner loses a role, the key loses it at the same moment.
 - If the owner gains a role later, the key does **not** gain it.
-- If the owner is disabled or deleted, the key stops working and is deleted.
+- If the owner is disabled or deleted, the key stops working and is deleted. A key
+  that was being created at that moment is not created: the request is answered 400 for
+  a disabled owner and 404 for a deleted one, and nothing comes back when the owner is
+  enabled again.
 
 For automation, create a [service account](service-accounts.md) and give it exactly the
 roles the job needs:
@@ -277,6 +280,10 @@ administrator; see [Authentication](authentication.md). After you have created y
 users and keys, revoke the bootstrap key and
 remove the variable. If the variable stays set, the key is created again whenever it is
 missing.
+
+Several server processes may start on one empty data directory at the same moment with
+the same variable, for example a server and a worker. One of them creates the `admin`
+account and the key; the others find the key there and start as well.
 
 ## Limits
 

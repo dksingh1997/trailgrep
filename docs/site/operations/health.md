@@ -318,7 +318,7 @@ the fault ends.
 | Rule | Severity | Raised when | Cleared when |
 |---|---|---|---|
 | `system.platform.engine-unreachable` | critical | The search engine failed two checks in a row | It answers again |
-| `system.platform.scheduler-stalled` | high | The scheduler thread stopped, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
+| `system.platform.scheduler-stalled` | high | The scheduler thread stopped or could not be started, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
 | `system.platform.disk-nearly-full` | high | The disk of the data directory has less than 3% or 1 GB free | At least 5% and 2 GB are free |
 | `system.platform.audit-writer-failing` | high | Three audit events in a row could not be saved, or the oldest saved event has waited 15 minutes to reach the `_audit` index | Audit events are written again |
 

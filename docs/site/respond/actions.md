@@ -555,6 +555,14 @@ policy AWS documents for revoking a role's active sessions. Sessions started aft
 work. There is no action that takes it back: delete that inline policy from the role.
 The step gives back `role` and `issued_before`.
 
+The moment is the one at which the step was first started in its run
+(`first_started_at` of the step). The action is idempotent, so the step is tried again
+after a timeout or a 5xx and repeated when the server was restarted in the middle of
+it. Every one of those requests carries the same moment as the first, however much
+later it is sent: a session that someone started after the first request is not
+revoked by the repeat. The request an approver reads before the step has started shows
+the time the run was asked for; the step uses the time it starts, after the approval.
+
 ## Tickets
 
 These open a ticket in another system and give its key and address back to the run, so

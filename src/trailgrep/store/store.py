@@ -37,7 +37,7 @@ from .errors import (BusyError, DuplicateError, NotFoundError, StoreError,
 from .kinds import KINDS, KindSpec, ValidationContext, is_secret_key, kind_spec
 from .records import (Page, Record, actor_dict, decode_cursor, encode_cursor,
                       filter_digest, new_id, timestamp)
-from .schema import body_expr, create_kind_table, current_version, migrate
+from .schema import body_expr, create_kind_table, current_version, json_path, migrate
 from .secrets import (SecretBox, SecretPolicy, decode_plain, del_path, encode_plain,
                       find_paths, get_path, is_encrypted, is_marker, is_reference, marker,
                       path_text, set_path)
@@ -119,9 +119,33 @@ class Store(AuditMixin, UsageMixin):
         conn.execute("PRAGMA busy_timeout = %d" % int(self.busy_timeout * 1000))
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._memory:
-            conn.execute("PRAGMA journal_mode = WAL")
+            self._wal(conn)
             conn.execute("PRAGMA synchronous = NORMAL")
         return conn
+
+    def _wal(self, conn: sqlite3.Connection) -> None:
+        """Put the database in WAL mode.
+
+        Processes that start together on a new data directory all ask for it. Whoever
+        does not come first is told "database is locked" at once: for this statement
+        SQLite does not wait as it does for every other. So it is asked again until it
+        answers or the busy timeout is over; once the first process has made the
+        change, the others find the mode already there.
+        """
+        deadline = time.monotonic() + self.busy_timeout
+        pause = 0.001
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as err:
+                text = str(err).lower()
+                if ("locked" not in text and "busy" not in text) \
+                        or time.monotonic() >= deadline:
+                    conn.close()
+                    raise
+            time.sleep(pause)
+            pause = min(pause * 2, 0.05)
 
     def _conn(self) -> sqlite3.Connection:
         """This thread's connection (one shared connection for ":memory:")."""
@@ -706,10 +730,16 @@ class Store(AuditMixin, UsageMixin):
                         params.extend([len(str(value)), str(value)])
                     elif op == "exists":
                         clauses.append("%s IS %s NULL" % (expr, "NOT" if value else ""))
+                    elif op == "contains" and field not in _COLUMNS:
+                        # The field is a list in the body, and this is one of its values.
+                        clauses.append("EXISTS (SELECT 1 FROM json_each(body, '%s') "
+                                       "WHERE json_each.value = ?)" % json_path(field))
+                        params.append(_scalar(value, field))
                     else:
                         raise ValidationError(
                             "unknown filter operator %r on %s; use eq, ne, gt, gte, lt, "
-                            "lte, in, prefix or exists" % (op, field), field=field)
+                            "lte, in, prefix, exists or contains (a list in the body)"
+                            % (op, field), field=field)
             elif isinstance(condition, (list, tuple, set, frozenset)):
                 values = [_scalar(item, field) for item in condition]
                 clauses.append("%s IN (%s)" % (expr, ", ".join("?" * len(values)))
@@ -742,8 +772,9 @@ class Store(AuditMixin, UsageMixin):
 
         filters: {field: value} for equality, {field: [a, b]} for any-of, or
         {field: {"gte": x, "lt": y}} with the operators eq, ne, gt, gte, lt, lte, in,
-        prefix and exists. A field is a dotted body path, or one of id, created_at,
-        updated_at, created_by, version. Conditions are AND-ed.
+        prefix, exists and contains (the field is a list in the body and holds this
+        value). A field is a dotted body path, or one of id, created_at, updated_at,
+        created_by, version. Conditions are AND-ed.
         order: "asc" (oldest first) or "desc" (newest first).
         cursor: `next_cursor` from the previous page, with the same filters and order.
 
@@ -799,6 +830,57 @@ class Store(AuditMixin, UsageMixin):
             sql += " WHERE " + where
         with self._reading() as conn:
             return conn.execute(sql, params).fetchone()[0]
+
+    def count_by(self, kind: str, field: str, filters: Optional[Mapping[str, Any]] = None,
+                 latest: Optional[str] = None,
+                 tallies: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                 private: bool = False) -> Dict[Any, Dict[str, Any]]:
+        """Counts per value of `field`, made by the database in one statement over every
+        matching record, however many there are: `{value: {"count": n, "latest": ...,
+        <tally>: n, ...}}`. Records without the field are counted under None.
+
+        filters: as for `list`. latest: a field whose largest value in each group comes
+        back as `latest` (a time kept as fixed-width text, say); None without one.
+        tallies: `{name: filters}`; each name counts the records of the group that pass
+        those filters as well.
+        """
+        spec = self._spec(kind)
+
+        def expr_of(name: str) -> str:
+            if name in _COLUMNS:
+                return _COLUMNS[name]
+            try:
+                found = body_expr(name)
+            except (ValueError, AttributeError):
+                raise ValidationError("cannot count by %r" % (name,), field=str(name))
+            if not private and self._hidden_field(spec, name):
+                raise ValidationError("cannot count by %s: it is a secret or private "
+                                      "field" % name, field=name)
+            return found
+
+        columns = [expr_of(field), "COUNT(*)",
+                   "MAX(%s)" % expr_of(latest) if latest else "NULL"]
+        params = []  # type: List[Any]
+        names = list(tallies or {})
+        for name in names:
+            clause, values = self._filter_sql(spec, (tallies or {})[name], private)
+            columns.append("SUM(CASE WHEN %s THEN 1 ELSE 0 END)" % (clause or "1"))
+            params.extend(values)
+        where, values = self._filter_sql(spec, filters, private)
+        sql = "SELECT %s FROM %s" % (", ".join(columns), spec.table)
+        if where:
+            sql += " WHERE " + where
+            params.extend(values)
+        sql += " GROUP BY 1"
+        with self._reading() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        out = {}  # type: Dict[Any, Dict[str, Any]]
+        for row in rows:
+            entry = {"count": row[1], "latest": row[2]}
+            for position, name in enumerate(names):
+                entry[name] = row[3 + position]
+            out[row[0]] = entry
+        return out
 
     # --- settings and key rotation -----------------------------------------------------
 

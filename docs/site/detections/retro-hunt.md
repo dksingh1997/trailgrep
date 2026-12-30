@@ -133,14 +133,14 @@ failed; then the ones that wait for a lookup table; then the quiet ones.
 | `suppressed` | Matches inside the dedup period of an earlier alert |
 | `groups`, `group_count` | The five group values with the most alerts, and how many values fired in all |
 | `first_at`, `last_at` | Time of the first and the last event that would have raised an alert |
-| `partial`, `lower_bound` | Not every matching event could be read. `would_raise` is then a lower bound, and `notes` says from when the result is complete |
+| `partial`, `lower_bound` | Not every matching event could be read, or an evaluation of the rule failed. `would_raise` is then a lower bound, and `notes` says from when the result is complete or which windows failed |
 | `events_read`, `events_matched` | Events read for this rule; events matching its filter when the engine counted them exactly |
 | `mode` | How it was evaluated; see [How a backtest reads events](testing-rules.md) |
 | `evaluations`, `queries`, `engine_queries` | What the rule cost: how often it was evaluated, the searches made for it, and the requests those made to the search engine |
 | `screen` | For a rule in `screened` mode, what the screen found |
 | `took_ms` | How long the rule took |
 | `waiting` | The rule reads a lookup table that is missing or empty and was not evaluated |
-| `error` | Why the rule could not be evaluated. One failing rule never stops the others |
+| `error` | Why the rule could not be evaluated at all. One failing rule never stops the others |
 
 `summary.partial` is `true` when any rule's result is partial, and `summary.would_raise`
 is then a lower bound as well. A rule with `stats` is counted by the search engine and
@@ -217,6 +217,11 @@ triaged like anything else:
   should not page anyone.
 - Only active rules open alerts. Staging and paused rules are reported and counted
   under `alerts_not_opened`.
+- A hunt runs on the rules as they were when it started, and a long one runs for a
+  while. Before it opens an alert it reads the rule again: a rule that was paused, sent
+  back to staging or deleted in the meantime opens no alert and sends nothing, although
+  its line still says what it would have raised. If that happens after some of its
+  alerts were opened, those stay and the rest are counted under `alerts_not_opened`.
 - At most 1,000 alerts are opened by one hunt, and at most 200 for one rule. What is
   over is counted under `alerts_not_opened`; narrow the selection and run again.
 - [Maintenance windows](tuning-and-exceptions.md) apply: what falls

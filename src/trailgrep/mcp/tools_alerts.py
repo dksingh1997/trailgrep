@@ -25,14 +25,39 @@ from .common import END, START, bounded
 from .context import iso
 from .registry import ToolError, tool
 from .render import clip, event_line
+from .tools_partial import cut_lists, env_int
 
 _SEVERITIES = ["info", "low", "medium", "high", "critical"]
 _ALERT_STATUSES = ["open", "acknowledged", "closed"]
 _CASE_STATUSES = ["open", "in_progress", "resolved"]
 NOTE_CHARS = 4000
 MAX_NOTES = 1000
-#: The newest cases looked through for a caller whose data scope is limited.
-CASE_SCAN = 1000
+#: The environment variables for `ALERT_SCAN` and `CASE_SCAN`.
+ALERT_SCAN_VARIABLE = "TRAILGREP_MCP_ALERT_SCAN"
+CASE_SCAN_VARIABLE = "TRAILGREP_MCP_CASE_SCAN"
+#: Records one read of the store asks for.
+_PAGE = 200
+
+
+def _alert_scan() -> int:
+    """`TRAILGREP_MCP_ALERT_SCAN`, read once when the program starts: from 200 to
+    1,000,000 alerts; 5,000 when it is not set or is no number."""
+    return env_int(ALERT_SCAN_VARIABLE, 5000, 200, 1000000)
+
+
+def _case_scan() -> int:
+    """`TRAILGREP_MCP_CASE_SCAN`, read once when the program starts: from 200 to
+    1,000,000 cases; 1,000 when it is not set or is no number."""
+    return env_int(CASE_SCAN_VARIABLE, 1000, 200, 1000000)
+
+
+#: The newest alerts one call of `list_alerts` looks through. The time range and the
+#: caller's data scope are checked alert by alert, so more are read than are listed;
+#: a call that stops here says so and gives a `next` to go on from.
+ALERT_SCAN = _alert_scan()
+#: The newest cases one call of `list_cases` looks through for a caller whose data
+#: scope is limited.
+CASE_SCAN = _case_scan()
 
 
 def _stamp(epoch: float) -> str:
@@ -153,8 +178,11 @@ def _in_range(stamp: Any, start: Optional[int], end: Optional[int]) -> bool:
     description="""Lists alerts, newest first, optionally filtered by status (open,
     acknowledged, closed), by severity and by creation time. Each entry has the id, the
     severity, the title, the rule that fired, the group value (the user, address or key
-    the alert is about) and the event count. Call get_alert(id) for the evidence. This
-    tool never changes an alert.""",
+    the alert is about) and the event count. Call get_alert(id) for the evidence. One
+    call looks through a bounded number of the newest alerts: when it stopped before the
+    end, the result says `partial: true`, and `next` is the `cursor` of a call that goes
+    on from there with the same status and severity. An empty list with `partial` does
+    not mean that no alert matches. This tool never changes an alert.""",
     permission="alerts:read",
     input_schema={
         "properties": {
@@ -165,6 +193,10 @@ def _in_range(stamp: Any, start: Optional[int], end: Optional[int]) -> bool:
             "start": START, "end": END,
             "limit": {"type": "integer", "minimum": 1, "maximum": 200,
                       "description": "Alerts to return. Default 25."},
+            "cursor": {"type": "string", "minLength": 1, "maxLength": 600,
+                       "description": "`next` of a result that said `partial`, to look "
+                                      "through the alerts after the ones that call read. "
+                                      "Keep status and severity the same."},
         },
     },
     examples=[{"status": "open"}, {"severity": "critical", "start": "-24h", "limit": 10}],
@@ -177,13 +209,12 @@ def list_alerts(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         if args.get(name):
             filters[name] = args[name]
     found = []  # type: List[Dict[str, Any]]
-    cursor = None
+    cursor = args.get("cursor") or None
     scanned = 0
     more = False
     view = _view(ctx)
     while True:
-        page = _store(ctx).list("alerts", filters or None, limit=200, cursor=cursor,
-                                order="desc")
+        page = _page_of(ctx, "alerts", filters or None, cursor)
         for record in page.items:
             scanned += 1
             alert = _body(record)
@@ -197,16 +228,45 @@ def list_alerts(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                 break
             found.append(_alert_row(alert))
         cursor = page.next_cursor
-        if more or cursor is None or scanned >= 5000:
+        if more or cursor is None or scanned >= ALERT_SCAN:
             break
         ctx.check_cancelled()
     out = {"alerts": found, "returned": len(found)}  # type: Dict[str, Any]
-    if more or cursor is not None:
+    if more:
         out["note"] = ("More alerts match. Narrow by status, severity or time, or raise "
                        "limit.")
-    if not found:
+    elif cursor is not None:
+        # The scan ended at its bound with alerts unread. What was found is not all that
+        # may match, and nothing found is not "no alert matches".
+        out["partial"] = True
+        out["scanned"] = scanned
+        out["next"] = cursor
+        out["note"] = ("Not all alerts were looked at: this call read the %s %d%s and "
+                       "stopped there, the most one call reads. %s Call list_alerts again "
+                       "with cursor set to `next` and the same status and severity to "
+                       "look through the alerts after them."
+                       % ("next" if args.get("cursor") else "newest", scanned,
+                          " of this status and severity" if filters else "",
+                          "Older alerts that match may be missing." if found
+                          else "None of them matches; an older alert may."))
+    elif not found:
         out["note"] = "No alert matches these filters."
     return out
+
+
+def _page_of(ctx: Any, kind: str, filters: Any, cursor: Any, size: int = _PAGE) -> Any:
+    """One page of stored records, newest first. A cursor the store does not take (it
+    was made for other filters, or was not made by the store) is the caller's to fix."""
+    from trailgrep.store.errors import ValidationError
+    try:
+        return _store(ctx).list(kind, filters, limit=size, cursor=cursor, order="desc")
+    except ValidationError as err:
+        if cursor is None:
+            raise
+        raise ToolError("`cursor` is not one this list gave out for these filters: %s."
+                        % (getattr(err, "message", None) or err), code="invalid_request",
+                        hint="Pass `next` of the result before with the same status and "
+                             "severity, or leave cursor out to start at the newest.")
 
 
 list_alerts.lists = ("alerts",)  # type: ignore[attr-defined]
@@ -276,6 +336,12 @@ def get_alert(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("There is no alert %s." % args["id"], code="not_found",
                         hint="list_alerts shows the ids that exist.")
     out = _alert_row(alert)
+    cut_lists(out, entities=(min(len(alert.get("entities") or []), 12),
+                             len(alert.get("entities") or []), "the first"),
+              fields=(min(len(alert.get("fields") or []), 10),
+                      len(alert.get("fields") or []), "the first"),
+              notes=(min(len(alert.get("notes") or []), 10),
+                     len(alert.get("notes") or []), "the newest"))
     for name in ("rule_name", "tags", "source_type", "event_time", "first_event_at",
                  "last_event_at", "window_start", "window_end", "acknowledged_at",
                  "closed_at", "mode"):
@@ -404,14 +470,40 @@ def list_cases(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     filters = {"status": args["status"]} if args.get("status") else None
     view, store = _view(ctx), _store(ctx)
     # A caller with a limited data scope is shown only the cases they may see whole, so
-    # more are read than are listed.
-    page = store.list("cases", filters, limit=limit if view.unrestricted else CASE_SCAN,
-                      order="desc")
-    seen = [record for record in page.items if view.case(store, record)]
-    cases = [_case_row(_body(record)) for record in seen[:limit]]
+    # more are read than are listed: page after page, up to `CASE_SCAN` cases.
+    seen = []  # type: List[Any]
+    cursor = None
+    scanned = 0
+    more = False
+    while True:
+        page = _page_of(ctx, "cases", filters, cursor,
+                        limit + 1 if view.unrestricted else _PAGE)
+        for record in page.items:
+            scanned += 1
+            if not view.case(store, record):
+                continue
+            if len(seen) >= limit:
+                more = True
+                break
+            seen.append(record)
+        cursor = page.next_cursor
+        if more or cursor is None or scanned >= CASE_SCAN:
+            break
+        ctx.check_cancelled()
+    cases = [_case_row(_body(record)) for record in seen]
     out = {"cases": cases, "returned": len(cases)}  # type: Dict[str, Any]
-    if page.next_cursor is not None or len(seen) > limit:
+    if more:
         out["note"] = "More cases exist. Filter by status or raise limit."
+    elif cursor is not None:
+        # The scan ended at its bound with cases unread: these are not all the caller
+        # may see, and none found is not "there is no case".
+        out["partial"] = True
+        out["scanned"] = scanned
+        out["note"] = ("Not all cases were looked at: this call read the newest %d and "
+                       "stopped there, the most one call reads for a role with a limited "
+                       "data scope. %s Filter by status to look further back."
+                       % (scanned, "Older cases that you may see can be missing." if cases
+                          else "None of them is one you may see; an older case may be."))
     return out
 
 
@@ -455,6 +547,13 @@ def get_case(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(alerts, list):
         out["alert_ids"] = [item.get("id") if isinstance(item, dict) else item
                             for item in alerts[:50]]
+
+    def part(name: str, most: int, which: str = "the newest") -> Any:
+        total = len(case.get(name) or []) if isinstance(case.get(name), list) else 0
+        return (min(total, most), total, which)
+
+    cut_lists(out, alert_ids=part("alerts", 50, "the first"), notes=part("notes", 20),
+              tasks=part("tasks", 20), activity=part("activity", 20))
     out["notes"] = _notes(case.get("notes"), last=20)
     tasks = _short(case.get("tasks"), ("title", "done", "assignee"))
     if tasks:
