@@ -380,7 +380,12 @@ events as before.
   the index was deleted meanwhile, or deleted and created again, the call removes
   its segments and fails with status 409: "the events of this call are not in it.
   Send them again." The look is tried three times; when the store does not answer,
-  the call does not fail for it, because the events are stored. A deletion of
+  the call does not fail for it, because the events are stored. A look that finds
+  no settings is taken again at once before the index is called deleted, and the
+  call removes no segment that a stored commit record names or says is removed
+  (`IndexFolder.discard`). When it could not take back what it wrote, it fails with
+  status 503 and says that it does not know (`EngineError.unknown`), and `resolve`
+  is asked before the events are sent again. A deletion of
   events and a change of the retention period check the identity with the lock
   held: one that waited while the index was deleted and created again fails with
   status 409 and changes nothing in the new index. A deletion of the index that
