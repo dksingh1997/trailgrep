@@ -622,8 +622,10 @@ def sync_rules(app: Any, request: Any) -> Any:
                                    prune=request.bool_query("prune", True),
                                    run_tests=not request.bool_query("skip_tests"))
     except SyncError as err:
-        raise ApiError(413 if err.code == "too_large" else 400, err.code, err.message,
-                       errors=err.problems[:200], error_count=len(err.problems))
+        # `rule_changed`: a rule was changed while the archive was checked (409, as for
+        # a promotion); nothing was written and the same archive can be sent again.
+        raise ApiError({"too_large": 413, "rule_changed": 409}.get(err.code, 400), err.code,
+                       err.message, errors=err.problems[:200], error_count=len(err.problems))
     out: Dict[str, Any] = {key: len(report[key])
                            for key in ("created", "updated", "deleted", "unchanged")}
     out.update({"errors": [], "applied": report["applied"], "dry_run": report["dry_run"],

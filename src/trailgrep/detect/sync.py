@@ -20,6 +20,15 @@ rules must name rules that exist, and every inline test must pass. One problem r
 the whole sync and nothing changes. Then, in one store transaction: new rules are
 created, changed rules updated, and rules that an earlier sync created and this archive
 no longer holds are removed. Rules made by hand are never removed.
+
+**A rule that is changed while the archive is checked.** The stored rules are read once,
+the archive is sorted against them and its inline tests are run, which takes a while, and
+only then is anything written. In the transaction that writes, every rule the sync
+decided on is looked at again: a rule of the archive, or one it would remove, that
+another request changed, deleted or created since it was read refuses the whole sync
+(`rule_changed`) and nothing changes. So a rule is never reported `unchanged` when it no
+longer is what the archive says, and no change made through the API is written over or
+deleted without the sync having seen it. The same archive can be sent again.
 """
 
 from __future__ import annotations
@@ -49,7 +58,7 @@ class SyncError(ValueError):
     """A sync that was refused. Nothing was changed.
 
     code: unsafe_archive | bad_archive | too_large | no_rules | invalid_rules |
-    tests_failed | store_error. problems: `[{"file", "field", "message"}]`.
+    tests_failed | rule_changed | store_error. problems: `[{"file", "field", "message"}]`.
     """
 
     def __init__(self, message: str, code: str = "invalid_rules",
@@ -249,6 +258,15 @@ def _same(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
             == {key: value for key, value in new.items() if key not in skip})
 
 
+def _moved(store: Any, read: Dict[str, Any], ids: Any) -> List[str]:
+    """The rules among `ids` that are not stored as they were read: changed, deleted or
+    created since. read: rule id -> the record that was read; no entry for a rule that
+    was not there. Called inside the transaction that writes."""
+    now = dict((record.id, record.version) for record in store.list_all("rules"))
+    return sorted(rule_id for rule_id in set(ids)
+                  if now.get(rule_id) != getattr(read.get(rule_id), "version", None))
+
+
 def sync_rules(store: Any, data: Any, actor: Any = None, *, prune: bool = True,
                run_tests: bool = True, dry_run: bool = False, lookups: Any = None,
                **limits: Any) -> Dict[str, Any]:
@@ -315,15 +333,29 @@ def sync_rules(store: Any, data: Any, actor: Any = None, *, prune: bool = True,
         return result
     try:
         with store.transaction():
+            # What is written below was decided on the rules as they were read before the
+            # inline tests ran. Nothing is written unless each of them still is that rule.
+            moved = _moved(store, existing, list(incoming) + removed)
+            if moved:
+                raise SyncError(
+                    "%d rule(s) were changed by another request while the archive was "
+                    "checked; nothing was changed. Send the archive again." % len(moved),
+                    "rule_changed",
+                    [{"file": incoming[rule_id].path if rule_id in incoming
+                      else existing[rule_id].body.get("sync_path"), "field": None,
+                      "message": "the rule %s was changed, deleted or created by another "
+                                 "request after this sync read it" % rule_id}
+                     for rule_id in moved])
             for rule in rules:
                 if rule.id in created:
                     store.create("rules", _stored(rule), actor=actor, id=rule.id)
                 elif rule.id in updated:
-                    store.update("rules", rule.id, _stored(rule), actor=actor)
+                    store.update("rules", rule.id, _stored(rule),
+                                 version=existing[rule.id].version, actor=actor)
             for rule_id in removed:
                 for exception in store.list_all("rule_exceptions", {"rule_id": rule_id}):
                     store.delete("rule_exceptions", exception.id, actor=actor)
-                store.delete("rules", rule_id, actor=actor)
+                store.delete("rules", rule_id, version=existing[rule_id].version, actor=actor)
     except SyncError:
         raise
     except Exception as err:  # noqa: BLE001 - the transaction undid everything
