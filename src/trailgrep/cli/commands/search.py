@@ -299,8 +299,10 @@ def run_export(ctx: Context) -> None:
         folder = os.path.dirname(target)
         if not os.path.isdir(folder):
             raise UsageError("--out: the folder %s does not exist." % folder)
+    # `allow_partial`: the file is written whatever it holds, and the note below says
+    # when its rows are made from part of the events.
     data = ctx.client().query.export(_query_text(ctx), start, end, format=kind, fields=fields,
-                                     limit=args.limit, index=_indexes(ctx))
+                                     limit=args.limit, index=_indexes(ctx), allow_partial=True)
     if not isinstance(data, (bytes, bytearray)):
         raise CliError("The server did not send a file.")
     # What the server said about the file before its first byte: is it cut, and what

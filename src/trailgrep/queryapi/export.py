@@ -67,7 +67,21 @@ from .timerange import rfc3339
 __all__ = ["export", "can_slice", "Export", "Cut", "FORMATS", "PAGE", "MAX_PAGE"]
 
 #: What `export` returns; see the module docstring.
-Export = collections.namedtuple("Export", ["content_type", "extension", "chunks", "more", "note"])
+class Export(collections.namedtuple("Export", ["content_type", "extension", "chunks", "more",
+                                               "note"])):
+    """What `export` returns. `partial` is true when the rows of the file are made from
+    part of the events that match, because a read stopped early: a table is then built
+    from those events only. That differs from a file that holds the first rows of the
+    whole answer, which `more` alone says. It is an attribute and not a sixth field, so
+    code that unpacks the five fields is unchanged."""
+
+    partial = False
+
+
+def _made(partial: Any, *fields: Any) -> Export:
+    found = Export(*fields)
+    found.partial = bool(partial)
+    return found
 
 FORMATS = {"csv": ("text/csv; charset=utf-8", "csv"),
            "jsonl": ("application/x-ndjson", "jsonl"),
@@ -291,10 +305,13 @@ def export(app: Any, request: Any, text: str, start: Optional[int], end: Optiona
                         yield _csv([[_cell(value, guard) for value in row] for row in part])
                     else:
                         yield _jsonl([dict(zip(columns, row)) for row in part])
-            return Export(content_type, extension, table(), more, note)
+            # A table of a query that stopped early is built from the events it read.
+            return _made(meta.get("more") or meta.get("partial"),
+                         content_type, extension, table(), more, note)
         every = result.events or []
         whole = every[:max_rows]
         more = bool(meta.get("more")) or len(every) > max_rows
+        stopped = bool(meta.get("partial"))
         pages = iter([whole[offset:offset + page] for offset in range(0, len(whole), page)])
         sample = whole[:page]
         rows_sent = len(whole)
@@ -313,6 +330,8 @@ def export(app: Any, request: Any, text: str, start: Optional[int], end: Optiona
             # the pages go on, and how many rows the file will hold is not known yet.
             short = len(sample) < page or len(sample) >= max_rows
             rows_sent = min(len(sample), max_rows) if short else 0
+            # As many events as the file may hold are its newest ones all the same.
+            stopped = len(sample) < max_rows
     note = None
     if more:
         note = _cut_note(rows_sent)
@@ -336,7 +355,7 @@ def export(app: Any, request: Any, text: str, start: Optional[int], end: Optiona
             else:
                 yield _jsonl([dict((name, _leaf(found[name])) for name in header
                                    if name in found) for found in flat])
-    return Export(content_type, extension, events(), more, note)
+    return _made(stopped, content_type, extension, events(), more, note)
 
 
 def _leaf(values: Any) -> Any:
