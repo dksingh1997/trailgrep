@@ -32,7 +32,7 @@ An optional `minio` profile adds S3-compatible storage for a laptop.
 |---|---|
 | `Dockerfile` | Trailgrep image: `python:3.12-slim-bookworm`, non-root user `10001`, health check on `/healthz` |
 | `Dockerfile.dockerignore` | Keeps the build context to `pyproject.toml`, `README.md`, `src/` and the health check |
-| `healthcheck.py` | The health check: `GET /healthz` on the address in `TRAILGREP_LISTEN`, no curl needed |
+| `healthcheck.py` | The health check: `GET /healthz` on the node's own address, no curl needed. It reads the role from the container's command, or takes `planner`, `reader` or `writer` as its argument |
 | `docker-compose.yml` | Services `quickwit` and `trailgrep`, optional `minio` |
 | `docker-compose.tls.yml` | Optional override: the Trailgrep server speaks HTTPS itself |
 | `quickwit.yaml` | Quickwit node config, mounted read-only |
@@ -371,6 +371,22 @@ Each container starts with a 4 GiB memory limit. Adjust `SERVER_MEMORY`,
 All three health checks use `/healthz` for liveness. For HTTPS the local check
 uses loopback without a hostname check and sends no credentials. External
 scrapers must verify the CA and hostname. Check `/readyz` for worker readiness.
+
+The image's own health check passes no role. It reads the role from the command
+the container runs: `trailgrep node search` is a reader and `trailgrep node ingest`
+is a writer. Any other command is the planner. A reader started from the image
+with the node certificate and key is therefore probed over HTTPS.
+`docker-compose.cluster.yml` names the role itself. Do the same when a wrapper
+script hides that command:
+
+```yaml
+healthcheck:
+  test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "reader"]
+```
+
+The roles are `planner`, `reader` and `writer`. A writer is probed on
+`TRAILGREP_NODE_METRICS_LISTEN` and is unhealthy without it.
+
 Docker restarts an exited process with `unless-stopped`. A failing health check
 alone only marks it unhealthy. Alert on a sustained failure and use an orchestrator
 with a liveness restart policy or inspect logs before restarting the affected
