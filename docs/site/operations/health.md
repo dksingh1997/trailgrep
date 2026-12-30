@@ -223,6 +223,14 @@ the ports goes by what the one that does last reported, as
 
 One item for each rule that runs. See [Rule health](../detections/rule-health.md).
 
+What an item says of alerts (`alerts`, `alerts_per_day`, `false_positive_share`,
+`noisy`, `last_fired_at`, `never_fired`) is counted over the alerts the caller may
+see. For a caller whose [data scope](../admin/data-scope.md) is limited the check is
+made again from those alerts when they ask, and a rule whose alerts are all hidden
+from them reads as one that never fired. In `GET /v1/health` and in the history the
+summary of this check then says how many rules run, fail, are slow, muted or waiting,
+and not how many never fired or are noisy.
+
 A rule that alerts on a combination it has not seen before keeps what it has seen, at
 most 50,000 combinations for each rule. Its item says how much that is under `seen`
 (`entries` of `cap`), and `notes` holds a sentence when the rule no longer knows all

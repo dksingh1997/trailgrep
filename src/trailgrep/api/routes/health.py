@@ -59,13 +59,13 @@ def get_history(app: Any, request: Any) -> Dict[str, Any]:
     if part is not None and part not in _PARTS and part != "overall":
         raise ApiError.bad_request("`part` must be one of: overall, %s." % ", ".join(_PARTS),
                                    field="part")
-    items = _service(app).history(part, limit=200)
+    items = _service(app).history(part, limit=200, request=request)
     return {"items": items, "total": len(items), "next": None}
 
 
 def _part(name: str) -> Callable[[Any, Any], Dict[str, Any]]:
     def handler(app: Any, request: Any) -> Dict[str, Any]:
-        found = _service(app).check(name, refresh=_refresh(request))
+        found = _service(app).check(name, refresh=_refresh(request), request=request)
         if found is None:
             raise ApiError.not_found("health check")
         wanted = request.str_query("status")
