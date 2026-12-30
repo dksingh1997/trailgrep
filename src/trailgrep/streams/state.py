@@ -13,6 +13,8 @@ import sqlite3
 import threading
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from trailgrep.sqlitefile import wal_mode
+
 try:
     from typing import Protocol
 except ImportError:  # pragma: no cover
@@ -101,7 +103,7 @@ class SqliteStreamState(object):
         os.makedirs(folder, exist_ok=True)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30.0)
-        self._db.execute("PRAGMA journal_mode=WAL")
+        wal_mode(self._db)
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute("CREATE TABLE IF NOT EXISTS stream_state ("
                          "key TEXT PRIMARY KEY, value TEXT NOT NULL)")

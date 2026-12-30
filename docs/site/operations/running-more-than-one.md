@@ -273,9 +273,12 @@ marks a backfill. Each such change is one transaction that changes only its own 
 so a request answered by one process does not undo the cursor that the other process
 saved at the same moment, and no event is read from a vendor twice because of it.
 
-Two processes that start at the same moment on a new data directory, or on one of an
-earlier release that has to be brought up to date, both come up with their connections
-service.
+Two processes that start at the same moment on a new data directory, on one of an
+earlier release that has to be brought up to date, or on one that a restore brought
+back, both come up with their connections service, and both keep the state of their
+detections in the data directory. They open the same database files, and the one that
+comes second waits for the first, for up to 30 seconds. The same holds for two
+`trailgrep collect` commands that start together.
 
 When a process stops, or loses the lease, it starts no further run. Runs that were
 waiting for a free thread are dropped; the process that runs the connections next does

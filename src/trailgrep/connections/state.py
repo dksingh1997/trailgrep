@@ -30,6 +30,8 @@ import sqlite3
 import threading
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+from trailgrep.sqlitefile import wal_mode
+
 HOUR = 3600
 #: Hours of history kept per connection: four weeks, so weekly cycles can be learned.
 KEEP_HOURS = 28 * 24
@@ -84,7 +86,7 @@ class RuntimeState(object):
         self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
                                    check_same_thread=False)
         if path != ":memory:":
-            self._db.execute("PRAGMA journal_mode=WAL")
+            wal_mode(self._db)
             self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("CREATE TABLE IF NOT EXISTS connection_state ("
                          "id TEXT PRIMARY KEY, body TEXT NOT NULL)")
