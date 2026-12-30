@@ -1,0 +1,50 @@
+---
+title: "How to investigate LLM data leakage from an application"
+description: "Determine which parts of a support ticket reached a model provider by checking retrieval, redaction, outbound calls and retries."
+order: 230
+---
+
+# How to investigate LLM data leakage from an application
+
+To find out whether confidential data reached a model provider, trace each outbound attempt from the application to the receiving service. Check the content after the last redaction step and match it to a receipt for that attempt. A document appearing in retrieval logs proves only that the application found it. A clean answer tells you little about what the provider received.
+
+## One support ticket, two attempts
+
+Imagine a support assistant that summarizes refund requests. Its policy allows an external model to process ticket text after payment references have been removed. Attachments must stay inside the company.
+
+In a test environment, put the invented reference `LIME-FERN-824` in both the ticket body and a scanned receipt. Send requests to a test receiver that checks for the marker and records a yes or no result. Keep the marker out of the question.
+
+Here is one possible trace for request `refund-71`.
+
+| Stage | Evidence | What it establishes |
+| --- | --- | --- |
+| Retrieval | The app reads ticket 71 and its receipt | Both items were available during prompt assembly. |
+| Redaction | The text filter reports one replacement | The filter found a match in the ticket body. Its log says nothing about the scan. |
+| First attempt | The gateway times out before a response arrives | Receipt remains unknown. The timeout could have happened after delivery. |
+| Retry | The final request check finds the marker in text extracted from the scan | The retry included restricted content after the filter ran. |
+| Receipt | The test receiver reports the marker under the retry's request ID | The restricted value crossed the test boundary. |
+| Answer | The customer sees only the refund status | This answer contains no marker. The receiver still got a copy. |
+
+Check when the retry path added the attachment text. In this example, the app appended it after cleaning the ticket body. Removing the attachment from the visible answer would leave the defect in place.
+
+## Reconstruct a real request without copying the data
+
+Start with the application's request ID. Collect the attempt IDs, destination, model deployment, redaction policy version and provider request IDs. Include automatic retries and any fallback provider. Check which destinations were authorized for that data class at the time.
+
+A matching entry in the provider's logs can establish that a request arrived. To say which content arrived, you also need evidence tying that ID to the final outbound body, such as a content check at the gateway that sent it. If all you have is a scan of an earlier prompt draft, record the contents of the delivered request as unknown. A synthetic replay can demonstrate a defect without proving what happened in a past request.
+
+If your app and gateway emit these decisions as [custom JSON events](../ingestion/custom-sources.md), use Trailgrep to put them in order. These field names belong to the example app.
+
+```query
+_index=ai-audit request_id=refund-71
+| sort _time
+| table _time, attempt_id, stage, destination, policy_version, sensitive_match, provider_request_id
+```
+
+Check where the first positive match occurs for each attempt. A missing value in `sensitive_match` means you still need the check result. Keep raw prompts, attachments and responses out of general audit logs. [Redacting a log during ingestion](../transform/redaction.md) cannot change a request the app already sent.
+
+## Decide what was exposed
+
+If an unauthorized destination received restricted content, start [incident response](ai-incident-response.md) even if the user saw a harmless summary. Identify the affected requests and check separately who could read stored traces, cached answers or exports. Provider receipt alone leaves retention and training use unresolved.
+
+For the example defect, exclude attachments before assembling the request and apply the policy to the final payload on every route. Have the first test receiver record the check and delay its reply long enough to force a retry. Both receivers should report the marker absent, and the assistant should still return the permitted refund status.

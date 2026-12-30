@@ -1,0 +1,37 @@
+---
+title: "Did a Microsoft 365 agent draft an email or send it?"
+description: "Check a Microsoft Graph draft, trace a delegated Exchange send and verify the delivery outcome for each recipient of an AI agent's email."
+order: 390
+---
+
+# Did a Microsoft 365 agent draft an email or send it?
+
+A venue coordinator asks an assistant to draft a schedule change from the events mailbox. A colleague finds a copy in Drafts. The touring band's stage manager reports getting the new schedule twice. Before anyone clicks Send again, check Exchange message trace for the stage manager's address. A saved draft and a sent message can exist at the same time.
+
+Work back from each copy the stage manager received. Keep the Internet Message-ID from its headers, the recipient and the approximate arrival time. The crew might have reused the same subject line for every stop on the tour.
+
+## What did Microsoft Graph accept?
+
+Open the [agent's tool history](ai-agent-audit-logs.md) and check the actual method, mailbox, request ID and response for each attempt. Creating a message with `POST /me/messages` saves a draft by default. Sending an existing draft is a separate operation. A client can also call `sendMail` directly.
+
+A `202 Accepted` response to `sendMail` means Graph accepted the request for processing. It leaves delivery unresolved. If a worker timed out and retried, keep both attempts in the investigation. The draft item ID, the Graph request ID and the Internet Message-ID identify different things.
+
+## Who used the events mailbox?
+
+Check that the [Microsoft 365 audit feed](../ingestion/sources/m365-audit.md) includes `Audit.Exchange`. In Trailgrep, use a short interval around the suspected sends. Start with all send operations in that interval so an unexpected delegate can surface.
+
+```query
+_type=m365:audit Workload=Exchange Operation=(Send SendAs SendOnBehalf)
+| sort _time
+| table _time, Operation, UserId, MailboxOwnerUPN, ResultStatus, Item.InternetMessageId, Id
+```
+
+Read the result status alongside the operation. On a successful `SendAs`, the message appears to come from the mailbox owner. With `SendOnBehalf`, the recipient can see the delegate too. Compare the actor and mailbox with the application's signed-in user and grant. For delegated Graph sends from another mailbox, check both `Mail.Send.Shared` and the user's Exchange sending rights.
+
+Some records omit the message ID or mailbox owner. A delegate could also have used Outlook manually. Look for matching application and request details before attributing a send to the agent. Check audit coverage and delays if a known send is missing.
+
+## Count deliveries per recipient
+
+In Exchange message trace, inspect each matching message's events for the stage manager's address. One failed submission followed by one successful handoff can explain two attempts. Two successful handoffs warrant checking the receiving system for both copies. An external server can accept a message that later goes to a spam folder. Neither handoff proves anyone read it.
+
+For a draft-only assistant, withhold send permissions and isolate any approved sending worker behind a separate credential. Use a test mailbox to confirm the assistant can save a draft and gets denied when it tries to send. Then have the reviewer send one approved draft and verify a single copy arrives. That last check also tests the [mail investigation trail](email-investigation.md).

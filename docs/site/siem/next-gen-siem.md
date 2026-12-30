@@ -1,0 +1,45 @@
+---
+title: "How to test event correlation in a next-gen SIEM"
+description: "Test whether a SIEM can connect GitHub and Kubernetes activity, then change the evidence to see if the correlation still holds."
+order: 270
+---
+
+# How to test event correlation in a next-gen SIEM
+
+A next-generation SIEM may offer to group alerts from identity, cloud and endpoint logs into one incident. To evaluate that feature, give it two activities that share an IP address. Then change the evidence that connects them and see whether the conclusion changes.
+
+A shared address is a good reason to open a second log. It can also belong to an office gateway used by hundreds of people. Before anyone disables an account, the analyst needs to know which credential performed each action.
+
+## Follow one address from GitHub to Kubernetes
+
+Use the last 14 days of [Trailgrep demo data](../getting-started/demo-data.md). Start with a burst of repository clones.
+
+```query
+_type=github:audit action=git.clone actor_ip=203.0.113.141
+| stats dc(repository) as repositories, earliest() as first_clone, latest() as last_clone by actor, token_id
+```
+
+The demo includes 28 repositories cloned with one developer's token. Open the [timeline for the IP address](../triage/entities.md) and look for a later Kubernetes request. To see the pod creation directly, run this search.
+
+```query
+_type=k8s:audit verb=create objectRef.resource=pods objectRef.name=debug-shell responseStatus.code=201
+| table _time, sourceIPs, user.username, objectRef.namespace, objectRef.name
+```
+
+The pod request names the deployment service account, `system:serviceaccount:ci:deployer`. It comes from the same address as the clones. Inspect the original request for the pod's security settings. The records leave open how the caller obtained the deployment credential. Ask for a pipeline run or a credential issuance record that ties the two activities together.
+
+You can investigate the privileged pod immediately while leaving the question of who controlled both credentials open.
+
+## Change one fact at a time
+
+Build three small test cases in an isolated workspace. Give them to an analyst who has not seen the expected answers. Keep automated actions disabled.
+
+1. **A documented deployment.** Include a build record that ties a repository revision to a run ID and a credential issued to that run. Carry the credential identifier into the deployment log. Ask the analyst to trace the deployment back to the build.
+2. **Two jobs behind one gateway.** Keep the address and timing. Give the jobs separate run IDs and credentials. If the product merges them, can the analyst see why and separate them?
+3. **A missing record.** Remove the credential issuance record from the first case. Ask which part of the explanation still holds and which log would settle the question.
+
+## Decide what the system can do on its own
+
+Score each proposed link against the records that support it. Count unrelated jobs grouped together and verified connections the product missed. Review any generated incident summary for claims that go further than the logs.
+
+If shared addresses repeatedly produce false links, keep those matches as investigation leads. Require a verified credential or run ID for any [detection rule](siem-detection-engineering.md) that assigns responsibility to a particular workload.

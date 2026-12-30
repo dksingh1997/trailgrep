@@ -1,0 +1,42 @@
+---
+title: "Build an open-source SIEM lab and test recovery"
+description: "Build a local SIEM lab with sample logs, test a restricted user and time a recovery that includes the searchable events."
+order: 40
+---
+
+# Build an open-source SIEM lab and test recovery
+
+Can you rebuild your SIEM from the files you actually back up? Try it with a small log export and two user accounts. A successful restore should bring back the records an analyst needs and keep the rest out of view.
+
+Use a disposable installation and keep a copy of the synthetic logs outside the lab. If you're comparing open-source SIEM tools, give each one the same files, time interval and access rules. Record the version and license of each component you need to repeat the test.
+
+## Get a result you can check
+
+For Trailgrep, follow the [local quick start](../getting-started/local-quick-start.md) through the environment setup. With a fresh data directory, load a small demo and start the server.
+
+```bash
+trailgrep demo --size 3MB
+trailgrep serve
+```
+
+Open Search and select the full demo period. Copy the start and end times in UTC. Use those same times for each repeat so yesterday's first event doesn't age out of a rolling window.
+
+```query
+_index=demo-* | stats count() as events, dc(_id) as ids by _type
+```
+
+Expect ten event types. Use the counts from your own load as the baseline. The generator adds complete incident scenarios to the background activity, so the requested size is approximate. The [demo](../getting-started/demo-data.md) also includes deliberately malformed osquery records. Find a skipped record and note the reason. That gives you a known failure to look for after recovery.
+
+## Give the second user a different answer
+
+Save the search. Create a test role with [access to one index](../admin/data-scope.md), such as `demo-identity`. Give a separate lab user only that role with the permissions needed to sign in and run a search.
+
+In a new search as that user, replace `_index=demo-*` with `_index=demo-identity`. You should see Okta, Google Workspace, Slack and 1Password events. Repeat with the index filter removed and confirm the same four types appear. Try an explicit search of `demo-cloud` as well. If the restricted user can read cloud events, fix the role before testing recovery. A restore that reproduces an overly broad grant is still a failed test.
+
+## Interrupt collection, then rebuild
+
+The built-in demo files sit still. To test a backlog, connect a separate [test folder](../ingestion/connections.md) to an index called `lab-replay` and send two small files with different names and known event IDs. Pause collection before adding the second file. Resume it and check that each expected ID appears once. A repeated ID under another file name may have a different Trailgrep `_id`, so check the producer's ID too.
+
+Now take a [metadata backup](../operations/backup-and-restore.md) and restore it into an isolated copy of the lab. Keep the original logs, encryption key and any external lookup files available separately. The backup alone won't bring your searchable events back.
+
+Repeat each user’s search over the original demo interval. Check for ten demo types as the administrator and four as the restricted user. Compare records in `lab-replay` by producer ID as the administrator. Stop the recovery timer when both users see exactly what they should. Include the time spent finding the key, reconnecting storage and [rebuilding the index](../ingestion/replay.md). Those minutes belong in the estimate you give the on-call team.

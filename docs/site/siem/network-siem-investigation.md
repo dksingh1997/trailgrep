@@ -1,0 +1,50 @@
+---
+title: "Investigate suspicious outbound traffic with AWS VPC Flow Logs"
+description: "Match an outbound VPC flow to a network interface, a host process and a Kubernetes event without mistaking blocked traffic for a connection."
+order: 90
+---
+
+# Investigate suspicious outbound traffic with AWS VPC Flow Logs
+
+To trace an outbound connection in a SIEM, find the network interface that recorded the traffic, resolve its owner at the time, then match the addresses and ports to a socket on the host. A flow log gives you a time interval and traffic counters. You'll need the socket record to name the process.
+
+Take an alert for traffic to `203.0.113.141` on port `4444`. The first question for the on-call engineer is whether the network allowed any of it.
+
+## Separate accepted traffic from blocked attempts
+
+Run this search over the last 14 days in [Trailgrep's demo workspace](../getting-started/demo-data.md). Grouping by account and interface keeps two networks that use the same private addresses apart.
+
+```query
+_type=aws:vpcflow dstaddr=203.0.113.141 dstport=4444
+| stats count() as records, sum(bytes) as bytes by account-id, interface-id, srcaddr, srcport, protocol, action
+```
+
+The demo has 12 accepted records from `10.0.1.11`, all using source port `46822` and protocol `6` (TCP). Remove the pipeline and inspect `start` and `end` in the [original flow records](../ingestion/sources/aws-vpcflow.md). Each row covers a minute. A single long connection could span all twelve intervals.
+
+An `ACCEPT` tells you the traffic was allowed at the observed interface. It can't tell you whether the remote application replied. Look for the reverse direction, with the ports swapped, if that matters to the incident. If you see only `REJECT`, investigate the attempted connection and check coverage before reporting that nothing got through.
+
+## Find the process behind port 46822
+
+Look up the interface attachment and private address assignment for the first interval. If the interface belongs to a NAT gateway, get the translation record or a flow from the workload side. The source port can change in transit. Yesterday's address assignment and today's inventory can also point to different machines.
+
+In the demo, osquery recorded a socket with both endpoints. Leave a little time on either side of the first flow interval when looking for the connect event.
+
+```query
+_type=osquery:results columns.local_address=10.0.1.11 columns.remote_address=203.0.113.141
+| table _time, hostIdentifier, columns.local_port, columns.remote_port, columns.path, columns.uid, columns.pid
+```
+
+The ports match. The program is `/usr/bin/bash`, running as UID `0` on a cluster node. That's enough to involve the cluster owner. The flow total alone would have given them very little to act on.
+
+## What happened on the node just before the connection?
+
+Check the Kubernetes audit events around the socket timestamp. In this example the pod to investigate is `debug-shell` in the `payments` namespace.
+
+```query
+_type=k8s:audit objectRef.namespace=payments objectRef.name=debug-shell
+| sort _time
+```
+
+Inspect the creation request for the node name, privileged container and mount of the host root directory. A later `exec` request names the same pod. Compare the node name with `hostIdentifier` and check whether the deployment service account had an approved reason to open that shell. A service account alone won't identify the person using it.
+
+For the incident handoff, include the interface, flow intervals, socket, process ID and audit event IDs. To estimate bytes sent, use one observation point and one direction. Check for skipped collection intervals separately, since a record missing its destination won't appear in the filtered search. Report gaps alongside the total. Flow logs can't identify which files, if any, left the host.
