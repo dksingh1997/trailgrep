@@ -240,7 +240,7 @@ dropped.
 | `received` | Datagrams and framed messages seen, and connections refused or closed by the allow list |
 | `accepted` | Lines taken into the listener's buffer |
 | `stored` | Lines written to object storage. From there they are indexed like any pushed event |
-| `dropped.too_large` | Messages over the size limit. The default is 64 KB for UDP and 256 KB for TCP and TLS |
+| `dropped.too_large` | Messages over the size limit. The default is 64 KB for UDP and 256 KB for TCP and TLS. A line is measured without the CR, NUL and LF at its end, however the network cut it up: a line of exactly the limit that ends in CR LF is kept |
 | `dropped.not_allowed` | Datagrams and connections from an address outside `allow`. Also each open connection that was closed because `allow` changed, and the lines read from it that were not in the buffer yet |
 | `dropped.buffer_full` | UDP datagrams that arrived while the buffer was full |
 | `dropped.malformed` | Empty datagrams, broken framing, failed TLS handshakes |
