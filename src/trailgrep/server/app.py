@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from trailgrep.api import ApiError, Request, Response, Router, dispatch, error_response
-from trailgrep.api.routes import load_all
+from trailgrep.api.routes import RoutesMissing, load_all
 from trailgrep.api.services import SERVICE_MODULES, ServiceEntry, load_services
 from trailgrep.auth import Auth, AuthError, CsrfError, Principal
 from trailgrep.auth.web import CSRF_HEADER, SAFE_METHODS, csrf_ok, session_token_from_cookie
@@ -170,10 +170,17 @@ class App(object):
 
         self.auth.bootstrap(env)
         self.router = Router()
-        if route_modules is None:
-            self.route_report = load_all(self.router, self.log)
-        else:
-            self.route_report = _load_routes(self.router, route_modules, self.log)
+        try:
+            if route_modules is None:
+                self.route_report = load_all(self.router, self.log)
+            else:
+                self.route_report = _load_routes(self.router, route_modules, self.log)
+        except RoutesMissing:
+            # A server without its routes does not start. Nothing runs yet; the store
+            # this app opened is closed again.
+            if self._owns_store:
+                self.store.close()
+            raise
         modules = SERVICE_MODULES if service_modules is None else tuple(service_modules)
         self.service_entries = load_services(self, modules, self.log)  # type: List[ServiceEntry]
         self.scheduler = Scheduler(self, self.service_entries)
@@ -967,10 +974,15 @@ class App(object):
 
     def keep_background(self) -> None:
         """Ask again for what `start_background` could not get: a scheduler whose
-        thread the system refused is started once it gives one. The coordinator calls
-        this at every renewal of the worker lease. Never raises."""
+        thread the system refused is started once it gives one, and so is the platform
+        watchdog of the health service. The coordinator calls this at every renewal of
+        the worker lease. Never raises."""
         if self._background and self.config["scheduler"]:
             self.scheduler.retry()
+        if self._background:
+            keep = getattr(self.services.get("health"), "keep", None)
+            if callable(keep):
+                keep()
 
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.

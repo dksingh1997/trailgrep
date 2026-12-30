@@ -383,12 +383,38 @@ def _start(now, first_run, data_dir, admin_key=None, listen=None):
     config = {"data_dir": data_dir, "scheduler": False}  # type: Dict[str, Any]
     if listen:
         config["listen"] = listen
-    app = App(config, engine=FakeEngine(), clock=clock,
-              env=env, log=logs.append,
-              auth_overrides={"password_iterations": 1000})
+    try:
+        app = App(config, engine=FakeEngine(), clock=clock,
+                  env=env, log=logs.append,
+                  auth_overrides={"password_iterations": 1000})
+    except Exception:
+        if holder is not None:
+            holder.cleanup()
+        raise
     demo = Demo(app, clock, holder, first_run)
     demo.logs = logs
+    whole(demo)
     return demo
+
+
+class Incomplete(RuntimeError):
+    """The server came up without a route module."""
+
+
+def whole(demo):
+    # type: (Demo) -> None
+    """Raise `Incomplete` unless every route module of the server loaded.
+
+    The server itself goes on without a feature whose routes do not load and says so in
+    its status. A demo or a test that went on would meet the gap much later, as a 404
+    from some page, with nothing to say why: so this says it at once, with the reason
+    the server logged."""
+    skipped = sorted((name, state) for name, state in demo.app.route_report.items() if state != "ok")
+    if not skipped:
+        return
+    demo.close()
+    raise Incomplete("The server started without the route module%s %s, so its endpoints would answer 404." % (
+        "" if len(skipped) == 1 else "s", "; ".join("%s (%s)" % pair for pair in skipped)))
 
 
 def _from_package(demo, seed, now, events, days):
@@ -425,8 +451,8 @@ def _from_here(demo, now, scale, why):
 
 
 def build(now=None, first_run=False, scale=EVENT_SCALE, live=False, data_dir=None, package=True,
-          events=DEMO_EVENTS, days=DEMO_DAYS, admin_key=None, listen=None):
-    # type: (Optional[float], bool, int, bool, Optional[str], bool, int, float, Optional[str], Optional[str]) -> Demo
+          events=DEMO_EVENTS, days=DEMO_DAYS, admin_key=None, listen=None, fallback=True):
+    # type: (Optional[float], bool, int, bool, Optional[str], bool, int, float, Optional[str], Optional[str], bool) -> Demo
     """The seeded server.
 
     now: the moment the data ends (default: the fixed anchor, so two builds are alike).
@@ -441,6 +467,11 @@ def build(now=None, first_run=False, scale=EVENT_SCALE, live=False, data_dir=Non
     package: use `trailgrep.demo.seed` when it is there (events, days: what it is asked
     for); False, or a package that is missing or fails, gives this file's own seeding
     (scale: how many times its routine events).
+    fallback: False makes a package that is missing or fails an error, raised as it
+    is, instead of a reason for the small seeding. The web tests ask for that: they are
+    written against the package's data and would fail one by one against other data.
+
+    A server that comes up without a route module is an error either way (`whole`).
     """
     now = float(ANCHOR if now is None else now)
     demo = _start(now, first_run, data_dir, admin_key if first_run else None, listen if first_run else None)
@@ -449,18 +480,29 @@ def build(now=None, first_run=False, scale=EVENT_SCALE, live=False, data_dir=Non
                        "indexes": [], "rules": 0, "alerts": 0, "cases": 0, "users": 0}
     else:
         seed, why = package_seed() if package else (None, "asked for the small seeding")
+        if seed is None and package and not fallback:
+            demo.close()
+            raise RuntimeError("The demo data cannot be loaded: %s." % why)
         if seed is not None:
             try:
                 _from_package(demo, seed, now, events, days)
             except Exception as exc:  # noqa: BLE001 - whatever it is, the demo still starts
                 if demo._holder is None:
                     raise  # the caller's own directory is half filled: do not go on in it
+                if not fallback:
+                    demo.close()
+                    raise
                 why = "trailgrep.demo.seed failed (%s: %s)" % (type(exc).__name__, exc)
                 demo.close()
                 demo = _start(now, first_run, None)
                 seed = None
         if seed is None:
-            _from_here(demo, now, scale, why)
+            try:
+                _from_here(demo, now, scale, why)
+            except Exception as exc:  # noqa: BLE001 - say what led here, not only how it ended
+                demo.close()
+                raise RuntimeError("The small seeding failed (%s: %s). It was used because: %s." % (
+                    type(exc).__name__, exc, why)) from exc
     if live:
         demo.clock.run()
         steady_ids(False)

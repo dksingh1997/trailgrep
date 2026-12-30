@@ -62,14 +62,13 @@ def _engine_up(app: Any) -> Optional[int]:
     engine = getattr(app, "engine", None)
     if engine is None:
         return None
+    # Waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`: an engine that
+    # hangs is not up, and the page answers.
+    from trailgrep.health.probe import NotAsked, engine_answers
     try:
-        alive = getattr(engine, "health", None)
-        if callable(alive):
-            return 1 if alive() else 0
-        engine.list_indexes()
-        return 1
-    except Exception:  # noqa: BLE001 - not answering is the reading
-        return 0
+        return 0 if engine_answers(app) else 1
+    except NotAsked:            # no thread for the call: there is no reading
+        return None
 
 
 def sysindex_samples(app: Any) -> List[Sample]:
@@ -178,6 +177,26 @@ def register_collectors(app: Any) -> None:
             Sample("trailgrep_scheduler_start_failures_total", "counter",
                    "Starts of the scheduler's thread that the system refused. It is "
                    "asked for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
+        ]
+
+    def watchdog() -> List[Sample]:
+        # The platform watchdog of the health service (`trailgrep.health.platform`); a
+        # server without that service has none, and the page then leaves these out.
+        found = getattr(app.services.get("health"), "platform", None)
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_platform_watchdog_running", "gauge",
+                   "1 when the thread of the platform watchdog is alive, 0 when it is not.",
+                   [({}, 1 if getattr(found, "watching", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_expected", "gauge",
+                   "1 when this process is meant to run the platform watchdog: it holds "
+                   "the worker lease.",
+                   [({}, 1 if getattr(found, "wanted", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_start_failures_total", "counter",
+                   "Starts of the watchdog's thread that the system refused. It is asked "
+                   "for again until it runs.",
                    [({}, getattr(found, "start_failures", 0))]),
         ]
 
@@ -325,6 +344,7 @@ def register_collectors(app: Any) -> None:
                    "Size of the disk that holds the data directory.", [({}, found[1])]),
         ]
 
-    for collect in (build, scheduler, engine, store, process, disk, integrity, readers):
+    for collect in (build, scheduler, watchdog, engine, store, process, disk, integrity,
+                    readers):
         metrics.add_collector(collect, collect.__name__)
     metrics.add_collector(lambda: sysindex_samples(app), "sysindex")
