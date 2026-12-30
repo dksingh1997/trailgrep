@@ -516,8 +516,11 @@ def test_a_look_across_a_commit_is_taken_again(tmp_path, monkeypatch):
 def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, monkeypatch):
     """A writer reserves the receipt and then writes the segment. A reader whose
     listing is past the receipt's place by then sees the segment alone. It has a
-    receipt: the segment is not part of this look, no gap, and no reason to list the
-    folder again, which under many writers would never end."""
+    receipt, which is asked for by its name: no gap, and no reason to list the
+    folder again, which under many writers would never end. The receipt is
+    published by then and no commit came in between, so its event is in the answer:
+    a listing that leaves out the receipt of a segment published long before looks
+    the same, and its events must not be missing from an answer that is exact."""
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
     listing, torn, later = os.listdir, [], []
 
@@ -538,7 +541,7 @@ def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, m
     monkeypatch.setattr(store.os, "listdir", during)
     found = search(chunk)
     assert torn and not later                    # one listing, and no second look
-    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert found["hits"]["total"] == {"value": 2, "relation": "eq"}
     assert not found.get("partial") and not found.get("unacknowledged")
     assert ids(chunk) == ["1", "2"]
 
@@ -591,7 +594,7 @@ def test_a_look_that_never_settles_makes_the_answer_partial(tmp_path, monkeypatc
     is handed out and says that it is unproven: its search does not fail, and does not
     call its answer exact, whatever a later look finds."""
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
-    listing, asked = os.listdir, []
+    listing, size, asked = os.listdir, os.path.getsize, []
 
     def without(path):
         names = listing(path)
@@ -599,11 +602,18 @@ def test_a_look_that_never_settles_makes_the_answer_partial(tmp_path, monkeypatc
             return [name for name in names if name != receipt]
         return names
 
+    def unnamed(path):
+        # Not there when it is asked for by its name either (`IndexFolder._asked`).
+        if os.path.basename(path) == receipt:
+            raise FileNotFoundError(path)
+        return size(path)
+
     def never(found):
         asked.append(found)
         return None
 
     monkeypatch.setattr(store.os, "listdir", without)
+    monkeypatch.setattr(store.os.path, "getsize", unnamed)
     monkeypatch.setattr(folder, "_gaps", never)
     found = folder.survey()
     assert len(asked) == store.LOOKS and found.doubted and len(found.unacked) == 1

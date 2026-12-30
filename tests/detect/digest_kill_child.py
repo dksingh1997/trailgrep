@@ -46,7 +46,7 @@ def ready():
         os.fsync(out.fileno())
 
 
-def wait_to_be_killed():
+def wait_to_be_killed(*_arguments):
     ready()
     while True:
         time.sleep(1)
@@ -153,6 +153,34 @@ elif scenario == "between-sinks":
         assert worker.submit(detection(number), None, "alert_%d" % number)
     worker.drain()
     raise SystemExit("the transport did not stall")
+
+elif scenario in ("held", "held-recorded"):
+    # Two alerts for a destination with a digest. The first is held and has its record.
+    # `held`: the kill comes when the second is held and its record is not written.
+    # `held-recorded`: when that record is written and the alert is still in the queue.
+    detections, worker = deliverer([sink("one", digest_seconds=WINDOW)], Transport())
+    for number in range(2):
+        assert worker.submit(detection(number), None, "alert_%d" % number)
+    worker.drain(limit=1)
+    held(detections, 1)
+    if scenario == "held":
+        detections.record_delivery = wait_to_be_killed
+    else:
+        worker.journal.drop = wait_to_be_killed
+    worker.drain()
+    raise SystemExit("the second alert was not held")
+
+elif scenario == "limited":
+    # Three alerts for a destination that takes one a minute. The second is held back
+    # and has its record; the kill comes when the third is held back and has none.
+    detections, worker = deliverer([sink("one", rate_limit_per_minute=1)], Transport())
+    for number in range(3):
+        assert worker.submit(detection(number), None, "alert_%d" % number)
+    worker.drain(limit=2)
+    held(detections, 1)
+    detections.record_delivery = wait_to_be_killed
+    worker.drain()
+    raise SystemExit("the third alert was not held back")
 
 elif scenario == "summary":                # held back by a rate limit, for the summary
     detections, worker = deliverer([sink("one", rate_limit_per_minute=1)], Transport())

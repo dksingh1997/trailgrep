@@ -49,12 +49,12 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
 from .backtesting import backtest
-from .delivery import Deliverer
+from .delivery import Deliverer, raise_alert
 from .evaluator import DEFAULT_CATCH_UP_WINDOWS, STREAM_NOTE, Evaluator
 from .exceptions import ExceptionSet
 from .hunt import DEFAULT_WORKERS, MAX_WORKERS, HuntJobs
@@ -310,17 +310,29 @@ class DetectService(object):
         with self._lock:
             self.evaluator.restore_stream(self.now())
             self._say_restore()
-        self.deliverer.start()
+        try:
+            self.deliverer.start()
+        except Exception:  # noqa: BLE001 - "can't start new thread": the deliverer said so
+            pass                        # `keep_running` and the next alert ask again
+
+    def keep_running(self) -> None:
+        """Ask again for what `start` could not get: a delivery worker whose thread the
+        system refused is started once it gives one. The server calls this at every
+        renewal of its worker lease. Never raises."""
+        self.deliverer.retry()
 
     def stop(self) -> None:
         """Stop delivering, and write the buckets of the stream rules once more, so that
         a stop loses none of the matches counted since the last tick. What is counted
         after this (the server stops its collectors after this service) is written a
-        moment later (`_write_late`)."""
-        self.deliverer.stop()
-        with self._lock:
-            self.evaluator.release_stream(self.now())
-        self._stopped = True
+        moment later (`_write_late`). The buckets are written whatever the stop of the
+        deliverer does."""
+        try:
+            self.deliverer.stop()
+        finally:
+            with self._lock:
+                self.evaluator.release_stream(self.now())
+            self._stopped = True
 
     def _take_up(self) -> None:
         """Read the stored stream buckets back before the first event is counted, when
@@ -581,31 +593,39 @@ class DetectService(object):
         return {"supported": not stream, "pending": False, "windows_missed": 0,
                 "note": STREAM_NOTE if stream else None}
 
-    def alert_stats(self, now: Optional[float] = None, days: int = 7) -> Dict[str, Dict[str, Any]]:
+    def alert_stats(self, now: Optional[float] = None, days: int = 7,
+                    visible: Any = None) -> Dict[str, Dict[str, Any]]:
         """Per rule: alerts in the last `days`, when it last fired, false-positive share.
         The store counts them over every alert of those days (`alert_counts`), so a
-        rule's figures do not depend on how many alerts other rules opened since."""
+        rule's figures do not depend on how many alerts other rules opened since.
+        `visible` is `Visibility.alert` of a caller whose data scope is limited: then
+        every alert and detection of those days is read, and only the ones it gives are
+        counted (None: every one, counted by the store)."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
         since = now - days * 86400
-        for rule_id, found in self.detections.alert_counts(start=since).items():
+        # A staging rule raises no alerts; what it would have raised is what counts.
+        staging = [rule.id for rule in self.rules() if rule.status == "staging"]
+        if visible is not None:
+            counted, staged = self._counts_seen(visible, since, staging)
+        else:
+            counted = self.detections.alert_counts(start=since)
+            staged = self.detections.detection_counts(staging, start=since, status="staging") \
+                if staging else {}
+        for rule_id, found in counted.items():
             row = out[rule_id] = {
                 "hits_7d": found["alerts"], "last_fired_at": found["last_fired_at"],
                 "judged": found["judged"], "false_positive": found["false_positive"]}
             if found["closed"]:
                 row["closed"] = found["closed"]
                 row["closed_false_positive"] = found["closed_false_positive"]
-        # A staging rule raises no alerts; what it would have raised is what counts.
-        staging = [rule.id for rule in self.rules() if rule.status == "staging"]
-        if staging:
-            for rule_id, found in self.detections.detection_counts(
-                    staging, start=since, status="staging").items():
-                row = out.setdefault(rule_id, {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += found["detections"]
-                fired = found["last_fired_at"]
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
+        for rule_id, found in staged.items():
+            row = out.setdefault(rule_id, {
+                "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
+            row["hits_7d"] += found["detections"]
+            fired = found["last_fired_at"]
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
         for row in out.values():
             row["alerts_per_day"] = round(row["hits_7d"] / float(days), 2)
             row["false_positive_share"] = round(row["false_positive"] / float(row["judged"]), 2) \
@@ -619,6 +639,43 @@ class DetectService(object):
                 or (row["judged"] >= MIN_JUDGED
                     and row["false_positive"] / float(row["judged"]) >= NOISY_FALSE_POSITIVE_RATE))
         return out
+
+    def _counts_seen(self, visible: Any, since: float, staging: Sequence[str]
+                     ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        """What `alert_counts` and `detection_counts` of the store give, for a caller
+        whose data scope is limited: every alert and every staging detection since
+        `since` is read, and only the ones `visible` gives are counted."""
+        alerts: Dict[str, Dict[str, Any]] = {}
+        for alert in self.detections.all_alerts(start=since):
+            if visible(alert) is None:
+                continue            # outside the caller's data scope: not counted
+            row = alerts.setdefault(str(alert.get("rule_id")), {
+                "alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+                "closed": 0, "closed_false_positive": 0})
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        detections: Dict[str, Dict[str, Any]] = {}
+        if staging:
+            for found in self.detections.list_detections(
+                    rule_ids=staging, start=since, time_field="_time", suppressed=False):
+                if found.get("status") != "staging" or visible(found) is None:
+                    continue
+                row = detections.setdefault(str(found.get("rule_id")),
+                                            {"detections": 0, "last_fired_at": None})
+                row["detections"] += 1
+                fired = found.get("_time")
+                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                    row["last_fired_at"] = fired
+        return alerts, detections
 
     def _restore_runs(self) -> None:
         """After a restart a rule that ran before still has a last run: the one the
@@ -687,15 +744,15 @@ class DetectService(object):
                                          % (type(err).__name__, err)]}
         return out
 
-    def rule_health(self) -> List[Dict[str, Any]]:
+    def rule_health(self, visible: Any = None) -> List[Dict[str, Any]]:
         """One row per rule that is evaluated, for the health page. Besides run state, a
         row says how noisy the rule is (`alerts_per_day` and `false_positive_share` over
         the last 7 days, `closed_false_positive_share` of the alerts that were closed, and
         `noisy`, by the thresholds of the noise report), whether it is muted and what
-        its last catch-up did."""
+        its last catch-up did. `visible`: as for `alert_stats`."""
         now = self.now()
-        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS)
-        week = self.alert_stats(now, days=7)
+        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS, visible=visible)
+        week = self.alert_stats(now, days=7, visible=visible)
         rows = []
         loaded, problems = self.rulebook.load()
         for rule, record in loaded:
@@ -751,7 +808,10 @@ class DetectService(object):
             "matcher_errors": matcher["errors"],
             "delivery": {"pending": self.deliverer.pending, "sent": self.deliverer.sent,
                          "dropped": self.deliverer.dropped,
-                         "worker": self.deliverer.running},
+                         "worker": self.deliverer.running,
+                         # Meant to run and not running: its thread was refused.
+                         "worker_expected": self.deliverer.expected,
+                         "worker_start_failures": self.deliverer.start_failures},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
@@ -786,10 +846,11 @@ class DetectService(object):
         return coverage(self.rulebook.rules(), self.connected_source_types())
 
     def noise(self, start: Optional[float] = None, end: Optional[float] = None,
-              limit: int = 100) -> Dict[str, Any]:
+              limit: int = 100, visible: Any = None) -> Dict[str, Any]:
         end = self.now() if end is None else end
         start = end - 7 * 86400 if start is None else start
-        return noise_report(self.detections, self.rulebook.rules(), start, end, limit)
+        return noise_report(self.detections, self.rulebook.rules(), start, end, limit,
+                            visible)
 
     def backtest(self, rule: Rule, start: float, end: float,
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,
@@ -992,19 +1053,19 @@ class DetectService(object):
                     continue
                 # The detection and its alert together, so that neither is left alone,
                 # and the rule read with them: a pause that was answered is seen here.
-                with self.store.transaction():
-                    live = self._alerting(rule.id)
-                    alert = self.detections.add_alerted(record) if live else None
-                if not live:
-                    counts["not_opened"] += 1
+                # With `notify` the delivery is written in that transaction too.
+                live = [True]
+
+                def open_alert(one: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        return self.detections.add_alerted(one) if live[0] else None
+
+                if raise_alert(self.deliverer if notify else None, open_alert, record,
+                               rule.to_dict) is None:
+                    counts["existing" if live[0] else "not_opened"] += 1
                     continue
-                if alert is None:
-                    counts["existing"] += 1
-                    continue
-                record["alert_id"] = alert.get("id")
                 counts["opened"] += 1
-                if notify:
-                    self.deliverer.submit(record, rule.to_dict(), alert.get("id"))
                 try:
                     self._index(record)
                 except Exception:  # noqa: BLE001 - the alert is open; the index is extra
@@ -1085,11 +1146,9 @@ class DetectService(object):
         found.setdefault("suppressed", False)
         found.setdefault("dedup_key", dedup_key(
             str(found["rule_id"]), [str(group[name]) for name in sorted(group)]))
-        alert = self.detections.add_alerted(found)      # both, or neither and it raises
-        if alert is None:
+        # The alert and its delivery: both, or neither and it raises.
+        if raise_alert(self.deliverer, self.detections.add_alerted, found) is None:
             return None
-        found["alert_id"] = alert.get("id")
-        self.deliverer.submit(found, None, alert.get("id"))
         try:
             self._index(found)
         except Exception as err:  # noqa: BLE001 - recorded and alerted; the index is extra

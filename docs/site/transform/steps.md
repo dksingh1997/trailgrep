@@ -585,7 +585,8 @@ a parsed name that starts with `_` is stored with `src` in front of it.
 
 Replaces text that holds a JSON object or array by the parsed value. `fields` is a list
 of fields, or `"*"` for every text field in the event. Text that is not valid JSON is
-left alone.
+left alone, and so is text that would make the event
+[nest too deep](../ingestion/formats.md).
 
 ```yaml
 steps:

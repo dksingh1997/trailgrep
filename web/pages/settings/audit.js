@@ -1,11 +1,25 @@
 // Settings, Audit log: who did what and when, filtered by actor, action, outcome and
 // period (all in the URL), with each entry's detail and a link to search the same
-// entries in the _audit index. GET /v1/audit?start=&end=&actor=&action=&outcome=&limit=.
+// entries in the _audit index.
+// GET /v1/audit?start=&end=&actor=&action=&outcome=&limit=&cursor=.
+//
+// The log is read a screen at a time, newest first. The server says `truncated` while
+// older entries match, or may, and `next` is where it goes on: a read of the events
+// that still wait stops at its scan limit, so a page can hold fewer entries than were
+// asked for, or none, and not be the end. The page therefore reads on by itself until
+// it has a screen of entries (or the reading reaches its bound of MAX_PAGES requests),
+// "Show older entries" reads the screen after, and what is shown is never called the
+// whole log while the server says `truncated`.
 
 import { h, debounce } from "../../lib/dom.js";
-import { formatAge } from "../../lib/format.js";
+import { formatAge, formatNumber } from "../../lib/format.js";
+import { PAGE_ROWS } from "../../lib/limits.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, drawer, emptyState, input, jsonTree, kvList, notice, select, table } from "../../components/index.js";
 import { loader, settingsPage } from "./layout.js";
+
+// The entries of one screen, unless the address names another number (`limit`).
+const SCREEN = 100;
 
 const PERIODS = [
   { value: "24h", label: "Last 24 hours", hours: 24 },
@@ -22,7 +36,7 @@ const OUTCOMES = [
 const TONES = { success: "ok", denied: "warn", failure: "danger" };
 
 export function filtersOf(query) {
-  return { actor: query.actor || "", action: query.action || "", outcome: OUTCOMES.some((o) => o.value === query.outcome) ? query.outcome : "", period: PERIODS.some((p) => p.value === query.period) ? query.period : "7d", limit: Math.min(500, Number(query.limit) || 100) };
+  return { actor: query.actor || "", action: query.action || "", outcome: OUTCOMES.some((o) => o.value === query.outcome) ? query.outcome : "", period: PERIODS.some((p) => p.value === query.period) ? query.period : "7d", limit: Math.min(PAGE_ROWS, Number(query.limit) || SCREEN) };
 }
 
 // The same filter as a search over the _audit index, for the Search page.
@@ -62,36 +76,78 @@ function detail(entry) {
   });
 }
 
+// How many entries are on the page, in words that do not pass a part for the whole.
+export function countText(read) {
+  const n = ((read && read.items) || []).length;
+  if (!read || read.complete !== false) return formatNumber(n) + (n === 1 ? " entry" : " entries");
+  if (!n) return "No entry found so far";
+  return n === 1 ? "Only the newest entry is shown" : "The " + formatNumber(n) + " newest entries are shown";
+}
+
+// What stands under a log that is not shown to its end: that older entries match, or
+// may, and the way to them where the server named one. null for a whole log.
+function cutNotice(read, onMore) {
+  if (!read || read.complete !== false) return null;
+  const none = !read.items.length;
+  const onward = Boolean(read.cursor) && !read.stuck;
+  const words = !onward
+    ? "Older entries match, or may, and the server gave no place to read on from. Narrow the period or the filters to see them."
+    : none
+      ? "The server has not reached an entry that matches yet: it has looked through a part of the log. Older entries match, or may."
+      : "Older entries match, or may.";
+  const el = notice(words, { tone: "warn", action: onward ? { label: none ? "Look further back" : "Show older entries", onClick: onMore } : null });
+  el.setAttribute("data-list-cut", "true");
+  return el;
+}
+
 export function render(ctx) {
   let state = ctx;
   let f = filtersOf(ctx.query);
   let list = null;
   let opened = null;
+  // What was read of the log, the request it was read with, and whether the next load
+  // goes on from there (Show older entries) or starts again at the newest entry.
+  let read = null;
+  let asked = null;
+  let onward = false;
   const controls = {};
 
   const push = debounce(() => {
     state.setQuery({ actor: f.actor || null, action: f.action || null, outcome: f.outcome || null, period: f.period === "7d" ? null : f.period, limit: null });
-    f.limit = 100;
+    f.limit = SCREEN;
     list.reload();
   }, 250);
 
+  function older() {
+    onward = true;
+    list.reload();
+  }
+
   function draw(data) {
+    read = data;
     const items = (data && data.items) || [];
+    const whole = !data || data.complete !== false;
+    // The words of the server about its last answer: where it read and why it stopped.
+    const note = data && data.last && data.last.note ? String(data.last.note) : "";
     // A link from Home names one entry: show it once it is in the list.
     const wanted = state.query && state.query.entry;
     if (wanted && wanted !== opened) {
       const entry = items.find((e) => e.id === wanted);
-      opened = wanted;
+      if (entry || whole) opened = wanted;
       if (entry) detail(entry);
     }
     const search = auditSearch(f);
-    const head = h("div", { class: "row-between" }, h("p", { class: "muted small", role: "status" }, items.length + (data.truncated && items.length >= f.limit ? " newest entries shown" : items.length === 1 ? " entry" : " entries")), state.can("query:run") ? button({ label: "Search these in the _audit index", icon: "search", size: "sm", href: state.href("/search", search) }) : null);
-    if (!items.length) return h("div", { class: "stack" }, head, emptyState({ title: "Nothing was recorded that matches", body: "Widen the period or clear a filter.", action: { label: "Clear the filters", onClick: clearAll } }));
+    const head = h("div", { class: "row-between" }, h("p", { class: "muted small", role: "status" }, countText(data)), state.can("query:run") ? button({ label: "Search these in the _audit index", icon: "search", size: "sm", href: state.href("/search", search) }) : null);
+    if (!items.length) {
+      // No entry and the end of the log are two things: only the second is "nothing".
+      if (whole) return h("div", { class: "stack" }, head, emptyState({ title: "Nothing was recorded that matches", body: "Widen the period or clear a filter.", action: { label: "Clear the filters", onClick: clearAll } }));
+      return h("div", { class: "stack" }, head, cutNotice(data, older), note ? notice(note, { tone: "info" }) : null);
+    }
     return h(
       "div",
       { class: "stack" },
       head,
-      data.note ? notice(data.note, { tone: "info" }) : null,
+      note ? notice(note, { tone: "info" }) : null,
       table({
         label: "Audit log",
         rows: items,
@@ -106,12 +162,12 @@ export function render(ctx) {
           { key: "ip", label: "From", optional: 1, mono: true, width: 120, render: (e) => e.ip || "\u2013" },
         ],
       }),
-      data.truncated && f.limit < 500 && items.length >= f.limit ? h("div", null, button({ label: "Show more", onClick: () => ((f.limit = Math.min(500, f.limit * 2)), list.reload()) })) : null,
+      cutNotice(data, older),
     );
   }
 
   function clearAll() {
-    f = { actor: "", action: "", outcome: "", period: "7d", limit: 100 };
+    f = { actor: "", action: "", outcome: "", period: "7d", limit: SCREEN };
     for (const key of ["actor", "action", "outcome", "period"]) show(controls[key], f[key]);
     state.setQuery({ actor: null, action: null, outcome: null, period: null, limit: null });
     list.reload();
@@ -126,11 +182,17 @@ export function render(ctx) {
       what: "Could not load the audit log",
       noun: "the audit log",
       load: () => {
-        const end = new Date();
-        const hours = PERIODS.find((p) => p.value === f.period).hours;
-        const query = { start: new Date(end.getTime() - hours * 3600000).toISOString(), end: end.toISOString(), limit: f.limit };
-        for (const key of ["actor", "action", "outcome"]) if (f[key]) query[key] = f[key];
-        return state.api.getAudit(query, { cancelKey: "settings-audit" });
+        // Older entries are read with the request of the reading they continue: the
+        // cursor belongs to its period and its filters.
+        const from = onward && read && asked ? read : null;
+        onward = false;
+        if (!from) {
+          const end = new Date();
+          const hours = PERIODS.find((p) => p.value === f.period).hours;
+          asked = { start: new Date(end.getTime() - hours * 3600000).toISOString(), end: end.toISOString(), limit: f.limit };
+          for (const key of ["actor", "action", "outcome"]) if (f[key]) asked[key] = f[key];
+        }
+        return everyPage((query) => state.api.getAudit(query, { cancelKey: "settings-audit" }), { query: asked, enough: asked.limit, gaps: true, key: (e) => e.id, from });
       },
       draw,
     });

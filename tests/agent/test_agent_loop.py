@@ -512,7 +512,8 @@ def test_the_analyst_sees_only_what_the_caller_may_see():
     with pytest.raises(ApiError) as refused:
         service.triage(request, alert_id)
     assert refused.value.status == 404 and client.requests == []
-    alert_id = make_alert(app, samples=[dict(sample_events()["okta"][0], _index="okta")])
+    alert_id = make_alert(app, samples=[dict(sample_events()["okta"][0], _index="okta")],
+                          provenance={"samples": {"stored": True}})
     service.triage(request, alert_id)
     names = [tool["name"] for tool in client.requests[0]["tools"]]
     assert "list_cases" not in names and "list_indexes" not in names and "run_query" in names

@@ -85,7 +85,7 @@ def test_an_old_copy_in_the_bucket_does_not_cancel_a_committed_input(tmp_path, l
         # record expired. This input looks just like a cancelled upload.
         assert not original.exists()
         original.write_bytes(data)
-        assert token["segment"] not in writer._folder("t").survey().removed
+        assert token["segment"] not in writer._folder("t").survey().record.removed
     assert original.exists()
     assert other.resolve("t", token) is True
     assert ids(other) == ["1", "2", "3", "4"]

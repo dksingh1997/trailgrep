@@ -37,7 +37,10 @@ ALLOWED: Dict[str, Set[str]] = {
     # Alert destinations.
     "sinks": set(),
     # Kafka and Kinesis readers, and the request signing they share with object storage.
-    "streams": set(),
+    # From `core` they take one shared rule, how deep the JSON of a record may nest
+    # (`core.jsondepth`): a record is JSON from outside and is decoded here. `core`
+    # imports nothing, so the readers still know nothing of what is built on them.
+    "streams": {"core"},
     "aws": {"streams"},
     "objstore": {"aws"},
     # The client library must work on a machine that has nothing but itself.
