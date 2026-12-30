@@ -1024,11 +1024,13 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
                 # that is there can still be read where it is: a store that cannot take
                 # its note, or cannot be made ready, is not restored.
                 noted = access = None  # type: Optional[Dict[str, Any]]
+                counts = {}  # type: Dict[str, int]
                 for name, copy in staged:
                     if name == STORE_FILE:
                         noted, access = _leave_note(
                             copy, manifest, target, moment, by,
-                            _inside(data_dir, STORE_FILE), credentials_as_of_backup)
+                            _inside(data_dir, STORE_FILE), credentials_as_of_backup,
+                            counts)
                 replaced_into, moved = _set_aside(data_dir, aside, moment)
                 for name, copy in staged:
                     final = os.path.join(data_dir, *name.split("/"))
@@ -1053,6 +1055,8 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
     found["index_prefix_differs"] = differs
     found["note"] = noted
     found["access"] = access
+    # Deletions the backup holds as pending: they wait for an administrator.
+    found["waiting_deletions"] = counts.get("deletions", 0)
     return found
 
 
@@ -1071,7 +1075,8 @@ def _is_store(path: str) -> bool:
 
 def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
                 by: Optional[str], present: Optional[str] = None,
-                as_of_backup: bool = False
+                as_of_backup: bool = False,
+                counts: Optional[Dict[str, int]] = None
                 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """Write the note of this restore (`trailgrep.server.restored`) into `copy`, the
     copy of the store that is about to get its place, and return `(the note, what was
@@ -1089,7 +1094,10 @@ def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
     The copy is opened as the store it is, which brings it to the schema of this build,
     under the tenant it is bound to and without a secret key: the note holds no secret.
     The note is written in one transaction of that store, so that whatever else a
-    restore has to write into the store it restores is kept or undone with it. Raises
+    restore has to write into the store it restores is kept or undone with it: the
+    pending deletions of the backup are told to wait in it
+    (`trailgrep.lifecycle.deletions.wait_after_restore`; `counts["deletions"]` says
+    how many). Raises
     `BackupError` when the store cannot be opened or written: the restore then stops
     before it has touched the data directory.
     """
@@ -1114,7 +1122,14 @@ def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
                           clock=lambda: moment)
             try:
                 with store.transaction():
-                    restored.note(store, backup_made_at=made_at, backup=name, by=by)
+                    note = restored.note(store, backup_made_at=made_at, backup=name,
+                                         by=by)
+                    # The deletions the backup holds as pending wait from here on: a
+                    # server that starts on this store sends none of them by itself.
+                    from trailgrep.lifecycle import deletions
+                    waiting = deletions.wait_after_restore(store, note)
+                    if counts is not None:
+                        counts["deletions"] = waiting
                     access = restoreaccess.carry(store, seen, backup=name, by=by)
                     noted = restored.pending(store)
             finally:

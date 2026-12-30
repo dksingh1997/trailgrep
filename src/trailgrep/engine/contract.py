@@ -363,6 +363,22 @@ class Engine(Protocol):
         events and the other settings of the index are left as they are. Raises
         EngineError with status 404 when the index does not exist."""
 
+    def legal_hold(self, name: str) -> Optional[Dict[str, Any]]:
+        """The mark of a legal hold that is kept with the index itself, or None when
+        it carries none: `reason`, `reference`, `by`, `at`, `until` and
+        `retention_days`, as `set_legal_hold` was given them. The server keeps a hold
+        in its store; the mark is how a hold outlives that store, which can be
+        restored from a backup written before the hold. Raises EngineError with
+        status 404 when the index does not exist."""
+
+    def set_legal_hold(self, name: str, mark: Optional[Dict[str, Any]]
+                       ) -> Optional[Dict[str, Any]]:
+        """Keep `mark` with the index, where its events are, or remove the mark with
+        None; return what the index carries afterwards. While an index carries a
+        mark the provider removes nothing from it, for whoever asks: no event that
+        is older than the retention period, no matching event, and not the index.
+        The mark stays through every other change of the index's settings."""
+
     def create_index(self, name: str, commit_timeout_secs: int = 10,
                      retention_days: Optional[int] = None, exist_ok: bool = True,
                      profile: Optional[str] = None) -> None:
@@ -490,6 +506,11 @@ OPTIONAL_METHODS = {
     "apply_retention": "an engine that removes old events by itself, as Quickwit does, "
                        "has none; without it the lifecycle service leaves the removal to "
                        "the engine",
+    "legal_hold": "an engine that keeps no mark of a legal hold with the index has none; "
+                  "without it a hold is known to the server's store alone, and one that "
+                  "was placed after a backup is not known after a restore of that backup",
+    "set_legal_hold": "as for `legal_hold`: without it a hold is written to the store "
+                      "of the server only",
     "index_uid": "an engine that cannot tell an index from one that was created again "
                  "under its name has none, or answers None; without it an ingest job "
                  "trusts what it wrote down about an index for as long as an index of "

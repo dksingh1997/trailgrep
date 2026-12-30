@@ -98,6 +98,8 @@ engine could not be reached at all.
 | `retention(name)` | Return the days the engine keeps events, or nothing when it keeps them for ever |
 | `set_retention(name, days)` | Change that on an existing index and return what the engine holds afterwards |
 | `apply_retention(name, now)` | Remove the events that are older than the retention period and return how many went. Only for an engine that does not remove old events by itself. Optional |
+| `legal_hold(name)` | Return the mark of a legal hold that is kept with the index itself, or nothing. Optional |
+| `set_legal_hold(name, mark)` | Keep the mark with the index, or remove it; while it is there the engine removes nothing from the index. Optional |
 | `delete_matching(name, query, start, end)` | Queue the removal of every stored event that matches the delete query text, and return the number of the task |
 | `delete_tasks(name)` | List the delete tasks of the index, oldest first |
 | `splits(name)` | List the parts of the index with the number of the last delete task each has had, so that a deletion can be seen to finish |
@@ -113,7 +115,10 @@ The optional methods may be left out. Without `describe`, the index list and the
 health page count events with a search and show no size on disk. Without
 `field_types`, the query compiler assumes a field may hold any kind of value and
 checks more rows itself. Without `apply_retention`, the removal of old events is left
-to the engine, which is right for Quickwit. Without `snapshot`, every call of a query
+to the engine, which is right for Quickwit. Without `legal_hold` and `set_legal_hold`
+a legal hold is known to the store of the server alone: a hold that was placed after
+a backup is not known after a restore of that backup
+(see [Backup and restore](backup-and-restore.md)). Without `snapshot`, every call of a query
 asks the engine as it is at that moment, which costs nothing where the engine is one
 connection away; the built-in engine has it for an index in a bucket, where each look is
 a request. Without `index_uid`, or when it returns nothing, an ingest job trusts what

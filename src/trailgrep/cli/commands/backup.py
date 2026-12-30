@@ -145,6 +145,41 @@ def _show_backup(ctx: Context, target: str, manifest: Dict[str, Any]) -> None:
     ctx.emit(shown, "\n".join(lines))
 
 
+def _afterwards(found: Optional[Dict[str, Any]] = None) -> List[str]:
+    """What the restored server does about legal holds, retention periods and
+    deletions: said by a check before the restore and by the restore itself. `found`
+    is what a restore answered; a check has none."""
+    if found is not None and not found.get("note"):
+        return []
+    waiting = (found or {}).get("waiting_deletions")
+    if found is None:
+        deletions = ("A deletion the backup holds as pending is not sent again by itself: "
+                     "it waits for an administrator, hidden as before.")
+    elif waiting:
+        deletions = ("%d deletion%s the backup holds as pending %s not sent again by "
+                     "%s: %s for an administrator, hidden as before."
+                     % (waiting, "" if waiting == 1 else "s",
+                        "is" if waiting == 1 else "are",
+                        "itself" if waiting == 1 else "themselves",
+                        "it waits" if waiting == 1 else "they wait"))
+    else:
+        deletions = "The backup holds no pending deletion."
+    return [
+        "The events stay in the search engine as they are. %s removes no event on the "
+        "word of this backup:" % ("After a restore the server" if found is None
+                                  else "The server"),
+        "  - Legal holds: a hold that was placed after the backup is put back from the "
+        "mark the built-in engine keeps with the index. Quickwit keeps no such mark: "
+        "place those holds again before the server starts removing old events.",
+        "  - Retention: where the engine keeps events longer than the backup asks for, "
+        "the engine's period stays in force. Set the shorter one with `confirm` if it "
+        "is wanted.",
+        "  - Deletions: %s" % deletions,
+        "GET /v1/health lists what is not settled (`restore_unsettled`, "
+        "`retention_restored`, `deletion_waiting`).",
+    ]
+
+
 def _operator(ctx: Context) -> Optional[str]:
     """Who runs the command, for the note a restore leaves in the store: the account
     the environment of the command names, the one behind `sudo` first. None when it
@@ -182,6 +217,7 @@ def restore_run(ctx: Context) -> int:
             lines.extend(_lines(manifest))
             lines.extend(_prefix_line(manifest))
             lines.extend(_differs_line(differs, checking=True))
+            lines.extend(_afterwards())
             ctx.emit(shown, "\n".join(lines))
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
@@ -208,6 +244,7 @@ def restore_run(ctx: Context) -> int:
                                         "was" if len(absent) == 1 else "were"))
     lines.extend(_differs_line(found.get("index_prefix_differs")))
     lines.extend(restoreaccess.lines(found.get("access")))
+    lines.extend(_afterwards(found))
     lines.append("Start the server with the same TRAILGREP_SECRET_KEY as the server the "
                  "backup came from.")
     ctx.emit(found, "\n".join(lines))

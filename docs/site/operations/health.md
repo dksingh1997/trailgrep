@@ -392,6 +392,8 @@ budget of 1 GB and 1.5 GB ingested, the answer held:
 | `budget_exceeded` | The monthly budget is used up. `detail` says how many connections were paused | `usage:read` |
 | `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
 | `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
+| `retention_restored` | The server was restored from a backup that asks for a shorter retention period for an index than the search engine held. The engine's period stayed in force; set the period again to settle it. See [Data lifecycle](../admin/data-lifecycle.md) | nobody |
+| `deletion_waiting` | A deletion was pending in the backup the server was restored from. It is not sent again by itself: `detail` says what it would remove now and how to send or end it | nobody |
 | `restore_unsettled` | The data directory was restored from a backup, and a part of the server has not yet compared the restored state with what happened since. `detail` names the backup and the open parts, `count` is how many are open. See "The note a restore leaves" in [Backup and restore](backup-and-restore.md) | nobody |
 
 A `deletion_stuck` item names its index and says how many events are left, so beside
