@@ -286,6 +286,10 @@ def evaluate(connection_id: str, body: Mapping[str, Any], state: Mapping[str, An
         status, reason = "healthy", "Events arriving as expected"
     # The sentence that became the reason is not said twice.
     warnings.extend(item["text"] for item in problems[1 if status == "warning" else 0:])
+    from . import unlisted    # here: it is loaded with the runner, after this module
+    taken = unlisted.sentence(state, now)
+    if taken:
+        warnings.append(taken)
 
     return {
         "connection_id": connection_id,

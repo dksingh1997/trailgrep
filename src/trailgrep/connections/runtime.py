@@ -96,17 +96,40 @@ class ClaimedState(object):
         self.claims.release_all(self.owner)
 
 
-class Written(object):
+class Arriving(object):
+    """A store that says what it is about to write: `before(key)` is called before an
+    object is written, and an object is written only when that call returned. So no
+    object is in the store that was not announced (`RuntimeState.arriving`)."""
+
+    def __init__(self, inner: Any, before: Optional[Callable[[str], Any]] = None):
+        self.inner = inner
+        self.before = before
+
+    def put(self, key: str, data: Any) -> None:
+        if self.before is not None:
+            self.before(key)
+        self.inner.put(key, data)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+class Written(Arriving):
     """A store that remembers the objects that were written through it, so that those
     of a request that is refused in the end can be taken away again (`remove`): what
     is refused must leave nothing behind that a later reader could take for events
-    that were accepted."""
+    that were accepted. `announced` holds the keys `before` was told of, written or
+    not."""
 
-    def __init__(self, inner: Any):
-        self.inner = inner
+    def __init__(self, inner: Any, before: Optional[Callable[[str], Any]] = None):
+        Arriving.__init__(self, inner, before)
         self.keys: List[str] = []
+        self.announced: List[str] = []
 
     def put(self, key: str, data: Any) -> None:
+        if self.before is not None:
+            self.before(key)
+            self.announced.append(key)
         self.inner.put(key, data)
         self.keys.append(key)
 
@@ -120,9 +143,6 @@ class Written(object):
                 left.append(key)
         self.keys = left
         return left
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.inner, name)
 
 
 class RecordingBuffer(object):
@@ -473,7 +493,8 @@ def explain(err: BaseException, method: str, source_type: str,
                    "connection_id) to see which step fails. Trailgrep keeps retrying."}
 
 
-__all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES", "Kept",
+__all__ = ["Answer", "Arriving", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES",
+           "Kept",
            "PrefixedStreamState", "RecordingBuffer",
            "StoreAway", "Written", "buffer_ids", "buffer_payload",
            "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids",

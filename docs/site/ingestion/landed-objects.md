@@ -309,6 +309,58 @@ the sender sends the request again. The objects that were already written for th
 refused request are taken out of the store again. One that cannot be removed just then
 stays there, is named in the log, and is not read by the connection.
 
+## A buffer file that no list names
+
+The list of what waits to be indexed is in `connections.db`. The buffer files are in
+the object store. After a restore of an older `connections.db`, or when that database
+was lost, the store holds files of a push connection that no list names. Some of them
+hold events whose sender was answered 200 and has thrown them away.
+
+A push connection therefore looks through its own folder: when a server process first
+runs it, and once an hour after that (`TRAILGREP_CONNECTIONS_UNLISTED_SECONDS`, 60 to
+604800 seconds, default 3600). It does not need to be told of a restore. For a file
+that is on no list and that the database has no record of, it asks the index, because
+every event names the file it came from:
+
+- The index holds events of the file. They are written down as read, and the file is
+  read on after them. A file that was indexed to its end is not indexed again.
+- The index holds nothing of the file. The file is put on the list and indexed.
+
+A file of the second kind is not always one whose sender was answered 200. Each buffer
+file of a request is written down in `connections.db` as on its way before it is
+written, and that ends when the file is on the list. A file that is still written
+down as on its way belongs to a request that was never answered 200: a process that
+was killed, or a refused request whose file could not be removed. Such a file is left
+alone, and its sender sends the events again. When the database is older than the
+file, or new, nothing is written down about the file and the two cannot be told
+apart. Trailgrep then indexes the file, because losing events that a sender was told
+are stored is the greater harm. If the request was in fact never answered and was sent
+again, those events are in the index twice. So it is said: the server log names the
+files, and the health of the connection shows for 24 hours how many files were taken
+in this way.
+
+Where a look ended is kept with the connection, so the next one starts there and not
+at the oldest file. A look reads at most 336 hours of the folder and 20,000 files in
+one run and goes on in the next. The first look after a new `connections.db` asks the
+index about every file in the folder, which takes one question for each file the index
+holds.
+
+After `trailgrep restore`, the first run of each push connection looks through its
+folder before it indexes anything. It also asks the index about the files that the
+restored list names: a file that waited when the backup was written may have been
+indexed since, and is then not indexed again. A request that was being stored while
+the backup was written is in the backup as on its way and was answered 200 afterwards;
+its file is asked about like the others. The restore note keeps its part `buffers`
+open until every push connection that is not paused has looked through its folder to
+the end. See [Backup and restore](../operations/backup-and-restore.md).
+
+Retention deletes no buffer file of a push connection in an hour that the
+connection has not looked through yet.
+
+API pull and stream connections are not looked through. Their position is in the same
+database as their list and goes back with it, so the vendor is asked again and the
+stream is read again from the position in the backup.
+
 ## A buffer file that was put back
 
 A data directory that was copied to another disk, or put back from a copy, holds the
@@ -370,6 +422,12 @@ the backfill after the folder was back indexed its three events.
 
 ## Limits
 
+- A buffer file that no list names and that the index holds nothing of is indexed
+  without knowing whether its request was answered. Files that an earlier version left
+  behind for a refused request are among them, once, at the first look after the
+  upgrade.
+- A file that is written down as on its way stays in the store until retention
+  deletes it.
 - Reading a lost file again is built for Kafka. A Kinesis stream could be read again
   from a sequence number; that is not built.
 - A file that a Kafka stream connection wrote with an earlier version has no record of
