@@ -189,7 +189,7 @@ Test a feed before you add it. `feeds test` fetches and parses it once, shows th
 20 indicators and saves nothing:
 
 ```bash
-trailgrep feeds test --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}' --type plain
+trailgrep feeds test --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}' --type plain
 ```
 
 ```text
@@ -203,7 +203,7 @@ bad.example.com  domain  2026-12-24T10:00:00Z  2026-12-24T10:00:00Z  -          
 Then add it under a name. The lookup table gets the same name:
 
 ```bash
-trailgrep feeds add blocklist --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}' \
+trailgrep feeds add blocklist --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}' \
   --type plain --title 'Partner blocklist' --every 30m --token
 ```
 
@@ -242,12 +242,14 @@ secret header in the order given.
 
 ```bash
 printf '%s\n' "$FEED_TOKEN" | trailgrep feeds add blocklist --type plain --token \
-  --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}'
+  --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}'
 ```
 
 A key that is part of the URL or of a plain `--header` is on the command line. Write it
 as `${NAME}`, in single quotes, and the server replaces that part with its own
 environment variable `NAME` each time it fetches the feed, as in the examples above.
+The server reads only names that a secret reference may read, `TRAILGREP_SECRET_*`
+unless `TRAILGREP_SECRET_ENV_ALLOW` lists more; another name is refused.
 
 No command prints a secret back. `feeds show` says what is saved, not its value:
 

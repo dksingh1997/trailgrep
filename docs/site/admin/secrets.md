@@ -84,7 +84,9 @@ Change the limits with two environment variables of the server:
 | `TRAILGREP_SECRET_FILE_DIRS` | Folders that `file:` may read, separated by `:` | `/run/secrets:/etc/trailgrep/secrets` |
 
 `TRAILGREP_SECRET_KEY`, `TRAILGREP_SECRET_KEY_OLD` and `TRAILGREP_ADMIN_API_KEY` can never be read
-through a reference, whatever the patterns say. A file reference is resolved through
+through a reference, whatever the patterns say. A `${NAME}` placeholder in a
+[threat feed](../ingestion/threat-feeds.md) is read under the same limits as `env:NAME`.
+A file reference is resolved through
 symbolic links before the folder check, so a link inside an allowed folder cannot point
 outside it. A secret file may be at most 64 KB.
 

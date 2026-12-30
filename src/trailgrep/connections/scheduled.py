@@ -367,6 +367,7 @@ class Configured(object):
         table readable, the detections service told) before the next is fetched.
         Returns how many were fetched."""
         from trailgrep.enrich.threatintel import FeedError, is_due, refresh
+        from . import feeds as catalog
         from .metering import rfc3339
         feeds = self.feeds()
         if not feeds or not self._refreshing.acquire(False):
@@ -379,7 +380,8 @@ class Configured(object):
                 try:
                     if not is_due(feed, files, rfc3339(now)):
                         continue
-                    result = refresh(feed, transport, rfc3339(now), files)  # type: Any
+                    result = refresh(feed, transport, rfc3339(now), files,
+                                     catalog.secrets(self.svc))  # type: Any
                 except FeedError as err:
                     result = err
                 except Exception as err:  # noqa: BLE001 - one feed must not stop the others
@@ -398,8 +400,10 @@ class Configured(object):
             return None
         try:
             try:
+                from .feeds import secrets
                 result = refresh(feed, getattr(self.svc.clients, "feed_transport", None),
-                                 rfc3339(now), self.lookup_store())  # type: Any
+                                 rfc3339(now), self.lookup_store(),
+                                 secrets(self.svc))  # type: Any
             except FeedError as err:
                 result = err
             except Exception as err:  # noqa: BLE001 - a table that cannot be read, say

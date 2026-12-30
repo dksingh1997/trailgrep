@@ -299,6 +299,8 @@ What that means for you:
   one, and run `trailgrep admin rotate-secrets`. The run is audited as `secrets.rotate`.
 - **References are limited.** Only allow-listed variable names and directories can be
   named, a file may hold 64 KiB at most, and the server's own keys can never be named.
+  A `${NAME}` placeholder in a threat feed is read under the same limits, so editing
+  feeds (`lookups:write`) does not give a way to the server's environment.
 
 ## The audit trail
 
