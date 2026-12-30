@@ -6,6 +6,8 @@ so a server whose database or engine was gone kept getting them. `/readyz` reads
 database and asks the engine, each inside a bound, and says one word about it.
 """
 
+import http.client
+import json
 import shutil
 import threading
 import time
@@ -14,7 +16,9 @@ import pytest
 from server_testlib import Client, header, make_app
 
 from trailgrep.api.routes import core
+from trailgrep.server import httpd
 from trailgrep.server.ratelimit import EXEMPT_PATHS
+from trailgrep.server.role import MODES, OPEN_PATHS, open_path
 from trailgrep.server.static import is_api_path
 
 
@@ -97,3 +101,145 @@ def test_the_bounds_are_short_and_the_probe_is_never_limited(tmp_path):
         assert header(answers[0], "x-ratelimit-limit") is None
     finally:
         limited.close()
+
+
+# -- every role, through the HTTP server -------------------------------------------------
+#
+# The probe of a deployment asks every process the same question. A process started
+# with the worker role answered it 503 `worker_only`, so it never counted as ready.
+
+#: The role a process is started with, and what it then is: (name, setting, whether
+#: another process holds the lease already, the role it reports).
+ROLES = (
+    ("auto, with the lease", None, False, "primary"),
+    ("auto, without the lease", None, True, "standby"),
+    ("api", "api", False, "api"),
+    ("worker, with the lease", "worker", False, "worker"),
+    ("worker, without the lease", "worker", True, "standby"),
+)
+
+
+class Served(object):
+    """A started process behind the real HTTP server, on a free port of this machine."""
+
+    def __init__(self, tmp_path, role=None, started=True):
+        config = {"scheduler": False}
+        if role:
+            config["role"] = role
+        self.app = make_app(tmp_path, config=config)
+        self.app.coordinator.renew_seconds = 3600.0    # its thread gets no turn in a test
+        if started:
+            self.app.start()
+        self.server = httpd.make_server(self.app, host="127.0.0.1", port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+
+    def get(self, path):
+        """`(status, body)` of a GET without any sign-in."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1],
+                                                timeout=20)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            raw = response.read().decode("utf-8")
+            try:
+                return response.status, json.loads(raw)
+            except ValueError:
+                return response.status, raw     # a page of the web app, not the API
+        finally:
+            connection.close()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(5)
+        self.app.close()
+
+
+@pytest.fixture
+def serve(tmp_path):
+    made = []
+
+    def start(role=None, behind_another=False, started=True):
+        if behind_another:                      # another process took the lease first
+            made.append(Served(tmp_path))
+        made.append(Served(tmp_path, role, started))
+        return made[-1]
+
+    yield start
+    for served in reversed(made):
+        served.close()
+
+
+def test_the_roles_tested_are_the_roles_the_server_has():
+    assert {setting or "auto" for _, setting, _, _ in ROLES} == set(MODES)
+    assert {reports for _, _, _, reports in ROLES} == {"primary", "standby", "api", "worker"}
+
+
+@pytest.mark.parametrize("name, role, behind, reports", ROLES, ids=[row[0] for row in ROLES])
+def test_every_role_answers_the_readiness_probe_without_a_sign_in(serve, name, role, behind,
+                                                                  reports):
+    served = serve(role, behind)
+    assert served.app.coordinator.mode == (role or "auto")
+    assert served.app.coordinator.role == reports
+    assert served.get("/readyz") == (200, {"status": "ready"})
+    status, body = served.get("/healthz")
+    assert status == 200 and body["status"] == "ok" and "process" not in body
+
+
+@pytest.mark.parametrize("name, role, behind, reports", ROLES, ids=[row[0] for row in ROLES])
+def test_every_role_says_not_ready_when_its_engine_does_not_answer(serve, monkeypatch, name,
+                                                                   role, behind, reports):
+    served = serve(role, behind)
+    monkeypatch.setattr(served.app.engine, "health", lambda: False)
+    assert served.get("/readyz") == (503, {"status": "not ready", "reason": "engine"})
+    assert served.get("/healthz")[0] == 200, "liveness is another question"
+    monkeypatch.setattr(served.app.engine, "health", lambda: True)
+    assert served.get("/readyz") == (200, {"status": "ready"})
+
+
+@pytest.mark.parametrize("name, role, behind, reports", ROLES, ids=[row[0] for row in ROLES])
+def test_every_role_says_not_ready_when_its_database_is_gone(serve, name, role, behind,
+                                                             reports):
+    """A worker uses the database as every role does: the lease is in it, and so is
+    what its sources and rules read."""
+    served = serve(role, behind)
+    assert served.get("/readyz")[0] == 200
+    shutil.rmtree(served.app.config.get("data_dir"))
+    assert served.get("/readyz") == (503, {"status": "not ready", "reason": "database"})
+    assert served.get("/healthz")[0] == 200
+
+
+def test_a_process_that_has_not_started_answers_the_probe_too(serve):
+    served = serve(started=False)
+    assert served.app.coordinator.role == "inactive"
+    assert served.get("/readyz") == (200, {"status": "ready"})
+
+
+def test_a_hung_engine_holds_a_worker_no_longer_than_the_bound(serve, monkeypatch):
+    monkeypatch.setattr(core, "READY_ENGINE_SECONDS", 0.3)
+    served = serve("worker")
+    release = threading.Event()
+
+    def hung():
+        release.wait(30)
+        return True
+    monkeypatch.setattr(served.app.engine, "health", hung)
+    try:
+        start = time.monotonic()
+        assert served.get("/readyz") == (503, {"status": "not ready", "reason": "engine"})
+        assert time.monotonic() - start < 2.0
+    finally:
+        release.set()
+
+
+def test_a_worker_still_answers_nothing_but_health(serve):
+    served = serve("worker")
+    assert "/readyz" in OPEN_PATHS and "/healthz" in OPEN_PATHS
+    assert open_path("/readyz") and not open_path("/readyzz") and not open_path("/v1/me")
+    for path in ("/v1/me", "/v1/search", "/v1/rules", "/v1/nothing", "/v1/readyz"):
+        status, body = served.get(path)
+        assert status == 503 and body["error"]["code"] == "worker_only", path
+    # The probe is a GET of that one path: nothing under it is answered as ready.
+    assert served.get("/readyz/anything")[1] != {"status": "ready"}

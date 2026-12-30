@@ -160,7 +160,7 @@ unless you have a reason.
 |---|---|
 | `auto` | Takes the lease when it is free and then does the background work. Otherwise it serves requests and takes over when the holder stops renewing. This is the default |
 | `api` | Serves requests and never takes the lease. If no other process holds the lease, nothing collects data or runs detections, and the process says so when it starts |
-| `worker` | Takes the lease as `auto` does. Its HTTP API answers `/healthz`, `/metrics`, `/v1/health` and `/v1/status` only. The sign-in routes are closed as well, so the last two need an API key |
+| `worker` | Takes the lease as `auto` does. Its HTTP API answers `/healthz`, `/readyz`, `/metrics`, `/v1/health` and `/v1/status` only. The sign-in routes are closed as well, so the last two need an API key |
 
 What a process reports as its `role` in the status follows from that:
 
