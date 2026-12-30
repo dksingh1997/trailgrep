@@ -105,6 +105,7 @@ from .aggregate import GroupBy, StatsPlan
 from .alerting import (MAX_SAMPLES, Detection, build_detection, epoch, group_key, group_records,
                        iso, sample_order)
 from .correlation import correlate
+from .delivery import raise_alert
 from .exceptions import ExceptionSet
 from .newvalue import SeenSet, history, narrowed
 from .packtables import table_refs, waiting_for
@@ -1340,9 +1341,10 @@ class Evaluator(object):
             # The detection and its alert are recorded together or not at all. A
             # detection that was stored without its alert would pass for "this group
             # fired then" when the window is evaluated again, and the alert would
-            # never be opened.
-            alert = self.store.add_alerted(detection)
-            if alert is None:
+            # never be opened. The delivery is queued with them (`raise_alert`): a
+            # process that is killed here leaves no alert that is never sent.
+            if raise_alert(self.deliverer, self.store.add_alerted, detection,
+                           rule.to_dict) is None:
                 return None
         else:
             if not self.store.add_detection(detection):

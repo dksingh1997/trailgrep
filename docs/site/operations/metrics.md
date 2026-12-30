@@ -122,6 +122,8 @@ Detections:
 | `trailgrep_alerts` | gauge | `status` | Alerts in the store, by status |
 | `trailgrep_sink_deliveries_total` | counter | `status` | Deliveries of alerts to destinations recorded in the store |
 | `trailgrep_sink_delivery_failures_total` | counter | | Deliveries that failed for good |
+| `trailgrep_alert_delivery_worker_running`, `trailgrep_alert_delivery_worker_expected` | gauge | | 1 when the thread that sends alerts to the destinations is alive, and 1 when this process is meant to send them: it holds the worker lease. A standby has both at 0 |
+| `trailgrep_alert_delivery_worker_start_failures_total` | counter | | Starts of that thread that the system refused. The server asks again until it runs |
 
 The server itself:
 
@@ -176,6 +178,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
+| `trailgrep_alert_delivery_worker_running == 0` where `trailgrep_alert_delivery_worker_expected == 1` | Alerts are accepted and none is sent: the system gave no thread for the delivery work. The alerts wait in the metadata store and are sent when the thread runs |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
 
