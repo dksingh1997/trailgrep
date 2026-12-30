@@ -28,7 +28,7 @@ import contextlib
 import json
 import sqlite3
 import threading
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from trailgrep.sqlitefile import wal_mode
 
@@ -113,7 +113,19 @@ class RuntimeState(object):
                          "id TEXT PRIMARY KEY, body TEXT NOT NULL)")
         self._db.execute("CREATE TABLE IF NOT EXISTS pending_objects ("
                          "seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, "
-                         "key TEXT NOT NULL, UNIQUE (id, key))")
+                         "key TEXT NOT NULL, etag TEXT, UNIQUE (id, key))")
+        # `etag` came later: what the store called the object when it was looked at
+        # (`note_pending`). A table from before has no such column and gets it here;
+        # its rows have none written down, like any object nobody has looked at yet.
+        if "etag" not in set(row[1] for row in self._db.execute(
+                "PRAGMA table_info(pending_objects)")):
+            try:
+                self._db.execute("ALTER TABLE pending_objects ADD COLUMN etag TEXT")
+            except sqlite3.OperationalError:
+                # Another process that opened the file at the same moment added it.
+                if "etag" not in set(row[1] for row in self._db.execute(
+                        "PRAGMA table_info(pending_objects)")):
+                    raise
         # `dedupe` names what an entry is about, so that reading an object a second
         # time does not keep its bad records twice. The index covers the summary a list
         # of connections asks for: no row of the table is read for it.
@@ -350,11 +362,26 @@ class RuntimeState(object):
     # -- collect buffers waiting to be indexed -----------------------------------------
 
     def add_pending(self, connection_id: str, keys: Any) -> None:
-        """Remember buffer objects that were written and still have to be indexed."""
+        """Remember buffer objects that were written and still have to be indexed: all
+        of them or, when one cannot be written down, none.
+
+        The objects of one pushed request are remembered with one call. A request that
+        is refused because of what this raises must leave nothing on its way to the
+        index: its sender sends it again, and what stayed here would be indexed twice."""
+        rows = [(connection_id, str(key)) for key in keys if key]
+        if not rows:
+            return
         with self._lock:
-            self._db.executemany(
-                "INSERT OR IGNORE INTO pending_objects (id, key) VALUES (?, ?)",
-                [(connection_id, str(key)) for key in keys if key])
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO pending_objects (id, key) VALUES (?, ?)", rows)
+                self._db.execute("COMMIT")
+            except BaseException:
+                # SQLite has already ended the transaction after some failures.
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
 
     def pending(self, connection_id: str, limit: int = 500) -> List[str]:
         """The oldest buffer objects still to index, in the order they were written."""
@@ -363,6 +390,26 @@ class RuntimeState(object):
                 "SELECT key FROM pending_objects WHERE id = ? ORDER BY seq LIMIT ?",
                 (connection_id, int(limit))).fetchall()
         return [row[0] for row in rows]
+
+    def pending_etags(self, connection_id: str, limit: int = 500) -> Dict[str, str]:
+        """What the store called each of the oldest `limit` buffer objects still to
+        index when it was last looked at: key to etag, for those that were looked at
+        (`note_pending`). The file state is kept by etag, so this is what tells of an
+        object that is not in the store any more whether it was indexed."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, etag FROM pending_objects WHERE id = ? ORDER BY seq LIMIT ?",
+                (connection_id, int(limit))).fetchall()
+        return {row[0]: row[1] for row in rows if row[1]}
+
+    def note_pending(self, connection_id: str, etags: Mapping[str, str]) -> None:
+        """Write down what the store calls buffer objects that are still to index.
+        Nothing is done for a key that is not remembered."""
+        with self._lock:
+            self._db.executemany(
+                "UPDATE pending_objects SET etag = ? WHERE id = ? AND key = ?",
+                [(str(etag), connection_id, str(key)) for key, etag in etags.items()
+                 if key and etag])
 
     def pending_count(self, connection_id: str) -> int:
         with self._lock:
