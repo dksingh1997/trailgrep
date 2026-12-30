@@ -42,6 +42,20 @@ class AccountLocked(Unauthenticated):
         self.retry_after = retry_after
 
 
+class CredentialsHeld(Unauthenticated):
+    """The credential is the right one and does not sign in yet: it came out of a backup
+    that was restored into a data directory without a store to compare with, and no
+    administrator has released the credentials of that backup
+    (`trailgrep.auth.restorehold`). The message says so and how they are released; it
+    is given only to someone who presented the credential itself."""
+
+    code = "credentials_held"
+
+    def __init__(self, message: str, reason: str = "held since a restore"):
+        super().__init__(message)
+        self.reason = reason
+
+
 class Forbidden(AuthError):
     """The principal is known but lacks the permission."""
 

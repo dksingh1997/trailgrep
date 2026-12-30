@@ -12,8 +12,8 @@ Nothing here opens a socket. Single sign-on and SCIM take an injected transport 
 plain request values, so the API server mounts them and tests call them directly.
 """
 
-from .errors import (AccountLocked, AuthError, CsrfError, Forbidden, MfaRequired,
-                     MfaUnavailable, SsoError, TokenError, Unauthenticated,
+from .errors import (AccountLocked, AuthError, CredentialsHeld, CsrfError, Forbidden,
+                     MfaRequired, MfaUnavailable, SsoError, TokenError, Unauthenticated,
                      UnknownPermission, WeakPassword)
 from .passwords import hash_password, needs_rehash, password_policy, verify_password
 from .permissions import (BUILTIN_ROLES, CATALOGUE, KIND_PERMISSIONS, PERMISSIONS,
@@ -28,5 +28,5 @@ __all__ = [
     "catalogue_markdown", "hash_password", "verify_password", "needs_rehash",
     "password_policy", "AuthError", "Unauthenticated", "AccountLocked", "Forbidden",
     "UnknownPermission", "CsrfError", "WeakPassword", "TokenError", "SsoError",
-    "MfaRequired", "MfaUnavailable",
+    "MfaRequired", "MfaUnavailable", "CredentialsHeld",
 ]

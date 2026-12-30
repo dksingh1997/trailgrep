@@ -222,6 +222,11 @@ class FirstRun(object):
         key = str(self._environment().get(ADMIN_KEY_ENV) or "").strip()
         return key_hash(key) if key and is_key_shaped(key) else None
 
+    def admin_key_hash(self) -> Optional[str]:
+        """The hash of the key in `TRAILGREP_ADMIN_API_KEY`, or None when the variable is
+        not set or holds no key."""
+        return self._admin_key_hash()
+
     def needs_bootstrap_key(self) -> bool:
         """True when `TRAILGREP_ADMIN_API_KEY` is configured: setup asks for that key."""
         return self._admin_key_hash() is not None

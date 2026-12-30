@@ -93,11 +93,16 @@ def register(commands: Any, common: Any) -> None:
     leaf(admin, common, "acknowledge-restore", acknowledge_restore,
          "Say that the API keys, users and roles were looked at after a restore",
          epilog="After `trailgrep restore` into a data directory that did not hold the "
-                "store of the workspace, or with --credentials-as-of-backup, keys, users "
-                "and roles are as of the backup: what was revoked or removed since is "
-                "valid again, and the status of the server is degraded. Look through "
-                "them (trailgrep keys list, trailgrep users list), take away what should "
-                "not be there, then run this command.")
+                "store of the workspace, keys, users and roles are as of the backup and "
+                "nothing says what was revoked or removed since: the API keys, "
+                "passwords, single sign-on connections and SCIM tokens of the backup "
+                "are held and none of them signs in. Look through them (trailgrep keys "
+                "list, trailgrep users list), take away what should not be there "
+                "(trailgrep keys revoke), then run this command: it releases them, and "
+                "what was taken away stays away. It needs the data directory and no "
+                "key. After a restore with --credentials-as-of-backup nothing is held: "
+                "what was revoked or removed since is valid again, the status of the "
+                "server is degraded, and this command says that it was looked at.")
 
 
 # -- lookup tables -----------------------------------------------------------------------
@@ -327,6 +332,11 @@ def acknowledge_restore(ctx: Context) -> None:
         text = ("Acknowledged: the keys, users and roles of the backup made %s, restored "
                 "%s, were looked at." % (found.get("backup_made_at") or "at an unknown time",
                                          found.get("restored_at") or "at an unknown time"))
+        if isinstance(found.get("released"), dict):
+            # They were held: say what signs in from now on.
+            from trailgrep.server import restoreaccess
+            text += " Released, and no longer held: %s." % restoreaccess.released_text(
+                found["released"])
     elif found:
         text = ("Nothing waits: what the restore of %s did with keys, users and roles "
                 "needed no acknowledgement, or was acknowledged %s."

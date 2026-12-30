@@ -38,6 +38,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from trailgrep.store import NotFoundError, ValidationError
 from trailgrep.store.records import parse_timestamp, timestamp
 
+from . import restorehold
 from . import sessionstate
 from .errors import Forbidden, KeyAddressNotAllowed, Unauthenticated
 from .grants import deciding
@@ -118,6 +119,10 @@ class ApiKeys:
         self.access = access
         self._settings = settings
         self.ceiling = ceiling
+        #: Gives the hash of the API key of the environment, or None: the one key a
+        #: restore never holds (`trailgrep.auth.restorehold`). `Auth` sets it to the
+        #: environment the server was started with; without it the store's is asked.
+        self.exempt = None  # type: Optional[Callable[[], Optional[str]]]
 
     def _expiry(self, expires_at: Any, expires_in_days: Optional[float]) -> Optional[str]:
         now = self.store.now()
@@ -301,6 +306,8 @@ class ApiKeys:
 
         The error never says why: a malformed, unknown, revoked or expired key and a
         disabled owner all look the same to the caller. The audit event has the reason.
+        One refusal does say why, to the holder of a key that is otherwise good: a key
+        that is held since a restore (`CredentialsHeld`, see `restorehold`).
         """
         reason = None  # type: Optional[str]
         record = None
@@ -330,6 +337,16 @@ class ApiKeys:
             self.store.record_audit({"id": "anonymous", "type": "anonymous", "ip": ip},
                                     "auth.api_key", outcome="failure", detail=detail)
             raise Unauthenticated(_GENERIC)
+        # The right key of an account that is there: asked last, so that only its
+        # holder learns that it is held and how that ends.
+        held = restorehold.refusal(self.store, "api_keys", record.id, "API key",
+                                   (self.exempt() or "") if self.exempt is not None else None)
+        if held is not None:
+            self.store.record_audit(
+                {"id": "anonymous", "type": "anonymous", "ip": ip}, "auth.api_key",
+                outcome="failure", detail={"reason": held.reason, "key_id": record.id,
+                                           "prefix": record.body.get("prefix")})
+            raise held
         cidrs = record.body.get("allowed_cidrs")
         if cidrs and not address_allowed(cidrs, ip):
             shown = str(ip)[:64] if ip else "an unknown address"
