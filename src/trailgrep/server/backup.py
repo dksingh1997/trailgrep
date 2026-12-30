@@ -53,7 +53,8 @@ import time
 import zlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-__all__ = ["BackupError", "backup", "restore", "verify", "read_manifest", "find_databases",
+__all__ = ["BackupError", "backup", "restore", "verify", "check", "read_manifest",
+           "find_databases",
            "current_index_prefix", "prefix_difference", "FORMAT", "MANIFEST_NAME",
            "STORE_FILE", "PREFIX_KEY", "FOUND_KEY", "DATABASE_NAMES", "DATABASE_ENDINGS",
            "SETTLE_ROUNDS", "LEFTOVER_VARIABLE", "DEFAULT_LEFTOVER_SECONDS",
@@ -829,27 +830,50 @@ def _scratch_for(target: str) -> Optional[str]:
     return folder if os.path.basename(folder).startswith(_WORK_PREFIX) else None
 
 
-def verify(target: str) -> List[str]:
-    """Problems of a backup file: an empty list when it holds the store, when the
-    databases its manifest names, the ones the data directory held and the ones in the
-    file are the same, and when every one of them matches its checksum and passes
-    SQLite's integrity check."""
+def _refusals(manifest: Dict[str, Any], target: str, known: Optional[int],
+              checking: bool = False) -> List[str]:
+    """Why no data directory can be restored from a backup with this manifest: it names
+    no database, it holds no store, or, with `known` given, its store schema is newer
+    than the `known` one. `restore` raises the first of these and `check` reports them
+    all, so that the two cannot say different things about one file."""
+    out = []  # type: List[str]
+    stated = [entry["path"] for entry in manifest["databases"]]
+    if not stated:
+        out.append("%s holds no database, so there is nothing to restore." % target)
+    elif STORE_FILE not in stated:
+        out.append("%s holds no %s, the store of a server, so it is not a whole backup%s."
+                   % (target, STORE_FILE, "" if checking else ". Nothing was restored"))
+    version = manifest.get("store_schema_version")
+    if known is not None and isinstance(version, int) and version > known:
+        out.append(_newer_text(target, version, known, checking))
+    return out
+
+
+def _problems(target: str, known: Optional[int]) -> List[str]:
+    """What is wrong with a backup file, each problem once: `verify` without `known`,
+    `check` with it."""
     problems = []  # type: List[str]
     with _open(target) as archive:
         manifest = _manifest_of(archive, target)
         problems.extend(_disagreements(archive, manifest))
-        if STORE_FILE not in [entry["path"] for entry in manifest["databases"]]:
-            problems.append("the backup holds no %s, the store of a server" % STORE_FILE)
+        problems.extend(_refusals(manifest, target, known, checking=True))
         work = tempfile.mkdtemp(prefix=_VERIFY_PREFIX, dir=_scratch_for(target))
         try:
             for position, entry in enumerate(manifest["databases"]):
                 copy = os.path.join(work, "db-%d" % position)
                 try:
                     _extract(archive, entry, copy, target)
-                    integrity = _schema_versions(copy)[2]
+                    schema, _, integrity = _schema_versions(copy)
                     if integrity != "ok":
                         problems.append("%s fails SQLite's integrity check: %s"
                                         % (entry["path"], integrity[:200]))
+                    elif known is not None and entry["path"] == STORE_FILE \
+                            and isinstance(schema, int) and schema > known:
+                        # Read from the database, as `restore` does: a manifest can be
+                        # edited to say less.
+                        newer = _newer_text(target, schema, known, True)
+                        if newer not in problems:
+                            problems.append(newer)
                 except BackupError as err:
                     problems.append(str(err))
                 except sqlite3.Error as err:
@@ -860,6 +884,24 @@ def verify(target: str) -> List[str]:
         finally:
             _discard(work)
     return problems
+
+
+def verify(target: str) -> List[str]:
+    """Problems of a backup file: an empty list when it holds the store, when the
+    databases its manifest names, the ones the data directory held and the ones in the
+    file are the same, and when every one of them matches its checksum and passes
+    SQLite's integrity check. It says nothing about the build that reads the file: a
+    backup of a newer Trailgrep is whole, and `check` says that this build cannot
+    restore it."""
+    return _problems(target, None)
+
+
+def check(target: str, known_version: Optional[Callable[[], int]] = None) -> List[str]:
+    """Why `restore` would refuse the backup file, whatever the data directory: the
+    problems `verify` finds, and a store schema newer than this build knows, by the
+    manifest or by the database in the file. An empty list is a file that `restore`
+    takes into an empty data directory, under the index prefix it was made with."""
+    return _problems(target, (known_version or known_schema_version)())
 
 
 def restore(target: str, data_dir: str, force: bool = False, now: Optional[float] = None,
@@ -891,17 +933,14 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
     known = (known_version or known_schema_version)()
     with _open(target) as archive:
         manifest = _manifest_of(archive, target)
-        if not manifest["databases"]:
-            raise BackupError("%s holds no database, so there is nothing to restore." % target)
         wrong = _disagreements(archive, manifest)
-        if wrong:
+        if wrong and manifest["databases"]:
             # A data directory restored from it would lack a database, or get one that
             # nothing vouches for.
             raise BackupError("%s is damaged: %s. Nothing was restored. Use another copy "
                               "of the backup." % (target, "; ".join(wrong)))
-        stated = manifest.get("store_schema_version")
-        if isinstance(stated, int) and stated > known:
-            raise _newer(target, stated, known)
+        for refusal in _refusals(manifest, target, known):
+            raise BackupError(refusal)
         differs = prefix_difference(manifest, index_prefix)
         if differs is not None and not force:
             raise BackupError(
@@ -1022,11 +1061,17 @@ def _release(held: Optional[int]) -> None:
             pass
 
 
+def _newer_text(target: str, stated: int, known: int, checking: bool = False) -> str:
+    return ("%s holds store schema version %d, and this build of Trailgrep knows "
+            "version %d at most. %s Upgrade Trailgrep to the "
+            "version that made the backup, or newer, then restore."
+            % (target, stated, known,
+               "A restore with this build refuses it." if checking
+               else "Nothing was restored."))
+
+
 def _newer(target: str, stated: int, known: int) -> BackupError:
-    return BackupError("%s holds store schema version %d, and this build of Trailgrep knows "
-                       "version %d at most. Nothing was restored. Upgrade Trailgrep to the "
-                       "version that made the backup, or newer, then restore."
-                       % (target, stated, known))
+    return BackupError(_newer_text(target, stated, known))
 
 
 def _plan_aside(data_dir: str, names: List[str]) -> List[str]:

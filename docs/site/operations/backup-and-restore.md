@@ -48,6 +48,14 @@ The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T
 Both outputs are real. They come from the command run on the data directory of a small
 test server that had one user and one API key; the folder names are replaced.
 
+The check holds the file to everything a restore holds it to: the checksums, SQLite's
+integrity check, the manifest, and the store schema this build can open. A file it
+calls complete is one that `trailgrep restore` takes into an empty data directory. A
+backup written by a newer Trailgrep fails the check with exit status 1, as it fails
+the restore. The index prefix is a matter of where you restore, not of the file: for
+another prefix the check passes and prints a warning that says a restore refuses the
+backup there.
+
 ## The backup command
 
 `trailgrep backup <file>` works on the data directory itself, so run it on the machine
@@ -184,6 +192,7 @@ It refuses, and changes nothing, when:
 - the file does not agree with its manifest: the manifest names a database the file
   lacks, the file holds one the manifest does not name, a database is there twice, or
   the manifest says the data directory held a database that is not in the file;
+- the file names no database, or holds no `trailgrep.db`;
 - the backup was written by a newer Trailgrep: its store schema is newer than this build
   knows. The version is read from the database in the file, not only from the
   manifest;
@@ -232,8 +241,8 @@ trailgrep: /srv/backups/trailgrep-backup.tar.gz was made by a deployment whose i
 
 With `--force` the databases are restored and the command ends with a warning that the
 prefixes differ. `trailgrep restore <file> --check` prints the same warning without
-writing anything. A backup made before the prefix was recorded is restored without
-this check.
+writing anything, and adds that a restore refuses the backup in that environment. A
+backup made before the prefix was recorded is restored without this check.
 
 A backup from an older Trailgrep is accepted. The server brings its schema up to date
 when it starts; see [Upgrading](upgrading.md).

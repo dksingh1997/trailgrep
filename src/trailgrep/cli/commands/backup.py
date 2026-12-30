@@ -38,10 +38,9 @@ def register(commands: Any, common: Any) -> None:
                        "--force is given.")
     load.add_argument("file", help="a file `trailgrep backup` wrote")
     load.add_argument("--force", action="store_true",
-                      help="restore into a data directory that is not empty (every "
-                           "database that is there is kept in a new replaced-<time> "
-                           "folder inside it), and restore a backup that was made under "
-                           "another index prefix")
+                      help="restore into a data directory that is not empty (what is "
+                           "replaced is kept in a replaced-<time> folder inside it), and "
+                           "restore a backup that was made under another index prefix")
     load.add_argument("--check", action="store_true",
                       help="only check the backup file; write nothing")
 
@@ -72,13 +71,20 @@ def _prefix_line(manifest: Dict[str, Any]) -> List[str]:
             "%s<name>. Restore with TRAILGREP_ENGINE_INDEX_PREFIX=%s." % (prefix, prefix, prefix)]
 
 
-def _differs_line(differs: Any) -> List[str]:
+def _differs_line(differs: Any, checking: bool = False) -> List[str]:
+    """The warning about another index prefix. A check adds what a restore will do: the
+    file is whole, and still `trailgrep restore` refuses it in this environment."""
     if not isinstance(differs, dict):
         return []
-    return ["Warning: the backup was made under the index prefix %s and this environment "
+    line = ("Warning: the backup was made under the index prefix %s and this environment "
             "says %s (TRAILGREP_ENGINE_INDEX_PREFIX). A server started here will not find "
             "the events that are in the engine under %s."
-            % (differs.get("backup"), differs.get("here"), differs.get("backup"))]
+            % (differs.get("backup"), differs.get("here"), differs.get("backup")))
+    if checking:
+        line += (" `trailgrep restore` refuses this backup here, unless "
+                 "TRAILGREP_ENGINE_INDEX_PREFIX=%s is set or --force is given."
+                 % differs.get("backup"))
+    return [line]
 
 
 def backup_run(ctx: Context) -> int:
@@ -138,7 +144,9 @@ def restore_run(ctx: Context) -> int:
     try:
         if ctx.args.check:
             manifest = engine.read_manifest(target)
-            problems = engine.verify(target)
+            # Everything `restore` holds the file to, so that a file this calls complete
+            # is one a restore takes: also the store schema this build can open.
+            problems = engine.check(target)
             differs = engine.prefix_difference(manifest, engine_index_prefix())
             shown = dict(manifest)
             shown.update({"file": target, "problems": problems,
@@ -154,7 +162,7 @@ def restore_run(ctx: Context) -> int:
                                       manifest.get("store_schema_version"))]
             lines.extend(_lines(manifest))
             lines.extend(_prefix_line(manifest))
-            lines.extend(_differs_line(differs))
+            lines.extend(_differs_line(differs, checking=True))
             ctx.emit(shown, "\n".join(lines))
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
