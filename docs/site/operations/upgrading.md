@@ -67,13 +67,22 @@ changes for it. Setting `TRAILGREP_DATA_DIR` to an absolute folder avoids the qu
 see [Server configuration](configuration.md).
 
 **It migrates the database.** `trailgrep.db` records which migrations ran. The server
-applies every newer one, each in its own transaction together with its version row. A
+applies every newer one in one transaction, each together with its version row. A
 migration that fails leaves the database exactly as it was, and the server does not
 start.
 
 A migration takes no time you would notice, with one exception: version 6 builds an
 index over the audit events that still wait to be indexed. With a million of them
 waiting, that start took two seconds longer.
+
+The server takes the write lock of the database for this step. When another process
+is in the middle of a change at that moment, the server waits for it, for up to 10
+seconds. If that process is still writing then, the server does not start and has
+changed nothing. This is what a server printed when a second process kept the lock:
+
+```text
+Trailgrep cannot start: The metadata database is locked: another process was writing to it for the 10 seconds this one waits (the busy timeout of the store) and was not done. The schema was not checked and nothing was changed. Start again once that process has finished its change.
+```
 
 **It refuses a database from the future.** An older build does not open a database
 that a newer build has migrated. This was tried on a scratch database with a version
@@ -84,6 +93,15 @@ MigrationError database schema is version 7 but this build of Trailgrep only kno
 ```
 
 That is why going back needs the backup.
+
+The version also stands for what a build keeps in the database without a migration.
+Some tables are made when they are first used: the alerts that wait to be sent, and
+the events for the built-in indexes that a server could not write when it stopped. A
+build that knows nothing of them would open the database and leave them where they
+are. Version 6 came with them, so the code from before it does not open a database
+that the current code has started on. This was tried with that older code on a data
+directory where the current code had kept three usage events at its stop: it ended
+with the message above, naming version 6 and version 5, and wrote nothing.
 
 **It starts the services.** A service that fails to start is listed under
 `services.missing` in `GET /v1/status` and the reason is in the server log. The rest
@@ -102,7 +120,7 @@ Trailgrep is one process, so an upgrade is a short outage. What that means for e
 | Running query jobs | Lost | Listed as lost. Run them again |
 | Stream rules | Not evaluated | Their per-minute buckets are stored in `detect.db` and read back, so a rule goes on from what it counted when the server starts within 30 minutes of the stop. After a longer outage the stored buckets are not used: the rule starts empty, and until its buckets cover its window again it is evaluated by a query against the index. Evaluations that were missed are not run again |
 | Scheduled and correlation rules | Not evaluated | Evaluate the windows they missed, oldest first, as far back as `detect_catch_up_seconds` (one day by default), then go on as usual |
-| Alert deliveries not yet sent | The queue is in memory. A clean stop gives the worker a few seconds to finish | A delivery still queued when the process ends is not sent. The alert itself is stored and visible. See [Alert destinations](../detections/sinks.md) |
+| Alert deliveries not yet sent | Wait in the metadata store, where each alert is written when it is accepted for delivery. A clean stop gives the worker 5 seconds to send what is queued and every open digest | The server that starts next sends what still waited: the queued alerts, the open digests with the window they had, and the summaries of a rate limit. After a kill, a message that a destination had accepted just before can arrive a second time, with the same idempotency key. See "After a restart" in [Alert destinations](../detections/sinks.md) |
 | Health history | Lost | Starts again |
 
 > **Warning** After the restart a stream rule is evaluated for the current time only.
