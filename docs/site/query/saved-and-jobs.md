@@ -767,6 +767,19 @@ What to know before you rely on jobs:
   setting `query_jobs_max_active` changes the number.
 - **Rows are kept in memory.** They are gone when the server restarts. A job that lost
   its rows shows the status `failed` with the code `job_lost`. Run it again.
+- **A job ends, also when something fails under it.** What a job is (queued, running,
+  done) is saved in the server's database. When the server cannot read or write it,
+  it tries again for two seconds. A job whose record still cannot be read shows the
+  status `failed` with the code `internal_error`, and the jobs after it run. A job
+  that ended while nothing could be saved is saved as it ended once the database
+  answers again, at the latest 15 seconds later. Until then a job that failed already
+  shows `failed`, and a job that is done shows `running` with all its rows to read.
+  A job whose worker stopped for a reason nobody foresaw ends as `failed` with
+  `internal_error` within 15 seconds, and the worker is replaced, so a queued job
+  always gets its turn. Run a job that failed in this way again. The environment
+  variables `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS` (2) and
+  `TRAILGREP_QUERY_JOB_BEAT_SECONDS` (15) change the two times; the
+  [metrics page](../operations/metrics.md) counts what went wrong.
 - **That memory has a limit.** The rows of all jobs together may take 512 MiB, or what
   the server setting `query_jobs_max_result_bytes` says. The server estimates it: six
   bytes for each byte of a row written as JSON. When the rows a job has just read do

@@ -132,6 +132,11 @@ The server itself:
 | `trailgrep_scheduler_lag_seconds` | gauge | | The longest any job has been due without starting, or has run past its interval |
 | `trailgrep_scheduler_job_lag_seconds` | gauge | `job` | The same, for each job |
 | `trailgrep_scheduler_job_runs_total`, `trailgrep_scheduler_job_failures_total`, `trailgrep_scheduler_job_skipped_total` | counter | `job` | Runs of each job, runs that raised, and times a job came due while its last run was still going |
+| `trailgrep_scheduler_loop_errors_total` | counter | | Errors of the scheduler's own loop, apart from the jobs it runs. The loop goes on after each |
+| `trailgrep_query_job_workers`, `trailgrep_query_job_workers_missing` | gauge | | Worker threads of [query jobs](../query/saved-and-jobs.md) that are alive, and how many fewer that is than there should be |
+| `trailgrep_query_job_worker_restarts_total`, `trailgrep_query_job_worker_errors_total` | counter | | Worker threads that had ended and were replaced, and query jobs that ended as failed because their worker met an error nobody foresaw |
+| `trailgrep_query_job_store_errors_total` | counter | | Reads and writes of the state of a query job that failed |
+| `trailgrep_query_jobs_unsettled` | gauge | | Query jobs that ended while their state could not be saved. It is saved once the database answers again |
 | `trailgrep_audit_events_total` | counter | `outcome` | Audit events recorded |
 | `trailgrep_audit_write_failures_total` | counter | | Audit events that could not be saved |
 | `trailgrep_audit_writer_consecutive_failures` | gauge | | Audit events lost in a row; 0 when the last one was saved |
@@ -156,6 +161,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
 | `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
+| `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
