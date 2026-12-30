@@ -175,7 +175,7 @@ the filter matched before them. The section asks the query for that count
 `5 of 10 rows`. A single number over such events is that count too: `* | where n >= 10`
 shown as a number prints 290, whatever the limit of rows. When the count cannot be had,
 a list reads `5 of at least 6 rows`, and a single number is a lower bound, which fails
-the run: see [Results that are not complete](#results-that-are-not-complete).
+the run: see "Results that are not complete" below.
 
 A run that kept its limit of rows is not a failure. It is delivered, and it says so
 everywhere. A result that does not cover every matching event is a failure: see
