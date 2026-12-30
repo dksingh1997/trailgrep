@@ -382,3 +382,16 @@ test("Home examples are editable and only run on submit, and the rail keeps acce
   assert.equal(entry.value, "");
   assert.deepEqual(a11yProblems(document), []);
 });
+
+// A server process that ends used to fail its test with "The server process ended." and
+// nothing else; why it ended was somewhere above, among the output of other tests.
+test("a server process that ends says why in the failure of the test that asked it", async (t) => {
+  // The size of the demo load is not a number: the process starts and ends on that.
+  const server = startServer({ firstRun: true, demoEvents: "many" });
+  t.after(() => server.close());
+  const failure = await server.fetch("/v1/auth/status").then(() => null, (err) => err);
+  assert.ok(failure instanceof TypeError, "the request fails as a request to a server that is gone does");
+  assert.match(failure.message, /^The server process ended\. It wrote: .*ValueError: invalid literal for int\(\) with base 10: 'many'$/);
+  const again = await server.fetch("/v1/auth/status").then(() => null, (err) => err);
+  assert.equal(again.message, failure.message, "and so does every request after it");
+});
