@@ -24,9 +24,10 @@ The engine took one listing at its word:
   committed beside the merge that had replaced the same segments already: every event
   was in the index twice.
 
-Now a name that is listed twice is one file. What a writer wrote itself it knows
-without a listing. A receipt is asked for by its name before a segment is taken to
-have none, and one that reads as a reservation beside its segment is read itself. A
+Now a name that is listed twice is one file, and a key a bucket lists twice with two
+sizes is listed again and then refused. What a writer wrote itself it knows without
+a listing. A receipt is asked for by its name before a segment is taken to have
+none, and one that reads as a reservation beside its segment is read itself. A
 commit record is written only from a look that holds what its writer knows; the look
 is taken again for a bounded time, and after that the rewrite fails and nothing is
 changed. And a sweep removes nothing as abandoned while a newer record is stored.
@@ -223,6 +224,123 @@ def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatc
     assert ids(writer) == []
     monkeypatch.undo()
     assert ids(open_at(tmp_path, kind, "reader")) == []
+
+
+# -- a key that is listed twice, with two sizes -------------------------------------------
+
+#: The object the listing of a bucket shows twice, by what it is.
+TWICE = {"a segment": lambda names: [name for name in names if name.endswith(SUFFIX)][1],
+         "a receipt": lambda names: [name for name in names if name.startswith(RECEIPT)][0],
+         "a commit record": lambda names: [name for name in names
+                                           if number_of(name) is not None][-1]}
+
+
+def two_sizes(monkeypatch, chunk, what, start=1, times=None):
+    """Make the listing of the index in the bucket of `chunk` show one object twice,
+    the second time with another size, as a store does that lists an object as it is
+    and as it was: from the `start`-th listing on, `times` times or every time. A
+    receipt is shown published and reserved, which are its sizes. Returns two lists:
+    one item for every listing, and one for every listing that showed the two."""
+    real, prefix = chunk.bucket.list, chunk._folder("t").prefix
+    asked, shown = [], []
+
+    def objects(asked_for, delimiter=None):
+        found = real(asked_for, delimiter)
+        if asked_for != prefix:
+            return found
+        asked.append(len(found))
+        if len(asked) < start or (times is not None and len(shown) >= times):
+            return found
+        name = TWICE[what]([info.key[len(prefix):] for info in found])
+        shown.append(name)
+        listed = []
+        for info in found:
+            listed.append(info)
+            if info.key[len(prefix):] == name:
+                other = len(store.PENDING) - info.size if what == "a receipt" else info.size + 1
+                listed.append(dataclasses.replace(info, size=other))
+        return listed
+
+    monkeypatch.setattr(chunk.bucket, "list", objects)
+    return asked, shown
+
+
+@pytest.mark.parametrize("what", sorted(TWICE))
+def test_a_key_that_is_listed_with_two_sizes_is_listed_again(tmp_path, monkeypatch, what):
+    """A name that is listed twice is one object only when both say the same of it.
+    With two sizes the listing shows the object in two states: taken as it came, the
+    last one counted, whichever it was."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    reader = open_at(tmp_path, "bucket", "reader")
+    asked, shown = two_sizes(monkeypatch, reader, what, times=1)
+    assert count(reader) == (12, True)
+    assert ids(reader) == list(range(12))
+    assert len(shown) == 1 and len(asked) > 1
+
+
+@pytest.mark.parametrize("what", sorted(TWICE))
+def test_a_key_that_stays_listed_with_two_sizes_ends_the_call(tmp_path, monkeypatch, what):
+    """The limit: the index is listed twice, and then nothing is concluded. Every
+    way into the index says so, and none of them changes anything."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = names_of(writer)
+    other = open_at(tmp_path, "bucket", "other")
+    asked, shown = two_sizes(monkeypatch, other, what)
+    calls = [lambda: count(other), lambda: ids(other), lambda: other.compact("t"),
+             lambda: other.delete_matching("t", '_id:"e1"'),
+             lambda: other.apply_retention("t"), lambda: other.verify_index("t"),
+             lambda: other.ingest("t", [event(12)])]
+    for number, call in enumerate(calls, 1):
+        with pytest.raises(EngineError, match="twice, with different sizes") as failed:
+            call()
+        assert failed.value.status == 503 and shown[-1] in str(failed.value)
+        assert len(asked) == 2 * number          # listed twice, and not for ever
+    monkeypatch.undo()
+    assert names_of(writer) == before
+    whole(tmp_path, "bucket", 12)
+
+
+@pytest.mark.parametrize("merge", [False, True], ids=["ingest", "ingest and merge"])
+def test_an_ingest_that_meets_two_sizes_stores_its_events_once_or_not_at_all(
+        tmp_path, monkeypatch, merge):
+    """The listing that starts to show a segment with two sizes is the first of an
+    ingest, then the second, and so on to its last. A call that answers has stored
+    its events, once. A call that fails has stored them once or not at all, and what
+    was there before is there, once."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
+    step, failed, answered = 1, 0, 0
+    while True:
+        root = tmp_path / ("step%d" % step)
+        # What became of a batch is asked for this long, and no longer.
+        writer = open_at(root, "bucket", "writer", check_seconds=0.1)
+        writer.create_index("t")
+        stored = fill(writer, 7 if merge else 2)     # the eighth batch sets off a merge
+        with monkeypatch.context() as patch:
+            asked, shown = two_sizes(patch, writer, "a segment", start=step)
+            try:
+                answer = writer.ingest("t", [event(stored + number) for number in range(3)])
+            except EngineError as err:
+                assert err.status == 503
+                answer = None
+        if len(asked) < step:
+            break
+        found = ids(open_at(root, "bucket", "reader"))
+        if answer is None:
+            failed += 1
+            assert found in (list(range(stored)), list(range(stored + 3)))
+        else:
+            answered += 1
+            assert answer == {"ingested": 3, "rejected": 0}
+            assert found == list(range(stored + 3))
+        step += 1
+    # An ingest without a merge lists the index twice; with one, it goes on listing.
+    assert failed and (answered or not merge)
 
 
 # -- a listing that does not show yet what its reader wrote --------------------------

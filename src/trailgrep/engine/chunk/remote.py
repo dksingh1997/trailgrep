@@ -1823,8 +1823,16 @@ class IndexBucket(IndexFolder):
         receipts: Dict[str, Tuple[str, int, str, int]] = {}
         saw_settings = False
         skip = len(self.prefix)
+        shown: Dict[str, int] = {}
+        twice: List[str] = []
         for info in self.bucket.list(self.prefix):
             name = info.key[skip:]
+            if name in shown:
+                # A key that is listed twice is one object, and is taken once.
+                if shown[name] != int(info.size):
+                    twice.append(name)
+                continue
+            shown[name] = int(info.size)
             if name == META_FILE:
                 saw_settings = True
                 # The mark of an index that was deleted is no settings (`destroy`).
@@ -1844,6 +1852,20 @@ class IndexBucket(IndexFolder):
                 # with a pending receipt on the next independent read.
                 receipts[name] = receipt_parts(name) + (int(info.size),)  # type: ignore
                 modified[name] = _modified(info)
+        if twice:
+            # One key with two sizes: the listing shows an object in two states and
+            # does not say which it is in. Whichever was taken, a segment could be
+            # read by a size it does not have, or a receipt by a state it has left.
+            # The index is listed once more, and after that nothing is concluded.
+            self._forget()
+            if recheck:
+                return self._listing(recheck=False)
+            raise EngineError(
+                "chunk engine: the listing of the index %s names %s twice, with "
+                "different sizes: it shows an object in two states and does not say "
+                "which it is in. It was listed twice; nothing was concluded from it "
+                "and nothing was changed. Run the call again."
+                % (self.name, ", ".join(sorted(set(twice))[:3])), status=503)
         if not saw_settings and (self._settings is not None or sizes or commits or receipts):
             # A concurrent directory scan (or a store with stale listings) can
             # omit index.json. A writer would interpret that as deletion and

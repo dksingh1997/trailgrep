@@ -301,7 +301,16 @@ What the engine does about it:
 The last four hold for an index in a bucket as well, whose listing can show an
 object late or as it was a moment before: there the receipt, the commit record and
 the size of a segment its writer has just stored are asked for by their keys or
-known from the write.
+known from the write. The listing of a bucket gives a size with every key. A key
+that is listed twice with the same size is one object. With two sizes the listing
+shows the object as it is and as it was, and does not say which is which: neither
+is taken. The index is listed once more, and when the second listing does the same
+the call fails with `names ... twice, with different sizes` and changes nothing. A
+search, a merge, a deletion and `trailgrep engine verify` end that way; an ingest
+whose events were stored before the listing went wrong says that it could not
+find out what became of them. Until 30 December 2026 the size that came last was
+taken: a segment was read by a size it does not have, and the search failed with
+`gave ... bytes` although the next listing was right.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, for the
 folder of an index that is listed again, for the two commands and for the look a
