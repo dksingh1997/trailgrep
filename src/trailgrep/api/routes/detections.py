@@ -340,9 +340,12 @@ def backtest_rule(app: Any, request: Any) -> Any:
             raise ApiError.bad_request("`days` must be a number above zero.", field="days")
         start = end - float(days) * 86400
 
-    def run(query: Any, low: float, high: float, limit: int) -> Any:
+    def run(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        # `after`: the cursor of an earlier result, to read a window on that holds
+        # more matching events than one query returns (`query_max_limit`).
+        on = {} if after is None else {"after": after}
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=getattr(request, "source", "api"))
+                         max_scan=2000000, source=getattr(request, "source", "api"), **on)
 
     options: Dict[str, Any] = {}
     if body.get("step") is not None:
@@ -456,9 +459,10 @@ def backtest_rules(app: Any, request: Any) -> Any:
     opening = threading.Lock()
     left = [MAX_OPENED]
 
-    def search(query: Any, low: float, high: float, limit: int) -> Any:
+    def search(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        on = {} if after is None else {"after": after}   # as in `backtest_rule`
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=source)
+                         max_scan=2000000, source=source, **on)
 
     # What the rules of this check raise, kept in memory for its correlation rules. It
     # is made from searches run as the caller, so it is inside their data scope.

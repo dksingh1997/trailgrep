@@ -345,6 +345,11 @@ result to mark and the backtest fails with the error.
   the newest events were read, `complete_from` says from when, and `alerts` is a lower
   bound. Narrow the filter or shorten the range. A rule with `stats` is not affected:
   it runs in `screened` or `aggregate` mode and its counts are exact.
+- In `query` mode a window that holds more matching events than one read returns is
+  read on to its end, as the live rule reads it, through the API and the command line.
+  Only a window that holds more than the live rule reads of one
+  window (200,000 events by default, see [Rule health](rule-health.md)) is evaluated on
+  what was read, and the result is then `partial`.
 - In `screened` and `aggregate` mode at most 1,500 evaluations are run. Beyond that the
   newest ones are, and the result is `partial`.
 - A rule whose first stage the engine cannot compute, or whose filter the engine cannot
