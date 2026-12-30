@@ -434,6 +434,17 @@ metrics `trailgrep_platform_watchdog_expected`, `trailgrep_platform_watchdog_run
 and `trailgrep_platform_watchdog_start_failures_total` say the same. Giving up the
 lease and stopping the server end the asking.
 
+`GET /v1/health` says it as well. `platform.watchdog` has `expected` (this process
+holds the worker lease, so the watchdog is meant to run in it), `running`, and
+`start_failures`, the starts of its thread that the system has refused since the
+process began. While the watchdog is expected and not running, the overall status is
+`degraded` and never `ok`, whatever the six checks found: the summary reads "The
+platform watchdog is not running", or ends with those words after the checks that
+have a problem, and the change is in the history. The watchdog is looked at when the
+answer is made, not with the checks, so the answer is `ok` again as soon as it runs.
+A process that does not hold the lease has `expected: false` and is not degraded by
+it.
+
 A server that is starting is not `degraded` for the moment in which the thread is
 being started: the watchdog counts as expected only once its start is over, whichever
 way it went.

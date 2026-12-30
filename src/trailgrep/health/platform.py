@@ -421,7 +421,8 @@ class PlatformMonitor(object):
     def status(self) -> Dict[str, Any]:
         """What the last check found, for `GET /v1/health`. It never waits for a check:
         `checking_since` is when the one under way began (None between checks), and a
-        condition whose own check did not finish has `checked` false."""
+        condition whose own check did not finish has `checked` false. `watchdog` says
+        whether the thread that makes the checks is meant to run here and runs."""
         with self._lock:
             items = []
             for rule_id in RULE_IDS:
@@ -438,9 +439,19 @@ class PlatformMonitor(object):
             under_way = self.checking_since
             return {"checked_at": _stamp(self.checked_at) if self.checked_at else None,
                     "checking_since": _stamp(under_way) if under_way is not None else None,
-                    "active": sum(1 for item in items if item["active"]), "items": items}
+                    "active": sum(1 for item in items if item["active"]), "items": items,
+                    "watchdog": self.watchdog()}
 
     # -- the watchdog --------------------------------------------------------------------
+
+    def watchdog(self) -> Dict[str, Any]:
+        """Whether the watchdog is meant to run in this process (`expected`), whether
+        its thread is alive (`running`), and how many starts of it the system has
+        refused since the process began. Nothing is asked and nothing is waited for.
+        Meant to run and not running means that the four conditions are checked by the
+        scheduler's job alone, which cannot report a scheduler that stopped."""
+        return {"expected": bool(self.wanted), "running": self.watching,
+                "start_failures": int(self.start_failures)}
 
     def _watch(self, stop: threading.Event) -> None:
         while not stop.wait(self.watch_seconds):
