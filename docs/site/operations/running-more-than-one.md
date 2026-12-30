@@ -256,6 +256,16 @@ every query at once in the process that took the request. Another process reads 
 list of pending deletions again every five seconds, so for up to five seconds it can
 still show those events.
 
+The list of deletions is one stored value that every process changes: the one that
+takes a request adds a deletion, and the holder of the worker lease ends a deletion
+when the engine has removed its events. Each change reads the list and writes it in
+one transaction of the store, which lets one writer work at a time among all the
+processes. A request that comes in while another process is ending a deletion waits
+for that change, a fraction of a second, and both are in the list afterwards. The
+limit of 20 pending deletions per index counts what every process took. If two
+processes check the deletions at the same moment, the deletion is ended once and
+`events.delete_applied` is written once.
+
 When more than one process shares the data directory, `GET /v1/health` says so in
 words. From the same two server objects as above:
 
