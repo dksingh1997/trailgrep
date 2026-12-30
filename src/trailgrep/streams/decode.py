@@ -49,6 +49,18 @@ def gunzip(data: bytes, limit: int = MAX_INFLATED_BYTES) -> bytes:
     return b"".join(out)
 
 
+def json_value(text: str) -> Any:
+    """The JSON value in text from outside that is not a record of events: the message
+    of a queue that says which object was written.
+
+    It is read under the two rules of a record. A value nested deeper than
+    `jsondepth.MAX_DEPTH` is a RecursionError (`jsondepth.TooDeep`), on every Python,
+    and a whole number beyond the largest float is null, its digits not read. ValueError
+    for text that is not JSON.
+    """
+    return jsondepth.loads(text, None, jsonnumber.loads)
+
+
 def _as_event(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
         return value
@@ -140,4 +152,5 @@ def decode_payload(data: bytes) -> List[Dict[str, Any]]:
     return events
 
 
-__all__ = ["DecodeError", "MAX_INFLATED_BYTES", "cloudwatch_events", "decode_payload", "gunzip"]
+__all__ = ["DecodeError", "MAX_INFLATED_BYTES", "cloudwatch_events", "decode_payload", "gunzip",
+           "json_value"]

@@ -9,13 +9,14 @@ the same object can be announced twice).
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
 import time
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional
 from urllib.parse import unquote_plus, urlsplit
+
+from trailgrep.streams.decode import json_value
 
 from .jsonapi import AwsApiError, JsonClient
 
@@ -25,6 +26,11 @@ _QUEUE_HOST = re.compile(r"^sqs\.([a-z0-9-]+)\.amazonaws\.com(\.cn)?$")
 _LEGACY_HOST = re.compile(r"^([a-z0-9-]+)\.queue\.amazonaws\.com(\.cn)?$")
 MAX_BATCH = 10
 MAX_DEPTH = 4  # how many envelopes (SNS inside SNS ...) are unwrapped
+#: A size is read when it has no more digits than this. The largest object S3 keeps has
+#: fourteen digits of bytes. Reading very many digits takes long: a million of them, which
+#: fit in one message, take seconds.
+MOST_SIZE_DIGITS = 18
+_SIZE = re.compile(r"[0-9]{1,%d}\Z" % MOST_SIZE_DIGITS)
 
 
 def queue_region(queue_url: str) -> Optional[str]:
@@ -118,10 +124,38 @@ class NotificationError(ValueError):
 
 
 def _size(value: Any) -> Optional[int]:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+    """The size of an object in bytes as a notification gives it: a whole number, or
+    its digits as text. None for anything else, and for a number that no object has
+    (below zero, or of more than `MOST_SIZE_DIGITS` digits). The size only shares the
+    work out; the object is read whatever the message says of it."""
+    kind = type(value)
+    if kind is str:
+        text = value.strip()
+        value = int(text) if _SIZE.match(text) else None
+    elif kind is float:
+        # Not `int()` first: of infinity it is an OverflowError, of NaN a ValueError.
+        value = int(value) if 0.0 <= value < 1e18 else None
+    elif kind is not int:
+        return None             # null, true, a list, an object
+    if value is None or not 0 <= value < 10 ** MOST_SIZE_DIGITS:
         return None
+    return value
+
+
+def _named(value: Any) -> bool:
+    """Whether a bucket or a key is given: text that is not empty. A number, a list or
+    an object in its place names nothing that can be read."""
+    return isinstance(value, str) and value != ""
+
+
+def _etag(value: Any) -> str:
+    return value.strip('"') if isinstance(value, str) else ""
+
+
+def _member(holder: Any, name: str) -> Any:
+    """`holder[name]` when the holder is a JSON object, None when it is anything else:
+    a message is not ours to trust to have the shape of a notification."""
+    return holder.get(name) if isinstance(holder, dict) else None
 
 
 def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
@@ -130,7 +164,10 @@ def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
     Understands a notification delivered straight to the queue, one wrapped by SNS (with
     or without raw message delivery) and one routed through EventBridge. The S3 test
     message and events that do not create an object (deletes, restores, part uploads)
-    give an empty list. Raises NotificationError for anything else.
+    give an empty list. Raises NotificationError for anything else: a body that is not
+    JSON, one nested deeper than JSON from outside may be (`trailgrep.core.jsondepth`),
+    one that has another shape. No other error leaves this function whatever the body
+    holds, so one message cannot stop the reader of its queue.
 
     Keys in S3 notifications are form-encoded (`a b+c` arrives as `a+b%2Bc`) and are
     decoded here. Keys in EventBridge events arrive as they are and are left alone.
@@ -140,11 +177,12 @@ def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
         data = bytes(data).decode("utf-8", "replace")
     if isinstance(data, str):
         try:
-            data = json.loads(data)
-        except (ValueError, RecursionError):
-            # RecursionError: a body nested deeper than the decoder goes. Only the
-            # members named below are read, so a deep body that does decode is
-            # never walked.
+            data = json_value(data)
+        except RecursionError:
+            # Nested deeper than the limit, or than the decoder goes. The limit is the
+            # same on every Python; how deep a decoder goes is not.
+            raise NotificationError("message body is nested too deep to be a notification")
+        except ValueError:
             raise NotificationError("message body is not JSON")
     if not isinstance(data, dict):
         raise NotificationError("message body is not a JSON object")
@@ -160,12 +198,12 @@ def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
         if data.get("source") != "aws.s3" or data["detail-type"] != "Object Created":
             return []
         detail = data["detail"]
-        bucket = (detail.get("bucket") or {}).get("name")
-        item = detail.get("object") or {}
-        if not bucket or not item.get("key"):
+        bucket = _member(detail.get("bucket"), "name")
+        item = detail.get("object")
+        key = _member(item, "key")
+        if not _named(bucket) or not _named(key):
             raise NotificationError("EventBridge S3 event without a bucket or key")
-        return [S3Object(str(bucket), str(item["key"]), _size(item.get("size")),
-                         str(item.get("etag") or "").strip('"'))]
+        return [S3Object(bucket, key, _size(item.get("size")), _etag(item.get("etag")))]
     records = data.get("Records")
     if not isinstance(records, list):
         raise NotificationError("message is not an S3 event notification")
@@ -173,15 +211,17 @@ def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
     for record in records:
         if not isinstance(record, dict) or record.get("eventSource") != "aws:s3":
             continue
-        if not str(record.get("eventName") or "").startswith("ObjectCreated:"):
+        name = record.get("eventName")
+        if not isinstance(name, str) or not name.startswith("ObjectCreated:"):
             continue
-        s3 = record.get("s3") or {}
-        bucket = (s3.get("bucket") or {}).get("name")
-        item = s3.get("object") or {}
-        if not bucket or not item.get("key"):
+        s3 = record.get("s3")
+        bucket = _member(_member(s3, "bucket"), "name")
+        item = _member(s3, "object")
+        key = _member(item, "key")
+        if not _named(bucket) or not _named(key):
             raise NotificationError("S3 event record without a bucket or key")
-        found.append(S3Object(str(bucket), unquote_plus(str(item["key"])),
-                              _size(item.get("size")), str(item.get("eTag") or "").strip('"')))
+        found.append(S3Object(bucket, unquote_plus(key), _size(item.get("size")),
+                              _etag(item.get("eTag"))))
     return found
 
 
