@@ -807,11 +807,26 @@ class Store(AuditMixin, UsageMixin):
         record = self.find("settings", name)
         return default if record is None else record.body.get("value", default)
 
-    def set_setting(self, name: str, value: Any, actor: Any = None) -> Record:
+    def set_setting(self, name: str, value: Any, actor: Any = None,
+                    version: Optional[int] = None) -> Record:
+        """Store the value of a setting, whether or not the setting exists yet.
+
+        version: the version you read. If the setting changed since, or is no longer
+        there, nothing is written and VersionConflictError is raised. None skips the
+        check (last writer wins). A setting that was never stored has no version, so
+        its first value is written without one.
+        """
         with self.transaction():
             if self.exists("settings", name):
                 return self.update("settings", name, {"name": name, "value": value},
-                                   actor=actor)
+                                   version=version, actor=actor)
+            if version is not None:
+                if isinstance(version, bool) or not isinstance(version, int):
+                    raise ValidationError("version must be an integer", field="version")
+                raise VersionConflictError(
+                    "setting %s is not there: you sent version %d, so it was deleted by "
+                    "someone else since you read it; read it again and retry"
+                    % (name, version), expected=version)
             return self.create("settings", {"name": name, "value": value}, actor=actor)
 
     def secret_status(self, limit: int = 500) -> Dict[str, Any]:

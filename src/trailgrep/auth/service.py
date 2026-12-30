@@ -106,7 +106,13 @@ class Auth:
             if problem:
                 raise WeakPassword(problem)
             body["password_hash"] = hash_password(password, settings["password_iterations"])
-        return self.store.create("users", body, actor=actor, internal=True)
+        with self.store.transaction():
+            # The roles were looked up before the password was hashed, which takes a
+            # while. A role that was deleted since is refused here, in the transaction
+            # of the write: the deletion of a role counts its holders in a transaction
+            # of its own, so a new account never keeps the name of a role that is gone.
+            self._check_roles(body["roles"])
+            return self.store.create("users", body, actor=actor, internal=True)
 
     def set_password(self, user_id: str, password: str, actor: Any = None,
                      keep_session: Optional[str] = None, field: str = "password") -> None:
