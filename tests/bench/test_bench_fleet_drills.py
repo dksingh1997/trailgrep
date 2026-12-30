@@ -1058,6 +1058,168 @@ def test_report_refuses_container_errors_without_copying_them(tmp_path, filename
     assert "private file" not in json.dumps(report)
 
 
+# --------------------------------------------------------------------------- what a writer said
+
+LOST = "the lease of part 9 was lost"
+HALTED = ("ingest stopped at copy-03/flaws_cloudtrail07.json.gz: _Halted: the lease ended "
+          "before the publication checkpoint")
+SAVING = "_Halted: the lease ended while saving the publication checkpoint"
+UNREADABLE = ("ValueError: the state of an ingest job cannot be read: "
+              "_ingest/flaws-7a2d80fb/parts/p3.g2.state.json")
+REFUSED = ("S3Error: XMinioStorageFull (HTTP 507): Storage backend has reached its minimum "
+           "free drive threshold. Please delete a few objects to proceed.")
+WRITER_FAILED = "writer reported one or more errors"
+
+
+def said(*errors, ok=True, **more):
+    """What a writer prints when it ends, as `trailgrep node ingest` prints it."""
+    report = {"objects": 12, "events": 1102414, "raw_bytes": 1470669746, "failed": 0,
+              "bad_records": 0, "rejected": 0, "changed": 0, "parts": 6,
+              "busy_seconds": 282.942, "errors": list(errors), "files_seen": 200,
+              "files_matching": 200, "cpu_seconds": 188.205, "seconds": 348.894,
+              "workers": 1, "restarted": 0, "ok": ok, "job": "flaws-7a2d80fb",
+              "index": "flaws", "path": "s3://fleet/raw"}
+    report.update(more)
+    return json.dumps(report, indent=2) + "\n"
+
+
+def test_the_notices_of_a_writer_are_the_words_the_product_prints():
+    import inspect
+    from trailgrep.cluster import ingestnode
+    from trailgrep.ingest import runner
+
+    # If the product words one of these differently, the judge has to as well.
+    source = inspect.getsource(ingestnode)
+    for words in ('"the lease of part %d was lost"',
+                  '"the lease ended before the publication checkpoint"',
+                  '"the lease ended while saving the publication checkpoint"'):
+        assert words in source, words
+    assert ingestnode._Halted.__name__ == "_Halted"
+    assert '"ingest stopped at %s: %s"' in inspect.getsource(runner)
+    for text in (LOST, HALTED, SAVING, "the lease of part 63 was lost",
+                 HALTED.replace("before", "while saving"), SAVING.replace("while saving", "before")):
+        assert drills.LEASE_NOTICE.fullmatch(text), text
+    for text in (UNREADABLE, REFUSED, LOST + " and more", "ValueError: " + LOST, "",
+                 "the lease of part x was lost", "_Halted: stopped before the request was sent",
+                 "ingest stopped at a b: " + SAVING, "StaleJob: " + SAVING):
+        assert not drills.LEASE_NOTICE.fullmatch(text), text
+    # A store without room, as the store of the fleet answers and as the product says it.
+    from trailgrep.aws.s3 import S3Error
+    refused = S3Error(s3_standin.FULL_CODE, "no room", s3_standin.FULL_STATUS)
+    assert drills.STORE_FULL_NOTICE in "%s: %s" % (type(refused).__name__, refused)
+    assert drills.STORE_FULL_NOTICE in REFUSED and drills.STORE_FULL_NOTICE not in "S3Error: 507"
+
+
+@pytest.mark.parametrize("notices", [[LOST], [HALTED], [SAVING], [LOST, HALTED, LOST]])
+def test_a_writer_that_lost_a_lease_says_so_and_the_run_passes(tmp_path, notices):
+    # The seventeenth drill of the standard plan freezes a writer for longer than its
+    # lease: what it says then is what the plan asked for.
+    report = judged(tmp_path, *a_run(), logs={
+        "writer4.log": said(*notices), "writer1.log": said() + said(),
+        "again1.out": said(objects=0, events=0, parts=0), "again1.err": ""})
+    assert report["passed"] is True and report["hard_failures"] == []
+    summary = report["summary"]
+    assert summary["writer_error_reports"] == {}
+    assert summary["writer_lease_notices"] == {"writer4.log": len(notices)}
+    assert "writer_store_full_notices" not in summary
+    # What a writer said is counted and not copied.
+    for private in ("was lost", "_Halted", "copy-03", "flaws-7a2d80fb"):
+        assert private not in json.dumps(report)
+
+
+@pytest.mark.parametrize("name", ["writer4.log", "writer12.log", "again1.out", "again1.log"])
+@pytest.mark.parametrize("text, lease", [
+    (said(UNREADABLE), 0),
+    (said(LOST, UNREADABLE), 1),                   # a notice does not excuse what is beside it
+    (said(ok=False), 0),                           # no error named, and not ok
+    (said(LOST, ok=False), 1),
+    (said(ok=None), 0), (said(ok=1), 0), (said(ok="true"), 0),
+    (said().replace('  "ok": true,\n', ""), 0),    # a report that does not say
+    (said() + said(UNREADABLE) + said(), 0),       # the second of three, after a restart
+    (said(REFUSED), 0),                            # a full store in a run that made none
+    (said(LOST + " and the state was not read"), 0),
+    (said("ValueError: " + LOST), 0),
+    (said(7), 0), (said(None), 0), (said([LOST]), 0),
+    (said().replace('"errors": []', '"errors": "' + LOST + '"'), 0),
+    (said().replace('"errors": []', '"errors": {"0": "' + LOST + '"}'), 0),
+    (said()[:120] + '"errors": [\n    "boom', 0),  # cut short while it was written
+    ('{"said": ' + said(UNREADABLE) + "}", 0),     # inside something else
+    (said(parts=[{"errors": [UNREADABLE]}]), 0),   # and inside a report
+    (said().replace('"errors": []', '"errors": ["boom"], "errors": []'), 0),
+    ('WARNING {"errors": [' + json.dumps(UNREADABLE) + "]\n" + said(), 0),
+])
+def test_a_writer_that_said_it_failed_fails_the_run(tmp_path, name, text, lease):
+    report = judged(tmp_path, *a_run(), logs={name: text, "writer1.log": said()})
+    assert report["passed"] is False and report["hard_failures"] == [WRITER_FAILED]
+    summary = report["summary"]
+    assert summary["writer_error_reports"] == {name: 1}
+    assert summary.get("writer_lease_notices", {}) == ({name: lease} if lease else {})
+    assert "writer_store_full_notices" not in summary
+    # What a writer said can name files and addresses: only counts are in the report.
+    for private in ("state.json", "flaws-7a2d80fb", "boom", "Storage backend"):
+        assert private not in json.dumps(report)
+
+
+def test_every_report_of_a_writer_that_failed_is_counted(tmp_path):
+    report = judged(tmp_path, *a_run(), logs={
+        "writer2.log": said(UNREADABLE) + "started again\n" + said(LOST) + said(ok=False),
+        "writer3.log": "", "writer5.log": "no report at all\n", "again2.out": said(UNREADABLE),
+        "reader1.log": said(UNREADABLE), "client1.log": said(ok=False),
+        "merge.out": said(UNREADABLE)})
+    assert report["hard_failures"] == [WRITER_FAILED]
+    # Only the logs of writers hold the reports of writers.
+    assert report["summary"]["writer_error_reports"] == {"again2.out": 1, "writer2.log": 2}
+    assert report["summary"]["writer_lease_notices"] == {"writer2.log": 1}
+
+
+@pytest.mark.parametrize("kind", drills.SHORTAGE_KINDS)
+def test_a_write_the_store_refused_is_expected_only_of_a_run_that_made_it_full(tmp_path, kind):
+    events, answers, limits = short_run(kind)
+    logs = {"writer1.log": said(REFUSED, REFUSED), "writer2.log": said(LOST, REFUSED),
+            "again1.out": said(objects=0, events=0)}
+    report = short_judged(tmp_path, kind, events, answers, limits, logs=logs)
+    summary = report["summary"]
+    assert summary["writer_lease_notices"] == {"writer2.log": 1}
+    if kind == "store_full":
+        assert report["passed"] is True and report["hard_failures"] == []
+        assert summary["writer_error_reports"] == {}
+        assert summary["writer_store_full_notices"] == {"writer1.log": 2, "writer2.log": 1}
+    else:
+        assert report["passed"] is False and report["hard_failures"] == [WRITER_FAILED]
+        assert summary["writer_error_reports"] == {"writer1.log": 1, "writer2.log": 1}
+        assert "writer_store_full_notices" not in summary
+    # Also in a run that made the store full: a writer that did not get past it, and
+    # anything else a writer says.
+    for number, text in enumerate([said(REFUSED, ok=False), said(REFUSED, UNREADABLE),
+                                   said("S3Error: SlowDown (HTTP 503): try again"),
+                                   said("S3Error: 507")]):
+        report = short_judged(tmp_path / str(number), kind, events, answers, limits,
+                              logs={"writer1.log": text})
+        assert report["hard_failures"] == [WRITER_FAILED], text
+        assert report["summary"]["writer_error_reports"] == {"writer1.log": 1}
+
+
+def test_a_store_is_made_full_only_by_a_drill_that_is_played():
+    ingest, search = drills.plan_of("shortage", 1)
+    plan = dict(ingest=json.loads(json.dumps(ingest)), search=json.loads(json.dumps(search)),
+                phases=["ingest-drills", "merge", "search", "sweep"])
+    assert drills._makes_store_full(plan) is True
+    assert drills._makes_store_full(dict(plan, phases=["merge", "sweep"])) is False
+    for kinds in ("store_full", "throttle,store_full"):
+        only = drills.only_kinds(ingest, search, kinds=kinds)
+        assert drills._makes_store_full(dict(plan, ingest=only[0], search=only[1])) is True
+        assert drills._makes_store_full(dict(plan, ingest=only[0], search=[],
+                                             phases=["search"])) is False
+    only = drills.only_kinds(ingest, search, kinds="throttle,squeeze,kill")
+    assert drills._makes_store_full(dict(plan, ingest=only[0], search=only[1])) is False
+    for name in ("standard", "smoke", "store-away"):
+        ingest, search = drills.plan_of(name, 1)
+        assert drills._makes_store_full(dict(plan, ingest=ingest, search=search)) is False
+    for broken in ({}, dict(plan, ingest=None), dict(plan, search=[7]), dict(plan, phases=3),
+                   dict(ingest=[], search=[])):
+        assert drills._makes_store_full(broken) is False
+
+
 @pytest.mark.parametrize("defect", ["plan", "client", "events", "oracle", "revision"])
 def test_rejudging_cannot_relabel_or_change_recorded_inputs(tmp_path, defect):
     root = tmp_path / "run"
@@ -2431,7 +2593,7 @@ def test_what_fails_any_run_fails_a_run_with_shortages(tmp_path, kind):
     assert not short_judged(tmp_path / "twice", kind, twice, answers, limits)["passed"]
     # A writer that said it failed, and a node that left a traceback.
     report = short_judged(tmp_path / "writer", kind, events, answers, limits,
-                          logs={"writer1.log": '{"ok": true, "errors": ["S3Error: 507"]}'})
+                          logs={"writer1.log": '{"ok": true, "errors": ["ValueError: 507"]}'})
     assert "writer reported one or more errors" in report["hard_failures"]
     report = short_judged(tmp_path / "trace", kind, events, answers, limits,
                           logs={"reader1.log": "Traceback (most recent call last):\n"})

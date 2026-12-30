@@ -58,6 +58,15 @@ Store the per-run summaries in the layout below. Include candidate fleet
 reports for **both** monitored plans. Repeat the Docker procedure below to
 produce them. A report whose revision differs from the timed candidate fails.
 
+The candidate evidence must name `HEAD` and the baseline evidence its merge
+base. An earlier commit is accepted in place of either one when it is an
+ancestor of that commit and nothing differs between the two under `src`,
+`native`, `pyproject.toml`, `bench/harness` or `deploy`. A later commit that
+only changes documentation, tests or the website therefore keeps a 24 GB
+round valid, and the verdict names the measured commit in `notes`. A change
+to any measured path, a commit on another branch or one missing from the
+checkout fails with "does not match the measured Git comparison range".
+
 ```sh
 python3 -m bench.harness.regression \
   --base bench/out/evidence/base/*/metrics.json \
@@ -83,17 +92,31 @@ Inspect `aggregates.json` locally before sharing. It contains query families,
 aggregate timing and recovery details. Keep the local logs, bucket contents
 and source inventory private. The generated `dispatch.json` is compressed
 and encoded, **not encrypted**. Use the value of `evidence_bundle` as the
-manual workflow input at the measured candidate ref. The export enforces a
-64,000-character limit. For larger series run the full gate locally.
+manual workflow input at the measured candidate ref, or at a later commit
+that the rule above accepts. The export enforces a 64,000-character limit.
+For larger series run the full gate locally.
 
-The **Benchmark evidence** workflow checks out the candidate with full
-history. It recomputes the merge base against the repository's default
-branch and checks all report digests before scoring. The workflow produces
-`trailgrep-benchmark-evidence` with aggregates and a comparison for the
-same dispatch. There is no dependence on a caller-supplied artifact ID.
-The checksums detect changed evidence. They cannot authenticate an
-untrusted recording host or operator. Only dispatch bundles from trusted
-measurements. Ordinary pull requests exercise the gate with unit tests.
+When the comparison has hard failures the export exits with 2 and writes
+only `comparison.json`, which lists them. It writes no `aggregates.json`
+and no `dispatch.json`, so failed evidence cannot be dispatched. Captures
+that cannot be replayed at all leave no output directory.
+
+The **Benchmark evidence** workflow is a manual check, not a merge gate. It
+runs only when someone dispatches it (`workflow_dispatch`) with a bundle.
+No pull request, push or merge starts it, and it is not a required status
+check. Whoever releases must dispatch it and read the result. Ordinary pull
+requests exercise the rules of the gate with unit tests only.
+
+The workflow checks out the candidate with full history. It recomputes the
+merge base against the repository's default branch and checks all report
+digests before scoring. It uploads `trailgrep-benchmark-evidence` with the
+comparison for the same dispatch, and with the aggregates when there are no
+hard failures. On hard failures the job fails and `comparison.json` in the
+artifact lists them. A bundle that cannot be decoded produces the same file
+with the kind of error. There is no dependence on a caller-supplied
+artifact ID. The checksums detect changed evidence. They cannot
+authenticate an untrusted recording host or operator. Only dispatch bundles
+from trusted measurements.
 
 ## Reading the verdict
 
@@ -140,10 +163,38 @@ change in the additional storage percentage.
   The automatic paired crash plan has no quiet search phase. It must instead
   show both monitored pairs recovering, all four restart counts advancing
   once, and successful searches from both clients in each fault window.
-  Each tested node must recover and be ready near shutdown. A container
-  traceback or a nonempty writer error list fails the run. The standard
-  plan requires all phases, monitoring and both merge interruptions.
-  Partial runs cannot certify the standard plan.
+  Each tested node must recover and be ready near shutdown. At the end of
+  a standard drill every target must be running with at most three
+  container restarts. The two `oom` drills are exempt from that count:
+  Docker restarts the node until the drill restores its memory, five to
+  nine times in the recorded rounds. The node must still end the drill
+  running, with exit status 0 and not OOM-killed. A container
+  traceback fails the run. The standard plan requires all phases,
+  monitoring and both merge interruptions. Partial runs cannot certify the
+  standard plan.
+- Every writer report must be `ok` and name no error. The judge reads each
+  report in `logs/writer*.log` and in `logs/again*.out`, the output of the
+  writers started again after the last file. A writer restarted by a drill
+  prints several reports and each one counts. Two entries in `errors` are
+  expected notices and do not fail the run:
+  - A lost lease: `the lease of part N was lost`, or a `_Halted: the lease
+    ended before the publication checkpoint` or `... while saving the
+    publication checkpoint` message, alone or after `ingest stopped at
+    <file>: `. The standard plan freezes writers and cuts one off the
+    network for longer than the 30-second lease, so a standard report
+    normally holds at least one. The part moves to another writer and the
+    audits still require every event exactly once.
+  - A write that the store refused with `XMinioStorageFull (HTTP 507)`,
+    only when the plan plays a `store_full` drill. Neither required plan
+    does, so the gate refuses a report that counts one.
+
+  The judge counts the notices by log in `summary.writer_lease_notices`
+  and `summary.writer_store_full_notices`, which are absent when there are
+  none. Any other error, a report that is not `ok`, and an error list that
+  cannot be read as part of a report are counted in
+  `summary.writer_error_reports` and fail the run. Reports from before this
+  rule failed on any nonempty error list. Rerun `fleet_drills report` on
+  the saved capture to judge it again.
 
 The gate detects identical reports even if the revision is changed. It cannot
 prove run isolation or independence from aggregate JSON, authenticate the
@@ -252,7 +303,11 @@ A drill without valid proof fails the run with its reason. An OOM kill
 during `squeeze` is recorded as a note. Every other rule of the judge is
 unchanged: each event exactly once, no count above the truth, no failed
 search and no writer error. A product failure under a shortage therefore
-fails the round.
+fails the round. The one addition is the notice described under "What must
+be present": a writer that reports the 507 of a `store_full` drill and is
+still `ok` completed a later pass, and the audits still require every
+event exactly once. A writer that ends without getting past the refusal is
+not `ok` and fails the round.
 
 The plan is refused before any container starts when a disk it fills has
 no size, when that size is not below the node's memory, or when a squeeze
