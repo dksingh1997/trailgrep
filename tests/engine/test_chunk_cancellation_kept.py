@@ -610,6 +610,32 @@ def test_the_record_goes_with_the_index(tmp_path, bucket):
     assert other.resolve("t", token) is False      # an index that is gone
 
 
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_void_receipt_the_listing_leaves_out_is_asked_for_by_its_name(tmp_path, monkeypatch,
+                                                                        stored):
+    """A shared folder can list an index without a file that is in it. The question
+    about a publication knows the name of its receipt, and asks for it."""
+    other = start(tmp_path, False)
+    token = interrupt(tmp_path, False, 1)
+    assert other.resolve("t", token) is False
+    if not stored:
+        passes(tmp_path, other, 2 * store.STALE_SECONDS)
+    assert len(segments(tmp_path)) == stored and receipts(tmp_path) == {name_of(token): VOID}
+    folder = os.path.realpath(other._folder("t").path)
+    real = os.listdir
+
+    def listed(path="."):
+        names = real(path)
+        if os.path.realpath(str(path)) != folder:
+            return names
+        return [name for name in names if name != name_of(token)]
+
+    monkeypatch.setattr(os, "listdir", listed)
+    for ask in READERS:
+        assert ask(other, token) is False
+    assert ids(other) == [] and count(other).meta["exact"]
+
+
 def test_a_record_another_sweep_wrote_meanwhile_keeps_the_names_of_both(tmp_path, monkeypatch):
     other = start(tmp_path, True)
     token = interrupt(tmp_path, True, 1)
