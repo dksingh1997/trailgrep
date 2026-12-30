@@ -359,8 +359,8 @@ The grid has 12 columns.
   unreadable anyway.
 - A chart draws at most 5,000 rows of a table the query returns (`stats ... by`). With
   more, `truncated` is `true`. A number and `total_rows` are made from every row.
-- Both numbers are settings of the server. See
-  [Limits](building.md#limits) for their variables and ranges.
+- Both numbers are settings of the server. The section "Limits" of
+  [Building a dashboard](building.md) has their variables and ranges.
 - The console draws every row, slice, bar and series that the data of a panel holds.
 - A time chart has at most 2,000 buckets. With more, only the buckets that hold events
   are returned.
