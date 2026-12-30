@@ -265,6 +265,12 @@ works.
   set). On a disk that is smaller than the cache may be, the parts used longest ago
   make room for new ones, and an ingest node that is short of room for its next batch
   takes it from the cache.
+- Keep it off memory. A cache folder on a disk that is held in memory (a Docker
+  `tmpfs` mount, a Kubernetes `emptyDir` with `medium: Memory`) counts against the
+  memory limit of the container, and the kernel cannot give those pages back. A node
+  whose limit is not well above the size of that disk is killed for its memory when
+  the cache fills. If the cache has to be in memory, give the node the size of the
+  disk and, on top of it, the memory it needs to work.
 - Size it to hold what you search often. With room for the index of the time range
   you search, about 10% of the raw logs of that range, a repeated search reads nothing
   from the bucket but two listings.
