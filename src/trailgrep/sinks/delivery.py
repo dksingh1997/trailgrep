@@ -58,6 +58,10 @@ class DeliveryResult(object):
     retry_after: Optional[float] = None
     template_errors: List[str] = field(default_factory=list)
     flushed: List["DeliveryResult"] = field(default_factory=list)
+    #: For a digest or a rate-limit summary whose alerts a journal kept
+    #: (`DeliveryState.journal`): the journal's name for them. Whoever records this
+    #: result settles the batch there, with the record. Not part of `to_dict`.
+    batch: Optional[str] = None
 
     @property
     def ok(self) -> bool:
@@ -75,14 +79,50 @@ class DeliveryResult(object):
 
 class DeliveryState(object):
     """What the engine remembers between calls, per sink: breaker, rate window, open
-    digest, and the keys of alerts already delivered. In memory and per process."""
+    digest, and the keys of alerts already delivered. In memory and per process.
 
-    def __init__(self) -> None:
+    journal: where the alerts that are held (for a digest, and for a rate-limit summary)
+    are written as well, or None. With one, an alert is written there before it is held
+    here, and a digest or summary that goes out carries the journal's name for its
+    alerts (`DeliveryResult.batch`), so that a process that is killed loses none of
+    them: `trailgrep.detect.held.Journal` is one, and `trailgrep.detect.Deliverer`
+    reads it back at a start. Without one, memory is all there is.
+    """
+
+    def __init__(self, journal: Any = None) -> None:
         self.lock = threading.RLock()
         self.breakers = {}   # type: Dict[str, Dict[str, Any]]
         self.rates = {}      # type: Dict[str, Dict[str, Any]]
         self.digests = {}    # type: Dict[str, Dict[str, Any]]
         self.delivered = {}  # type: Dict[str, float]
+        self.journal = journal
+        #: Per sink, what was being sent when the process that held it was killed, to
+        #: be sent again as it was: a list of `(kind, batch, alerts, how many)`.
+        self.interrupted = {}  # type: Dict[str, List[Tuple[Any, ...]]]
+
+    def keep(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any]) -> bool:
+        """Have the journal write an alert that is about to be held. True when it is
+        written, and when there is no journal. False when the journal could not write
+        it: the alert would be in memory only, and the caller decides what that means."""
+        journal = self.journal
+        if journal is None:
+            return True
+        try:
+            journal.hold(kind, sink_id, opened_at, body)
+            return True
+        except Exception:  # a full disk, a busy database, a value that is no JSON
+            return False
+
+    def closing(self, kind: str, sink_id: str) -> Optional[str]:
+        """The held alerts of a sink are taken to be sent: the journal's name for them,
+        or None (no journal, nothing written, or the journal cannot be reached)."""
+        journal = self.journal
+        if journal is None:
+            return None
+        try:
+            return journal.take(kind, sink_id)
+        except Exception:  # the send goes on; a restart may send these again
+            return None
 
     def breaker_status(self, sink_id: str) -> str:
         """closed | open | half_open, for the status page."""
@@ -93,13 +133,18 @@ class DeliveryState(object):
 
     def reset(self, sink_id: Optional[str] = None) -> None:
         with self.lock:
-            for table in (self.breakers, self.rates, self.digests):
+            for table in (self.breakers, self.rates, self.digests, self.interrupted):
                 if sink_id is None:
                     table.clear()
                 else:
                     table.pop(sink_id, None)
             if sink_id is None:
                 self.delivered.clear()
+            if self.journal is not None:
+                try:
+                    self.journal.forget(sink_id)
+                except Exception:  # what is left is seen at the next start
+                    pass
 
 
 DEFAULT_STATE = DeliveryState()
@@ -555,8 +600,17 @@ def _flush_summary(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
         held, total = rate["held"], rate["held_count"]
         run.state.rates[run.sink.id] = {"start": run.clock.now(), "sent": 1, "held": [],
                                         "held_count": 0}
+        batch = run.state.closing("summary", run.sink.id)
+    return _send_summary(run, held, total, batch)
+
+
+def _send_summary(run: _Run, held: List[Dict[str, Any]], total: int,
+                  batch: Optional[str]) -> DeliveryResult:
+    """One rate-limit summary. `batch` is the journal's name for the alerts in it."""
     bundle = _bundle(run, held, "summary", total)
-    return _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
+    result = _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
+    result.batch = batch
+    return result
 
 
 def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
@@ -573,9 +627,14 @@ def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
         if rate["sent"] < limit:
             rate["sent"] += 1
             return False
+        compact = _compact(detection, run.base_url)
+        # Written before it is counted. When it cannot be written it is counted all the
+        # same: sending it would break the limit, and the count is right while the
+        # process lives.
+        run.state.keep("summary", run.sink.id, rate["start"], compact)
         rate["held_count"] += 1
         if len(rate["held"]) < MAX_HELD:
-            rate["held"].append(_compact(detection, run.base_url))
+            rate["held"].append(compact)
         return True
 
 
@@ -589,17 +648,51 @@ def _flush_digest(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
             return None
         items = digest["items"]
         del run.state.digests[run.sink.id]
+        batch = run.state.closing("digest", run.sink.id)
+    return _send_digest(run, items, batch)
+
+
+def _send_digest(run: _Run, items: List[Dict[str, Any]],
+                 batch: Optional[str]) -> DeliveryResult:
+    """One digest with these alerts. `batch` is the journal's name for them. The same
+    alerts in the same order give the same message id and so the same idempotency key:
+    a digest that is sent again after a kill can be told from a new one."""
     if len(items) == 1:  # one alert needs no digest wrapper
-        return _send(run, items[0], "trigger", idempotency_key(run.sink.id, items[0], "trigger"))
+        result = _send(run, items[0], "trigger",
+                       idempotency_key(run.sink.id, items[0], "trigger"))
+        result.batch = batch
+        return result
     bundle = _bundle(run, [_compact(item, run.base_url) for item in items], "digest",
                      len(items), items)
     result = _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
+    result.batch = batch
     if result.ok:
         with run.state.lock:
             for item in items:
                 run.state.delivered[idempotency_key(run.sink.id, item, "trigger")] = \
                     run.clock.now()
     return result
+
+
+def _resume(run: _Run) -> List[DeliveryResult]:
+    """Send what was being sent to this sink when the process that held it was killed
+    (`DeliveryState.interrupted`), as it was and without waiting for a window: the
+    destination may have accepted it already, and the same alerts give the same
+    idempotency key."""
+    results = []  # type: List[DeliveryResult]
+    while True:
+        with run.state.lock:
+            waiting = run.state.interrupted.get(run.sink.id)
+            if not waiting:
+                run.state.interrupted.pop(run.sink.id, None)
+                return results
+            kind, batch, items, total = waiting.pop(0)
+        if not items:
+            continue
+        if kind == "summary":
+            results.append(_send_summary(run, items[:MAX_HELD], total, batch))
+        else:
+            results.append(_send_digest(run, items, batch))
 
 
 def _prepare(run: _Run, detection: Dict[str, Any], action: str) -> Optional[DeliveryResult]:
@@ -645,6 +738,7 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
         if _breaker_blocks(run):
             return run.note("circuit_open", detection, action, "circuit_open",
                             idempotency_key=key)
+        flushed.extend(_resume(run))
         for flush in (_flush_summary, _flush_digest):
             done = flush(run)
             if done is not None:
@@ -656,16 +750,24 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
             severity_rank(sink.digest_bypass_severity)
         if action == "trigger" and sink.digest_seconds > 0 and not bypass:
             with run.state.lock:
-                digest = run.state.digests.setdefault(
-                    sink.id, {"opened_at": run.clock.now(), "items": []})
-                digest["items"].append(detection)
-                full = len(digest["items"]) >= sink.digest_max
-            if full:
-                done = _flush_digest(run, force=True)
-                if done is not None:
-                    flushed.append(done)
-            return run.note("queued", detection, action, "digest", idempotency_key=key,
-                            flushed=flushed)
+                digest = run.state.digests.get(sink.id) or {"opened_at": run.clock.now(),
+                                                            "items": []}
+                # Written before it is held, and under the lock, so that what the
+                # journal has and what is here are the same alerts in the same order.
+                held = run.state.keep("digest", sink.id, digest["opened_at"], detection)
+                if held:
+                    run.state.digests[sink.id] = digest
+                    digest["items"].append(detection)
+                    full = len(digest["items"]) >= sink.digest_max
+            if held:
+                if full:
+                    done = _flush_digest(run, force=True)
+                    if done is not None:
+                        flushed.append(done)
+                return run.note("queued", detection, action, "digest", idempotency_key=key,
+                                flushed=flushed)
+            # The journal could not write it. Held in memory only, a kill would lose
+            # it, so it is not held: it goes out now, on its own.
         if _rate_limited(run, detection):
             return run.note("rate_limited", detection, action, "rate_limit",
                             idempotency_key=key, flushed=flushed)
@@ -755,6 +857,7 @@ def flush_due(sinks: Any, transport: Any = None,
         try:
             if _prepare(run, {}, "trigger") is not None or _breaker_blocks(run):
                 continue
+            results.extend(_resume(run))
             for flush in (_flush_summary, _flush_digest):
                 done = flush(run, force)
                 if done is not None:
