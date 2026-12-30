@@ -360,7 +360,7 @@ kept.
 
 | Field | Meaning |
 |---|---|
-| `approvals_required` | How many different people must approve, copied from the playbook when the run was requested |
+| `approvals_required` | How many different people must approve, copied from the playbook when the run was requested. For a waiting run it is never fewer than its version of the playbook asks for |
 | `approvals` | The approvals given so far: who (`by`), when (`at`) and the `comment` |
 | `approvals_remaining` | How many more are needed while the run waits. 0 in every other status |
 | `approved_by` | Everyone who approved, joined with a comma, once the last approval is in. `approver` is the last one |
@@ -456,6 +456,12 @@ A run that waited longer than the approval expiry cannot be approved. The call a
 409 `run_expired`, and the run is `expired` from then on, even when the timer had not
 reached it yet.
 
+A run counts the approvals its version of the playbook asks for, also when its own
+record names fewer, which a run requested during a save could under an earlier release.
+The first approval of such a run writes the right number into the run. If the run is of
+a version of the playbook that is disabled, the call answers 409 `playbook_disabled`
+and the run is cancelled.
+
 ## Settings
 
 `GET /v1/playbooks/settings` answers:
@@ -506,7 +512,7 @@ them at the next check, which comes within 30 seconds.
 | 409 | `version_conflict` | The `version` you sent is stale |
 | 409 | `duplicate` | Another playbook has that name |
 | 409 | `respond_disabled` | Response actions are switched off |
-| 409 | `playbook_disabled` | The playbook is disabled |
+| 409 | `playbook_disabled` | The playbook is disabled. On an approval: the run is of a disabled version of the playbook, and it is cancelled |
 | 409 | `not_pending_approval` | The run is not waiting for approval |
 | 409 | `run_expired` | The run waited for approval longer than the expiry. It is now `expired` |
 | 409 | `playbook_changed` | The playbook was changed or deleted after the run was requested. The run is cancelled |

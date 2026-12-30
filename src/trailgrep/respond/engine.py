@@ -10,11 +10,13 @@ Rules the engine keeps:
   The step's failure and the end of the run are one write, so a server that stops at
   any moment leaves no run in progress behind a failed step. A run that is found so
   (written by an earlier release) ends at that step when it is picked up.
-- A step that requires approval is not started until the run carries an approval. The
-  run then has the status `pending_approval`.
-- Before every step the engine checks that response actions are still switched on and
-  that the playbook is still the version the run was requested for. If not, the run is
-  cancelled with the reason.
+- A step that requires approval is not started until the run carries every approval
+  it needs: the number it recorded when it was requested, and never fewer than its
+  version of the playbook asks for (`approvals_needed`). Until then the run has the
+  status `pending_approval`.
+- Before every step the engine checks that response actions are still switched on,
+  that the playbook is still the version the run was requested for, and that this
+  version is not disabled. If not, the run is cancelled with the reason.
 - A failed request is tried again only when the action is idempotent and the failure
   is one that can pass (a timeout, 408, 429, 5xx). At most three attempts.
 - A step found `running` with nobody running it (the server stopped in the middle) is
@@ -76,6 +78,13 @@ def _close(body: Dict[str, Any], status: str, error: Optional[str], moment: str)
     for step in body.get("results") or []:
         if step.get("status") in ("pending", "awaiting_approval"):
             step["status"] = "skipped"
+
+
+def _count(value: Any) -> int:
+    """A number of approvals as it is stored: a whole number from 1, or 1."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return 1
+    return value
 
 
 def _failed_at(step: Dict[str, Any]) -> str:
@@ -283,17 +292,62 @@ class Engine(object):
 
     # -- a run -------------------------------------------------------------------
 
-    def blocked(self, run: Dict[str, Any]) -> Optional[str]:
-        """Why the next step of this run may not start, or None."""
+    def stopper(self, run: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """Why the next step of this run may not start, as an error code and a sentence,
+        or None.
+
+        A run is of one version of its playbook, and that version is not disabled:
+        `run` refuses a disabled playbook, and disabling one is a save, which gives it
+        a new version. A run that names a version which is disabled was recorded
+        during that save by an earlier release, which read the playbook twice. It is
+        stopped here as a run of a disabled playbook."""
         if not self.switched_on():
-            return "Response actions are switched off, so no further step was started."
+            return ("respond_disabled",
+                    "Response actions are switched off, so no further step was started.")
         record = self.app.store.find("playbooks", run.get("playbook_id") or "")
         if record is None:
-            return "The playbook was deleted after this run was requested."
+            return "playbook_changed", "The playbook was deleted after this run was requested."
         if record.version != run.get("playbook_version"):
-            return ("The playbook was changed after this run was requested. Request a new "
-                    "run to use the current version.")
+            return "playbook_changed", ("The playbook was changed after this run was "
+                                        "requested. Request a new run to use the current "
+                                        "version.")
+        if record.body.get("enabled") is False:
+            return "playbook_disabled", ("The playbook is disabled, so no further step of "
+                                         "this run was started. Enable it and request a "
+                                         "new run.")
         return None
+
+    def blocked(self, run: Dict[str, Any]) -> Optional[str]:
+        """Why the next step of this run may not start, or None."""
+        found = self.stopper(run)
+        return None if found is None else found[1]
+
+    def approvals_needed(self, run: Dict[str, Any]) -> int:
+        """How many different people must approve `run`: what the run recorded when it
+        was requested, and never fewer than its version of the playbook asks for.
+
+        The two are the same for every run this release creates: a run is made from one
+        read of its playbook. An earlier release read the playbook twice, and a run that
+        was requested during a save could record the version and the steps of the saved
+        playbook with the number of approvals of the one before. The playbook as it is
+        stored is looked at only while it is still the version the run names, which is
+        the version whose steps the run would send; any other is not this run's
+        business (and stops it: `stopper`)."""
+        recorded = _count(run.get("approvals_required"))
+        record = self.app.store.find("playbooks", run.get("playbook_id") or "")
+        if record is None or record.version != run.get("playbook_version"):
+            return recorded
+        return max(recorded, _count(record.body.get("approvals_required")))
+
+    def approved(self, run: Dict[str, Any]) -> bool:
+        """True when the run carries every approval it needs (`approvals_needed`). A run
+        that was approved by an earlier release names who approved it and may keep no
+        list of the approvals: it counts as one."""
+        if not run.get("approved_by"):
+            return False
+        given = run.get("approvals")
+        count = len(given) if isinstance(given, list) and given else 1
+        return count >= self.approvals_needed(run)
 
     def finish(self, run_id: str, status: str, error: Optional[str], principal: Any,
                action: str = "playbook_run.finish") -> Any:
@@ -330,6 +384,14 @@ class Engine(object):
             body["status"] = "pending_approval"
             body["touched_at"] = body["waiting_since"] = self.stamp()
             body["results"][index]["status"] = "awaiting_approval"
+            # A run that comes here already approved was approved by fewer people than
+            # it needs (`approved`). It waits again, for the number it needs; the
+            # approvals it has still count.
+            needed = self.approvals_needed(body)
+            if needed > _count(body.get("approvals_required")):
+                body["approvals_required"] = needed
+            for key in ("approved_by", "approved_at", "approver", "approval_comment"):
+                body.pop(key, None)
 
         record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
         step = record.body["results"][index]
@@ -465,7 +527,7 @@ class Engine(object):
                               if step.get("status") == "pending"), None)
                 if index is None:
                     return self.finish(run_id, "succeeded", None, principal)
-                if steps[index].get("requires_approval") and not run.get("approved_by"):
+                if steps[index].get("requires_approval") and not self.approved(run):
                     return self._pause(run_id, index, principal)
                 if not self._step(run_id, index, principal):
                     return self._failed(run_id, principal)

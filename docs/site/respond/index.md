@@ -190,6 +190,14 @@ changes and how to undo it.
   saved version. A run that is requested at the moment the playbook is saved is either
   a run of the earlier version, which the save cancels, or a run of the saved version
   with everything the saved version asks for. It is never a mix of the two.
+- Releases before this one could record such a mix, and a run of that kind may still
+  be waiting when you upgrade. A waiting run that names fewer approvers than its
+  version of the playbook asks for is held to the number the playbook asks for: it is
+  shown with that number and waits until that many different people have approved. If
+  one person had already approved it and the server stopped before it carried on, it
+  waits again and that approval still counts. A run of a version of the playbook that
+  is disabled is cancelled when someone tries to approve it or when the server carries
+  it on. A run that was already carried out stays as it is.
 - `POST /v1/playbook-runs/{run_id}/reject` ends a waiting run without running anything
   more. Anyone with `alerts:write`, such as the person who asked, can `cancel` a run
   that has not finished.
