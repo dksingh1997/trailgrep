@@ -152,6 +152,8 @@ LISTING_TRIES = 8
 #: a look is taken again when what it read went meanwhile, and when it shows a segment
 #: without a receipt and was read across a commit (`IndexFolder._gaps`).
 LOOKS = 8
+#: How many of the files a folder does not list are named when a look gives up on it.
+UNLISTED_NAMED = 3
 #: For `IndexFolder.write`: the segment is written for the index as it is now.
 CURRENT: Any = object()
 #: Whether an index that is created goes by receipts (`receipt.py`): `0` switches them
@@ -909,7 +911,10 @@ class IndexFolder(object):
             return Survey([], [], [], (), None, (), None)   # no settings: no index
         uid, strict, gated = uid_of(meta), by_record(meta), by_receipt(meta)
         suspect: Any = None
-        for left in range(LOOKS - 1, -1, -1):
+        patience: Optional[Iterator[bool]] = None
+        left = LOOKS
+        while left:
+            left -= 1
             try:
                 every, sizes, records, receipts = self._stored()
                 record, unread = self._record_of(records, uid, go_on)
@@ -923,7 +928,17 @@ class IndexFolder(object):
                 # took it away.
                 mark = (found.record.number if found.record else 0, found.lost, found.resized)
                 if suspect == mark:
-                    raise self._damaged(found)
+                    unlisted = self._unlisted(found)
+                    if not unlisted:
+                        raise self._damaged(found)
+                    # Twice the same, and the files say otherwise: the folder lists
+                    # its names late. That is looked at again for as long as a writer
+                    # looks for its reservation, and is not one of the LOOKS.
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if not next(patience, False):
+                        raise self._listed_late(unlisted)
+                    left += 1
                 suspect = mark
                 self._look_again()
                 continue
@@ -1094,6 +1109,38 @@ class IndexFolder(object):
             [key for key, size in named.items() if key in sizes and sizes[key] != size]
             + [key for key, size in acks.items() if key in sizes and sizes[key] != size])
         return found
+
+    def _unlisted(self, found: Survey) -> List[str]:
+        """The files that say a look which calls segments lost went by a listing that
+        left names out: the segments it calls lost that are stored when they are
+        asked for by their names, and the commit record after the one it went by.
+
+        A look goes by the names the folder lists. A folder that is shared into a
+        virtual machine or mounted over a network can leave out names of files that
+        are there while others are added and removed, and do so twice in a row: a
+        segment that a receipt or the record names, or the newest record, by which
+        the segments of the one before it were removed. The index is not damaged."""
+        if not found.lost:
+            return []
+        names = [key + SUFFIX for key in found.lost
+                 if os.path.exists(os.path.join(self.path, key + SUFFIX))]
+        if found.record is not None:
+            after = name_of(found.record.number + 1, found.record.index)
+            if os.path.exists(os.path.join(self.path, after)):
+                names.append(after)
+        return names
+
+    def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
+        return EngineError(
+            "chunk engine: the folder of the index %s does not list %d of the files that "
+            "are stored in it (%s), %s seconds after they were first looked for. A "
+            "search would answer without events, so it is not run. A folder that is "
+            "shared into a virtual machine or mounted over a network can list its "
+            "files late: keep the index on a disk of the machine, or allow more time "
+            "with %s" % (self.name, len(unlisted), ", ".join(unlisted[:UNLISTED_NAMED])
+                         + (" and %d more" % (len(unlisted) - UNLISTED_NAMED)
+                            if len(unlisted) > UNLISTED_NAMED else ""),
+                         RECEIPT_WAIT_SECONDS, RECEIPT_WAIT_VARIABLE))
 
     def _damaged(self, found: Survey) -> EngineError:
         if found.unread:
