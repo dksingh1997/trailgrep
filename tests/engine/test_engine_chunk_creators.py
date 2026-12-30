@@ -15,11 +15,13 @@ The second creator is put into the gap at a named step: nothing here waits or ra
 
 import errno
 import os
+import shutil
 import subprocess
 import sys
 
 import pytest
 
+from trailgrep.engine import EngineError
 from trailgrep.engine.chunk import commit, store
 from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.objstore import LocalStore
@@ -99,16 +101,20 @@ def inside(monkeypatch, engine, step, act):
     return ran
 
 
+def unseen(patch):
+    """Inside `patch`, a creator or a writer does not see what another one holds: the
+    lock of a folder each of them mounts, a lease that has run out by its clock."""
+    patch.setattr(fcntl, "flock", lambda *args: None)
+    patch.setattr(leases.Lease, "_in_force", lambda self, held: False)
+
+
 @pytest.mark.parametrize("step", ["look", "record"])
 def test_a_creator_inside_the_gap_of_another_leaves_one_whole_index(spot, monkeypatch, step):
     first, second = spot.open(), spot.open()
 
     def meanwhile():
         with monkeypatch.context() as patch:
-            # The second one does not see what the first one holds: the lock of a
-            # folder each of them mounts, a lease that has run out by its clock.
-            patch.setattr(fcntl, "flock", lambda *args: None)
-            patch.setattr(leases.Lease, "_in_force", lambda self, held: False)
+            unseen(patch)
             second.create_index("t")
         # And it has stored an event under its own index before the first goes on.
         assert second.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
@@ -130,14 +136,11 @@ def test_a_creator_inside_the_gap_of_another_leaves_one_whole_index(spot, monkey
 @pytest.mark.parametrize("step", ["look", "record"])
 def test_a_creator_that_was_too_late_is_told_so_only_when_it_asked(spot, monkeypatch, step):
     """`exist_ok=False` asks to be told when the index is there, and it is."""
-    from trailgrep.engine import EngineError
-
     first, second = spot.open(), spot.open()
 
     def meanwhile():
         with monkeypatch.context() as patch:
-            patch.setattr(fcntl, "flock", lambda *args: None)
-            patch.setattr(leases.Lease, "_in_force", lambda self, held: False)
+            unseen(patch)
             second.create_index("t")
 
     inside(monkeypatch, first, step, meanwhile)
@@ -146,6 +149,152 @@ def test_a_creator_that_was_too_late_is_told_so_only_when_it_asked(spot, monkeyp
     assert told.value.status == 400 and "already exists" in str(told.value)
     assert second.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
     assert ids(spot.open()) == ["1"] and first.index_uid("t") == second.index_uid("t")
+
+
+# ------------------------------------------------- a creation that is overtaken
+
+
+def test_a_creation_that_meets_the_end_of_a_deletion_makes_the_index(tmp_path, monkeypatch):
+    """A deletion removes the settings of its index and then the folder. A creator
+    that looked after the first and locked after the second had made a folder that
+    was there, found no folder to lock, and failed with "index not found" for the
+    index it was asked to make."""
+    spot = Spot(tmp_path, "folder")
+    old = spot.open()
+    old.create_index("t")
+    assert old.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    gone = old.index_uid("t")
+    creator = spot.open()
+    folder = creator._folder("t", must_exist=False)
+    rmtree, locked = shutil.rmtree, folder.locked
+    removed, told = [], []
+
+    def created_meanwhile(path, *args, **kwargs):
+        if os.fspath(path) != folder.path or removed:
+            return rmtree(path, *args, **kwargs)
+
+        def then_locked(*inner, **options):
+            # The creator has looked and has made the folder, which was there.
+            # The deletion ends now, before the creator locks.
+            if not removed:
+                removed.append(True)
+                rmtree(path, *args, **kwargs)
+            return locked(*inner, **options)
+
+        monkeypatch.setattr(folder, "locked", then_locked)
+        try:
+            creator.create_index("t")
+        except EngineError as err:
+            told.append(err)
+
+    monkeypatch.setattr(shutil, "rmtree", created_meanwhile)
+    old.delete_index("t")
+    assert removed and not told, "the creation failed: %s" % (told,)
+    reader = spot.open()
+    assert reader.index_exists("t") and reader.index_uid("t") != gone
+    assert ids(reader) == [], "the events of the deleted index are read"
+    assert creator.ingest("t", [event(2)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["2"] and len(spot.records()) == 1
+
+
+@pytest.mark.parametrize("step", ["look", "record"])
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_a_creator_whose_lease_ran_out_starts_over(tmp_path, monkeypatch, kind, step):
+    """A creator that notices that its lease ended (the machine was held up, the
+    bucket did not answer) stops writing. Its call failed with that, and left its
+    first record without settings where it had written one."""
+    spot = Spot(tmp_path, kind)
+    creator = spot.open()
+    folder = creator._folder("t", must_exist=False)
+
+    def ran_out():
+        folder._kept.lost = True         # what the thread that renews the lease says
+
+    ran = inside(monkeypatch, creator, step, ran_out)
+    creator.create_index("t")
+    assert ran
+    assert creator.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    uid = creator.index_uid("t")
+    assert ids(spot.open()) == ["1"]
+    assert len(spot.records()) == 1 and spot.records()[0].endswith(uid)
+
+
+@pytest.mark.parametrize("exist_ok", [True, False])
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_a_creator_whose_cleanup_finds_settings_has_that_index(tmp_path, monkeypatch, kind,
+                                                               exist_ok):
+    """In a bucket a creator that finds a commit record and no settings takes them
+    for what an unfinished creation left, and clears them away. When the settings of
+    that creation were written between its look and its cleanup, it failed with a 409
+    that speaks of a rewrite, for an index that was there."""
+    spot = Spot(tmp_path, kind)
+    first, second = spot.open(), spot.open()
+    one = first._folder("t", must_exist=False)
+    two = second._folder("t", must_exist=False)
+    write, clear = one.write_meta, two.create
+    written, told = [], []
+
+    def second_meanwhile(*args, **kwargs):
+        # The first creator has written its record and not its settings.
+        def settings_first(*inner, **options):
+            # The second one has looked. The settings are written before it clears.
+            if not written:
+                written.append(write(*args, **kwargs))
+            return clear(*inner, **options)
+
+        monkeypatch.setattr(two, "create", settings_first)
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            try:
+                second.create_index("t", exist_ok=exist_ok)
+            except EngineError as err:
+                told.append(err)
+        return written[0] if written else write(*args, **kwargs)
+
+    monkeypatch.setattr(one, "write_meta", second_meanwhile)
+    first.create_index("t")
+    assert written == [True]
+    if exist_ok:
+        assert not told, "the creator that was too late is told: %s" % (told,)
+    else:
+        assert [err.status for err in told] == [400] and "already exists" in str(told[0])
+    uid = first.index_uid("t")
+    assert second.index_uid("t") == uid
+    assert second.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    assert first.ingest("t", [event(2)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["1", "2"]
+    assert spot.records() and all(name.endswith(uid) for name in spot.records())
+
+
+@pytest.mark.parametrize("kind", ["folder", "bucket"])
+def test_a_creation_that_is_overtaken_every_time_says_so_and_stops(tmp_path, monkeypatch, kind):
+    """Not for ever: a creation starts as many times as the settings of an index are
+    asked for. After that the call fails, and says what happened: not that there is
+    no such index, and not that an index was rewritten."""
+    spot = Spot(tmp_path, kind)
+    creator = spot.open()
+    folder = creator._folder("t", must_exist=False)
+    step = "locked" if kind == "folder" else "start"
+    real, starts = getattr(folder, step), []
+
+    def overtaken(*args, **kwargs):
+        starts.append(True)
+        if kind == "folder":
+            shutil.rmtree(folder.path)   # the folder is taken away before it is locked
+        else:
+            folder._kept.lost = True     # the lease ends before the record is written
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(folder, step, overtaken)
+    with pytest.raises(EngineError) as told:
+        creator.create_index("t")
+    assert len(starts) == store.SETTINGS_LOOKS
+    assert told.value.status == 503 and "was not created" in str(told.value)
+    assert not spot.open().index_exists("t")
+    monkeypatch.undo()
+    spot.open().create_index("t")
+    assert spot.open().ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["1"]
 
 
 #: What a second process does: it does not see the lock of the first one, creates the

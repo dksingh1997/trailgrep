@@ -1725,6 +1725,10 @@ class _LeaseTimeout(EngineError):
     """The rewrite lease remained held for the entire acquisition window."""
 
 
+class LeaseLost(EngineError):
+    """The lease ended, or was taken, while its holder was at work (`_renew`)."""
+
+
 class IndexBucket(IndexFolder):
     """One index in a bucket: `IndexFolder` with requests in the place of files."""
 
@@ -2311,9 +2315,9 @@ class IndexBucket(IndexFolder):
         has taken it since, and may be rewriting the index by now."""
         kept = self._kept
         if kept is not None and not kept.held:
-            raise EngineError("chunk engine: the lease of the index %s ran out or was taken "
-                              "while it was being rewritten; nothing more is written"
-                              % (self.name,))
+            raise LeaseLost("chunk engine: the lease of the index %s ran out or was taken "
+                            "while it was being rewritten; nothing more is written"
+                            % (self.name,))
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:

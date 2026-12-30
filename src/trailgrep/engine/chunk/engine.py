@@ -41,7 +41,7 @@ from ...core.scrub import scrub
 from ..contract import exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
-from . import fanout, maintain, remote, search
+from . import fanout, maintain, remote, search, store
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
 from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
@@ -737,6 +737,40 @@ class ChunkEngine(object):
         caps = caps_for(profile)
         _check_days(retention_days)
         folder = self._folder(name, must_exist=False)
+        # Making an index is a look, a lock, a commit record and the settings, and the
+        # place can change between any two of them: a deletion of the index of that
+        # name ends and takes its folder away, another creator gets in first, the
+        # lease of this one ends. None of that is an error of this call: it starts
+        # over from the look, as many times as the settings of an index are asked
+        # for (`store.SETTINGS_LOOKS`), and ends with the index that is there, its
+        # own or the one it found. It once failed with "not found", or with "was
+        # rewritten by another writer", for an index it was asked to make.
+        last: Optional[EngineError] = None
+        for _ in range(store.SETTINGS_LOOKS):
+            try:
+                return self._create(folder, name, caps, commit_timeout_secs, retention_days,
+                                    exist_ok)
+            except EngineError as err:
+                if err.status not in (404, 409) and not isinstance(err, remote.LeaseLost):
+                    raise
+                last = err
+        if folder.exists():
+            if not exist_ok:
+                raise EngineError("index %r already exists" % (name,), status=400)
+            return
+        raise EngineError("chunk engine: the index %r was not created: each of the %d times "
+                          "this call started, the place changed before it was done (a "
+                          "deletion of the index of that name that ended, another creator, "
+                          "a lease that ended). The last time: %s. Nothing of this call is "
+                          "an index. Run it again." % (name, store.SETTINGS_LOOKS, last),
+                          status=503)
+
+    def _create(self, folder: IndexFolder, name: str, caps: IndexCaps,
+                commit_timeout_secs: int, retention_days: Optional[int],
+                exist_ok: bool) -> None:
+        """One go at `create_index`, from the look on. An `EngineError` that is a 404
+        or a 409, or that says the lease ended (`remote.LeaseLost`), means that the
+        place changed meanwhile: `create_index` starts over."""
         if folder.exists():
             if not exist_ok:
                 raise EngineError("index %r already exists" % (name,), status=400)
