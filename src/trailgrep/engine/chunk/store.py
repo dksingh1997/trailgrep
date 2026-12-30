@@ -876,23 +876,40 @@ class IndexFolder(object):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
-        """Write the settings, with the lock held. `new`: they are the first of an
-        index that is being created. In a folder the lock is all it takes: a file is
-        replaced when the call says so and not later. In a bucket a request can arrive
-        late, and the write is one that is done only on the settings that were read
-        (`IndexBucket.write_meta`)."""
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
+        """Write the settings, with the lock held. In a folder the lock is all it
+        takes to change them: a file is replaced when the call says so and not later.
+        In a bucket a request can arrive late, and the write is one that is done only
+        on the settings that were read (`IndexBucket.write_meta`).
+
+        `new`: they are the first of an index that is being created. Those are linked
+        into place, which a folder does only when no file has the name. False when
+        one has: another creator wrote its settings first, they stay as they are, and
+        nothing was written. The lock keeps two creators apart only where both see
+        it, and the look that found no settings can have been answered wrongly
+        (`asked`); the first settings once replaced whatever was there, and with them
+        the identity of an index that held events."""
         temporary = "%s.%d.%s.tmp" % (self.meta_path, os.getpid(), os.urandom(4).hex())
         try:
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump(meta, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, self.meta_path)
+            if new:
+                try:
+                    os.link(temporary, self.meta_path)     # fails when there are settings
+                except FileExistsError:
+                    if not _linked(temporary, self.meta_path):
+                        return False
+                finally:
+                    _drop(temporary)
+            else:
+                os.replace(temporary, self.meta_path)
             sync_folder(self.path)
         except OSError as err:
             raise EngineError("chunk engine: cannot write the settings of the index %s: %s"
                               % (self.name, err))
+        return True
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:
@@ -950,7 +967,14 @@ class IndexFolder(object):
             try:
                 handle = open(path, "a+")
             except FileNotFoundError:
-                # No folder: the index was deleted, perhaps while this waited.
+                # No folder: the index was deleted, perhaps while this waited. That
+                # is taken from the settings and from nothing else: when they are
+                # there, it was the folder that was answered "not there".
+                if self.exists():
+                    raise EngineError("chunk engine: cannot lock the index %s: its folder "
+                                      "was said not to be there, and its settings are. "
+                                      "Nothing was changed. Run the call again."
+                                      % (self.name,), status=503)
                 raise EngineError("index %r not found" % (self.name,), status=404)
             except OSError as err:
                 raise EngineError("chunk engine: cannot lock the index %s: %s"
@@ -1099,6 +1123,11 @@ class IndexFolder(object):
         and not of a listing."""
         return os.path.exists(os.path.join(self.path, name))
 
+    def _there(self, segment: Segment) -> bool:
+        """Whether a segment that a look opened is still stored, asked for where it
+        was opened and not of a listing."""
+        return os.path.exists(segment.path)
+
     def _listed(self) -> List[str]:
         return self._entries()[0]
 
@@ -1236,7 +1265,7 @@ class IndexFolder(object):
             except ValueError:
                 gaps.append(segment)      # an id no receipt can be named for
                 continue
-            if not os.path.exists(os.path.join(self.path, name)):
+            if not self._has(name):
                 gaps.append(segment)
             else:
                 late = True
@@ -1244,7 +1273,7 @@ class IndexFolder(object):
             return gaps
         if self._crossed(found):
             return None
-        return [segment for segment in gaps if os.path.exists(segment.path)]
+        return [segment for segment in gaps if self._there(segment)]
 
     def _crossed(self, found: Survey) -> bool:
         """Whether a commit was made since a look read its commit record: the record
@@ -1493,15 +1522,14 @@ class IndexFolder(object):
             number, index = self._record_read
             for ahead in range(RECORDS_AHEAD + 1):
                 name = name_of(number + ahead, index)
-                if os.path.exists(os.path.join(self.path, name)):
+                if self._has(name):
                     return [name]
         if not found.lost:
             return []
-        names = [key + SUFFIX for key in found.lost
-                 if os.path.exists(os.path.join(self.path, key + SUFFIX))]
+        names = [key + SUFFIX for key in found.lost if self._has(key + SUFFIX)]
         if found.record is not None:
             after = name_of(found.record.number + 1, found.record.index)
-            if os.path.exists(os.path.join(self.path, after)):
+            if self._has(after):
                 names.append(after)
         return names
 
@@ -1517,7 +1545,7 @@ class IndexFolder(object):
         for segment in found.assumed:
             try:
                 name = receipt_name(segment.id, segment.size, segment.index_uid)
-                if name not in listed and os.path.getsize(os.path.join(self.path, name)):
+                if name not in listed and self._receipt_at(name):
                     names.append(name)
             except (OSError, ValueError):
                 pass              # no such receipt, or an id none can be named for
@@ -2263,10 +2291,17 @@ class IndexFolder(object):
         if mine and own is not None and self._base == own[0] and looked.record is not None \
                 and looked.record.index == own[1] and looked.record.number < own[0]:
             lacks.append("the commit record %d it has read or written" % (own[0],))
-        before = set(name for segment in looked.found if segment.id not in pending
-                     for name in segment.replaces)
+        # Out of the index by something other than what this holder wrote and has not
+        # committed: the record says so, or a segment that is not one of those took it
+        # in or replaces it. `looked.removed` does not say that: in an index without a
+        # record it holds what the holder's own new segment replaces (`_merged`), and
+        # a rewrite that is correct read exactly those.
+        settled = [segment for segment in looked.found if segment.id not in pending]
+        said = looked.record.removed if looked.record is not None else frozenset()
+        gone = said | self._merged(settled, looked.record, said)
+        before = set(name for segment in settled for name in segment.replaces)
         out = sorted(segment.id for segment in removing
-                     if segment.id in looked.removed or segment.id in before)
+                     if segment.id in gone or segment.id in before)
         if out and pending and not lacks:
             return out, True
         lacks += ["the segment %s it read" % (segment.id,) for segment in removing
@@ -2314,17 +2349,30 @@ class IndexFolder(object):
             raise EngineError("chunk engine: cannot remove the receipt %s of the index "
                               "%s: %s" % (name, self.name, err))
 
-    def start(self, uid: Optional[str]) -> None:
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
         """With the lock held, before the settings of a new index are written: write
         its first commit record, which names no segment. From its first moment the
         index has a record, so that one found without a record is known to have lost
-        it. What an index of the name that is gone left of records is removed."""
+        it. Returns the name of that record, and the names of the records that were
+        stored before it, for `started`.
+
+        Those are what an index of the name that is gone left, or the records of
+        another creator that is at work at the same moment: which, the first settings
+        decide (`write_meta`). They were once removed here, and a creator that then
+        found the settings of the other one in place had taken its record away."""
         records = self._records()
         record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
-        self._drop_records([name for _, name in records])
+        return name_of(record.number, record.index), [name for _, name in records]
+
+    def started(self, record: str, older: Sequence[str], made: bool) -> None:
+        """After `start` and the write of the first settings. `made`: this call wrote
+        them, so the records that were there before it are of nothing and go. Not
+        `made`: another creator's settings are there and its index is the index; the
+        record of this call goes, by its name, and nothing else."""
+        self._drop_records(older if made else [record])
 
     def _records(self) -> List[Tuple[int, str]]:
         """The commit records that are stored now, as `(number, name)`, in order."""
@@ -2479,7 +2527,7 @@ class IndexFolder(object):
             # not list its newest commit record, and the segments that record names
             # look like segments without a receipt (`_gaps`): none is touched.
             after = name_of(found.record.number + 1, found.record.index)
-            if os.path.exists(os.path.join(self.path, after)):
+            if self._has(after):
                 raise self._listed_late([after])
             raise EngineError(
                 "chunk engine: the folder of the index %s lists a commit record that is "

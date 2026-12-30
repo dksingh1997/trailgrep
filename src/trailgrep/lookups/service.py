@@ -50,8 +50,9 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, to_rfc3339
 from trailgrep.enrich.mmdb import MmdbError, MmdbReader
-from trailgrep.enrich.tables import (ANY, LookupTableChanged, LookupTableError,
-                                  LookupTableStore, MmdbTable, RowTable, read_csv, read_jsonl)
+from trailgrep.enrich.tables import (ANY, LookupTableBusy, LookupTableChanged,
+                                  LookupTableError, LookupTableStore, MmdbTable, RowTable,
+                                  read_csv, read_jsonl)
 from trailgrep.store import NotFoundError, VersionConflictError
 from trailgrep.store.records import actor_dict
 
@@ -114,6 +115,16 @@ def busy(name: str, why: str = "") -> LookupsError:
         503, "lookup_table_busy",
         "Another request is changing the lookup table %s right now, and it did not finish "
         "in time%s. Nothing was changed. Try again." % (name, why), table=name)
+
+
+def files_busy(name: str) -> LookupsError:
+    """503 `lookup_table_busy`: the file layer did not get the lock of the folder in
+    time (`trailgrep.enrich.tables.LOCK_WAIT_SECONDS`). That lock is taken inside the
+    gate, for the moment a table's files are switched, by everything that writes table
+    files, a threat feed too. The file layer has changed nothing, and no record is
+    written after it."""
+    return busy(name, ": something else was writing table files to the folder all that "
+                      "time")
 
 
 def changed(name: str) -> LookupsError:
@@ -462,6 +473,25 @@ class LookupService(object):
         self.cache.discard(name, keep=body.get("content_version"))
         return self._public(saved)
 
+    def _save_written(self, name: str, record: Any, body: Dict[str, Any],
+                      actor: Any) -> Dict[str, Any]:
+        """`_save` for a change that has switched the table's files already. When the
+        record is refused, the folder holds the new content all the same, and the
+        record would follow it at the next tick. It follows it now: whoever reads the
+        table again, as the refusal says, sees that the content is in it and does not
+        send it a second time."""
+        try:
+            return self._save(name, record, body, actor)
+        except LookupsError:
+            try:
+                self.reconcile(only=name)
+            except Exception as err:  # noqa: BLE001 - the refusal is what the caller gets
+                if self.log is not None:
+                    self.log("lookups: the record of %s could not follow its files after "
+                             "a change that was refused: %s: %s"
+                             % (name, type(err).__name__, err))
+            raise
+
     def _write(self, name: str, payload: Any, kind: str, key_column: Optional[str],
                key_type: Optional[str], description: Optional[str],
                replaces: Any = ANY) -> Any:
@@ -475,6 +505,8 @@ class LookupService(object):
             # A writer of the file layer, which takes no gate (a threat feed), replaced
             # the file after it was read here. What it put is not written over.
             raise changed(name)
+        except LookupTableBusy:
+            raise files_busy(name)
         except LookupTableError as err:
             raise formats.plain(err, name)
 
@@ -518,9 +550,9 @@ class LookupService(object):
             if key_type is None and old:
                 key_type = old.get("key_type")
             info = self._write(name, payload, kind, key_column, key_type, description)
-            return self._save(name, record,
-                              self._body(name, info, checksum, old, actor, description, refresh),
-                              actor)
+            return self._save_written(
+                name, record,
+                self._body(name, info, checksum, old, actor, description, refresh), actor)
 
     def _sync_file_meta(self, name: str, body: Mapping) -> None:
         """Keep the key column, key type and description in the table's `meta.json` equal
@@ -533,6 +565,8 @@ class LookupService(object):
         try:
             self.files.update(name, **{key: body.get(key) for key in (
                 "key_column", "key_type", "description")})
+        except LookupTableBusy:
+            raise files_busy(name)
         except LookupTableError as err:
             if self.files.exists(name):
                 raise formats.plain(err, name)
@@ -569,7 +603,32 @@ class LookupService(object):
         body["updated_by"] = actor_dict(actor)["id"]
         body["updated_at"] = self._stamp()
         self._sync_file_meta(name, body)
-        return self._public(self._replace(name, record, body, actor))
+        try:
+            saved = self._replace(name, record, body, actor)
+        except LookupsError:
+            # The record is not the one that was read, so this change is not made. Its
+            # options are in the table's folder already: they are taken out again, or
+            # the folder would hold options that no record has, and ingest would use
+            # them.
+            self._options_of_the_record(name)
+            raise
+        return self._public(saved)
+
+    def _options_of_the_record(self, name: str) -> None:
+        """Put the options in the table's folder back in step with the record as it is
+        stored now, after a change of options whose record was refused. The gate of the
+        table is held. Should this fail, the reason is logged and the refusal stays the
+        answer; `reconcile` then finds the two apart, and the record takes the options
+        of the folder as after any change that was cut off between the two."""
+        try:
+            record = self._record(name)
+            if record is not None:
+                self._sync_file_meta(name, record.body)
+        except Exception as err:  # noqa: BLE001 - the refusal is what the caller gets
+            if self.log is not None:
+                self.log("lookups: the options of %s in its folder could not be put back "
+                         "after a change that was refused: %s: %s"
+                         % (name, type(err).__name__, err))
 
     def _need(self, name: Any) -> Any:
         """The record of an uploaded table, or the right refusal."""
@@ -637,14 +696,20 @@ class LookupService(object):
             formats.check_size(len(payload), self.max_bytes)
             info = self._write(name, payload, old["format"], old.get("key_column"),
                                old.get("key_type"), None, replaces=found.version)
-            saved = self._save(name, record, self._body(
+            saved = self._save_written(name, record, self._body(
                 name, info, hashlib.sha256(payload).hexdigest(), old, actor, None, _KEEP), actor)
             saved["appended"] = len(rows)
             return saved
 
     def rollback(self, name: str, actor: Any = None) -> Dict[str, Any]:
         """Bring back the version before the current one. The version rolled back from
-        becomes the previous one, so a second rollback undoes the first."""
+        becomes the previous one, so a second rollback undoes the first.
+
+        What is rolled back is the version the record names as the current one, and only
+        that one: when the file is another one by now (a threat feed, which takes no
+        gate, replaced it and the record has not followed yet), or becomes another one
+        while the earlier file is copied, the answer is 409 `lookup_table_changed` and
+        what the other writer stored stays."""
         files = self._files()
         self._need(name)
         with self._gate(name):
@@ -653,20 +718,33 @@ class LookupService(object):
             if not previous:
                 raise LookupsError(409, "no_previous_version",
                                    "There is no earlier version of %s to roll back to." % name)
-            path = None
+            current = record.body.get("content_version")
+            # The earlier file is opened before anything is asked about the table, so
+            # that it is in hand whatever replaces the table from here on.
             try:
-                path = os.path.join(os.path.dirname(files.path(name)), "data-%s.%s" % (
-                    previous.get("content_version"), previous.get("format")))
-            except LookupTableError:
-                pass
-            if path is None or not os.path.isfile(path):
-                raise LookupsError(409, "previous_version_gone",
-                                   "The earlier version of %s is no longer on disk, so it "
-                                   "cannot be restored. Upload it again." % name)
-            info = self._write(name, path, previous["format"], previous.get("key_column"),
-                               previous.get("key_type"), None)
+                source = open(os.path.join(files.root, name, "data-%s.%s" % (
+                    previous.get("content_version"), previous.get("format"))),
+                    "rb")  # type: Any
+            except OSError:
+                source = None
+            try:
+                try:
+                    found = files.info(name)     # type: Any
+                except LookupTableError:
+                    found = None
+                if found is not None and found.version != current:
+                    raise changed(name)
+                if found is None or source is None:
+                    raise LookupsError(409, "previous_version_gone",
+                                       "The earlier version of %s is no longer on disk, so "
+                                       "it cannot be restored. Upload it again." % name)
+                info = self._write(name, source, previous["format"], previous.get("key_column"),
+                                   previous.get("key_type"), None, replaces=current)
+            finally:
+                if source is not None:
+                    source.close()
             body = self._body(name, info, info.checksum, record.body, actor, None, _KEEP)
-            saved = self._save(name, record, body, actor)
+            saved = self._save_written(name, record, body, actor)
             saved["rolled_back_from"] = record.body.get("version")
             return saved
 
@@ -696,6 +774,8 @@ class LookupService(object):
             if self.files is not None:
                 try:
                     self.files.delete(name)
+                except LookupTableBusy:
+                    raise files_busy(name)
                 except (LookupTableError, OSError) as err:
                     raise LookupsError(500, "lookup_table_not_deleted",
                                        "The files of %s could not be removed: %s." % (name, err))
@@ -828,6 +908,12 @@ class LookupService(object):
         without its record (a crash in between, or a feed that writes tables into the same
         folder) gets or updates its record. Returns how many records changed.
 
+        The same for the key column, the key type and the description of a table whose
+        content is the record's: where the folder says something else (a change of the
+        options that was cut off between the folder and the record, or a feed that put
+        the same rows with its own options), the record takes what the folder says. It
+        stays the same version of the table: there is nothing new to roll back from.
+
         With `only`, just the table of that name. A writer that has replaced a table's
         file (a threat feed refresh) calls this before it returns, so that queries and
         rules read the new rows at once and not after the next tick."""
@@ -848,6 +934,14 @@ class LookupService(object):
                     record = self._record(info.name)
                     if record is not None \
                             and record.body.get("content_version") == info.version:
+                        options = {"key_column": info.key_column, "key_type": info.key_type,
+                                   "description": info.description}
+                        if any(record.body.get(key) != value
+                               for key, value in options.items()):
+                            self._replace(info.name, record, dict(
+                                record.body, updated_by=actor_dict(None)["id"],
+                                updated_at=self._stamp(), **options), None)
+                            done += 1
                         continue
                     old = record.body if record is not None else None
                     self._save(info.name, record, self._body(

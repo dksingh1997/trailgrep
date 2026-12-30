@@ -229,3 +229,238 @@ def test_an_engine_that_cannot_tell_keeps_the_set_in_use(store):
         runner = runner_for(store, engine, state)
         runner.bind("r1", uid)
         assert runner.run_once().events == events, uid
+
+
+# ------------------------------------------------ an index that is a copy of another
+
+
+class Ticks(object):
+    """A clock for the state: every record is written one second after the one before,
+    so "written before the copy" and "written after it" are never the same moment."""
+
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def time(self):
+        self.now += 1.0
+        return self.now
+
+
+@pytest.fixture
+def ticks(monkeypatch):
+    import trailgrep.ingest.state as state_module
+    clock = Ticks()
+    monkeypatch.setattr(state_module, "time", clock)
+    return clock
+
+
+def new_object(store, number):
+    store.put("trail/object-%04d.json.gz" % number, cloudtrail_file([sample_event(50 + number)]))
+
+
+def run(store, state, uid, origins=None, engine=None, **more):
+    """One run of the rule for the index `uid`: `(what bind answered, events sent)`."""
+    runner = runner_for(store, engine or RecordingEngine(), state)
+    return runner.bind("r1", uid, origins=origins, **more), runner.run_once().events
+
+
+def copy_of(uid, at):
+    return [{"uid": uid, "at": at}]
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+def state(request, tmp_path):
+    if request.param == "memory":
+        yield MemoryFileState()
+    else:
+        made = SqliteFileState(str(tmp_path / "ingest.db"))
+        yield made
+        made.close()
+
+
+def test_a_copy_of_the_index_starts_with_what_was_written_down_for_its_origin(
+        store, state, ticks):
+    """`engine move`, then the first run for the new engine: nothing is new to the
+    copy, and nothing is said to have been set aside. Each of the two indexes then
+    finds its own records, however often the rule goes from one to the other."""
+    assert run(store, state, "uid-a") == (False, 6)
+    copied = ticks.time()
+    assert run(store, state, "uid-b", copy_of("uid-a", copied)) == (False, 0)
+    for uid in ("uid-a", "uid-b", "uid-a", "uid-b"):
+        assert run(store, state, uid, copy_of("uid-a", copied) if uid == "uid-b" else None) \
+            == (False, 0), uid
+    marker = state.get("r1", BINDING_KEY, "").pending
+    assert marker["indexes"] == {"uid-a": 0, "uid-b": 1}
+    assert marker["copies"] == {"uid-b": {"of": "uid-a", "at": copied}}
+
+
+def test_what_was_written_down_after_the_copy_was_made_is_not_true_of_it(
+        store, state, ticks):
+    assert run(store, state, "uid-a") == (False, 6)
+    copied = ticks.time()
+    new_object(store, 3)
+    assert run(store, state, "uid-a") == (False, 1)      # only the index in use has it
+    assert run(store, state, "uid-b", copy_of("uid-a", copied)) == (False, 1)
+    assert run(store, state, "uid-b", copy_of("uid-a", copied)) == (False, 0)
+
+
+def test_from_the_copy_on_each_index_has_records_of_its_own(store, state, ticks):
+    assert run(store, state, "uid-a") == (False, 6)
+    origins = copy_of("uid-a", ticks.time())
+    assert run(store, state, "uid-b", origins) == (False, 0)
+    new_object(store, 3)
+    assert run(store, state, "uid-b", origins) == (False, 1)    # after the switch
+    assert run(store, state, "uid-a") == (False, 1)             # going back: once
+    new_object(store, 4)
+    assert run(store, state, "uid-a") == (False, 1)
+    assert run(store, state, "uid-b", origins) == (False, 1)
+    assert run(store, state, "uid-a") == (False, 0)
+    assert run(store, state, "uid-b", origins) == (False, 0)
+
+
+def test_a_chain_of_copies_is_followed_to_an_index_the_rule_was_bound_to(
+        store, state, ticks):
+    """The rule never ran for the index in the middle. What the last index holds of
+    the first one is what the earliest copy on the way took."""
+    assert run(store, state, "uid-a") == (False, 6)
+    first = ticks.time()
+    new_object(store, 3)
+    assert run(store, state, "uid-a") == (False, 1)      # after the first copy was made
+    later = ticks.time()
+    chain = [{"uid": "uid-m", "at": later}, {"uid": "uid-a", "at": first}]
+    assert run(store, state, "uid-c", chain) == (False, 1)
+    assert state.get("r1", BINDING_KEY, "").pending["copies"]["uid-c"] == {
+        "of": "uid-a", "at": first}
+    # The other way round, a later time behind an earlier one, is bounded the same.
+    odd = [{"uid": "uid-m", "at": first}, {"uid": "uid-a", "at": later}]
+    assert run(store, state, "uid-d", odd) == (False, 1)
+
+
+def test_a_copy_that_is_said_to_hold_more_later_gets_the_records_it_lacks(
+        store, state, ticks):
+    """The move was run again after the index in use got more: the copy is told a
+    later moment, and is not sent what it was given by the move."""
+    assert run(store, state, "uid-a") == (False, 6)
+    first = ticks.time()
+    assert run(store, state, "uid-b", copy_of("uid-a", first)) == (False, 0)
+    new_object(store, 3)
+    assert run(store, state, "uid-b", copy_of("uid-a", first)) == (False, 1)   # its own
+    new_object(store, 4)
+    assert run(store, state, "uid-a") == (False, 2)
+    second = ticks.time()
+
+    assert run(store, state, "uid-b", copy_of("uid-a", second)) == (False, 0)
+    assert state.get("r1", BINDING_KEY, "").pending["copies"]["uid-b"]["at"] == second
+    assert run(store, state, "uid-b", copy_of("uid-a", first)) == (False, 0)   # an old answer
+    assert state.get("r1", BINDING_KEY, "").pending["copies"]["uid-b"]["at"] == second
+
+
+def test_the_records_are_handed_on_once(store, ticks):
+    class Counting(MemoryFileState):
+        calls = 0
+
+        def inherit(self, rule_id, parent_id, until):
+            Counting.calls += 1
+            return MemoryFileState.inherit(self, rule_id, parent_id, until)
+
+    state = Counting()
+    assert run(store, state, "uid-a") == (False, 6)
+    origins = copy_of("uid-a", ticks.time())
+    for _ in range(3):
+        assert run(store, state, "uid-b", origins) == (False, 0)
+    assert Counting.calls == 1
+
+
+def test_a_copy_of_an_index_the_rule_was_never_bound_to_is_a_new_index(store, state, ticks):
+    assert run(store, state, "uid-a") == (False, 6)
+    assert run(store, state, "uid-b", copy_of("uid-x", ticks.time())) == (True, 6)
+    assert "copies" not in state.get("r1", BINDING_KEY, "").pending
+
+
+def test_a_copy_with_nothing_written_down_for_its_origin_by_then_starts_over(
+        store, state, ticks):
+    """Everything the rule wrote down is from after the copy was made: none of it is
+    in the copy, and the rule says that it reads every object again."""
+    before = ticks.time()
+    assert run(store, state, "uid-a") == (False, 6)
+    assert run(store, state, "uid-b", copy_of("uid-a", before)) == (True, 6)
+    assert run(store, state, "uid-b", copy_of("uid-a", before)) == (False, 0)
+
+
+def test_an_index_that_is_created_now_is_no_copy(store, state, ticks):
+    assert run(store, state, "uid-a") == (False, 6)
+    assert run(store, state, "uid-b", copy_of("uid-a", ticks.time()), created=True) == (True, 6)
+
+
+@pytest.mark.parametrize("origins", [
+    "uid-a", [None], ["uid-a"], [{"uid": "uid-a"}], [{"uid": "uid-a", "at": "now"}],
+    [{"uid": "uid-a", "at": True}], [{"at": 5000.0}],
+    [{"uid": 5, "at": 5000.0}, {"uid": "uid-a", "at": 5000.0}]],
+    ids=["a text", "nothing", "a list of texts", "no time", "a text for the time",
+         "a truth for the time", "no index", "one that cannot be read before a good one"])
+def test_origins_that_cannot_be_read_name_no_origin(store, origins):
+    state = MemoryFileState()
+    assert run(store, state, "uid-a") == (False, 6)
+    assert run(store, state, "uid-b", origins) == (True, 6)
+
+
+def test_a_state_that_cannot_hand_records_on_lets_the_copy_start_over(store, ticks):
+    class GetAndPut(object):
+        def __init__(self):
+            self.rows = MemoryFileState()
+
+        def get(self, rule_id, key, etag):
+            return self.rows.get(rule_id, key, etag)
+
+        def put(self, record):
+            self.rows.put(record)
+
+    state = GetAndPut()
+    assert run(store, state, "uid-a") == (False, 6)
+    assert run(store, state, "uid-b", copy_of("uid-a", ticks.time())) == (True, 6)
+    assert run(store, state, "uid-a") == (False, 0)
+
+
+def test_inherit_gives_a_rule_the_records_of_another_up_to_a_moment(state, ticks):
+    from trailgrep.ingest.runner import DONE, FAILED, PARTIAL, FileRecord
+
+    def record(rule_id, key, status=DONE, **fields):
+        state.put(FileRecord(rule_id=rule_id, key=key, etag="e1", status=status, **fields))
+        return state.get(rule_id, key, "e1")
+
+    done = record("r1", "a", events=5, raw_bytes=70, bad_records=1, rejected=2)
+    failed = record("r1", "b", FAILED, events=3, error="cut short", attempts=2)
+    waiting = record("r1", "c", events=4, pending={"request": {"index": "trail"}, "end": 9,
+                                                   "rejected": 0})
+    record("r1", BINDING_KEY, pending={"index_uid": "uid-a", "generation": 0})
+    until = ticks.time()
+    record("r1", "d", events=1)                          # written after that moment
+    own = record("r1@1", "b", events=8)                  # the heir has one of its own
+    record("other", "e", events=1)                       # another rule's
+
+    assert state.inherit("r1@1", "r1", until) == 2
+    got = state.get("r1@1", "a", "e1")
+    assert (got.status, got.events, got.raw_bytes, got.bad_records, got.rejected,
+            got.updated_at) == (DONE, 5, 70, 1, 2, done.updated_at)
+    assert state.get("r1@1", "b", "e1") == own           # kept as it was
+    held = state.get("r1@1", "c", "e1")
+    assert (held.status, held.events, held.pending, held.updated_at) == (
+        PARTIAL, 4, None, waiting.updated_at)            # the receipt is of the other index
+    assert state.get("r1@1", "d", "e1") is None and state.get("r1@1", "e", "e1") is None
+    assert state.get("r1@1", BINDING_KEY, "") is None    # what the rule is bound to stays
+    assert state.get("r1", "b", "e1") == failed and state.get("r1", "c", "e1") == waiting
+
+    assert state.inherit("r1@1", "r1", until) == 0       # again: nothing is missing
+    assert state.inherit("r1@1", "r1", ticks.time()) == 1    # later: the one from after
+    assert state.inherit("r1@2", "nobody", until) == 0
+
+
+def test_what_an_engine_could_not_be_told_is_kept_beside_the_records(state):
+    from trailgrep.ingest.runner import note_origins, noted_origins
+    assert noted_origins(state, "uid-b") == [] and noted_origins(state, None) == []
+    note_origins(state, "uid-b", copy_of("uid-a", 5000.0))
+    assert noted_origins(state, "uid-b") == copy_of("uid-a", 5000.0)
+    assert noted_origins(state, "uid-a") == []
+    note_origins(state, "uid-b", copy_of("uid-c", 6000.0))   # told again: in its place
+    assert noted_origins(state, "uid-b") == copy_of("uid-c", 6000.0)
+    assert state.get("r1", "uid-b", "") is None          # it is no record of a rule

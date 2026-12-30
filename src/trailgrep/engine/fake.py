@@ -75,7 +75,7 @@ import uuid
 from .. import searchlimits
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from .contract import exact_total
+from .contract import checked_origins, exact_total
 from . import (DEFAULT_PROFILE, INDEX_NAME, INDEX_PREFIX, MAX_PAGE, PROFILES, EngineError,
                IndexCaps, caps_for, has_column, weakest_caps, with_time_range)
 from ..core.flatten import (ALL_FIELD, LONG_FIELD, all_values, flatten, is_long_value,
@@ -1204,6 +1204,9 @@ class FakeEngine(object):
         #: What `index_uid` answers for each index: made when the index is first asked
         #: about, forgotten when it is deleted.
         self._uids: Dict[str, str] = {}
+        #: What `index_origins` answers for each index that was told: forgotten when
+        #: the index is deleted.
+        self._origins: Dict[str, List[Dict[str, Any]]] = {}
         self._seq = 0
         #: True models how Quickwit 0.9.3 reads a fractional `range` bound on a column of
         #: whole numbers. Off by default: the fake then compares numbers exactly.
@@ -1281,6 +1284,20 @@ class FakeEngine(object):
             raise EngineError("index %r not found" % (INDEX_PREFIX + name,), status=404)
         return self._uids.setdefault(name, uuid.uuid4().hex)
 
+    def index_origins(self, name: str) -> List[Dict[str, Any]]:
+        """The indexes this one is a copy of, nearest first, as `set_index_origins`
+        was told; empty for an index that was not copied."""
+        if self._check_name(name) not in self._indexes:
+            raise EngineError("index %r not found" % (INDEX_PREFIX + name,), status=404)
+        return [dict(entry) for entry in self._origins.get(name, [])]
+
+    def set_index_origins(self, name: str, origins: List[Dict[str, Any]]) -> None:
+        """Remember which indexes this one is a copy of."""
+        kept = checked_origins(origins)
+        if self._check_name(name) not in self._indexes:
+            raise EngineError("index %r not found" % (INDEX_PREFIX + name,), status=404)
+        self._origins[name] = kept
+
     def set_caps(self, name: str, caps: IndexCaps) -> None:
         """Give an empty index other capabilities, for example `long_paths=False` for an
         index made before `_long` existed. Only the fake has this."""
@@ -1296,6 +1313,7 @@ class FakeEngine(object):
         del self._indexes[name]
         self._caps.pop(name, None)
         self._uids.pop(name, None)
+        self._origins.pop(name, None)
 
     def health(self) -> bool:
         return True

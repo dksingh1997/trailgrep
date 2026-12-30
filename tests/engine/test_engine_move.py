@@ -15,7 +15,7 @@ from trailgrep.engine.move import (MoveError, move_all, move_index, plan_move, s
 
 READS = ("search", "list_indexes", "health", "index_exists", "index_caps", "field_types",
          "retention", "commit_timeout", "describe", "splits", "delete_tasks",
-         "count_delete_query")
+         "count_delete_query", "index_uid", "index_origins", "commits_immediately")
 
 
 class ReadOnly(object):
