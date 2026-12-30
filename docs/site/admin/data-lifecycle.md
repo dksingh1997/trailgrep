@@ -662,6 +662,12 @@ sensitive value, for example a leaked key, restrict who holds `audit:read`.
   an hour only, and a person has to look at the engine.
 - **Events cannot be deleted from the built-in indexes** `_audit`, `_usage` and
   `_detections` (409 `builtin_index`). They are the record of what happened here.
+- **The retention of the built-in indexes cannot be changed through the API.**
+  `PATCH /v1/indexes/_audit` with `retention_days` is refused with 409
+  `builtin_index`, and so it is for `_usage` and `_detections`: a period removes
+  events as surely as a deletion, a little later. How long they keep events is the
+  `sysindex` setting, which applies when an index is created. Their description can
+  still be changed.
 - **Source files are never touched.** Objects in your S3 buckets, messages in your
   queues and logs at a vendor are yours. A deletion removes events from the index
   only; a backfill of the same objects brings them back.
