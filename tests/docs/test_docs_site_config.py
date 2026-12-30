@@ -125,6 +125,10 @@ READ_ELSEWHERE = {
     "TRAILGREP_INGEST_WORKERS": "trailgrep/cli/commands/node.py",
     # How often an ingest node starts a worker process again that was killed.
     "TRAILGREP_INGEST_WORKER_RESTARTS": "trailgrep/cluster/ingestnode.py",
+    # Whether a node asks the index about a part it has nothing written down about,
+    # and how many file names one such question holds.
+    "TRAILGREP_INGEST_CHECK_INDEX": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_INGEST_CHECK_FILES": "trailgrep/cluster/writerlimits.py",
     # Whether an ingest node takes files whatever their names, when `--all-files` is
     # not given.
     "TRAILGREP_INGEST_ALL_FILES": "trailgrep/cli/commands/node.py",

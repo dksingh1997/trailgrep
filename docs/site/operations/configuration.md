@@ -392,6 +392,9 @@ The [production checklist](production-checklist.md) and the
   file waits before it is read again after the store failed, first and at most.
   `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` (3,600, from 0 to 604,800) is the
   time over which a node counts the worker processes it started again.
+  `TRAILGREP_INGEST_CHECK_INDEX` (1, from 0 to 2) and `TRAILGREP_INGEST_CHECK_FILES`
+  (1,000, from 1 to 10,000) say when and how a part with nothing written down is
+  checked against the index before it is read. A node checks them when it starts.
   [Run on several machines](several-machines.md) has the table of them, under
   "Writer readiness and resource limits".
 - There is no setting for the number of worker threads.

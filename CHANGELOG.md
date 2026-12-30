@@ -50,8 +50,38 @@ First public version. Everything below is new.
   release of Trailgrep. Stop every node of a job before you upgrade them, and do not
   start an earlier release on the job again.
 - A part that an earlier release has ingested is bound to its index the first time a
-  node of this release opens it, before anything more is ingested. Upgrade while the
-  job folder is intact: one that is lost before that first start looks like a new job.
+  node of this release opens it, before anything more is ingested.
+- A job whose progress is lost is not taken for a new job. Before a node reads the
+  first file of a part that the job has nothing written down about, it asks the index
+  for events of the part's files, and ingests nothing more when the index holds some.
+  That stops what no record inside the index stops: a job of an earlier release that
+  lost its folder, its `parts/` or its `job.json` before this release first opened
+  it, a job on an index without receipts, and a job on another engine. Such a job
+  used to read every file again and store every event twice. The message names one
+  of the files and the ways on: put the folder back, or start over with `--forget`.
+  The question searches every segment for each name, so it is asked only where
+  nothing else can tell: a job that this release started on an index with receipts
+  is refused by its records with the index and is not asked about. With
+  `TRAILGREP_INGEST_CHECK_INDEX=2` a node asks always, which also refuses a second
+  job over files that another job has ingested into the same index and sees the
+  one loss the default does not: the whole folder of a job of an earlier release
+  on an index with receipts. `0` leaves the question out, and
+  `TRAILGREP_INGEST_CHECK_FILES` (1000, from 1 to 10000) is how many file names
+  one question holds. A value that cannot be read stops the node when it
+  starts.
+- A merge that fails no longer fails the request that set it off. The built-in engine
+  tidies an index after a request has stored its events: it merges small segments,
+  removes replaced ones, writes the commit record and the footers object. A tidy that
+  failed with anything the engine did not expect (a disk without room for the merged
+  segment, a chunk that cannot be read, a merge that ran out of memory) came out of
+  the request, and whoever had sent the events sent them again: a file run, a pulled
+  or pushed connection, a stream, a backfill and the built-in indexes stored them
+  twice, and an ingest node that tidies before its requests answer stored one request
+  five times and gave up. The request now answers with what it stored. The failed
+  round is
+  counted in `trailgrep_writer_maintenance_failures_total`, which ingest nodes and
+  the server report from zero and the dashboard charts, the log says it once for each
+  kind of failure and once when it is over, and the next round tries again.
 - A node of an earlier release that was still running during the upgrade can write to
   a part afterwards. The nodes of this release then stop at that part, and nothing was
   lost. With the writers stopped, delete the part's `*.checkpoint.*` objects and the

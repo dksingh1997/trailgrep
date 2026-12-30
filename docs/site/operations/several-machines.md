@@ -267,6 +267,8 @@ Set the following environment variables before starting the writer.
 | `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
 | `TRAILGREP_MERGE_MEMORY_FACTOR` | 6 | How many times the bytes it reads an automatic merge is taken to need in memory, from 0 to 1024. A merge reads no more segments than fit in what the writer may still use below `TRAILGREP_PRESSURE_MEMORY_PERCENT` of its memory limit, and several smaller merges are made where more have gathered. The segment count above does not override it. Zero sizes no merge by memory |
 | `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input, and take it from the engine's cache of the bucket when that holds enough. Zero disables the fixed reserve only |
+| `TRAILGREP_INGEST_CHECK_INDEX` | 1 | When a worker asks the index for events of the files of a part before it reads the first of them, if the job has nothing written down about that part. The node ingests nothing more when the index already holds such events. `0` never asks. `1` asks where the records a job keeps with its index cannot tell: on another engine than the built-in one, on an index without receipts, and for a job that an earlier release started. `2` asks always. Any other value stops the node when it starts. See "A part with nothing written down" below |
+| `TRAILGREP_INGEST_CHECK_FILES` | 1000 | File names in one such question, from 1 to 10000 |
 | `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |
 | `TRAILGREP_METRICS_TOKEN` | Unset | A dedicated bearer token of at least 16 printable ASCII characters. When unset, the writer refuses metrics requests |
 
@@ -338,6 +340,12 @@ merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
 in the environment of a node to have its workers tidy before each request answers, as
 the server does. A value other than `1` or `0` stops the node when it starts.
 
+A round of this tidying that fails does not fail the request, on the thread of the
+worker or before the request answers: the request has stored its events and says so,
+and nothing is sent again. The round is counted in
+`trailgrep_writer_maintenance_failures_total`, the log of the worker says it once, and
+the next round tries again. See [Metrics](metrics.md).
+
 Every node of a job has to be started with the same path, source type, index and
 number of parts. A node that is started with other ones under the same job name stops
 with a message that says which one differs. `--all-files` is not one of them: nodes
@@ -370,8 +378,12 @@ before you upgrade them, and do not start an earlier release on the job again.
 The first start of this release also writes the record for every part that an
 earlier release has ingested, before it ingests anything more. From then on a job
 folder that is lost or put back from another copy stops the nodes instead of
-ingesting every file again. A job folder that is lost before that first start
-cannot be told from a new job, so upgrade while the job folder is intact.
+ingesting every file again. A job folder that is lost before that first start has no
+such record. The nodes are stopped by the index itself then, which holds events of
+the files: "A part with nothing written down" below has what they say and the ways
+on. A job folder that is put back from an older copy before that first start is only
+seen for the parts the copy has nothing about, so upgrade while the job folder is
+intact.
 
 A node of an earlier release that was still running during the upgrade is not held
 off: it read the job before. When such a node wrote to a part afterwards, the nodes
@@ -394,6 +406,59 @@ folder or the index was restored from a copy, restore both from the same snapsho
 instead, as [Backup and restore](backup-and-restore.md) says. Do not use `--forget`
 for this: the nodes would read every file again, and every event that is in the
 index would be stored a second time.
+
+### A part with nothing written down
+
+A part that the job has nothing written down about is not taken for a new one on that
+alone. What a job wrote down can be lost, or be put back from a copy that is older than
+the index, and then nothing in the job says that its files are in the index already.
+So before a worker reads the first file of such a part, it asks the index whether it
+holds events of the part's files, `TRAILGREP_INGEST_CHECK_FILES` names in one search.
+When it does, the node ingests nothing more, ends with status 1 and says:
+
+```text
+The node stopped: the index trail already holds 80 events of files of part 0 that the ingest job trail-job has nothing written down about (trail/2026/12/00/file-000.json.gz is one): what the job wrote down was lost or put back from a copy that is older than the index, or a job of another name has ingested these files. The node ingests nothing more, because every such event would be stored twice. To go on where the job stood, stop its nodes and put what it wrote down (_ingest/trail-job) back as it was when the index was last written; to start over instead, stop the nodes of the job, forget what it wrote down (`trailgrep node ingest` with the same arguments and --forget) and start them again: every file is then read again, and the events the index still holds of them are stored a second time unless the index is deleted first. To leave this question out, start the nodes with TRAILGREP_INGEST_CHECK_INDEX=0.
+```
+
+There are three ways on.
+
+- Put the folder of the job back as it was when the index was last written. The nodes
+  go on after the files that are written down, and no event is stored twice.
+- Run the command once with `--forget` and start the nodes again. They read every
+  file again. The events the index held when the job was forgotten do not stop them,
+  and are in the index twice afterwards unless you delete the index first.
+- Start the nodes with `TRAILGREP_INGEST_CHECK_INDEX=0`. No worker asks, and a part
+  with nothing written down is read from its start. This is for a second job that is
+  meant to ingest files which another job has ingested into the same index.
+
+The question is asked only where nothing else can tell. A job that this release
+started on an index of the built-in engine with receipts keeps a record of every part
+with the index, and that record refuses a part whose state is gone: such a job is not
+asked about, and a second job of another name over the same files ingests them. The
+question is asked on another engine, on an index without receipts, and for a job that
+an earlier release started or whose `job.json` was lost. It searches every segment of
+the index for each name, about a third of a millisecond of processor time for one name
+and one segment, which is hours for a new source of 100,000 files on an index of
+several thousand segments. `TRAILGREP_INGEST_CHECK_INDEX=2` asks always, and then
+also stops a second job over files the index holds. Use it for the first start after
+the whole folder of a job of an earlier release was lost: nothing is left then that
+says the job is an older one, and the default does not ask.
+
+When the index holds nothing of the files, the worker writes the first checkpoint of
+the part before it sends its first request. From then on the part has something
+written down and is not asked about again, also not for the files that arrive later.
+A job of this release on a chunk index with receipts does not depend on the question:
+each of its parts keeps a record inside the index, as the paragraphs above say. The
+question is what stops a job of an earlier release that lost its folder before this
+release first opened it, a job on an index without receipts, and a job on an engine
+other than the chunk engine.
+
+One case looks the same and is none: a node of an earlier release that was killed
+during the very first request of a part, after the engine stored the request and
+before the node wrote anything down. The index then holds events of the part and the
+job has nothing written down about it. Start the nodes once with
+`TRAILGREP_INGEST_CHECK_INDEX=0`: they read the part from its start, and that one
+request is in the index twice, as it would have been before.
 
 ## When a node fails
 
@@ -426,7 +491,9 @@ index would be stored a second time.
 | The commit record of an index is lost, or the index was copied without it | Searches of that index fail and say so. Put the record back from a copy. `trailgrep engine repair --index NAME` stops and changes nothing; with `--without-record` it writes a record from the segments that are stored, which can bring back events that were deleted |
 | An index is deleted and created again while a search node keeps its listing of it | The node asks for the commit record of its listing by name, finds it gone, and lists the new index |
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
+| What a job wrote down is lost while the index holds its events: the job folder, its `parts/` or its `job.json` | The nodes ingest nothing and end with status 1. A job of this release on a chunk index with receipts says `ingest checkpoint does not match the index` or `missing job for established ingest checkpoint`, by the record its parts keep inside the index. Any other job says that the index `already holds` events of files it has `nothing written down about`: a worker asks the index before it reads the first file of such a part (`TRAILGREP_INGEST_CHECK_INDEX`). Put the folder back as it was when the index was last written. `--forget` starts over, and stores the events the index still holds a second time |
 | The job folder or the index is put back from a copy that is older than the other | The nodes ingest nothing for that part. The command prints `The node stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the job and index from the same snapshot.` and ends with status 1. Under `Restart=on-failure` the unit starts again every 5 seconds and stops the same way, so stop it. Restore the job and the index from the same snapshot and start the nodes again. `--forget` is not the way back: the nodes would read every file again and every event in the index would be stored a second time |
+| A merge or another part of the tidying fails after a request stored its events, for example on a disk without room for the merged segment | The request answers with what it stored, and nothing is sent again. The round is counted in `trailgrep_writer_maintenance_failures_total` and the log says it once. The next round tries again. Until one goes through, small segments gather and searches open more of them |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter, also when the bucket or the engine cannot be reached while a worker starts: the worker says so on the standard error, asks again until it can and is not ready meanwhile. A worker of a node without `--watch` that cannot start ends, and the node ends with status 1. A worker that the job refuses (other settings, another release, an index that is not the one the job ingested into) ends and is not started again: a node that watches says why, goes on with the workers it has, is not ready and ends with status 1 |
 | A worker process of an ingest node is killed, as the system does to a process that takes too much memory, or a worker of a node that watches ends on its own with a failure (it leaves with status 75) | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) in `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` (3,600) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. A node that has started as many as it may says so, goes on with the workers it has and is not ready. It starts the missing worker when one of those starts is long enough ago, and ends with status 1 when it is still short of a worker at its end. A node none of whose workers runs, and that may start none, ends with status 1 |

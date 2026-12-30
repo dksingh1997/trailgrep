@@ -29,6 +29,8 @@ OBJECT_RETRY_MAX = "TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS"
 #: The seconds over which a node counts the worker processes it started again
 #: (`ingestnode.RESTARTS_VARIABLE` is how many it may start in that time).
 RESTART_WINDOW = "TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS"
+CHECK_INDEX = "TRAILGREP_INGEST_CHECK_INDEX"
+CHECK_FILES = "TRAILGREP_INGEST_CHECK_FILES"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -78,6 +80,21 @@ def restart_window() -> int:
     itself. 0: every start counts for as long as the node runs, as before 30 December
     2026."""
     return _number(RESTART_WINDOW, 3600, 0, 604800)
+
+
+def check_index() -> int:
+    """When the holder of a part that the job has nothing written down about asks
+    the index for events of its files before it reads them
+    (`ingestnode.Claimer._not_in_index`), and ingests nothing of a part whose files
+    the index already holds. 0: never. 1, the default: where the records the job
+    keeps with its index cannot tell (`Claimer._records_tell`). 2: always, which
+    also stops a second job over files the index holds."""
+    return _number(CHECK_INDEX, 1, 0, 2)
+
+
+def check_files() -> int:
+    """How many file names one such question to the index holds."""
+    return _number(CHECK_FILES, 1000, 1, 10000)
 
 
 def _locations(destination: Any, state: Any) -> Iterable[str]:

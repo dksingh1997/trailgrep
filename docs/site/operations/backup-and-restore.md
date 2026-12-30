@@ -362,10 +362,19 @@ protection the first time a writer of this release starts on it: for each part
 with ingested files the writer saves a record in the index, and then a
 checkpoint that names it, before it ingests anything more. It does that also
 when nothing is left to ingest. If both the index-side record and all progress
-are absent, the writer cannot distinguish a damaged restore from a new job. That
-is the case for a job of an earlier release whose progress is lost before a
-writer of this release has started on it once. Keep the independent inventory
-and verify it before starting writers.
+are absent, nothing in the job tells a damaged restore from a new job. That is
+the case for a job of an earlier release whose progress is lost before a writer
+of this release has started on it once, for a job on an index without receipts
+and for a job on another engine. A writer therefore asks the index before it
+reads the first file of a part it has nothing written down about, and stops with
+`StaleJob` when the index already holds events of the part's files. After the
+whole folder of a job of an earlier release was lost, start the nodes once with
+`TRAILGREP_INGEST_CHECK_INDEX=2`: nothing is left that says the job is an older
+one, and the default asks only where it can see that.
+[Several machines](several-machines.md) has the message and the ways on. The
+question does not see a part whose progress was put back from an older copy and
+still names some of its files. Keep the independent inventory and verify it
+before starting writers.
 
 One refusal is not a damaged restore. A writer of an earlier release that was
 still running while the job was upgraded can write to a part afterwards. Writers

@@ -37,7 +37,7 @@ _COUNTERS = {
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
     "node_metric_worker_errors_total", "node_scrape_disconnects_total",
     "node_tls_handshake_failures_total",
-    "writer_merges_deferred_total",
+    "writer_merges_deferred_total", "writer_maintenance_failures_total",
     "writer_chunks_created_total", "writer_segments_created_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
     "search_moved_chunks_total", "search_local_fallback_chunks_total",
@@ -261,6 +261,10 @@ def snapshot(role: str) -> list:
         events.setdefault("node_tls_handshake_failures_total", {}).setdefault((), 0)
     if role in ("reader", "planner"):
         events.setdefault("search_rejected_total", {}).setdefault((), 0)
+    if role in ("writer", "planner"):
+        # Both write indexes and tidy them. A round that fails is rare: without a
+        # zero its first failure would be the first sample.
+        events.setdefault("writer_maintenance_failures_total", {}).setdefault((), 0)
     if role == "planner":
         # Chunks the planner reads itself are rare: without a zero the first of them
         # would be the first sample, and an increase needs one before it.

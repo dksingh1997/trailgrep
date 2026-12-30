@@ -370,6 +370,7 @@ def as_the_release_before(tmp_path):
     chunks = tmp_path / "chunks"
     root = chunks / "_ingest" / JOB
     job = json.loads((root / "job.json").read_text(encoding="utf-8"))
+    job.pop("records", None)        # it did not say that its parts keep records
     (root / "job.json").write_text(json.dumps(dict(job, v=2), sort_keys=True),
                                    encoding="utf-8")
     for path in sorted((root / "parts").iterdir()):
@@ -1528,7 +1529,10 @@ def test_a_holder_writes_its_own_index_record_before_its_first_checkpoint(tmp_pa
     _ingest_batches(tmp_path, 1, settings)
     assert order[0] == ("index", "0000000001", ingestnode.NOTHING)
     assert order[1][:2] == ("state", "0000000001")
-    assert order[2][0] == "index" and order[2][2].startswith(b"pending/")
+    # That was the first checkpoint of the part, written before its first request
+    # (`_PartState.begin`). The one of the request follows, and then its record.
+    assert order[2][:2] == ("state", "0000000001")
+    assert order[3][0] == "index" and order[3][2].startswith(b"pending/")
     del order[:]
     assert _holder(settings, clock)["events"] == BATCH
     kind, generation, value = order[0]

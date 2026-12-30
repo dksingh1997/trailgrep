@@ -244,6 +244,19 @@ other file stays ready meanwhile. `trailgrep node status` counts the files that
 wait under `to retry`. Reads that failed because a file is damaged are not counted
 here; such a file is given up after three reads and stays under `failed`.
 
+`trailgrep_writer_maintenance_failures_total` counts rounds of index maintenance that
+failed after a request had stored its events: the merge of small segments, the
+removal of replaced ones, the commit record or the footers object. The request
+still answers with what it stored, so nothing is sent again and no event is stored
+twice. The log names the index and the failure once for each kind of failure, and
+says when a round has done its work again. The next round, after the next request
+or at the hourly retention run, tries again. A count that keeps rising means small
+segments gather and searches open more of them: look for a disk without room for a
+merged segment or for a segment that cannot be read. A round that another writer
+got in the way of, or that the store did not answer, is not counted. The lock and
+storage counters show those. Ingest nodes and the server report the counter, from
+zero. The dashboard charts it beside the chunks and segments made.
+
 A timed-out writer probe can disconnect before the node sends its reply.
 `trailgrep_node_scrape_disconnects_total` counts these broken or reset
 connections. Compare the counter with scrape failures and node pressure.
