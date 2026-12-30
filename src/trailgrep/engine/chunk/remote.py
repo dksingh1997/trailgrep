@@ -1775,6 +1775,8 @@ class IndexBucket(IndexFolder):
         #: under the name of the settings when `create` was done with it, which the
         #: first settings may be written on (`write_meta`). Empty: none was there.
         self._fence = b""
+        #: And its first commit record, by name, with the identity it is for (`start`).
+        self._first: Optional[Tuple[str, Optional[str]]] = None
 
     # -- settings ----------------------------------------------------------------
 
@@ -2230,7 +2232,8 @@ class IndexBucket(IndexFolder):
         that the bucket finishes late, after its sender gave up and someone else
         changed the settings, is refused there and does not put the old settings back.
         When the settings are no longer what was read this raises, and nothing was
-        written. A store that cannot write on a condition is written to as it is.
+        written. A store that cannot write on a condition is written to as it is; its
+        first settings are written between two looks, which is said where it is done.
 
         Where an index of the name was deleted, its mark has the name (`destroy`):
         the first settings are then written on that mark only, so of two requests
@@ -2282,20 +2285,104 @@ class IndexBucket(IndexFolder):
                               "was not written. Run it again: it starts from the settings "
                               "as they are now." % (self.name,), status=409)
         if done is None:
-            if new:
-                # A store that cannot write on a condition: a look, then the write.
-                # A check and not a guarantee, as the lease is on such a store.
-                try:
-                    there = self.bucket.get(key)
-                except (FileNotFoundError, EngineError):
-                    there = b""
-                if there and there != data and not is_gone(there):
-                    self.refresh()
-                    return False
+            # A store that cannot write on a condition. Its first settings are
+            # written as its lease is taken: a look, the write, the settle time of
+            # the lease, a second look. Settings of another creator at either look:
+            # that index is the index, and it is not replaced. Of two creators one
+            # index is left, and both have it, as long as neither is held up for
+            # longer than the settle time between a look and the write after it,
+            # which is as far as the lease of such a store holds. One that is held
+            # up for longer writes last and its settings stand: the other was told
+            # that it made the index, and what it stored since is not read.
+            # There was one look, before the write, and when it failed the settings
+            # were written all the same, over whatever was there.
+            if new and self._settled(key, data) is False:
+                return False
             self.bucket.put(key, data)
+            if new and not self._stand(key, data):
+                return False
         self._settings = (time.monotonic(), text, "")
         self._forget()
         return True
+
+    def _stand(self, key: str, data: bytes) -> bool:
+        """After the write of the first settings on a store that cannot write on a
+        condition: wait for the settle time of the lease, make sure of the first
+        commit record (`_keep_first`) and look again. False: the settings of another
+        creator are there now. Nothing there: a deletion took them away, or the
+        request of one that arrived late, and this raises the 409 that starts the
+        creation over. A look that fails raises too, and says that the settings
+        were written."""
+        if self.bucket.settle > 0:
+            time.sleep(self.bucket.settle)
+        self._keep_first()
+        try:
+            mine = self._settled(key, data)
+        except EngineError as err:
+            if err.status is not None:
+                raise
+            raise EngineError("chunk engine: the first settings of the index %s were "
+                              "written, and it could not be found out whether they stand "
+                              "(%s). Run the call again: it goes on with the index that is "
+                              "there." % (self.name, err))
+        if mine is None:
+            self.refresh()
+            raise self._overtaken()
+        return mine
+
+    def _settled(self, key: str, data: bytes) -> Optional[bool]:
+        """For the first settings on a store that cannot write on a condition: what
+        has their name, asked as the settings are (`store.asked`). True: `data`,
+        these settings. False: the settings of another creator. None: nothing, or
+        the mark this creator knows (`_fence`), which is what they are written on. A
+        mark it does not know raises a 409, as in `write_meta`. A look that fails
+        raises: nothing is concluded from it."""
+        try:
+            there = bytes(asked(key, self.bucket.get, "the settings of the index %s cannot "
+                                "be read" % (self.name,), self._lists_settings))
+        except FileNotFoundError:
+            there = b""
+        if there == data:
+            return True
+        if not there or there == self._fence:
+            return None
+        self.refresh()
+        if is_gone(there):
+            raise self._overtaken()
+        return False
+
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
+        """`IndexFolder.start`. Which record it wrote is kept for `_keep_first`."""
+        self._first = None
+        record, older = super().start(uid)
+        self._first = (record, uid)
+        return record, older
+
+    def _keep_first(self) -> None:
+        """On a store that cannot write on a condition, when the first settings of
+        this creator may stand: store its first commit record again when it is gone.
+
+        A creator that finds a commit record and no settings removes the record as
+        what an unfinished creation left (`create`). Where a store writes on a
+        condition it puts a mark in the place of the settings first, and the
+        settings of the creation it took for unfinished are refused. Here there is
+        no such mark: that creation wrote its settings, the other creator found
+        them and withdrew, and the index had settings and no record. The name of
+        the record is of this creation alone, so writing it again takes the place
+        of nothing. When it cannot be told whether the record is there it is
+        written too, which changes nothing when it was."""
+        first = self._first
+        if first is None:
+            return
+        key = self.prefix + first[0]
+        try:
+            self.bucket.get(key)
+            return
+        except (FileNotFoundError, EngineError):
+            pass
+        record = Commit(number_of(first[0]) or 1, first[1], {}, (), time.time(), self._owner)
+        self.bucket.put(key, record.pack())
+        self._forget()
 
     # -- the lock ----------------------------------------------------------------
 

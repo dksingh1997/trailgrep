@@ -268,7 +268,7 @@ def whole(spot, creator):
 
 
 @pytest.mark.parametrize("before", ["nothing", "a deleted index"])
-@pytest.mark.parametrize("kind", ["bucket", "lake"])
+@pytest.mark.parametrize("kind", ["bucket", "lake", "plain"])
 def test_settings_are_not_written_on_the_mark_of_another_creator(tmp_path, monkeypatch, kind,
                                                                  before):
     """A creator in a bucket that finds a commit record and no settings takes it for
@@ -278,7 +278,11 @@ def test_settings_are_not_written_on_the_mark_of_another_creator(tmp_path, monke
     was removed was still at work here (it counts a lease as its own that has ended
     for the other one), and wrote its settings on the mark that was to keep them
     out: the index had settings and no commit record, and every search called it
-    damaged."""
+    damaged.
+
+    A store that cannot write on a condition (`plain`) gets no mark. There the
+    record was removed and the settings were written all the same, with the same
+    end. Now the creator whose settings stand stores its record again."""
     spot = Spot(tmp_path, kind)
     if before != "nothing":
         deleted(spot)
@@ -431,6 +435,165 @@ def test_two_creators_that_write_on_one_mark_end_with_one_index(tmp_path, monkey
     first.create_index("t")
     assert state["fired"] and first.index_uid("t") == second.index_uid("t")
     whole(spot, second)
+
+
+# ------------------------------------- a store that cannot write on a condition
+
+
+@pytest.mark.parametrize("exist_ok", [True, False])
+def test_a_creator_whose_first_settings_are_replaced_has_the_index_that_stands(
+        tmp_path, monkeypatch, exist_ok):
+    """Two creators look for settings, find none, and write theirs: the ones that
+    are written last stand. The creator that wrote first did not look again. It
+    took itself for the one that made the index, and it had removed the commit
+    record of the other one as what an unfinished creation left: the index had
+    settings and no commit record."""
+    spot = Spot(tmp_path, "plain")
+    first, second = spot.open(), spot.open()
+    one_put, two_put = first.bucket.put, second.bucket.put
+    looked, written, replaced = threading.Event(), threading.Event(), threading.Event()
+    told = []
+
+    def second_writes_last(key, data):
+        # The second creator has looked. It writes when the first one has written.
+        if not key.endswith(store.META_FILE) or looked.is_set():
+            return two_put(key, data)
+        looked.set()
+        assert written.wait(30)
+        two_put(key, data)
+        replaced.set()
+
+    def first_writes(key, data):
+        one_put(key, data)
+        if key.endswith(store.META_FILE) and not written.is_set():
+            # ...and the first one goes on when its settings are replaced.
+            written.set()
+            assert replaced.wait(30)
+
+    def create_second():
+        try:
+            second.create_index("t")
+        except Exception as err:  # noqa: BLE001 - whatever it is, the test says it
+            told.append(err)
+        finally:
+            looked.set()
+            replaced.set()
+
+    monkeypatch.setattr(second.bucket, "put", second_writes_last)
+    monkeypatch.setattr(first.bucket, "put", first_writes)
+    worker = threading.Thread(target=create_second)
+    worker.start()
+    try:
+        assert looked.wait(30)
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            if exist_ok:
+                first.create_index("t")
+            else:
+                with pytest.raises(EngineError) as late:
+                    first.create_index("t", exist_ok=False)
+                assert late.value.status == 400 and "already exists" in str(late.value)
+    finally:
+        written.set()
+        worker.join(60)
+    assert not worker.is_alive() and not told, "the second creator failed: %s" % (told,)
+    assert first.index_uid("t") == second.index_uid("t")
+    whole(spot, second)
+
+
+@pytest.mark.parametrize("answer", ["an error", "no such object"])
+def test_first_settings_do_not_replace_settings_that_one_look_did_not_show(
+        tmp_path, monkeypatch, answer):
+    """Such a store is looked at before the first settings are written. That look
+    was one request. When it failed, or was answered "not there" for settings that
+    are there, the first settings were written over those of the index another
+    creator had made a moment before, and what that one had stored was not read
+    any more."""
+    spot = Spot(tmp_path, "plain")
+    first, second = spot.open(), spot.open()
+    read, state = first.bucket.get, {"armed": False, "fired": 0}
+
+    def meanwhile():
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            second.create_index("t")
+        assert second.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+        state["armed"] = True
+
+    def wrong(key):
+        if state["armed"] and not state["fired"] and key.endswith(store.META_FILE):
+            state["fired"] += 1
+            if answer == "an error":
+                raise EngineError("chunk engine: cannot read the settings: no answer in time")
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", key)
+        return read(key)
+
+    monkeypatch.setattr(first.bucket, "get", wrong)
+    inside(monkeypatch, first, "record", meanwhile)
+    if answer == "an error":
+        # Nothing is concluded from a look that failed, and nothing is written.
+        with pytest.raises(EngineError) as told:
+            first.create_index("t")
+        assert told.value.status is None and "no answer in time" in str(told.value)
+    else:
+        first.create_index("t")          # asked again: the index of the other one
+    assert state["fired"] == 1
+    uid = second.index_uid("t")
+    assert first.index_uid("t") == uid and spot.open().index_uid("t") == uid
+    assert ids(spot.open()) == ["1"], "what the other creator stored is not read"
+    assert all(name.endswith(uid) for name in spot.records())
+
+
+def test_first_settings_that_a_late_deletion_takes_away_are_written_again(tmp_path,
+                                                                          monkeypatch):
+    """Such a store deletes the settings of an index that is deleted, and a request
+    to delete an object deletes whatever has the name when the store gets to it. One
+    that arrives late takes the settings of the index that was made since. The
+    creator did not look after its write, and answered with an index that was not
+    there."""
+    spot = Spot(tmp_path, "plain")
+    deleted(spot)
+    creator = spot.open()
+    put, late = creator.bucket.put, []
+
+    def then_deleted(key, data):
+        put(key, data)
+        if key.endswith(store.META_FILE) and not late:
+            late.append(key)
+            creator.bucket.delete(key)   # the request of the deletion arrives now
+
+    monkeypatch.setattr(creator.bucket, "put", then_deleted)
+    creator.create_index("t")
+    assert late
+    whole(spot, creator)
+
+
+def test_a_second_look_that_fails_says_that_the_settings_were_written(tmp_path, monkeypatch):
+    """The look after the write fails. The call does not answer that it made the
+    index, and does not say that nothing was changed: the settings are written, the
+    first record is stored, and the next call finds the index."""
+    spot = Spot(tmp_path, "plain")
+    creator = spot.open()
+    put, read, state = creator.bucket.put, creator.bucket.get, {"written": False, "fired": 0}
+
+    def written(key, data):
+        put(key, data)
+        state["written"] = state["written"] or key.endswith(store.META_FILE)
+
+    def fails(key):
+        if state["written"] and not state["fired"] and key.endswith(store.META_FILE):
+            state["fired"] += 1
+            raise EngineError("chunk engine: cannot read the settings: no answer in time")
+        return read(key)
+
+    monkeypatch.setattr(creator.bucket, "put", written)
+    monkeypatch.setattr(creator.bucket, "get", fails)
+    with pytest.raises(EngineError) as told:
+        creator.create_index("t")
+    assert told.value.status is None and "were written" in str(told.value)
+    assert "no answer in time" in str(told.value) and state["fired"] == 1
+    creator.create_index("t")
+    whole(spot, creator)
 
 
 # ------------------------------------------------- a creation that is overtaken
