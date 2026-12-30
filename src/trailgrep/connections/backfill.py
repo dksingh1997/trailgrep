@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import BrokenExecutor
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -39,7 +40,8 @@ from .drafts import ACCOUNT_SECRETS
 from .errors import bad, conflict, not_found
 from .health import human_duration
 from .ingestrules import build_rule, compile_checked
-from .metering import Batch, claim, first_time, release, rfc3339, source_bytes
+from . import metering
+from .metering import Batch, rfc3339, source_bytes
 from .runtime import BUSY, ClaimedState, event_hook, explain
 
 ESTIMATE_OBJECTS = 200000              # objects counted before the estimate says "at least"
@@ -844,46 +846,77 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
         last_accept: List[Optional[float]] = [None]
         failure: List[Any] = []
 
-        # Where the meter keeps which requests are counted (`metering.first_time`):
-        # the state of the connection, or of the index rule when no connection has it.
-        ledger = connection_id or "index-rule:%s" % (rule_id,)
+        # The named parts whose names this run could not write down everywhere
+        # (`metering.write_down`): the name, and the records it is not in.
+        loose: Dict[str, Tuple[str, ...]] = {}
+        # The names this run wrote down last, so that none is written a second time.
+        written: "OrderedDict[str, bool]" = OrderedDict()
 
         def count(batch: Any) -> None:
-            index, events, size, rejected, newest, request = batch[:6]
-            # A request that was counted after the fact is one request for every
-            # chunk that asked about it, and for the live reader as well.
-            if request and not first_time(svc.state, ledger, request):
-                return
-            svc.worker.on_batch(connection_id, source_type,
-                                Batch(index, events, size, rejected, newest, []), None)
+            index, events, size, rejected, newest, key, void = batch[:7]
             with lock:
-                progress["events"] += events
-                progress["bytes"] += size
+                missing = loose.pop(key, ()) if key else ()
+            # A named part is one part for every chunk that reports it, and for the
+            # live reader as well: it is counted where its name is still written down.
+            if svc.worker.on_batch(connection_id, source_type,
+                                   Batch(index, events, size, rejected, newest, [],
+                                         key=key, void=bool(void), loose=missing), None):
+                with lock:
+                    progress["events"] += events
+                    progress["bytes"] += size
+
+        def write_names(records: List[Any]) -> None:
+            """Write down what the parts are billed that these positions name, before
+            the positions are saved and the engine publishes: the meter of a worker
+            names the parts and has nowhere to write (`metering.MeteredEngine`). A
+            name that cannot be written down is counted when the worker reports it,
+            as a part without a name is."""
+            for record in records:
+                token = record.pending
+                found = metering.named(token.get("request") if isinstance(token, dict)
+                                       else None)
+                if found is None:
+                    continue
+                key, entry = found
+                with lock:
+                    if key in written:
+                        continue
+                    written[key] = True
+                    while len(written) > metering.COUNTED_KEPT:
+                        written.popitem(last=False)
+                try:
+                    missing = metering.write_down(
+                        svc.store, svc.state, connection_id, key,
+                        dict(entry, connection_id=connection_id, source_type=source_type),
+                        svc.now())
+                except Exception as err:  # noqa: BLE001 - the meter is no part of the request
+                    missing = (metering.USAGE, metering.STATE)
+                    svc.app.log("connections: backfill %s: what a request is billed could "
+                                "not be written down before it was stored: %s: %s"
+                                % (backfill_id, type(err).__name__, err))
+                if missing:
+                    with lock:
+                        loose[key] = missing
 
         def take_in(result: Dict[str, Any]) -> None:
             """Count what a chunk stored and write down what it read: of a chunk
             that reports, and of one that is still reading (`parallel.Crew.so_far`),
             so a thread calls it while another does.
 
-            A request that has a receipt is counted before its files are written
-            down as read, and its name is written down before that (`metering.claim`).
-            Until the files are written down they hold the receipt, and a backfill
-            that finds it there asks the engine and counts what it is told is stored:
-            the name says that this one has counted it. Written down as read first,
-            the files of a process that was gone before it counted said nothing of
-            their events any more, and nothing counted them. A request without a
-            receipt is counted after its files are written down, as it was: nothing
-            would say of it that it is counted, and its events would be sent again."""
+            A named part is counted before its files are written down as read. Until
+            they are, they hold the receipt, and a backfill that finds it there asks
+            the engine and reports the part by the same name: whoever of the two
+            comes second finds the name gone and counts nothing. Written down as read
+            first, the files of a process that was gone before it counted said
+            nothing of their events any more. A part without a name is counted after
+            its files are written down, as it was: nothing would say of it that it is
+            counted, and its events would be sent again."""
             batches = result["batches"]
             if batches:
                 last_accept[0] = time.monotonic()
-            held = [batch for batch in batches if batch[5] or batch[6]]
-            receipts = [name for batch in held for name in batch[6] or ()]
-            mine = "backfill:%s:%s" % (backfill_id, os.urandom(8).hex())
-            if receipts:
-                claim(svc.state, ledger, mine, receipts)
-            for batch in held:
-                count(batch)
+            for batch in batches:
+                if batch[5]:
+                    count(batch)
             if result.get("piece"):
                 # The piece's own row is written; the object's row follows its last piece.
                 whole = splitter.settle(result["piece"], result["records"])
@@ -893,10 +926,8 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
                 for item in result["records"]:
                     files.put(item)
             for batch in batches:
-                if not (batch[5] or batch[6]):
+                if not batch[5]:
                     count(batch)
-            if receipts:
-                release(svc.state, ledger, mine)
 
         def so_far(part: Dict[str, Any]) -> None:
             """What a chunk finished since its last positions were saved."""
@@ -937,6 +968,7 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
             the request, and does not send its events again. Every worker's go
             through here, whether it is a process, a thread or this function itself
             (`parallel.Crew.checkpoint`), so a thread calls it while another does."""
+            write_names(records)
             # `checkpoint`, not `put`: the worker is still reading these objects, and
             # a `put` would let go of them for a live run to read at the same time.
             files.checkpoint(records)
