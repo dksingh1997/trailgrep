@@ -8,7 +8,7 @@ import { flattenEvent } from "../../lib/jsonview.js";
 import { printable } from "../../lib/safe.js";
 import { formatDateTime } from "../../lib/time.js";
 import { button, chartFrame, columnPicker, jsonTree, notice, segmented, table, timeChart, topN, truthMarks } from "../../components/index.js";
-import { chartFor, columnChoices, eventSummary, nextLimit, resultKind, shownOf } from "./model.js";
+import { chartFor, columnChoices, eventSummary, eventsShown, nextLimit, resultKind } from "./model.js";
 
 const JSON_PAGE = 25;
 const flatCache = new WeakMap();
@@ -100,17 +100,19 @@ export function resultsView(opts) {
   // Under a list that is not the whole answer: how much of it this is, and the way to
   // more. The limit is raised a step at a time; at the most, the way on is a filter.
   function moreEvents(state) {
-    const told = shownOf(state.result);
-    if (!told) return null;
+    // The query that gave the result says whether a stage stands behind the filter.
+    const asked = typeof state.resultText === "string" ? state.resultText : state.text;
+    const told = eventsShown(state.result, asked);
+    if (!told || told.whole) return null;
     const next = o.onMore ? nextLimit(state.limit, state.result.events.length) : null;
     const partial = Boolean(state.result.meta && state.result.meta.partial);
     return h(
       "div",
       { class: "search-more" },
-      h("span", { class: "search-more-text" }, told + "."),
+      h("span", { class: "search-more-text" }, told.text + "."),
       next
         ? button({ label: "Load more", ariaLabel: "Load more events, up to " + formatNumber(next), onClick: () => o.onMore(next) })
-        : h("span", { class: "muted" }, partial ? "The search stopped early. Narrow the time range or add a filter." : "This is the most one search shows. Narrow the time range or add a filter to reach older events."),
+        : h("span", { class: "muted" }, partial ? "The search stopped early. Narrow the time range or add a filter." : told.staged ? "This is the most one search shows. Narrow the time range or add a filter to see the rest." : "This is the most one search shows. Narrow the time range or add a filter to reach older events."),
     );
   }
 

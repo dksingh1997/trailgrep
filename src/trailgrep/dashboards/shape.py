@@ -19,7 +19,9 @@ One shape per chart type:
 the range, with 0 for counts and sums and null for other aggregates where there were no
 events. A result that does not fit the chart (no numeric column for a bar chart) comes
 back as a `table` with a `note` saying why. Country names are not included: the web app
-has them (`Intl.DisplayNames`); `code` is the ISO code the events carry.
+has them (`Intl.DisplayNames`); `code` is the ISO code the events carry. The events
+that carry none are a row of the map table too, with `code: null` and `name: "Unknown"`:
+they count in the total and in every share.
 
 A shape never gives a part of the result as the whole of it. A number is made from
 every row the query returned, and a shape that leaves rows out says so:
@@ -34,18 +36,56 @@ every row the query returned, and a shape that leaves rows out says so:
   of `of` points. The number is still made from all of them.
 - `total_rows` on a `stat`: the result has that many rows, more than one, and the
   number is the first row's.
+- `untimed_rows` (a chart over time): that many rows have no time that can be read, so
+  they have no place on the axis. `truncated` is true with it.
+- `shown_series` on a `stat` (`{"name", "of"}`): the result has `of` series over time,
+  their values cannot be made into one, and the number is the series `name`.
+- `note`: the same in a sentence for the reader, and why a result that does not fit
+  its chart is shown as a table. Whoever draws the shape prints it beside the drawing.
+
+A row is never drawn over another. Every field the query groups by is a part of what a
+row is, so a chart that has an axis and a series joins the fields that are left into
+the name of the series (`a / b`). Rows that still fall on one mark (two values that
+read the same, or a grouping field that a later stage took away) are put together as
+the aggregate allows: counts and sums are added, and of maxima and minima the largest
+and the smallest is kept. Any other aggregate has no value for several rows together:
+the result is then shown as a table, with a `note`.
 """
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import collections
+import os
+import re
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from trailgrep.core.flatten import flatten
 from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.query import ast
 from trailgrep.store import timestamp
 
-__all__ = ["shape", "events_counted", "MAX_ROWS", "DEFAULT_TABLE_ROWS"]
+__all__ = ["shape", "events_counted", "whole_number", "MAX_ROWS", "MAX_ROWS_VARIABLE",
+           "DEFAULT_TABLE_ROWS"]
 
-MAX_ROWS = 5000
+
+def whole_number(variable: str, default: int, least: int, most: int) -> int:
+    """A whole number from the environment, read once when the program starts: the
+    default when the variable is not set or is no whole number, and never outside
+    `least` to `most`."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    return max(least, min(found, most))
+
+
+#: The most rows of a result that a chart draws, the most rows a table returns
+#: (`options.rows`) and the most points of a trend line:
+#: `TRAILGREP_DASHBOARD_CHART_ROWS`, from 100 to 100,000. A result with more rows says
+#: `truncated`; a number and `total_rows` are made from every row all the same.
+MAX_ROWS_VARIABLE = "TRAILGREP_DASHBOARD_CHART_ROWS"
+DEFAULT_MAX_ROWS = 5000
+MAX_ROWS_RANGE = (100, 100000)
+MAX_ROWS: int = whole_number(MAX_ROWS_VARIABLE, DEFAULT_MAX_ROWS, *MAX_ROWS_RANGE)
 DEFAULT_TABLE_ROWS = 100
 MAX_BUCKETS = 2000
 DEFAULT_SERIES = 10
@@ -53,12 +93,21 @@ DEFAULT_CATEGORIES = 20
 DEFAULT_SLICES = 10
 NONE_LABEL = "(none)"
 OTHER_LABEL = "Other"
+#: The row of a map table for the events that carry no country code.
+UNKNOWN_LABEL = "Unknown"
 #: Aggregates that are 0, not unknown, where no event fell in a bucket.
 _ZERO_FILL = ("count", "sum", "dc")
 #: Aggregates whose values may be added up (into "Other", or a total).
 _ADDITIVE = ("count", "sum")
+#: How the values of several series in one bucket become the value of the bucket. An
+#: aggregate that is not here (an average, a distinct count, a percentile) has no value
+#: across series that could be made from the values of each.
+_ACROSS = {"count": sum, "sum": sum, "max": max, "min": min}  # type: Dict[str, Callable]
 _EVENT_COLUMNS = ("_time", "_type", "ecs.event.action", "ecs.event.outcome", "ecs.user.name",
                   "ecs.source.ip")
+#: An instant as a query writes it. A `_time` that a later stage made into something
+#: else (words, a number) is not one, and a table gives it as the text it is.
+_INSTANT = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d")
 
 
 def _number(value: Any) -> bool:
@@ -88,6 +137,22 @@ def _epoch(value: Any) -> Optional[float]:
 
 def _bucket(epoch: float) -> str:
     return timestamp(epoch)[:19] + "Z"
+
+
+def _name(row: Sequence[Any], places: Sequence[int]) -> str:
+    """What a row is called over several columns: their values, joined."""
+    return " / ".join(_label(row[place]) for place in places)
+
+
+def _say(out: Dict[str, Any], sentence: str) -> Dict[str, Any]:
+    """Add a sentence for the reader to a shape (`note`)."""
+    out["note"] = "%s %s" % (out["note"], sentence) if out.get("note") else sentence
+    return out
+
+
+def _rows_word(count: int, one: str, many: str) -> str:
+    return "1 row of the result %s" % one if count == 1 else \
+        "%d rows of the result %s" % (count, many)
 
 
 class _Table(object):
@@ -190,24 +255,86 @@ class _Table(object):
         grouped = [name for name in numeric if name not in self.by]
         return [name for name in grouped if name != "percent"] or grouped
 
+    def _named(self, option: str) -> Optional[str]:
+        name = self.options.get(option)
+        return name if isinstance(name, str) and name in self.columns and name != "_time" \
+            else None
+
     def category_columns(self) -> List[str]:
-        """The columns that name things: `options.x` and `options.series`, else the
-        query's `by` fields, else every column that is not a number."""
-        picked = [name for name in (self.options.get("x"), self.options.get("series"))
-                  if isinstance(name, str) and name in self.columns]
-        if picked:
-            return picked
-        by = [name for name in self.by if name in self.columns]
-        if by:
-            return by
-        numeric = set(self.values_columns())
-        return [name for name in self.columns if name != "_time" and name not in numeric]
+        """The columns that name things, the one for the axis first.
+
+        `options.x` names the axis and `options.series` what splits it. Every other
+        field the query groups by follows: a row is one combination of all of them, so a
+        chart that left one out would draw several rows as one. Without a `by` in the
+        query: the columns the options name, else every column that is not a number."""
+        axis, split = self._named("x"), self._named("series")
+        by = [name for name in self.by if name in self.columns and name != "_time"]
+        if not by and axis is None and split is None:
+            numeric = set(self.values_columns())
+            by = [name for name in self.columns if name != "_time" and name not in numeric]
+        names = []  # type: List[str]
+        if axis is not None:
+            names.append(axis)
+        elif split is not None:
+            # only the split is named: the axis is the first field it leaves
+            names.extend([name for name in by if name != split][:1])
+        if split is not None and split not in names:
+            names.append(split)
+        return names + [name for name in by if name not in names]
+
+    def split_columns(self) -> List[str]:
+        """For a chart whose axis is time: the columns that name the series, the one
+        `options.series` names first."""
+        names = self.category_columns()
+        split = self._named("series")
+        if split in names:
+            names.remove(split)
+            names.insert(0, split)
+        return names
 
     def fill(self, name: str) -> Any:
         return 0 if self.funcs.get(name) in _ZERO_FILL else None
 
     def additive(self, name: str) -> bool:
         return self.funcs.get(name) in _ADDITIVE
+
+
+class _Marks(object):
+    """Which marks of a chart (a bar of a series, a point of a line, a cell, a country)
+    hold the value of a row already, so that no row is drawn over another.
+
+    A second row for a mark is put together with the first as the aggregate allows
+    (`_ACROSS`): two counts or two sums are added, because together the two rows are
+    that many, and of two maxima the larger is the maximum of both. Any other aggregate
+    has no value for the two together, so the chart cannot be drawn: `clash` names the
+    column then, and the result is shown as a table that says why (`table`). A row
+    without a number has nothing to draw and takes no mark."""
+
+    def __init__(self, table: _Table, mark: str):
+        self.source, self.mark = table, mark
+        self.taken = set()  # type: set
+        self.clash = None  # type: Optional[str]
+
+    def put(self, slot: Any, name: str, held: Any, value: Any) -> Any:
+        """What the mark `slot` holds once a row's `value` of the column `name` is put
+        there; `held` is what it holds now."""
+        if not _number(value):
+            return held if slot in self.taken else value
+        if slot not in self.taken:
+            self.taken.add(slot)
+            return value
+        across = _ACROSS.get(self.source.funcs.get(name, ""))
+        if across is None:
+            self.clash = self.clash or name
+            return held
+        return across((held, value))
+
+    def table(self) -> Dict[str, Any]:
+        return _as_table(
+            self.source,
+            "Several rows of this result fall on the same %s, and their values of `%s` "
+            "cannot be made into one. The result is shown as a table."
+            % (self.mark, self.clash))
 
 
 def _event_count(result: Any, parsed: Optional[ast.Query],
@@ -250,7 +377,11 @@ def _as_table(table: _Table, note: Optional[str] = None) -> Dict[str, Any]:
     limit = min(int(wanted), MAX_ROWS) if _number(wanted) and int(wanted) >= 1 \
         else DEFAULT_TABLE_ROWS
     numeric = set(table.numeric())
-    columns = [{"name": name, "type": "time" if name == "_time" else
+    # `time` promises an instant in every row: whoever draws the table prints it as one.
+    timed = "_time" in table.columns and all(
+        value is None or (isinstance(value, str) and _INSTANT.match(value))
+        for value in table.column("_time"))
+    columns = [{"name": name, "type": "time" if name == "_time" and timed else
                 "number" if name in numeric else "text"} for name in table.columns]
     # How many rows there are, not how many of them a chart may draw.
     out = {"kind": "table", "columns": columns, "rows": table.rows[:limit],
@@ -284,22 +415,8 @@ def _stat(table: _Table) -> Dict[str, Any]:
     if name is None:
         return _as_table(table, "This query's result has no number to show; it is shown "
                                 "as a table.")
-    place = table.columns.index(name)
     if "_time" in table.columns:
-        # The number is made from every bucket the query returned, also from those the
-        # trend line has no room for: a sum of the first buckets is not the sum.
-        time_at = table.columns.index("_time")
-        known = [row[place] for row in table.every if _number(row[place])]
-        if table.additive(name):
-            value = sum(known) if known else 0
-        else:
-            value = known[-1] if known else None
-        drawn = table.every[-MAX_ROWS:]     # the newest: the line ends where the range does
-        out = {"kind": "stat", "value": value, "label": name, "unit": unit,
-               "sparkline": [{"t": row[time_at], "v": row[place]} for row in drawn]}
-        if len(drawn) < table.total:
-            out["sparkline_cut"] = {"kept": len(drawn), "of": table.total}
-        return out
+        return _stat_over_time(table, name, unit)
     values = table.column(name)
     value = values[0] if values else table.fill(name)
     out = {"kind": "stat", "value": value, "label": name, "unit": unit, "sparkline": None}
@@ -308,10 +425,76 @@ def _stat(table: _Table) -> Dict[str, Any]:
     return out
 
 
+def _moment(value: Any) -> Any:
+    """What tells one bucket from another: the instant, or the value as it is written
+    when it is no time that can be read."""
+    epoch = _epoch(value)
+    return epoch if epoch is not None else "?" + _label(value)
+
+
+def _trend(rows: Sequence[Sequence[Any]], time_at: int, place: int, additive: bool,
+           name: str, unit: Optional[str]) -> Dict[str, Any]:
+    """The number and the trend line of rows that are one bucket each. The number is
+    made from every row, also from those the line has no room for: a sum of the first
+    buckets is not the sum."""
+    known = [row[place] for row in rows if _number(row[place])]
+    if additive:
+        value = sum(known) if known else 0
+    else:
+        value = known[-1] if known else None
+    drawn = rows[-MAX_ROWS:]            # the newest: the line ends where the range does
+    out = {"kind": "stat", "value": value, "label": name, "unit": unit,
+           "sparkline": [{"t": row[time_at], "v": row[place]} for row in drawn]}
+    if len(drawn) < len(rows):
+        out["sparkline_cut"] = {"kept": len(drawn), "of": len(rows)}
+    return out
+
+
+def _stat_over_time(table: _Table, name: str, unit: Optional[str]) -> Dict[str, Any]:
+    """A number over a time chart, with the buckets as its trend line.
+
+    With a `by` field the result has a row for each series in each bucket. The rows of
+    one bucket are put together as the aggregate allows (`_ACROSS`): the line then has
+    one point for a bucket, and the number is the value over all the series. An
+    aggregate that cannot be put together shows one series, the one of the last row,
+    and says which; without a column that tells the series apart, the result is shown
+    as a table."""
+    place, time_at = table.columns.index(name), table.columns.index("_time")
+    rows = table.every
+    moments = [_moment(row[time_at]) for row in rows]
+    if len(set(moments)) == len(rows):
+        return _trend(rows, time_at, place, table.additive(name), name, unit)
+    across = _ACROSS.get(table.funcs.get(name, ""))
+    if across is not None:
+        buckets = collections.OrderedDict()  # type: Any   # moment -> [time, value]
+        for moment, row in zip(moments, rows):
+            value = row[place] if _number(row[place]) else None
+            held = buckets.setdefault(moment, [row[time_at], None])
+            if value is not None:
+                held[1] = value if held[1] is None else across((held[1], value))
+        return _trend(list(buckets.values()), 0, 1, table.additive(name), name, unit)
+    split = [table.columns.index(item) for item in table.split_columns()]
+    if not split:
+        return _as_table(table, "Several rows of this result have the same time, and `%s` "
+                                "cannot be made into one value for them; the result is "
+                                "shown as a table." % name)
+    names = [_name(row, split) for row in rows]
+    series = list(collections.OrderedDict.fromkeys(names))
+    shown = names[-1]
+    out = _trend([row for row, label in zip(rows, names) if label == shown], time_at, place,
+                 False, "%s: %s" % (shown, name), unit)
+    out["shown_series"] = {"name": shown, "of": len(series)}
+    return _say(out, "This number is the series %s, one of %d in the result: `%s` cannot "
+                     "be made into one value across series. Filter the query to choose a "
+                     "series, or leave `by` out." % (shown, len(series), name))
+
+
 def _axis(table: _Table, start: Optional[int],
           end: Optional[int]) -> Tuple[List[str], Dict[float, int]]:
     """The time axis: every bucket of the range when the span is known, else the
-    buckets the result has. Returns the labels and epoch -> place."""
+    buckets the result has. Returns the labels and epoch -> place. Every time of the
+    result that can be read has a place: a result whose times do not lie on the buckets
+    of the span (a later stage changed them) gets the axis of its own times."""
     times = [_epoch(value) for value in table.column("_time")]
     known = sorted(set(value for value in times if value is not None))
     span = table.span
@@ -327,10 +510,26 @@ def _axis(table: _Table, start: Optional[int],
             last -= span      # a range that ends on a boundary has no bucket starting there
         if (last - first) // span + 1 <= MAX_BUCKETS:
             epochs = [float(value) for value in range(first, last + 1, span)]
-            return [_bucket(value) for value in epochs], \
-                {value: place for place, value in enumerate(epochs)}
+            places = {value: place for place, value in enumerate(epochs)}
+            if all(value in places for value in known):
+                return [_bucket(value) for value in epochs], places
     return [_bucket(value) for value in known], \
         {value: place for place, value in enumerate(known)}
+
+
+#: What a chart over time says of a result in which no row has a place on its axis.
+NO_TIMES = ("No row of this result has a time that can be read, so it cannot be drawn "
+            "over time. The result is shown as a table.")
+
+
+def _untimed(out: Dict[str, Any], count: int) -> Dict[str, Any]:
+    """Say on a chart over time that `count` rows have no place on its axis."""
+    if count:
+        out["untimed_rows"] = count
+        out["truncated"] = True
+        _say(out, "%s." % _rows_word(count, "has no time that can be read and is not drawn",
+                                     "have no time that can be read and are not drawn"))
+    return out
 
 
 def _pick_series(names: List[str], totals: Mapping[str, float], limit: int) -> List[str]:
@@ -343,8 +542,9 @@ def _over_time(kind: str, table: _Table, start: Optional[int],
     labels, places = _axis(table, start, end)
     time_at = table.index("_time")
     values = table.values_columns()
-    split = [name for name in table.category_columns() if name != "_time"]
-    split_at = table.index(split[0]) if split else None
+    # Every field that splits the buckets names the series: a field left out would put
+    # the rows of several series on one point.
+    split = [table.columns.index(name) for name in table.split_columns()]
     if not values:
         return _as_table(table, "This query's result has no numeric column to draw; it "
                                 "is shown as a table.")
@@ -352,15 +552,19 @@ def _over_time(kind: str, table: _Table, start: Optional[int],
     totals = {}  # type: Dict[str, float]
     order = []  # type: List[str]
     owner = {}  # type: Dict[str, str]
+    marks = _Marks(table, "point" if kind in ("line", "area") else "bar")
+    untimed = 0
     for row in table.rows:
         moment = _epoch(row[time_at])
-        if moment is None or moment not in places:
+        if moment is None:
+            untimed += 1                # no place on the axis: counted and said
             continue
+        at = places[moment]             # every time that can be read is on the axis
         for name in values:
-            if split_at is None:
+            if not split:
                 key = name
             else:
-                key = _label(row[split_at])
+                key = _name(row, split)
                 if len(values) > 1:
                     key = "%s: %s" % (key, name)
             if key not in series:
@@ -368,10 +572,14 @@ def _over_time(kind: str, table: _Table, start: Optional[int],
                 order.append(key)
                 owner[key] = name
             value = row[table.columns.index(name)]
-            series[key][places[moment]] = value
+            series[key][at] = marks.put((key, at), name, series[key][at], value)
             if _number(value):
                 totals[key] = totals.get(key, 0.0) + value
-    if split_at is None:
+    if marks.clash:
+        return marks.table()
+    if untimed and untimed == len(table.rows):
+        return _as_table(table, NO_TIMES)
+    if not split:
         order = [name for name in values if name in series] or list(values)
         for name in order:
             series.setdefault(name, [table.fill(name)] * len(labels))
@@ -397,11 +605,12 @@ def _over_time(kind: str, table: _Table, start: Optional[int],
            "truncated": truncated}  # type: Dict[str, Any]
     if kind == "bar":
         out["time"] = True
-    return out
+    return _untimed(out, untimed)
 
 
 def _categories(kind: str, table: _Table) -> Dict[str, Any]:
-    """Bars (or a line) over named things: one category column, or two pivoted."""
+    """Bars (or a line) over named things: the first naming column gives the bars, and
+    the others, joined, split each bar into series."""
     values = table.values_columns()
     names = table.category_columns()
     if not values or not names:
@@ -409,39 +618,40 @@ def _categories(kind: str, table: _Table) -> Dict[str, Any]:
                                 "of numbers to draw; it is shown as a table.")
     limit = _limit(table.options, DEFAULT_CATEGORIES)
     first_at = table.columns.index(names[0])
-    categories = []  # type: List[str]
+    place = {}  # type: Dict[str, int]
     for row in table.rows:
-        label = _label(row[first_at])
-        if label not in categories:
-            categories.append(label)
-    truncated = table.truncated or len(categories) > limit
-    categories = categories[:limit]
-    place = {label: number for number, label in enumerate(categories)}
+        place.setdefault(_label(row[first_at]), len(place))
+    truncated = table.truncated or len(place) > limit
+    categories = list(place)[:limit]
     series = {}  # type: Dict[str, List[Any]]
     order = []  # type: List[str]
-    second_at = table.columns.index(names[1]) if len(names) > 1 else None
+    rest = [table.columns.index(name) for name in names[1:]]
+    marks = _Marks(table, "bar" if kind == "bar" else "point")
     for row in table.rows:
-        label = _label(row[first_at])
-        if label not in place:
-            continue
+        at = place[_label(row[first_at])]
+        if at >= limit:
+            continue                    # a bar beyond `limit`: `truncated` says so
         for name in values:
-            if second_at is None:
+            if not rest:
                 key = name
             else:
-                key = _label(row[second_at])
+                key = _name(row, rest)
                 if len(values) > 1:
                     key = "%s: %s" % (key, name)
             if key not in series:
                 series[key] = [table.fill(name)] * len(categories)
                 order.append(key)
-            series[key][place[label]] = row[table.columns.index(name)]
-    if second_at is not None:
+            series[key][at] = marks.put((key, at), name, series[key][at],
+                                        row[table.columns.index(name)])
+    if marks.clash:
+        return marks.table()
+    if rest:
         keep = _limit({"limit": table.options.get("series_limit")}, DEFAULT_SERIES, 50)
         if len(order) > keep:
             order, truncated = order[:keep], True
     out = {"kind": kind, "categories": categories, "x_label": names[0],
            "series": [{"name": name, "values": series[name]} for name in order],
-           "stacked": bool(table.options.get("stacked", second_at is not None)),
+           "stacked": bool(table.options.get("stacked", bool(rest))),
            "truncated": truncated}  # type: Dict[str, Any]
     if kind in ("line", "area"):
         out["x"] = categories
@@ -488,49 +698,60 @@ def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[st
                                 "a table.")
     value_at = table.columns.index(values[0])
     x_cut = False    # columns beyond `limit` are left out of the grid
+    time_at = table.index("_time")
+    # The fields that are left when the columns of the grid are named give its rows,
+    # joined: with a third `by` field every combination is a row of its own.
     if has_time:
         x_labels, x_places = _axis(table, start, end)
-        time_at = table.columns.index("_time")
-        y_at = table.columns.index(names[0])
+        y_at = [table.columns.index(name) for name in table.split_columns()]
 
         def x_of(row: List[Any]) -> Optional[int]:
             return x_places.get(_epoch(row[time_at]))  # type: ignore[arg-type]
     else:
         x_at = table.columns.index(names[0])
-        y_at = table.columns.index(names[1])
-        x_labels = []
+        y_at = [table.columns.index(name) for name in names[1:]]
+        lookup = {}  # type: Dict[str, int]
         for row in table.rows:
-            label = _label(row[x_at])
-            if label not in x_labels:
-                x_labels.append(label)
+            lookup.setdefault(_label(row[x_at]), len(lookup))
         columns = _limit(table.options, 50, 200)
-        x_cut = len(x_labels) > columns
-        x_labels = x_labels[:columns]
-        lookup = {label: number for number, label in enumerate(x_labels)}
+        x_cut = len(lookup) > columns
+        x_labels = list(lookup)[:columns]
 
         def x_of(row: List[Any]) -> Optional[int]:
-            return lookup.get(_label(row[x_at]))
+            found = lookup[_label(row[x_at])]
+            return found if found < columns else None
     totals = {}  # type: Dict[str, float]
     for row in table.rows:
         if _number(row[value_at]):
-            label = _label(row[y_at])
+            label = _name(row, y_at)
             totals[label] = totals.get(label, 0.0) + row[value_at]
     y_limit = _limit({"limit": table.options.get("series_limit")}, 25, 100)
     y_labels = _pick_series(list(totals), totals, y_limit)
     y_places = {label: number for number, label in enumerate(y_labels)}
-    cells = []
+    held = {}  # type: Dict[Tuple[int, int], Any]
+    marks = _Marks(table, "cell")
+    untimed = 0
     for row in table.rows:
-        column, line, value = x_of(row), y_places.get(_label(row[y_at])), row[value_at]
+        if has_time and _epoch(row[time_at]) is None:
+            untimed += 1                # no place on the axis: counted and said
+            continue
+        column, line, value = x_of(row), y_places.get(_name(row, y_at)), row[value_at]
         if column is None or line is None or not _number(value):
             continue
-        cells.append([column, line, value])
-    cells.sort()
+        slot = (column, line)
+        held[slot] = marks.put(slot, values[0], held.get(slot), value)
+    if marks.clash:
+        return marks.table()
+    if untimed and untimed == len(table.rows):
+        return _as_table(table, NO_TIMES)
+    cells = sorted([column, line, value] for (column, line), value in held.items())
     numbers = [cell[2] for cell in cells]
-    return {"kind": "heatmap", "x": x_labels, "y": y_labels, "cells": cells,
-            "label": values[0], "min": min(numbers) if numbers else None,
-            "max": max(numbers) if numbers else None, "time": has_time,
-            "span_seconds": table.span if has_time else None,
-            "truncated": table.truncated or x_cut or len(totals) > len(y_labels)}
+    return _untimed({
+        "kind": "heatmap", "x": x_labels, "y": y_labels, "cells": cells,
+        "label": values[0], "min": min(numbers) if numbers else None,
+        "max": max(numbers) if numbers else None, "time": has_time,
+        "span_seconds": table.span if has_time else None,
+        "truncated": table.truncated or x_cut or len(totals) > len(y_labels)}, untimed)
 
 
 def _map_table(table: _Table) -> Dict[str, Any]:
@@ -546,16 +767,27 @@ def _map_table(table: _Table) -> Dict[str, Any]:
         return _as_table(table, "A map table needs a column of country codes and a column "
                                 "of numbers; this result is shown as a table.")
     code_at, value_at = table.columns.index(code), table.columns.index(values[0])
-    sums = {}  # type: Dict[str, float]
+    # A row without a country code counts like any other: it is the events whose
+    # country is not known, and the total and every share are made with it. Its key is
+    # the empty text, which no code is. Rows of one country (`de` and `DE`, or a second
+    # `by` field) are one row of the table: `_Marks` adds them, or says that it cannot.
+    sums = {}  # type: Dict[str, Any]
+    marks = _Marks(table, "country")
     for row in table.rows:
-        if row[code_at] in (None, "") or not _number(row[value_at]):
+        if not _number(row[value_at]):
             continue
-        key = str(row[code_at]).upper()
-        sums[key] = sums.get(key, 0) + row[value_at]
+        key = "" if row[code_at] is None else str(row[code_at]).strip().upper()
+        sums[key] = marks.put(key, values[0], sums.get(key), row[value_at])
+    if marks.clash:
+        return marks.table()
     total = sum(sums.values())
-    rows = [{"code": key, "value": value,
-             "share": round(float(value) / total, 4) if total else 0.0}
-            for key, value in sorted(sums.items(), key=lambda pair: (-pair[1], pair[0]))]
+    rows = []
+    for key, value in sorted(sums.items(), key=lambda pair: (-pair[1], pair[0])):
+        row = {"code": key or None, "value": value,
+               "share": round(float(value) / total, 4) if total else 0.0}
+        if not key:
+            row["name"] = UNKNOWN_LABEL
+        rows.append(row)
     limit = _limit(table.options, 50, 300)
     return {"kind": "map-table", "rows": rows[:limit], "label": values[0],
             "code_column": code, "total": total,

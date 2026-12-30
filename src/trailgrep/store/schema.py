@@ -109,6 +109,16 @@ def _m5_product(conn: sqlite3.Connection) -> None:
         create_kind_table(conn, table, indexed)
 
 
+def _m6_audit_outbox_place(conn: sqlite3.Connection) -> None:
+    # The order the audit log is read in: by the millisecond of the time, which is its
+    # first 23 characters, and inside a millisecond by the event id. `waiting_audit` of
+    # `audit.py` asks in these very expressions, so a read of the newest events that wait
+    # follows the index and costs what it returns, not what the outbox holds. On a table
+    # that holds a million events this step takes a few seconds, once.
+    conn.execute("CREATE INDEX audit_outbox_place ON audit_outbox "
+                 "(substr(time, 1, 23), event_id)")
+
+
 class Migration:
     def __init__(self, version: int, name: str, apply: Callable[[sqlite3.Connection], None]):
         self.version = version
@@ -122,6 +132,7 @@ MIGRATIONS = [
     Migration(3, "usage counters", _m3_usage),
     Migration(4, "single sign-on and SCIM tables", _m4_sso_scim),
     Migration(5, "connections, cases, entities, exceptions, reports, playbooks", _m5_product),
+    Migration(6, "order of the audit outbox", _m6_audit_outbox_place),
 ]  # type: List[Migration]
 
 

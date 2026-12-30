@@ -92,10 +92,10 @@ def test_two_administrators_deleting_each_other_do_not_reopen_first_run_setup(
 
     first = admin.delete("/v1/users/%s" % bea.user_id)
 
-    # Bea's request was answered first, so the one who is left is Bea, and the other
-    # request finds her to be the only administrator.
+    # Bea's request was answered first, so the one who is left is Bea. The other
+    # request comes from an account that is gone by its turn, and is not let through.
     assert gap["ran"] and answers["second"].status == 200, answers["second"].data()
-    refused_as_last(first)
+    assert first.status == 401, first.data()
     assert race.administrators(app) == ["bea@example.com"]
     status = Client(app, ip="127.0.0.1").get("/v1/auth/status").json_body()
     assert (app.store.count("users"), status["setup_required"]) == (1, False)

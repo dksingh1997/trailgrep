@@ -194,6 +194,11 @@ A number that does not cover everything is never shown as the total. `partial` i
 | `alerts`, `cases` | More than 500 alerts or cases exist and only the newest 500 were looked through |
 | `risk` | The last 7 days hold more than 2,000 alerts and the score was made from the newest 2,000 |
 
+The page in the app prints each sentence where its number is: under the summary, the
+activity chart, the sources, the related alerts and the related cases, and beside the
+first seen time and the risk score. A count that is a lower bound reads "At least", and
+a list of alerts or cases that was only looked through in part is not called empty.
+
 A first or last seen time comes with a `..._precision`. `exact` is the time of an event.
 `hour` and `day` are the start of the UTC hour or day the event fell in; they appear
 when the engine does not answer the smallest and largest time by itself. Times are in
