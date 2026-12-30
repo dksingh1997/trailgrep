@@ -94,23 +94,50 @@ class RecordingBuffer(object):
 
     `flush_if_due` always flushes: the caller decides when a batch ends (the end of a
     push request, the end of a stream read), so nothing waits in memory for a timer.
+
+    An object is stored for the caller only when `on_key` has taken its key. When
+    `on_key` fails after the object was written, the key is kept (`unrecorded`) and
+    handed over again before anything else is done, however often it takes.
     """
 
     def __init__(self, inner: Any, on_key: Callable[[str], Any]):
         self.inner = inner
         self.on_key = on_key
         self.lock = threading.Lock()  # one request or one stream read at a time
+        #: Objects that are written and that `on_key` has not taken yet. Only what
+        #: `on_key` is told of is indexed later, so while one waits here the buffer
+        #: takes no event and writes nothing: every call fails with what `on_key`
+        #: failed with, and the caller commits no position past such an object.
+        self.unrecorded: List[str] = []
 
     def __len__(self) -> int:
         return len(self.inner)
 
+    def _record(self) -> None:
+        """Tell `on_key` of every object written that it has not taken, oldest first."""
+        while self.unrecorded:
+            self.on_key(self.unrecorded[0])
+            del self.unrecorded[0]
+
     def _note(self, key: Optional[str]) -> Optional[str]:
         if key:
-            self.on_key(key)
+            self.unrecorded.append(key)
+            self._record()
         return key
 
     def add(self, event: Dict[str, Any]) -> Optional[str]:
-        return self._note(self.inner.add(event))
+        self._record()
+        key = self.inner.add(event)
+        try:
+            return self._note(key)
+        except Exception as err:
+            # The event is in the object that was just written: it must not be handed
+            # over a second time when the caller tries again (`StreamRunner._drain`).
+            try:
+                err.taken = True  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - an error that takes no mark: at least once
+                pass
+            raise
 
     def add_many(self, events: Any) -> List[str]:
         keys = []
@@ -121,6 +148,7 @@ class RecordingBuffer(object):
         return keys
 
     def flush(self) -> Optional[str]:
+        self._record()
         return self._note(self.inner.flush())
 
     def flush_if_due(self) -> Optional[str]:
