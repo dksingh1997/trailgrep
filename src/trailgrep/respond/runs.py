@@ -14,9 +14,10 @@ A playbook may ask for more than one approval (`approvals_required`). Each appro
 come from a different person, by the same test, and the run carries on only when the
 last one is given. The number is the one the run recorded when it was requested, and
 never fewer than its version of the playbook asks for (`Engine.approvals_needed`): a run
-that an earlier release recorded during a save of its playbook can say fewer. A run that waits longer than the approval expiry (7 days unless the
-playbook settings say otherwise) expires: the timer closes it, and so does the first
-attempt to approve it after that time.
+that an earlier release recorded during a save of its playbook can say fewer. A run
+that waits longer than the approval expiry (7 days unless the playbook settings say
+otherwise) expires: the timer closes it, and so does the first attempt to approve it
+after that time.
 
 Who has approved a run is asked twice: before anything is done, so that a refusal costs
 nothing, and again inside the write that counts the approval (`approve`), of the run as
