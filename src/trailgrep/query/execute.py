@@ -114,7 +114,7 @@ from ..engine import (DEFAULT_PROFILE, INDEX_PREFIX, PROFILES, EngineError, one_
 from . import ast
 from .enginefilter import compile_engine_filter, same_instant
 from .errors import QueryError
-from .expr import evaluate
+from .expr import compile_expr
 from .predicate import compile_predicate
 from .pushdown import plan_pushdown
 from .result import Result
@@ -407,7 +407,10 @@ class _Resolver(object):
         if ast.is_table_ref(let.value):
             self.scope[let.name] = ("table", self.table(let.value))
             return
-        value = evaluate(self.rewrite(let.value), {}, now=self.context.now)
+        # The value stays for as long as the query runs, and a query may bind as many as
+        # it likes: `kept` has a long text that the expression made charged to the
+        # memory budget of the search.
+        value = compile_expr(self.rewrite(let.value), kept=True)({}, self.context.now)
         if isinstance(value, (list, tuple)):
             leaves = _cell_values(value)
             value = leaves[0] if leaves else None
