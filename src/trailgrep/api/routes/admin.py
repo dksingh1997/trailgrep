@@ -29,14 +29,20 @@ the role still give what the caller sent, does anybody hold the role. The transa
 takes the write lock of the database, so two such requests take turns, between the
 threads of one server process and between the processes that share a data directory.
 The second one decides on what the first one left, never on a copy read before it.
+
+A request that is refused inside such a transaction leaves nothing of what it had
+written, and still leaves its audit event (`_deciding`).
 """
 
 import functools
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from trailgrep.api import ApiError, Request, Response
-from trailgrep.auth.errors import GrantExceedsOwn
 from trailgrep.auth.permissions import BUILTIN_ROLES
+from trailgrep.auth.roleuse import RoleUse
+from trailgrep.auth.roleuse import describe as describe_role_use
+from trailgrep.store import ValidationError, VersionConflictError
 from trailgrep.server.identity import (key_view, listing, page_args, record_view, role_body,
                                     role_body_problem, role_view,
                                     session_view, store_page, user_view)
@@ -58,6 +64,80 @@ def _stored(handler: Callable[[Any, Request], Any]) -> Callable[[Any, Request], 
         request.audited = True  # type: ignore[attr-defined]
         return result
     return run
+
+
+@contextmanager
+def _deciding(app: Any, request: Request) -> Iterator[None]:
+    """The one store transaction of a handler that reads, decides and writes.
+
+    A refusal undoes everything the request wrote, and must still be in the audit log:
+
+    - a refusal of the grant ceiling keeps its own event, with what was asked and why
+      (`GrantCeiling.deciding`);
+    - the store marks a request as audited when it writes the event of the route's
+      own action. When that write is undone with the rest, the mark goes too, so the
+      server writes its event for a refused request as it does for any other.
+    """
+    marked = getattr(request, "audited", False)
+    try:
+        with app.auth.ceiling.deciding():
+            yield
+    except BaseException:
+        request.audited = marked  # type: ignore[attr-defined]
+        raise
+
+
+def _caller_now(app: Any, request: Request) -> Any:
+    """What the caller may do as it is stored at this moment. 401 when the account
+    was disabled or deleted, the session ended or the key revoked since the request
+    was let in."""
+    access = app.access.context(request.principal)
+    if not access.live:
+        raise ApiError.unauthenticated(
+            "This account or key is no longer active. Sign in again.")
+    return access
+
+
+def _still_allowed(app: Any, request: Request, permission: str) -> None:
+    """Ask the caller's right again, as the first statement inside the transaction.
+
+    The permission of a route is checked before its handler asks for the write lock.
+    A request that waits for its turn behind the one that disables its caller, ends
+    their session, revokes their key or takes the right away was let in on what was
+    stored before. With the write lock held the answer is the one that holds: 401
+    when the caller is no longer active, 403 when the right is gone, and nothing is
+    changed. The server writes the audit event of the 403, as it does at the door."""
+    if not _caller_now(app, request).allowed(permission):
+        raise ApiError.forbidden(
+            "You no longer hold the permission %s: it was taken away while this request "
+            "waited for its turn." % permission, needs=[permission])
+
+
+def _same_version(record: Any, version: Any, what: str) -> None:
+    """Compare the `version` a caller sent with the record read inside the write."""
+    if version is None:
+        return
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ValidationError("version must be an integer", field="version")
+    if version != record.version:
+        raise VersionConflictError(
+            "%s %s was changed by someone else: you sent version %d, the current "
+            "version is %d; read it again and retry"
+            % (what, record.id, version, record.version),
+            expected=version, actual=record.version)
+
+
+def _keep_setup_closed(app: Any, was_open: bool, record: Any, what: str) -> None:
+    """Refuse, with the change made and not yet committed, a change after which
+    nobody could sign in: first-run setup would open again on a workspace that is in
+    use, for whoever reaches the server first. Where the admin API key is configured
+    setup asks for that key, so it opens for its holder only; that way back in stays."""
+    if not was_open and app.auth.setup_required() \
+            and not app.auth.firstrun.needs_bootstrap_key():
+        raise ApiError.conflict(
+            "%s is the only person who can sign in, so you cannot %s: first-run setup "
+            "would open again. Give another person an account first."
+            % (record.body.get("username"), what), "last_admin")
 
 
 def register(router: Any) -> None:
@@ -224,10 +304,13 @@ def create_user(app: Any, request: Request) -> Any:
     if not isinstance(username, str) or not username.strip():
         raise ApiError.bad_request("A user needs a username or an email address.",
                                    field="username")
-    record = app.auth.create_user(
-        username.strip(), body.get("password"), roles=body.get("roles") or [],
-        actor=request.principal, email=body.get("email"),
-        display_name=body.get("name") or body.get("display_name"), type=body.get("type"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = app.auth.create_user(
+            username.strip(), body.get("password"), roles=body.get("roles") or [],
+            actor=request.principal, email=body.get("email"),
+            display_name=body.get("name") or body.get("display_name"),
+            type=body.get("type"))
     shown = _users_shown(app, request, [record])[0]
     shown["invite_sent"] = False  # no email is sent; set a password or use single sign-on
     return Response.created(shown, "/v1/users/%s" % record.id)
@@ -245,10 +328,15 @@ def update_user(app: Any, request: Request) -> Any:
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
-    with app.store.transaction():
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
         # Read with the write lock held: whether this user is an administrator is asked
         # of the record as it is now, not as it was before another request changed it.
+        # A body that changes several things is one change: when one of them is
+        # refused, none of them is made.
         record = app.store.get("users", ident)
+        _same_version(record, body.get("version"), "user")
+        was_open = app.auth.setup_required()
         if "roles" in body:
             roles = body["roles"]
             if not isinstance(roles, list):
@@ -274,6 +362,7 @@ def update_user(app: Any, request: Request) -> Any:
                 raise ApiError.conflict("You cannot disable your own account.", "self_change")
             _keep_an_admin(app, record, "disable them")
             app.auth.disable_user(ident, actor)
+            _keep_setup_closed(app, was_open, record, "disable them")
         elif active is True:
             app.auth.enable_user(ident, actor)
     return _users_shown(app, request, [app.store.get("users", ident)])[0]
@@ -285,11 +374,14 @@ def delete_user(app: Any, request: Request) -> Any:
     # deletions sent together take turns, and the second one counts who is left after
     # the first: it can no longer see an administrator who is on the way out.
     with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
         record = app.store.get("users", ident)
         if request.principal.user_id == ident:
             raise ApiError.conflict("You cannot delete your own account.", "self_change")
         _keep_an_admin(app, record, "delete them")
+        was_open = app.auth.setup_required()
         app.auth.delete_user(ident, request.principal)
+        _keep_setup_closed(app, was_open, record, "delete them")
     return _deleted(ident)
 
 
@@ -334,9 +426,21 @@ def _role_body(body: Any, name: Any = None) -> Any:
 
 def create_role(app: Any, request: Request) -> Any:
     body = _role_body(request.json_object())
-    app.auth.ceiling.check(request.principal, [body], "create a role that gives more "
-                           "than you hold")
-    record = app.store.create("roles", body, actor=request.principal)
+    # A role starts with nobody holding it. Its name may still be written on an
+    # account, a group or an API key from a role of that name that was deleted
+    # (`trailgrep.auth.roleuse`); in the transaction that creates the role the name is
+    # taken off them, so that none of them holds a role nobody gave it.
+    # The caller is asked again, and what they hold is compared with the role, with
+    # the write lock held: both are answered on what is stored at that moment.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        app.auth.ceiling.check(request.principal, [body], "create a role that gives "
+                               "more than you hold")
+        record = app.store.create("roles", body, actor=request.principal)
+        RoleUse(app.access).forget(
+            record.id, request.principal,
+            "a role named %s was created; the name was left from a role that is gone"
+            % record.id)
     return Response.created(role_view(record.body, 0, record), "/v1/roles/%s" % record.id)
 
 
@@ -345,48 +449,46 @@ def update_role(app: Any, request: Request) -> Any:
     _not_builtin(name, "changed")
     body = request.json_object()
     wanted = _role_body(body, name)
-    refused = None  # type: Optional[GrantExceedsOwn]
     # The role is read, compared with what was sent and written in one transaction. The
     # ceiling is skipped only when the role that is stored at the moment of the write
     # gives what was sent; a role read earlier may have been narrowed since, and
     # writing its old permissions back would hand out what the caller does not hold.
-    with app.store.transaction():
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
         stored = app.store.find("roles", name)
-        try:
-            app.auth.ceiling.check_role_change(
-                request.principal, stored.body if stored is not None else None, wanted,
-                "change a role so that it gives more than you hold",
-                {"kind": "roles", "id": name})
-        except GrantExceedsOwn as err:
-            # Nothing was written but the audit event of the refusal. The transaction
-            # ends here without an error, so that the event stays.
-            refused = err
-        else:
-            record = app.store.update("roles", name, wanted, body.get("version"),
-                                      request.principal)
-    if refused is not None:
-        raise refused
+        app.auth.ceiling.check_role_change(
+            request.principal, stored.body if stored is not None else None, wanted,
+            "change a role so that it gives more than you hold",
+            {"kind": "roles", "id": name})
+        record = app.store.update("roles", name, wanted, body.get("version"),
+                                  request.principal)
     return role_view(record.body, _role_users(app).get(name, 0), record)
 
 
 def delete_role(app: Any, request: Request) -> Any:
+    """Delete a role nobody holds. While anything still gives it, the answer is 409
+    `role_in_use`, and `in_use` in the error lists what: `kind` (`user`,
+    `service_account`, `group`, `sso_connection`, `sso_user`, `scim_mapping`,
+    `scim_user`, `api_key`), `count` and up to ten `names` of each."""
     name = request.params["id"]
     _not_builtin(name, "deleted")
-    # Who holds the role is counted and the role is removed in one transaction. Whatever
-    # gives a role (a change of a user, a new user, a service account) checks that the
-    # role exists and writes the name in a transaction of its own, so the two take
-    # turns: the role is refused to the one, or the deletion is refused here.
+    uses = RoleUse(app.access)
+    # What gives the role is counted and the role is removed in one transaction.
+    # Whatever gives a role (a change of a user, a new user, a service account, a
+    # sign-in through single sign-on) looks the role up and writes the name in a
+    # transaction of its own, so the two take turns: the role is refused to the one,
+    # or the deletion is refused here. What carries the name and gets nothing from it
+    # (an API key whose owner lost the role) has the name taken off, so that nothing
+    # is left to come alive when a role of this name is created again.
     with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
         app.store.get("roles", name)
-        holders = [record.body.get("username") for record in app.store.list_all("users")
-                   if name in (record.body.get("roles") or [])]
-        holders += ["group %s" % record.body.get("name")
-                    for record in app.store.list_all("groups")
-                    if name in (record.body.get("roles") or [])]
-        if holders:
+        found = uses.holders(name)
+        if found:
             raise ApiError.conflict(
-                "The role %s is still assigned to %s. Remove it from them first."
-                % (name, ", ".join(str(item) for item in holders[:10])), "role_in_use")
+                "The role %s is still in use: %s. Take it from them first."
+                % (name, describe_role_use(found)), "role_in_use", in_use=found)
+        uses.forget(name, request.principal, "the role %s was deleted" % name)
         app.store.delete("roles", name, actor=request.principal)
     return _deleted(name)
 
@@ -460,11 +562,14 @@ def create_key(app: Any, request: Request) -> Any:
 
 
 def revoke_key(app: Any, request: Request) -> Any:
-    record = app.store.get("api_keys", request.params["id"])
-    if not request.access.allowed("keys:manage", record.body.get("user_id")):
-        raise ApiError.forbidden("Your role does not allow revoking this API key.",
-                                 needs=["keys:manage"])
-    app.auth.keys.revoke(record.id, request.principal)
+    with app.store.transaction():
+        # The caller is asked as it is stored now, with the write lock held.
+        access = _caller_now(app, request)
+        record = app.store.get("api_keys", request.params["id"])
+        if not access.allowed("keys:manage", record.body.get("user_id")):
+            raise ApiError.forbidden("Your role does not allow revoking this API key.",
+                                     needs=["keys:manage"])
+        app.auth.keys.revoke(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -493,9 +598,11 @@ def create_service_account(app: Any, request: Request) -> Any:
     body = request.json_object()
     _only(body, _SERVICE_ACCOUNT_FIELDS, "a service account")
     accounts = app.auth.service_accounts
-    record = accounts.create(body.get("name"), body.get("roles") or [], request.principal,
-                             description=body.get("description"), scope=body.get("scope"),
-                             enabled=body.get("enabled"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = accounts.create(body.get("name"), body.get("roles") or [],
+                                 request.principal, description=body.get("description"),
+                                 scope=body.get("scope"), enabled=body.get("enabled"))
     return Response.created(accounts.view(record, _names(app)),
                             "/v1/service-accounts/%s" % record.id)
 
@@ -506,13 +613,21 @@ def update_service_account(app: Any, request: Request) -> Any:
     body = request.json_object()
     _only(body, _SERVICE_ACCOUNT_FIELDS + ("version",), "a service account")
     accounts = app.auth.service_accounts
-    record = accounts.get(request.params["id"])
-    if body.get("enabled") is False and request.principal.user_id == record.id:
-        raise ApiError.conflict("A key cannot turn off the service account it belongs to.",
-                                "self_change")
-    updated = accounts.update(record.id, {key: value for key, value in body.items()
-                                          if key != "version"},
-                              request.principal, body.get("version"))
+    # One transaction, as for a person: the caller is asked again and the account is
+    # read with the write lock held, and the workspace keeps an administrator.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = accounts.get(request.params["id"])
+        if body.get("enabled") is False and request.principal.user_id == record.id:
+            raise ApiError.conflict(
+                "A key cannot turn off the service account it belongs to.", "self_change")
+        if body.get("enabled") is False:
+            _keep_an_admin(app, record, "turn them off")
+        if isinstance(body.get("roles"), list) and "admin" not in body["roles"]:
+            _keep_an_admin(app, record, "remove their admin role")
+        updated = accounts.update(record.id, {key: value for key, value in body.items()
+                                              if key != "version"},
+                                  request.principal, body.get("version"))
     return accounts.view(updated, _names(app))
 
 
@@ -520,11 +635,14 @@ def delete_service_account(app: Any, request: Request) -> Any:
     """Delete a service account and every API key it has. A key cannot delete the
     account it belongs to."""
     accounts = app.auth.service_accounts
-    record = accounts.get(request.params["id"])
-    if request.principal.user_id == record.id:
-        raise ApiError.conflict("A key cannot delete the service account it belongs to.",
-                                "self_change")
-    accounts.delete(record.id, request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        record = accounts.get(request.params["id"])
+        if request.principal.user_id == record.id:
+            raise ApiError.conflict(
+                "A key cannot delete the service account it belongs to.", "self_change")
+        _keep_an_admin(app, record, "delete them")
+        accounts.delete(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -557,8 +675,11 @@ def create_service_account_key(app: Any, request: Request) -> Any:
 def revoke_service_account_key(app: Any, request: Request) -> Any:
     """Revoke one API key of a service account. It stops working at once. A key of
     another account answers 404 here."""
-    record = app.auth.service_accounts.key(request.params["id"], request.params["key_id"])
-    app.auth.keys.revoke(record.id, request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "keys:manage")
+        record = app.auth.service_accounts.key(request.params["id"],
+                                               request.params["key_id"])
+        app.auth.keys.revoke(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -620,6 +741,8 @@ def put_setting(app: Any, request: Request) -> Any:
     use is refused with 400 and the path of what to change in `field`. With `version`
     (the one `GET` gave) the value is stored only while the setting is still at that
     version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+    `version: 0` says that `GET` answered 404: the value is stored only while there is
+    still no setting of that name.
 
     A setting is one value for the whole of what it configures, so writing it back
     from an older copy would undo what someone else changed or deleted since. Without
