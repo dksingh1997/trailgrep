@@ -699,6 +699,15 @@ def test_alert_metrics_and_response_targets():
     assert transport.last["body"] == {"value": {"critical": {"resolve_minutes": 240}}}
 
 
+def test_a_setting_is_put_with_the_version_that_was_read():
+    client, transport = client_of((200, {}))
+    client.settings.put("auth", {"lockout_threshold": 5})
+    assert (transport.last["method"], transport.last["path"]) == ("PUT", "/v1/settings/auth")
+    assert transport.last["body"] == {"value": {"lockout_threshold": 5}}
+    client.settings.put("auth", {"lockout_threshold": 6}, version=4)
+    assert transport.last["body"] == {"value": {"lockout_threshold": 6}, "version": 4}
+
+
 def test_service_accounts_and_their_keys():
     client, transport = client_of((200, {}))
     client.service_accounts.create("ci-sync", ["detection_engineer"],

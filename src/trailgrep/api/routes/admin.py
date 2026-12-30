@@ -617,7 +617,13 @@ SETTING_CHECKS = {"alert_sla": _check_alert_sla, "entity_risk": _check_entity_ri
 def put_setting(app: Any, request: Request) -> Any:
     """Store the value of one setting: `{"value": ...}`. The settings whose form is
     known (`alert_sla`, `entity_risk`) are checked first, and a value they could not
-    use is refused with 400 and the path of what to change in `field`."""
+    use is refused with 400 and the path of what to change in `field`. With `version`
+    (the one `GET` gave) the value is stored only while the setting is still at that
+    version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+
+    A setting is one value for the whole of what it configures, so writing it back
+    from an older copy would undo what someone else changed or deleted since. Without
+    `version` the value replaces whatever is there."""
     body = request.json_object()
     if "value" not in body:
         raise ApiError.bad_request('Send the new value as {"value": ...}.', field="value")
@@ -625,7 +631,8 @@ def put_setting(app: Any, request: Request) -> Any:
     if check is not None:
         check(body["value"])
     return _setting_view(app.store.set_setting(request.params["name"], body["value"],
-                                               request.principal))
+                                               request.principal,
+                                               version=body.get("version")))
 
 
 def delete_setting(app: Any, request: Request) -> Any:
