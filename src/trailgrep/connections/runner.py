@@ -51,7 +51,7 @@ from typing import Any, Dict, List, Optional
 
 from trailgrep.ingest import (DONE, FAILED, PARTIAL, FileRecord, IngestRunner, PushBuffer,
                               RunAborted, Totals)
-from trailgrep.ingest.push import MAX_BYTES
+from trailgrep.ingest.push import MAX_BYTES, NotWritable, encode_event
 from trailgrep.objstore import LocalStore
 
 from . import cloudstorage, delay, quality
@@ -63,7 +63,7 @@ from .ingestrules import build_rule, collect_prefix, compile_checked
 from .metering import Batch, MeteredEngine, claim, first_time, rfc3339
 from .runtime import (Answer, BufferGone, ClaimedState, Kept, PrefixedStreamState,
                       RecordingBuffer, StoreAway, buffer_ids, buffer_payload, event_hook,
-                      event_id, explain, not_among, pack_ids, unpack_ids)
+                      event_id, explain, not_among, pack_ids, unpack_ids, unwritable_text)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -852,21 +852,49 @@ class Worker(object):
         "data"}`. `ids` names the events that go into the object, in their order
         (`runtime.pack_ids`); it is what tells, when the vendor has to be asked again,
         which events of its answer are indexed already. `data` is the bytes of the
-        object and `etag` is "" until it is written (`_write_poll`)."""
+        object and `etag` is "" until it is written (`_write_poll`).
+
+        An event that can never be written (`NotWritable`: half of a surrogate pair, a
+        value JSON has no form for) goes into no object: it is left out and kept in
+        the connection's rejected records, and the poll goes on with the others. The
+        same poll would bring it again for ever, and the position would never move."""
         kept = Kept()
         prefix = collect_prefix(record.body["collect_rule_id"])
         buffer = PushBuffer(kept, prefix, record.body["source_type"],  # type: ignore[arg-type]
                             max_bytes=MAX_BYTES, max_age=NEVER, clock=self.svc.now)
         files: List[Dict[str, Any]] = []
         ids: List[bytes] = []
+        refused: List[Dict[str, Any]] = []
         for event in events:
+            try:
+                line = encode_event(event)
+            except NotWritable:
+                refused.append(event)
+                continue
             ids.append(event_id(event))
-            if buffer.add(event):
+            if buffer.add_line(line):
                 files.append(self._laid(kept, ids))
                 ids = []
         if buffer.flush():
             files.append(self._laid(kept, ids))
+        self._not_writable(record, refused)
         return files
+
+    def _not_writable(self, record: Any, events: List[Dict[str, Any]], more: int = 0) -> None:
+        """Keep, in the rejected records of the connection, the events of a poll or of
+        a stream that can never be written to a buffer object. `more`: how many others
+        there were that are only counted. Never raises."""
+        if not events and not more:
+            return
+        code = rejected.RECORD_NOT_WRITABLE
+        rejected.collected_refused(
+            self.svc, record, "buffer", [(code, unwritable_text(event)) for event in events],
+            {code: more} if more else None)
+        self.svc.app.log(
+            "connections: %s (%s): %d event(s) can never be written to a buffer file "
+            "(text that is not valid Unicode, or a value JSON has no form for) and were "
+            "left out. They are in the connection's rejected records."
+            % (record.body.get("name"), record.id, len(events) + more))
 
     @staticmethod
     def _laid(kept: Kept, ids: List[bytes]) -> Dict[str, Any]:
@@ -1286,7 +1314,14 @@ class Worker(object):
                     stage: List[str]) -> None:
         # Up to `STREAM_STEPS` reads, then the buffer files that wait are indexed.
         from trailgrep.streams.connection import run_stream
-        run_stream(self, record, live, now)
+        try:
+            run_stream(self, record, live, now)
+        finally:
+            # What the reads left out because it can never be written, however the
+            # run ended.
+            taken = getattr(live.stream, "take_unwritable", None)
+            if taken is not None:
+                self._not_writable(record, *taken())
 
     def _run_pull(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:
