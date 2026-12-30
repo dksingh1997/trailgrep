@@ -457,6 +457,25 @@ def test_a_deletion_reaches_a_segment_whose_receipt_is_not_listed(tmp_path, monk
     assert count(reader) == (2, True)
 
 
+def test_a_verification_counts_a_segment_whose_receipt_is_not_listed(tmp_path, monkeypatch, kind):
+    """`verify` counts the index through the same look. With a receipt left out of
+    every listing it counted the index without that segment; now it counts the
+    segment, and at once: it does not wait for a listing that shows the receipt."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 2)
+    receipt = receipts_of(writer)[0]
+    checker = open_at(tmp_path, kind, "checker")
+    asked = lists(monkeypatch, checker,
+                  lambda names, number: [name for name in names if name != receipt])
+    started = time.monotonic()
+    verified = checker.verify_index("t", deep=True)
+    assert time.monotonic() - started < NO_WAIT and asked
+    assert (verified["events"], verified["segments"], verified["unresolved"]) == (6, 2, 0)
+
+
 def test_an_ingest_whose_merge_does_not_list_the_receipts_leaves_the_index_whole(
         tmp_path, monkeypatch, kind):
     """The listing that leaves the receipts out is the first of the call, then the
