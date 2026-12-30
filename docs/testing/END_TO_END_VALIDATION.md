@@ -1,6 +1,243 @@
-# End-to-end validation for Trailgrep
+# Benchmark Trailgrep on Azure
 
-Start here to test one tenant on the built-in chunk engine. Use **three Azure VMs and Azure Blob Storage** for the distributed trial. The first checks run on a disposable workstation or Linux runner, before you rent any VMs. The same candidate revision must pass both.
+**Start here on the personal laptop.** The laptop controls the run over SSH. VM A generates all test events on Azure. No corpus download, personal records, Docker daemon on the laptop or prior 24 GB run is required. Use the steps below in order. Stop at **Export and clean up** if the goal is benchmark numbers. The [release validation procedure](#release-validation) below is a separate checklist.
+
+The measured path is Blob source → six writers → shared chunk index in Blob → three search readers → planner on A. You get end-to-end indexing and visibility rates, search latency and throughput by client count, per-node measurements, storage overhead and recovery evidence. Planner time includes distributed search and result checking. The measurements exclude a browser, public API gateway, connector polling and alert delivery. Report those separately if you measure them.
+
+## 1. Choose the rounds
+
+Use the same three hosts, SKU, region, zones, disk type and Blob settings throughout a comparison. Each row uses a **new run ID** and empty prefixes. Do not run other tests at the same time.
+
+| Order | Data generated on A | Run | What to keep |
+|---|---:|---|---|
+| 1 | 1 GB | Smoke, 1 and 5 clients | Prove the deployment, credentials and audits work before spending more |
+| 2 | 100 GB | Normal, then repeat twice | Baseline throughput, latencies at 1/5/10/25/50/100 clients and additional storage |
+| 3 | 250 GB, then 500 GB | Optional normal rounds | Locate the first size where latency, resource pressure or throughput changes materially |
+| 4 | 1 TB | Normal, then repeat twice if budget allows | Compare against 100 GB on the same hardware. Record single runs as preliminary |
+| 5 | 100 GB or 1 TB | Separate failure round | Lose one reader and two writers on B, then C. Check automatic restart, ongoing queries and exact recovery |
+| 6 | 100 GB | Separate eight-hour mixed run | Continue adding data **during** searches. Check sustained read and visible write progress |
+
+**What the sizes mean.** `--gb 100` targets 100,000,000,000 expanded bytes and `--gb 1000` targets one decimal TB. The generator finishes the last record. Measure actual expanded and gzip sizes. The deterministic [scale generator](../../bench/harness/scale_data.py) creates fictional security events, wraps each in a unique ordinal, group and timestamp, and writes gzip JSONL shards. Identical seed, size, shard limit and generator version should produce the same source. Compare manifest digests. These results are a new workload, separate from the historical CloudTrail performance gate.
+
+### Disk and cost planning
+
+- Choose three private Ubuntu 24.04 x86-64 VMs in one region. Start with **16 vCPUs and 64 GiB RAM each**. A also runs the planner and generator. Keep at least 100 GiB free on B and C. Confirm quota for 48 vCPUs, the requested VM family and availability zones.
+- On A, mount a dedicated persistent SSD at `/srv/tg-lab` **before bootstrap**. Plan for compressed shards, 32 bytes of reference hashes per event, one bit per event for audit scratch, Docker layers, logs and headroom. A conservative starting choice is 256 GiB for the 100 GB trial and 2 TiB for the 1 TB trial. Resize based on the 1 GB pilot. If retaining multiple datasets, budget their sum. Never rely on an ephemeral disk for the only copy of the reference.
+- Blob holds another compressed source copy, the index, checkpoints and temporary compaction versions. Allow extra room for overlapping old and new segments, versioning and soft deletes. Each audit can reread the whole dataset. Budget time, requests, SSDs, VMs and any inter-zone traffic. Set an Azure budget alert and a teardown reminder. Do not infer a bill from index size alone.
+
+## 2. Prepare the personal laptop and Azure lab
+
+1. Check out the **merged revision containing this page and the scale modules**. No branch name is hardcoded. Install Git, Bash, Python 3.10+, Azure CLI, OpenSSL 3, SSH and rsync on the workstation. Use a private Bash session. Run the following from the repository root.
+
+```bash
+set -euo pipefail
+set +x
+umask 077
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+test -z "$(git status --porcelain)"
+CANDIDATE=$(git rev-parse HEAD)
+test -f bench/harness/scale_vm.py
+python3 -m bench.harness.scale_vm --help
+RESULTS=$(mktemp -d "$HOME/trailgrep-results.XXXXXXXX")
+printf 'Revision %s\nKeep the results path %s\n' "$CANDIDATE" "$RESULTS"
+```
+
+2. Follow steps 1 through 3 of [Workstation and Azure Portal](#workstation-and-azure-portal) below, including the linked [Azure Portal provisioning instructions](../../bench/harness/three-vm-validation.md#azure-vms-and-azure-blob-storage). Select your subscription, create an isolated resource group, private VNet, storage account and private container. Reserve the three IPs. Set up a VPN or bastion and outbound HTTPS. Never expose ports 8291 through 8293 publicly.
+3. Continue with steps 4 and 5 of that section. Complete [Ubuntu bootstrap](../../bench/harness/three-vm-validation.md#bootstrap-the-three-ubuntu-hosts), including Docker Engine, Buildx, SSH aliases `tg-a`, `tg-b` and `tg-c` and host-key verification. A must also reach B and C using those aliases. [Build once and copy the same image](../../bench/harness/three-vm-validation.md#3-build-once-and-distribute-the-exact-same-revision) to all three. Do this once per revision. Record all image IDs.
+4. Follow step 6 of that section, including the protected directory, [Azure storage credential](../../bench/harness/three-vm-validation.md#azure-vms-and-azure-blob-storage), file checks and return to `$ROOT`. Stop before **Hand off to A, B and C**. Account for generation, ingest, the load sweep, deep verification and compaction when choosing expiry. The example uses 16 hours. Choose sufficient time before starting, within the issuer's permitted lifetime. A larger run may exceed the example. Running containers do not reload changed environment files.
+5. Follow [trust, run ID and permissions](../../bench/harness/three-vm-validation.md#4-configure-mutual-trust-credentials-and-evidence-directories). Replace `STORAGE_FILE` with `"$PRIVATE/storage.env"`, `STORE` with `"az://$CONTAINER"` and the sample IPs with the actual three addresses. Save `RUN`. Verify the certificates and all three storage probes, each with one winner from four conditional writes. **Stop the linked procedure here.** Skip its 24 GB staging and fleet commands. Return to this section for the scale-specific commands.
+
+For subsequent rounds, stop and remove the previous scale containers first. Reuse the three VMs and matching images. Renew the SAS when necessary. Repeat step 5 above with a fresh `RUN`, keeping any previous evidence. The scale commands use `<container>/<RUN>/scale/raw` and `<container>/<RUN>/scale/index`. Do not mix the two harnesses.
+
+## 3. Generate data on VM A
+
+SSH to `tg-a`. Use a persistent shell such as tmux for long generation, indexing and verification runs. On a fresh Ubuntu host install it with `sudo apt-get install -y tmux` if needed. Run this setup in **each shell on A**, including after reconnecting. Set it up again after changing the run ID.
+
+```bash
+set -euo pipefail
+set +x
+cd /opt/tg-lab/current
+RUN=$(python3 -c 'import json; print(json.load(open("/srv/tg-lab/lab.json"))["run"])')
+E="/srv/tg-lab/$RUN"
+test -d "$E"
+df -h "$E" /var/lib/docker
+printf 'Working on %s\n' "$RUN"
+scale_a() { python3 -m bench.harness.scale_vm "$@"; }
+scale_remote() {
+  case "$1" in b|c) ;; *) return 2 ;; esac
+  case "$2" in probe|start|inspect|stop-writers|stop-reader|remove) ;; *) return 2 ;; esac
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "tg-$1" \
+    "cd /opt/tg-lab/current && python3 -m bench.harness.scale_vm $2"
+}
+scale_all() {
+  scale_a "$1"
+  scale_remote b "$1"
+  scale_remote c "$1"
+}
+scale_all probe
+```
+
+Choose **one** generation command per run. Run the 1 GB pilot first. Do not paste all the sizes into the same deployment. Generation runs inside the pinned image without credentials or network access.
+
+```bash
+# 1 GB smoke test
+scale_a prepare --gb 1 --seed 42 --file-mb 32 --workers 4
+```
+
+```bash
+# 100 GB baseline, failure or eight-hour trial
+scale_a prepare --gb 100 --seed 42 --file-mb 32 --workers 4
+```
+
+```bash
+# 1 TB trial on a new run ID
+scale_a prepare --gb 1000 --seed 42 --file-mb 32 --workers 4
+```
+
+For the intermediate volumes substitute `--gb 250` or `--gb 500`. Four processes generate files in parallel. The maximum shard size is 32 decimal MB here. A different shard limit changes object counts and request costs. An existing `dataset` directory is refused. Never fix a failed run by mixing files from different attempts.
+
+Inspect the reference on A without printing event contents. Record the output. Use the pilot ratio of gzip to expanded bytes to estimate the larger run's disk requirement. Never copy the dataset to the laptop.
+
+```bash
+sudo python3 - "$E/dataset" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+body = (root / "manifest.json").read_bytes()
+m = json.loads(body)
+sha = hashlib.sha256(body).hexdigest()
+if sha != (root / "manifest.sha256").read_text().strip():
+    raise SystemExit("Reference digest mismatch")
+if (root / "hashes.bin").stat().st_size != 32 * m["rows"]:
+    raise SystemExit("Incomplete row fingerprints")
+print({k: m[k] for k in ("origin", "rows", "target_bytes", "raw_bytes", "gzip_bytes")})
+print("shards", len(m["files"]), "manifest_sha256", sha)
+PY
+```
+
+**Optional authorized input.** To benchmark another schema, use a separate run with only authorized, de-identified JSON, JSONL, NDJSON or CloudTrail `Records` files, optionally gzipped. Stage a dedicated folder at `/srv/tg-lab/input` readable and traversable by UID 10001. Use `scale_a prepare --input --file-mb 32` instead of `--gb`. The importer preserves original fields under `payload` and supplies benchmark identities, groups and times. It does **not** redact personal information. The normalized size is the benchmark denominator. Explicitly add `--allow-external-upload` to both `drive` and `finish` only when the data is cleared for the cloud. For synthetic runs omit that flag.
+
+## 4. Start indexing and measure concurrent search
+
+On A start a reader with eight scan workers and two single-worker writers on **each** VM. The writers watch the empty Blob prefix. They use 8,000-row chunks, auto compression, 16,000-event batches, 64 partitions and 30-second leases. Confirm nine running containers. Wait for readiness. A failed readiness check requires inspection of credentials, certificates, routing and containers.
+
+```bash
+scale_all start
+scale_all inspect
+```
+
+Run **one** of the following commands in the persistent A session. All upload, query and observation work runs inside the VM lab.
+
+Keep the same query budget for a comparison. Each search has a 120-second budget by default. `drive --timeout` sets the extra time for ingest and visibility beyond any pacing interval. It does not extend individual queries. If a large query times out, keep the failed run. For a separate diagnostic run, append `--query-timeout 600` to the drive command on a new run ID. Record `query_timeout_s` from `run.json` with the results. A longer budget can extend the end of a phase while outstanding requests finish.
+
+```bash
+# Short pilot only
+scale_a drive --seconds 15 --clients 1,5 --mixed-clients 2 --timeout 1800
+```
+
+```bash
+# 100 GB, 250 GB, 500 GB or 1 TB normal trial
+scale_a drive --seconds 120 --clients 1,5,10,25,50,100 --mixed-clients 2 --timeout 43200
+```
+
+```bash
+# Separate paired-crash trial. Use the second shell instructions in step 5.
+scale_a drive --seconds 120 --clients 1,5,10,25,50,100 --mixed-clients 2 \
+  --targets bc --timeout 43200
+```
+
+```bash
+# Separate 100 GB mixed soak. Keep this run out of throughput comparisons.
+scale_a drive --duration-seconds 28800 --seconds 60 --clients 1,5,10,25,50,100 \
+  --mixed-clients 2 --timeout 43200
+```
+
+The controller publishes one shard, waits for its exact visible count, starts the mixed clients and feeds the remaining shards. An unpaced trial uses up to four concurrent upload and readback tasks. The eight-hour mode spaces publication over 28,800 seconds. It requires enough shards for at least one scheduled release per minute and checks for gaps over 120 seconds in successful reads or newly visible rows. Use the native resource soak separately for process growth. A slow feed or undersized client host can limit measured throughput.
+
+After all events are searchable, the controller times one group-by on a new planner, then runs the requested concurrency levels in order. Clients rotate total count, filtered count and grouped counts. The static phase checks exact expected groups. Mixed traffic checks monotonic results and upper bounds while files can commit out of order. An overload rejection, partial answer or incorrect count fails the phase. Keep the failing load level. Do not delete it from the comparison.
+
+In a second A shell, repeat the shell setup in step 3 **without rerunning the probe**. Review progress with:
+
+```bash
+scale_a status
+tail -n 1 "$E/trial/mixed.jsonl"
+tail -n 1 "$E/trial/nodes.jsonl"
+```
+
+## 5. Inject failures only in the planned crash round
+
+While the first shell is driving the fleet with `--targets bc`, wait for the mixed log to show successful queries, positive visible rows and an unfinished backlog. On A in the second shell:
+
+```bash
+scale_a fault --target b
+scale_all inspect
+```
+
+Wait for all roles to become ready and confirm that writes and queries continue. While there is still pending work, run:
+
+```bash
+scale_a fault --target c
+scale_all inspect
+```
+
+Each command checks the lab identity and workload, signals the verified application processes on one VM, and waits for Docker to restart the reader and both writers. Never manually restart a failed role to make this test pass. Retain the two fault markers. A missed fault, an ambiguous SSH outcome or missing successful search in the observed window leaves the round incomplete. Use a fresh run to repeat. These faults do not simulate an Azure host repair.
+
+## 6. Verify completion and measure index overhead
+
+Wait for `drive` to finish. Its interim `awaiting_audit` stage intentionally has `passed=false`. On A, stop writers on all three hosts and verify that no leases remain held. Then run the final checks.
+
+```bash
+scale_all stop-writers
+scale_a status
+scale_a finish --timeout 43200
+```
+
+Require `stage=complete` and `passed=true`. Finish checks every original shard against Blob, requires zero work on replay, runs deep verification, compares every normalized record, compacts the index, then repeats verification and the independent row audit. It uses a disk-backed identity bitmap plus source-ordinal and SHA-256 comparisons. Missing, extra, duplicated or changed records fail the run. Keep failed and partial directories for diagnosis. Check disk before the audit. Counting a billion rows can take substantial time.
+
+### Read the measurements
+
+| Number | Where it comes from | Interpretation |
+|---|---|---|
+| Ingest events/s and expanded MB/s | `write.events_s` and `write.raw_MB_s` | Wall time from first publication attempt to the complete visible total. Includes upload and verification delays. Not a pure writer capacity limit. |
+| Writer rate and batch latency | `telemetry.peak_commit_events_s` and `batch_p50_upper_ms`, `batch_p95_upper_ms`, `batch_p99_upper_ms` | Peak across sampled writer counters and histogram upper bounds. Missing buckets are unavailable. A batch is not an event. |
+| Visibility delay | `write.progress.visibility_after_feed_s` | Time from the last verified upload until a client observes the entire count, including polling uncertainty. |
+| Read throughput and latency | `phases` grouped by concurrency | Successful queries per elapsed second, p50/p95/p99 in ms, errors, partial and wrong results. Cold means a new planner. The readers may retain warm caches. |
+| Index overhead | `after.live` and `after.inventory.bytes` | Live chunk, token-index and footer sizes plus total current prefix bytes including checkpoints. The prefix already contains segments. Compare percent of expanded and gzip input. Old segments can remain until sweep. |
+| Node pressure and cost | `telemetry.nodes`, `nodes.jsonl` and storage request deltas | Compare CPU relative to quota, working set, queues, counters, missing scrapes and resource limits. Counter resets and gaps can undercount requests. Use Azure Monitor and Cost Management for billable totals. |
+| Recovery | `faults` and the query samples | Restart and readiness times, successful searches during failures and final exact audit. Recovery time includes SSH and polling. |
+
+## 7. Export and clean up
+
+From the **workstation**, use the original `RESULTS` directory. Export only summary and measurement files. The application data, generated shards, hashes, credentials and private keys stay off the laptop.
+
+```bash
+cd "$ROOT"
+RUN=$(ssh tg-a 'cat /srv/tg-lab/lab.json' | python3 -c 'import json,sys; print(json.load(sys.stdin)["run"])')
+[[ "$RUN" =~ ^tg-[a-z0-9-]{6,40}$ ]]
+mkdir "$RESULTS/$RUN"
+for item in run.json mixed.jsonl nodes.jsonl; do
+  scp "tg-a:/srv/tg-lab/$RUN/trial/$item" "$RESULTS/$RUN/"
+done
+test -s "$RESULTS/$RUN/run.json"
+```
+
+For an aborted round copy only available evidence and record the failed step. Once the files are secure, return to A and run `scale_all stop-reader` followed by `scale_all remove`. For an interrupted run stop any remaining writers first. Removal is limited to the scale lab's stopped, labeled containers. Check storage before another round. After evidence review remove only the completed run's disposable source and index prefix and VM scratch directory. Keep a reference archive on protected storage if a rerun requires the exact input. Do not delete other runs or shared resources.
+
+Repeat steps 2.5 through 7 for each volume, with a fresh run configuration each time. Once all summaries have been exported, run this on the laptop at the **same revision**:
+
+```bash
+python3 -m bench.harness.scale_report "$RESULTS"/*/run.json --out "$RESULTS/comparison.md"
+```
+
+The [reporter](../../bench/harness/scale_report.py) sorts by actual volume, shows each run and concurrency, and excludes incomplete or failed attempts from performance tables. Exit 0 means every supplied run passed. Exit 1 preserves a report containing failed or incomplete runs. Exit 2 means invalid inputs or an existing output file. Use a new filename on each invocation. For estimates, optionally supply `--prices rates.json` with numeric `per_gb_month` and `per_10000` costs keyed by `get`, `head`, `list`, `put`, `delete` and `other` in the same currency for your region and tier. Missing rates or traffic suppress estimates. Use actual Azure transaction totals for billing.
+
+Compare medians of at least three runs per size for the same revision and settings. Never average paced, unpaced and crash results together. Report the highest sustainable client count meeting the latency target with zero incomplete responses. Note any missing volume or skipped failure round. This is separate from the fixed 24 GB release regression verdict.
+
+After the last round follow [Azure teardown](../../bench/harness/three-vm-validation.md#stop-the-fleet-and-remove-only-lab-resources) for credentials and cloud resources. The containers have already been removed using the scale commands. Verify that disks, endpoints, retained Blob versions, network resources and VMs no longer accrue unexpected charges.
+
+## Release validation
+
+The remaining steps are for a separate, full release review of the single-tenant built-in engine. They are optional for the Azure benchmark above.
 
 This is a procedure. For actual results, read the signed-off report for the revision under test. The [historical results](../../bench/results/single-tenant-p0-validation.md) describe earlier local runs.
 
