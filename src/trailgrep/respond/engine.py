@@ -7,6 +7,9 @@
 Rules the engine keeps:
 
 - Steps run in order. A failing step stops the run; the steps after it are skipped.
+  The step's failure and the end of the run are one write, so a server that stops at
+  any moment leaves no run in progress behind a failed step. A run that is found so
+  (written by an earlier release) ends at that step when it is picked up.
 - A step that requires approval is not started until the run carries an approval. The
   run then has the status `pending_approval`.
 - Before every step the engine checks that response actions are still switched on and
@@ -54,6 +57,23 @@ INTERRUPTED = ("The server stopped while this step was running, so its outcome i
 
 class _Stop(Exception):
     """The run is no longer in a state in which a step may start."""
+
+
+def _close(body: Dict[str, Any], status: str, error: Optional[str], moment: str) -> None:
+    """End the run in `body`: its final status, and what did not start is skipped."""
+    body["status"] = status
+    body["finished_at"] = body["touched_at"] = moment
+    if error:
+        body["error"] = error
+    for step in body.get("results") or []:
+        if step.get("status") in ("pending", "awaiting_approval"):
+            step["status"] = "skipped"
+
+
+def _failed_at(step: Dict[str, Any]) -> str:
+    """What a run says of the step that failed it."""
+    return "Step %s (%s) failed: %s" % (step.get("step"), step.get("action"),
+                                         step.get("error"))
 
 
 def store_takes(store: Any, body: Dict[str, Any], run_id: Optional[str] = None,
@@ -272,13 +292,7 @@ class Engine(object):
         def change(body: Dict[str, Any]) -> None:
             if body.get("status") in FINAL_STATUSES:
                 raise _Stop()
-            body["status"] = status
-            body["finished_at"] = body["touched_at"] = moment
-            if error:
-                body["error"] = error
-            for step in body.get("results") or []:
-                if step.get("status") in ("pending", "awaiting_approval"):
-                    step["status"] = "skipped"
+            _close(body, status, error, moment)
 
         try:
             record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
@@ -286,6 +300,16 @@ class Engine(object):
             return self.app.store.get("playbook_runs", run_id)
         self.audit(principal, action, run_id, record.body, {"error": error},
                    "failure" if status == "failed" else "success")
+        return record
+
+    def _failed(self, run_id: str, principal: Any) -> Any:
+        """The record of a run that a failed step has ended, with the audit event of
+        its end. The end itself was written with the step (`_step`, `recover`). A run
+        that was closed another way in the meantime has had its own event."""
+        record = self.app.store.get("playbook_runs", run_id)
+        if record.body.get("status") == "failed":
+            self.audit(principal, "playbook_run.finish", run_id, record.body,
+                       {"error": record.body.get("error")}, "failure")
         return record
 
     def _pause(self, run_id: str, index: int, principal: Any) -> Any:
@@ -303,7 +327,9 @@ class Engine(object):
         return record
 
     def _step(self, run_id: str, index: int, principal: Any) -> bool:
-        """Run the step at `index`. True when it succeeded."""
+        """Run the step at `index`. True when it succeeded. A step that failed has
+        ended its run in the same write: there is no moment at which the store holds a
+        run in progress whose step has failed."""
         store = self.app.store
         moment = self.stamp()
 
@@ -364,6 +390,8 @@ class Engine(object):
                            if key != "summary" or value})
             result.update({"status": "failed" if error is not None else "succeeded",
                            "attempts": attempts, "finished_at": done})
+            if error is not None and body.get("status") not in FINAL_STATUSES:
+                _close(body, "failed", _failed_at(result), done)
 
         run = store.mutate("playbook_runs", run_id, finish, actor=principal).body
         self.audit(principal, "playbook_run.step", run_id, run, {
@@ -393,6 +421,14 @@ class Engine(object):
                     return self.finish(run_id, "cancelled", reason, principal,
                                        "playbook_run.cancel")
                 steps = run.get("results") or []
+                broken = next((step for step in steps if step.get("status") == "failed"),
+                              None)
+                if broken is not None:
+                    # In progress behind a failed step: an earlier release wrote the
+                    # step and the end of the run apart, and stopped in between. The
+                    # run ends there. To go on to the next step would run what the
+                    # failure was to stop, and call the run succeeded.
+                    return self.finish(run_id, "failed", _failed_at(broken), principal)
                 index = next((i for i, step in enumerate(steps)
                               if step.get("status") == "pending"), None)
                 if index is None:
@@ -400,10 +436,7 @@ class Engine(object):
                 if steps[index].get("requires_approval") and not run.get("approved_by"):
                     return self._pause(run_id, index, principal)
                 if not self._step(run_id, index, principal):
-                    failed = store.get("playbook_runs", run_id).body["results"][index]
-                    return self.finish(run_id, "failed", "Step %s (%s) failed: %s" % (
-                        failed.get("step"), failed.get("action"), failed.get("error")),
-                        principal)
+                    return self._failed(run_id, principal)
         except _Stop:
             return store.get("playbook_runs", run_id)
         finally:
@@ -419,16 +452,22 @@ class Engine(object):
         def change(body: Dict[str, Any]) -> None:
             if body.get("status") not in ("running", "approved"):
                 raise _Stop()
-            body["touched_at"] = self.stamp()
-            for index, step in enumerate(body.get("results") or []):
+            del interrupted[:]          # the store may call this more than once
+            moment = self.stamp()
+            body["touched_at"] = moment
+            steps = body.get("results") or []
+            for index, step in enumerate(steps):
                 if step.get("status") != "running":
                     continue
                 if step.get("idempotent") is True:
                     step["status"] = "pending"
                 else:
                     step.update({"status": "failed", "error": INTERRUPTED,
-                                 "finished_at": self.stamp()})
+                                 "finished_at": moment})
                     interrupted.append(index)
+            if interrupted:
+                # The step is written off and the run ends, in this one write.
+                _close(body, "failed", _failed_at(steps[interrupted[0]]), moment)
 
         try:
             record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
@@ -437,7 +476,5 @@ class Engine(object):
         self.audit(principal, "playbook_run.recover", run_id, record.body,
                    {"interrupted_steps": len(interrupted)})
         if interrupted:
-            step = record.body["results"][interrupted[0]]
-            return self.finish(run_id, "failed", "Step %s (%s) failed: %s" % (
-                step.get("step"), step.get("action"), INTERRUPTED), principal)
+            return self._failed(run_id, principal)
         return self.advance(run_id, principal)
