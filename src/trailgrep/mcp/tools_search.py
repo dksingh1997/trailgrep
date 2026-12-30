@@ -73,12 +73,40 @@ def _meta_flags(meta: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _left_out(is_table: bool, meta: Dict[str, Any], kept: int) -> Dict[str, Any]:
+    """What a result that holds fewer rows than its query produced says about itself;
+    nothing when it holds them all.
+
+    A table is cut when the query returned more rows than one result keeps
+    (`MAX_ROWS_PER_RESULT`); an event result when it is as long as one read may be
+    (`STORE_ROWS`) and more events matched. Both are constants, not settings.
+    """
+    whole = meta.get("rows_returned") if is_table else meta.get("matched")
+    if isinstance(whole, bool) or not isinstance(whole, int) or whole <= kept:
+        return {}
+    if is_table:
+        note = ("The query returned %d rows; this result keeps the first %d and leaves the "
+                "other %d out, where fetch_results cannot read them. To see them, make "
+                "the table smaller in the query: sort it and keep the top rows (`| sort "
+                "-count | head 100`), group by fewer fields, add filter terms, or narrow "
+                "the range." % (whole, kept, whole - kept))
+    elif kept < STORE_ROWS:
+        return {}  # the query itself asked for fewer events (head, dedup)
+    else:
+        note = ("%d events matched; the newest %d are kept for paging. Aggregate with "
+                "stats, or narrow the range, to see them all." % (whole, kept))
+    return {"complete": False, "rows_left_out": whole - kept, "note": note}
+
+
 @tool(
     "run_query",
     title="Run a query",
     description="""Runs a query over a time range and returns a summary, not the full
     result: the number of rows, the columns, the most common values of each column and
     the first rows, plus a `result_id`. Read more rows with fetch_results(result_id).
+    A result keeps at most 1,000 events or 5,000 table rows: when the query produced
+    more, the result says `complete: false`, how many rows it leaves out
+    (`rows_left_out`) and, in `note`, how to get them.
     The time range is passed as start and end (default: the last 24 hours), never inside
     the query text. A query without stages returns events, newest first, one per line; a
     query with stats, top, timechart or similar returns a table. If the query does not
@@ -93,8 +121,9 @@ def _meta_flags(meta: Dict[str, Any]) -> Dict[str, Any]:
                                      "ecs.event.action`."},
             "start": START, "end": END,
             "max_rows": {"type": "integer", "minimum": 1, "maximum": 200,
-                         "description": "Rows shown in this result. Default 20. All rows "
-                                        "stay readable through fetch_results."},
+                         "description": "Rows shown in this result. Default 20. The other "
+                                        "rows the result keeps stay readable through "
+                                        "fetch_results."},
         },
         "required": ["query"],
     },
@@ -114,7 +143,10 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     is_table = bool(getattr(result, "is_table", False))
     meta = result.meta or {}
     columns = list(result.columns or []) if is_table else []
-    result_id = ctx.keep(rows, columns, meta, text, start, end, is_table)
+    # The kept result carries how many rows the query returned, so that every page of it
+    # can say whether rows were left out.
+    stored = dict(meta, rows_returned=len(rows))
+    result_id = ctx.keep(rows, columns, stored, text, start, end, is_table)
     kept = min(len(rows), MAX_ROWS_PER_RESULT)
     out = {
         "result_id": result_id,
@@ -125,6 +157,7 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     out.update(_meta_flags(meta))
     warnings = looks_wrong(text)
     if is_table:
+        out.update(_left_out(True, stored, kept))
         out["columns"] = columns
         if len(rows) > shown:
             out["column_summary"] = summarize_columns(rows, columns)
@@ -136,6 +169,7 @@ def run_query(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             out["note"] = ("%d events matched; the newest %d are kept for paging. Aggregate "
                            "with stats, or narrow the range, to see them all."
                            % (matched, kept))
+        out.update(_left_out(False, stored, kept))
         out["column_summary"] = summarize_columns(_event_rows(rows), _EVENT_SUMMARY)
         if rows:
             times = [str(event.get("_time")) for event in rows if event.get("_time")]
@@ -254,6 +288,9 @@ def fetch_results(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
            "offset": offset, "rows_total": len(rows)}  # type: Dict[str, Any]
     if pattern:
         out["filtered_from"] = len(entry.records)
+    # A page of a result that was cut says so, the last page included: without it the end
+    # of the kept rows reads as the end of the result.
+    out.update(_left_out(entry.is_table, entry.meta or {}, len(entry.records)))
     if fields:
         out["rows"] = [_project(row, fields, entry.is_table) for row in page]
         key = "rows"

@@ -139,6 +139,15 @@ Each section is exactly one of these:
 hard to read on paper. `limit` is the largest number of rows a section keeps, from 1 to
 5000, and 100 when you leave it out.
 
+When a query returns more rows than the section's `limit`, the section keeps the first
+`limit` rows in the order the query gave them, in every format. That holds for a table
+of groups too, such as `stats count() by user`: sort it in the query (`| sort -count`)
+to choose the rows that are kept. Each format says when rows were left out. The HTML
+page says so under the table. The JSON document carries `total_rows` and `truncated`
+on the part's `table`. The CSV archive holds a second file next to the part's, named
+`...-rows-left-out.csv`, with the rows kept, the rows returned and the rows left out.
+The summary line of the section reads `10 of 250 rows`.
+
 A query is checked when you save the report. A query that does not parse is refused
 with the position of the mistake.
 

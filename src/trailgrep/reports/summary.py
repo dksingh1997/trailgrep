@@ -42,6 +42,16 @@ def _plural(count: int, word: str) -> str:
     return "%s %s%s" % (format(count, ","), word, "" if count == 1 else "s")
 
 
+def _returned(table: Mapping[str, Any]) -> int:
+    """How many rows the query of a block returned: the rows it kept, or `total_rows`
+    where the section's limit left some out."""
+    rows = len(table.get("rows") or [])
+    total = table.get("total_rows")
+    if isinstance(total, int) and not isinstance(total, bool) and total > rows:
+        return total
+    return rows
+
+
 def headline(section: Mapping[str, Any]) -> str:
     """One line for a section: its title and the number that matters most."""
     title = _cut(section.get("title") or section.get("id") or "Section")
@@ -61,12 +71,16 @@ def headline(section: Mapping[str, Any]) -> str:
     blocks = [block for block in section.get("blocks") or [] if isinstance(block, Mapping)]
     failed = sum(1 for block in blocks if block.get("status") != "ok")
     rows = sum(len((block.get("table") or {}).get("rows") or []) for block in blocks)
+    returned = sum(_returned(block.get("table") or {}) for block in blocks)
     if section.get("source") == "dashboard":
         text = "%s, %s" % (_plural(len(blocks), "panel"), _plural(rows, "row"))
     elif len(blocks) == 1 and blocks[0].get("kind") == "stat" and not failed:
         text = number((blocks[0].get("data") or {}).get("value"))
     else:
         text = _plural(rows, "row") if rows else "no rows"
+        if returned > rows:
+            # The section kept its limit of rows and the query returned more.
+            text = "%s of %s" % (format(rows, ","), _plural(returned, "row"))
     if failed:
         text += ", %s failed" % _plural(failed, "part")
     return "%s: %s" % (title, text)
