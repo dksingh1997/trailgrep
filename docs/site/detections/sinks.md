@@ -130,6 +130,13 @@ exclude_rule_ids: ["*.staging.*", "lab.*"]
 This sink pages only for high and critical alerts that carry an ATT&CK tag, and never
 for rules whose ID contains `.staging.` or starts with `lab.`.
 
+Changing a sink does not remove a filter by leaving it out. `PUT /v1/sinks/{id}`
+replaces the rest of the sink with what it is sent, but each of the five filters keeps
+its stored value unless the request names it. To remove a filter, send it as `null` or
+as an empty list. `routes`, as a read shows it, can be sent back in place of the five:
+it is then the whole routing, and a condition taken out of it is removed. The console's
+form shows `min_severity` and `include_tags`; it keeps the other three and says so.
+
 Three kinds of alert never reach a sink: alerts of a rule in `staging` status, alerts that
 the rule's `dedup` setting suppressed, and alerts for a disabled sink.
 

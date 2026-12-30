@@ -20,6 +20,12 @@ not be sent in that time is recorded as a failed delivery with the reason `shutd
 that it is seen on the alert and on the health page. The queue itself is in memory: a
 process that is killed loses what was queued and not yet sent (the alerts themselves are
 in the store).
+
+An alert that is held for a digest is in memory too, so a stop sends every open digest
+(and every rate-limit summary) at once, in that same time, without waiting for its
+window to close. An alert that is still held after that (the time was over, or the
+destination's breaker is open) is recorded as a failed delivery with the reason
+`shutdown`, one record per alert: a restart begins with no digest.
 """
 
 from __future__ import annotations
@@ -265,13 +271,19 @@ class Deliverer(object):
             if not stopping and time.monotonic() - flushed >= FLUSH_SECONDS:
                 flushed = time.monotonic()
                 self.flush()                 # digests and rate-limit summaries that are due
+        if time.monotonic() < self._drain_until:
+            # The stop, with time left: what is held for a digest is in memory and would
+            # go with the process, so it is sent now, before its window closes.
+            self.flush(force=True)
 
     def stop(self, timeout: float = STOP_SECONDS) -> None:
         """Stop the worker. It first sends what is queued, for at most `timeout`
         seconds: a detection that `submit` accepted is not dropped by a stop. What is
         still queued after that time is taken off the queue and recorded as a failed
-        delivery (`reason: shutdown`), and counted in `dropped`. Without a worker
-        (`start` was not called) nothing is sent here: the caller drains."""
+        delivery (`reason: shutdown`), and counted in `dropped`. An open digest is sent
+        in that time as well, and an alert still held for one afterwards is recorded
+        the same way. Without a worker (`start` was not called) nothing is sent here:
+        the caller drains, and flushes with `flush(force=True)`."""
         import time
         timeout = max(0.0, float(timeout))
         self._drain_until = time.monotonic() + timeout
@@ -281,7 +293,7 @@ class Deliverer(object):
             return
         thread.join(timeout)
         self._thread = None
-        left = self._abandon()
+        left = self._abandon() + self._abandon_held()
         if (left or thread.is_alive()) and self.log is not None:
             self.log("delivery stopped after %.1f seconds with %d alert(s) not sent%s"
                      % (timeout, left, " and one still being sent" if thread.is_alive() else ""))
@@ -304,6 +316,43 @@ class Deliverer(object):
                      "attempts": []}, detection, alert_id, None))
             except Exception:  # noqa: BLE001 - the stop goes on
                 pass
+
+    def _abandon_held(self) -> int:
+        """Take the alerts that are still held for a digest out of the state and record
+        each as a delivery that failed because the server stopped: an open digest is in
+        memory, and the process that starts next has none. Returns how many."""
+        state = self.state
+        if state is None:
+            return 0
+        with state.lock:
+            held = [(sink_id, list((digest or {}).get("items") or []))
+                    for sink_id, digest in state.digests.items()]
+            state.digests.clear()
+        if not any(items for _, items in held):
+            return 0
+        known: Dict[Any, Dict[str, Any]] = {}
+        try:
+            for sink in self.sinks():
+                known[sink.get("id") or sink.get("name")] = sink
+        except Exception:  # noqa: BLE001 - the stop goes on, the records name the id
+            pass
+        count = 0
+        for sink_id, items in held:
+            sink = known.get(sink_id) or {}
+            for detection in items:
+                count += 1
+                self.dropped += 1
+                try:
+                    self.store.record_delivery(delivery_record(
+                        {"status": "failed", "reason": "shutdown", "action": "trigger",
+                         "sink_id": sink_id, "sink_name": sink.get("name"),
+                         "sink_type": sink.get("type"), "attempts": [],
+                         "error": "The server stopped before the digest with this alert "
+                                  "was sent."},
+                        detection, detection.get("alert_id"), None))
+                except Exception:  # noqa: BLE001 - the stop goes on
+                    pass
+        return count
 
     @property
     def running(self) -> bool:
