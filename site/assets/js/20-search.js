@@ -1,7 +1,13 @@
 /* Client-side search over the JSON index the build writes (see sitegen/search.py).
-   Every query word must match the start of a word in the page. Pages are ranked by how
-   many query words hit the title, then by a score that prefers headings over the
-   description and the description over body text. */
+   A query word matches the start of a word in the page. A question can be typed as it is
+   asked: words that name no subject ("how", "do", "the") are left out when the query has
+   other words, and a word in another form ("crashes", "stored", "writing") also matches
+   its other forms as whole words. Every word that is left must match somewhere, except
+   that a page may miss one word of a query of three or more, which costs it a title hit.
+   Pages are ranked by how many query words hit the title, then by a score that prefers
+   headings over the description, the description over body text, the word as typed over
+   another form of it, a title word that few titles have, and a title the query covers
+   whole. */
 (function (root) {
   "use strict";
 
@@ -16,6 +22,62 @@
     }).filter(function (term) { return term.length > 0; });
   }
 
+  var FILLER = {};
+  ("a about am an and any are as at be been being but by can could did do does doing for " +
+   "from had has have how i if in into is it its many me much my of on or our should so " +
+   "some than that the their them then there these they this those to up us was we were " +
+   "what when where which who whom why will with would you your").split(" ")
+    .forEach(function (word) { FILLER[word] = true; });
+  var VERB = ["", "s", "es", "e", "ed", "ing", "ion", "ions"];
+
+  /* The words of a query that are searched: all of them, without the filler words when
+     other words are left. "where" alone is still searched as "where". */
+  function asked(query) {
+    var all = terms(query);
+    var kept = all.filter(function (word) { return !FILLER[word]; });
+    return kept.length ? kept : all;
+  }
+
+  /* "runn", what is left of "running", is "run". */
+  function single(base) {
+    var last = base.charAt(base.length - 1);
+    return base.length > 3 && last === base.charAt(base.length - 2) && "bdgmnprt".indexOf(last) >= 0 ?
+      base.slice(0, -1) : base;
+  }
+
+  /* The other forms of a query word that is inflected, to match as whole words: "crashes"
+     also asks for "crash", "crashed" and "crashing". A word in its base form has few or
+     none, because a query word already matches the start of its longer forms. Names with
+     digits, dots or underscores are left as they are. */
+  function forms(word) {
+    var match;
+    var base = null;
+    var endings = VERB;
+    if (!/^[a-z]{4,}$/.test(word)) { return []; }
+    if ((match = /^(.{3,})ies$/.exec(word))) {
+      return [match[1] + "y", match[1] + "ied", match[1] + "ying"];
+    }
+    if ((match = /^(.{2,}(?:s|x|z|ch|sh))es$/.exec(word))) { base = match[1]; }
+    else if (/[^su]s$/.test(word) && !/is$/.test(word)) { return [word.slice(0, -1)]; }
+    else if ((match = /^(.{4,})ing$/.exec(word))) { base = single(match[1]); }
+    else if ((match = /^(.{4,})ed$/.exec(word))) { base = single(match[1]); }
+    else if ((match = /^(.{4,})ions?$/.exec(word))) { base = match[1]; }
+    else if ((match = /^(.{4,})e$/.exec(word))) { base = match[1]; endings = ["ing", "ion", "ions"]; }
+    if (base === null) { return []; }
+    return endings.map(function (ending) { return base + ending; })
+      .filter(function (form) { return form !== word; });
+  }
+
+  /* 2 when the text has a word that starts with the query word, 1 when it has one of the
+     word's other forms, 0 when it has neither. */
+  function found(text, word) {
+    if (text.indexOf(word.needle) >= 0) { return 2; }
+    for (var i = 0; i < word.forms.length; i += 1) {
+      if (text.indexOf(word.forms[i]) >= 0) { return 1; }
+    }
+    return 0;
+  }
+
   /* Add the lower-cased haystacks to each page once. */
   function prepare(index) {
     var pages = (index && index.pages) || [];
@@ -25,43 +87,77 @@
       page._d = hay(page.d);
       page._h = (page.h || []).map(function (heading) { return hay(heading[0]); });
       page._x = " " + (page.x || "") + " ";
+      page._w = String(page.t || "").toLowerCase().split(/[^a-z0-9]+/).filter(function (word) {
+        return word.length > 1 && !FILLER[word];
+      });
     });
     return pages;
   }
 
+  /* True when every word of the page's title is one the query asks for. */
+  function covers(page, words) {
+    if (!page._w.length) { return false; }
+    return page._w.every(function (titleWord) {
+      return words.some(function (word) {
+        return titleWord.indexOf(word.text) === 0 || word.forms.indexOf(" " + titleWord + " ") >= 0;
+      });
+    });
+  }
+
   function search(index, query, limit) {
-    var words = terms(query);
+    var words = asked(query).map(function (word) {
+      return { text: word, needle: " " + word,
+               forms: forms(word).map(function (form) { return " " + form + " "; }) };
+    });
     if (!words.length) { return []; }
+    var spare = words.length >= 3 ? 1 : 0;  // a question of three words may miss one
     var results = [];
-    prepare(index).forEach(function (page) {
+    var pages = prepare(index);
+    words.forEach(function (word) {  // a word that few titles have says more about a page
+      var titles = 0;
+      pages.forEach(function (page) { if (found(page._t, word)) { titles += 1; } });
+      word.rare = titles ? Math.round(120 / titles) : 0;
+    });
+    pages.forEach(function (page) {
       var score = 0;
       var titleHits = 0;
       var heading = -1;
+      var missed = 0;
       for (var i = 0; i < words.length; i += 1) {
-        var needle = " " + words[i];
+        var word = words[i];
         var gained = 0;
-        if (page._t.indexOf(needle) >= 0) {
+        var inTitle = found(page._t, word);
+        if (inTitle) {
           titleHits += 1;
-          gained += page._t.indexOf(needle + " ") >= 0 ? 140 : 100;
+          gained += (inTitle === 1 ? 60 : page._t.indexOf(word.needle + " ") >= 0 ? 140 : 100) + word.rare;
         }
-        for (var h = 0; h < page._h.length; h += 1) {
-          if (page._h[h].indexOf(needle) >= 0) {
-            gained += 30;
-            if (heading < 0) { heading = h; }
-            break;
-          }
+        var best = 0;  // the word itself in a heading counts twice what another form does
+        var at = -1;
+        for (var h = 0; h < page._h.length && best < 2; h += 1) {
+          var kind = found(page._h[h], word);
+          if (kind > best) { best = kind; at = h; }
         }
-        if (page._d.indexOf(needle) >= 0) { gained += 10; }
-        if (page._x.indexOf(needle) >= 0) { gained += 3; }
-        if (!gained) { return; }  // every word must match somewhere
+        if (best) {
+          gained += best === 2 ? 30 : 15;
+          if (heading < 0) { heading = at; }
+        }
+        var inText = found(page._d, word);
+        if (inText) { gained += inText === 2 ? 10 : 5; }
+        inText = found(page._x, word);
+        if (inText) { gained += inText === 2 ? 3 : 1; }
+        if (!gained) {
+          missed += 1;
+          if (missed > spare) { return; }  // every word must match somewhere
+        }
         score += gained;
       }
+      if (titleHits && covers(page, words)) { score += 60; }
       if (String(page.t).toLowerCase() === String(query).trim().toLowerCase()) { score += 500; }
-      results.push({ page: page, score: score, titleHits: titleHits,
+      results.push({ page: page, score: score, titleHits: titleHits, rank: titleHits - missed,
                      heading: titleHits === words.length ? -1 : heading });
     });
     results.sort(function (a, b) {
-      return b.titleHits - a.titleHits || b.score - a.score ||
+      return b.rank - a.rank || b.score - a.score ||
         a.page.t.length - b.page.t.length || (a.page.t < b.page.t ? -1 : a.page.t > b.page.t ? 1 : 0);
     });
     return results.slice(0, limit || 12);
@@ -180,7 +276,8 @@
     });
   }
 
-  var api = { search: search, terms: terms, resultUrl: resultUrl, init: init };
+  var api = { search: search, terms: terms, asked: asked, forms: forms, resultUrl: resultUrl,
+              init: init };
   root.SiteKit = root.SiteKit || {};
   root.SiteKit.search = api;
   if (typeof module === "object" && module.exports) { module.exports = api; }
