@@ -1008,7 +1008,37 @@ class DetectService(object):
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
                      ) -> Optional[Dict[str, Any]]:
-        return self.detections.update_alert(alert_id, changes, actor, self.now())
+        """Apply a triage change to an alert. This is the one place where an alert is
+        closed (the routes for one alert and for several, a playbook step, and the
+        server itself in `clear_system` all come here), so it is where the sinks are
+        told: a change that closes an alert that was not closed hands it to the
+        delivery queue as a resolve (`_resolved`). Closing a closed alert changes no
+        status and tells nobody."""
+        closing = isinstance(changes, dict) and changes.get("status") == "closed"
+        before = self.detections.get_alert(alert_id) if closing else None
+        alert = self.detections.update_alert(alert_id, changes, actor, self.now())
+        if alert is not None and before is not None and before.get("status") != "closed" \
+                and alert.get("status") == "closed":
+            self._resolved(alert)
+        return alert
+
+    def _resolved(self, alert: Dict[str, Any]) -> None:
+        """An alert was closed: hand its detection to the delivery queue once more, with
+        the action `resolve`, the way it was handed over when the alert was opened. The
+        worker sends it to the sinks that have such a notion, with their retries, and
+        writes a delivery record for each sink; nothing is sent on the caller's thread.
+        The change of the alert stands whatever happens here."""
+        try:
+            detection = self.detections.get_detection(str(alert.get("detection_id") or ""))
+            if not detection:
+                return                  # nothing was sent for it when it was opened either
+            rule = self.evaluator.rules.get(str(detection.get("rule_id") or ""))
+            self.deliverer.submit(dict(detection, alert_id=alert.get("id")),
+                                  rule.to_dict() if rule is not None else None,
+                                  alert.get("id"), action="resolve")
+        except Exception as err:  # noqa: BLE001 - the alert is closed; say what was not told
+            self._say("the sinks were not told that alert %s was closed: %s: %s"
+                      % (alert.get("id"), type(err).__name__, err))
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
         """Link an alert to a case, or unlink it with None. Used by the cases service."""
@@ -1052,8 +1082,8 @@ class DetectService(object):
                                                 rule_id=rule_id):
             if (alert.get("group") or {}) != dict(group or {}):
                 continue
-            if self.detections.update_alert(
+            if self.update_alert(
                     alert["id"], {"status": "closed", "note": "The condition ended."},
-                    None, self.now()) is not None:
+                    None) is not None:
                 closed += 1
         return closed

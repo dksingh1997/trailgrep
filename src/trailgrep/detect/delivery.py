@@ -138,7 +138,7 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
             alert_id: Optional[str] = None, transport: Any = None,
             sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
             handled: Optional[Tuple[Set[str], Set[str]]] = None,
-            **options: Any) -> List[Dict[str, Any]]:
+            action: str = "trigger", **options: Any) -> List[Dict[str, Any]]:
     """Send one detection to its sinks now and return one delivery record per sink (plus
     one per digest or rate-limit summary that went out with it). Records are written to
     `store` when it is given. Never raises for a delivery problem.
@@ -148,6 +148,7 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
     handled: the ids and the names of the sinks that have a delivery record for this
     detection already (`Deliverer` gives them for an alert it takes up after a kill):
     those are left out, so that a sink is not sent the same alert twice.
+    action: `trigger`, or `resolve` for an alert that was closed.
     """
     from trailgrep import sinks as sink_api
 
@@ -180,16 +181,16 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
             continue
         if sink.get("missing"):
             keep({"status": "failed", "sink_name": sink.get("name"), "reason": "unknown_sink",
-                  "error": "No sink is named %s." % sink.get("name"), "action": "trigger",
+                  "error": "No sink is named %s." % sink.get("name"), "action": action,
                   "attempts": []})
             continue
         try:
             result = sink_api.deliver(detection, sink, transport, sleep, now, rule=rule_dict,
-                                      **options)
+                                      action=action, **options)
         except Exception as err:  # noqa: BLE001 - deliver() should not raise; be sure
             keep({"status": "failed", "sink_id": sink.get("id"), "sink_name": sink.get("name"),
                   "sink_type": sink.get("type"), "reason": "internal_error",
-                  "error": type(err).__name__, "action": "trigger", "attempts": []})
+                  "error": type(err).__name__, "action": action, "attempts": []})
             continue
         for flushed in getattr(result, "flushed", None) or []:
             keep(flushed)
@@ -228,7 +229,7 @@ class Deliverer(object):
         if state is not None and journal is not None and getattr(state, "journal", None) is None:
             state.journal = journal
         # One entry: (detection, rule, alert id, its row in the journal or None, whether
-        # it was read back from the journal).
+        # it was read back from the journal, the action: `trigger` or `resolve`).
         self._queue: "queue.Queue[Any]" = queue.Queue(maxsize=max_queue)
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -282,11 +283,15 @@ class Deliverer(object):
         return options
 
     def submit(self, detection: Dict[str, Any], rule: Any = None,
-               alert_id: Optional[str] = None) -> bool:
+               alert_id: Optional[str] = None, action: str = "trigger") -> bool:
         """Queue a detection for delivery. Returns at once. False when the queue is full;
         that is recorded as a failed delivery so it shows on the health page. With a
         journal the alert is written there first, so that it is delivered by the next
-        start when this process is killed before the worker has sent it."""
+        start when this process is killed before the worker has sent it.
+
+        action: `trigger` for an alert that was opened; `resolve` for one that was
+        closed, which goes the same way (the journal, the worker, the retries and the
+        delivery record) and is sent to the sinks that have such a notion."""
         seq = None
         try:
             with self._gate:
@@ -294,19 +299,20 @@ class Deliverer(object):
                     try:
                         seq = self.journal.hold(QUEUED, "", self._moment(), {
                             "detection": dict(detection), "alert_id": alert_id,
-                            "rule": _as_dict(rule) if rule is not None else None})
+                            "rule": _as_dict(rule) if rule is not None else None,
+                            "action": action})
                     except Exception as err:  # noqa: BLE001 - queued in memory all the same
                         self._say("an alert was queued for delivery in memory only, the "
                                   "journal could not be written: %s: %s"
                                   % (type(err).__name__, err), once="journal")
-                self._queue.put_nowait((dict(detection), rule, alert_id, seq, False))
+                self._queue.put_nowait((dict(detection), rule, alert_id, seq, False, action))
             return True
         except queue.Full:
             self._drop(seq)
             self.dropped += 1
             try:
                 self.store.record_delivery(delivery_record(
-                    {"status": "failed", "reason": "queue_full", "action": "trigger",
+                    {"status": "failed", "reason": "queue_full", "action": action,
                      "error": "The delivery queue is full.", "attempts": []},
                     detection, alert_id, None))
             except Exception:  # noqa: BLE001
@@ -323,9 +329,13 @@ class Deliverer(object):
             self._say("a delivered alert could not be taken out of the journal: %s: %s"
                       % (type(err).__name__, err), once="drop")
 
-    def _handled(self, detection: Dict[str, Any]) -> Optional[Tuple[Set[str], Set[str]]]:
-        """The sinks (ids, names) that have a delivery record for this detection: for an
-        alert that is taken up after a kill, the ones it reached before."""
+    def _handled(self, detection: Dict[str, Any], action: str = "trigger",
+                 again: bool = True) -> Optional[Tuple[Set[str], Set[str]]]:
+        """The sinks (ids, names) that have a delivery record of this action for this
+        detection: for an alert that is taken up after a kill, the ones it reached
+        before. A resolve asks this every time, also when it is not taken up after a
+        kill (`again` is False): an alert that is closed, reopened and closed once more
+        tells a destination once, so the sinks that were told are left out then."""
         identity = detection.get("detection_id")
         if not identity:
             return None
@@ -333,16 +343,20 @@ class Deliverer(object):
             records = self.store.list_deliveries(detection_id=identity)
         except Exception:  # noqa: BLE001 - then every sink is sent it: at least once
             return None
+        records = [record for record in records
+                   if (record.get("action") or "trigger") == action
+                   and (again or record.get("status") == "delivered")]
         return ({str(record["sink_id"]) for record in records if record.get("sink_id")},
                 {str(record["sink_name"]) for record in records if record.get("sink_name")})
 
     def _send(self, item: Any) -> List[Dict[str, Any]]:
-        detection, rule, alert_id, seq, again = item
+        detection, rule, alert_id, seq, again, action = item
         try:
             records = deliver(detection, self.sinks(), self.store, rule, alert_id,
                               self.transport, self.sleep, self.now,
-                              handled=self._handled(detection) if again else None,
-                              **self._options())
+                              handled=self._handled(detection, action, again)
+                              if again or action == "resolve" else None,
+                              action=action, **self._options())
         except Exception as err:  # noqa: BLE001 - the worker must survive anything
             self._say("delivery of %s failed: %s: %s" % (
                 detection.get("detection_id"), type(err).__name__, err))
@@ -351,7 +365,7 @@ class Deliverer(object):
                 # tried: either way it is not kept for a third process.
                 try:
                     self.store.record_delivery(delivery_record(
-                        {"status": "failed", "reason": "internal_error", "action": "trigger",
+                        {"status": "failed", "reason": "internal_error", "action": action,
                          "error": type(err).__name__, "attempts": []},
                         detection, alert_id, None))
                 except Exception:  # noqa: BLE001
@@ -517,7 +531,9 @@ class Deliverer(object):
                 continue
             try:
                 self._queue.put_nowait((detection, body.get("rule"), body.get("alert_id"),
-                                        row["seq"], True))
+                                        row["seq"], True,
+                                        "resolve" if body.get("action") == "resolve"
+                                        else "trigger"))
             except queue.Full:          # the rest stays in the journal for the next start
                 break
         if unread:
@@ -597,7 +613,7 @@ class Deliverer(object):
         count = 0
         while True:
             try:
-                detection, _, alert_id, seq, _again = self._queue.get_nowait()
+                detection, _, alert_id, seq, _again, action = self._queue.get_nowait()
             except queue.Empty:
                 return count
             if seq is not None:
@@ -607,7 +623,7 @@ class Deliverer(object):
             self.dropped += 1
             try:
                 self.store.record_delivery(delivery_record(
-                    {"status": "failed", "reason": "shutdown", "action": "trigger",
+                    {"status": "failed", "reason": "shutdown", "action": action,
                      "error": "The server stopped before this alert was sent.",
                      "attempts": []}, detection, alert_id, None))
             except Exception:  # noqa: BLE001 - the stop goes on

@@ -113,6 +113,10 @@ rule's false-positive rate is computed from the alerts that carry one.
 A closed alert can be reopened with `{"status": "open"}`. It keeps its resolution until
 you set another.
 
+Closing an alert tells the sinks that have such a notion: a pager resolves its incident
+and a machine destination receives `alert.resolved`. See
+[Resolve notifications](../detections/sinks.md#resolve-notifications).
+
 ### Several alerts at once
 
 `PATCH /v1/alerts` takes a list of ids and the same fields:
