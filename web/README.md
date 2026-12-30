@@ -192,7 +192,7 @@ Hash-based, so the app works from any static host. `#/search?q=errorCode%3A*&sta
 | `me` | `GET /v1/me`: `{user, workspace, roles, permissions, data_scope, csrf_token}`, or `null` signed out |
 | `timeRange` | `{start, end}`; each side is relative (`-24h`, `now`) or RFC 3339. Send it to the API unchanged |
 | `theme` | `system`, `light` or `dark` |
-| `health` | The last `GET /v1/health`, refreshed every minute |
+| `health` | The last `GET /v1/health`, read again every minute while someone is signed in. The timer is the page's and the session's (`app.js`): it stops at sign-out and when the page is put away, so a page that is gone asks for nothing |
 
 Permissions: `import { can } from "../../lib/perms.js"` then `can("rules:write")` or
 `can(["rules:write", "rules:promote"])` (any of); `ctx.can` is the same function. Hide
@@ -255,7 +255,7 @@ listCut(read, "API key", "API keys", { onMore: () => load(read) })   // null, or
 
 The numbers that are a choice are in `lib/limits.js` and nowhere else: `PAGE_ROWS` (500
 rows a page), `MAX_PAGES` (40 pages before a list stops and says so) and `REFRESH_MS`
-(a live queue asks again every 60 seconds). The server has no answer that tells the app
+(a live queue and the health mark ask again every 60 seconds). The server has no answer that tells the app
 its settings (`GET /v1/me` carries the caller and the permissions), so they are constants;
 change them there.
 
