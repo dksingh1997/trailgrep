@@ -677,15 +677,21 @@ def _send_summary(run: _Run, held: List[Dict[str, Any]], total: int,
     return result
 
 
-def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
-    """Count this message against the sink's minute. True when it must be held back."""
+def _rate_limited(run: _Run, detection: Dict[str, Any], summary: bool = True) -> bool:
+    """Count this message against the sink's minute. True when it must be held back.
+
+    summary: the message is an alert, which is counted for the summary of the minute
+    and listed in it when it is held back. Not so a resolve: it is not an alert that
+    was held back, and a summary that named it would be all that ever came of it. It
+    is held back all the same and nothing is kept of it here: the result says
+    `rate_limited`, and the caller sees to it that it is sent later."""
     limit = run.sink.rate_limit_per_minute
     if not limit:
         return False
     with run.state.lock:
         now = run.clock.now()
         rate = run.state.rates.get(run.sink.id)
-        if rate is None and run.state.holds("summary", run.sink.id, detection):
+        if summary and rate is None and run.state.holds("summary", run.sink.id, detection):
             # Nothing is known here of this sink, and the journal has this alert as
             # held back for its summary: a process that was killed held it back and
             # did not get to say so. It stays where it is, and is counted there.
@@ -696,6 +702,8 @@ def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
         if rate["sent"] < limit:
             rate["sent"] += 1
             return False
+        if not summary:
+            return True
         compact = _compact(detection, run.base_url)
         # Written before it is counted. When it cannot be written it is counted all the
         # same: sending it would break the limit, and the count is right while the
@@ -861,7 +869,7 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
                                 flushed=flushed)
             # The journal could not write it. Held in memory only, a kill would lose
             # it, so it is not held: it goes out now, on its own.
-        if _rate_limited(run, detection):
+        if _rate_limited(run, detection, summary=action == "trigger"):
             return run.note("rate_limited", detection, action, "rate_limit",
                             idempotency_key=key, flushed=flushed)
     result = _send(run, detection, action, key, max_retries=min(1, sink.max_retries)

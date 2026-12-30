@@ -124,6 +124,22 @@ export function queryText(text) {
   return raw.trim() === "" ? "*" : raw;
 }
 
+// The query and the time range that gave the result on screen: {text, range}. The
+// editor may hold another text by now, typed and not run. What is made from a result (its
+// chart, a dashboard panel, an export) is made of the query that gave it. Before there is
+// a result, and for a state that does not say (`resultText`), the editor's own.
+export function resultQuery(state) {
+  const s = state || {};
+  const known = Boolean(s.result) && typeof s.resultText === "string";
+  return { text: known ? s.resultText : queryText(s.text), range: (known && s.resultRange) || s.range || null };
+}
+
+// Whether the editor holds another query than the one the result on screen answers.
+export function editorMoved(state) {
+  const s = state || {};
+  return Boolean(s.result) && typeof s.resultText === "string" && queryText(s.text) !== s.resultText;
+}
+
 // "events" for an event query, "table" for a query with a table-making stage.
 export function resultKind(result) {
   if (!result) return "none";
@@ -291,8 +307,11 @@ export function columnChoices(fields, chosen) {
 }
 
 // The server's history (GET /v1/query/history items: {id, query, start, end, ran_at,
-// runs, matched, total_ms, how}) as rows for the history dialog, newest first, one row
-// per query text and time range.
+// runs, matched, more, at_least, total_ms, how}) as rows for the history dialog, newest
+// first, one row per query text and time range. A run that stopped before it had counted
+// every matching event has no total: `matched` is null, `more` is true and `at_least` is
+// how many it had found. The row keeps that as `atLeast` (null when the run was whole,
+// or when the entry does not say).
 export function historyRows(items) {
   const seen = new Set();
   const out = [];
@@ -310,6 +329,8 @@ export function historyRows(items) {
       ranAt: item.ran_at || null,
       runs: typeof item.runs === "number" ? item.runs : 1,
       matched: typeof item.matched === "number" ? item.matched : null,
+      cut: item.more === true,
+      atLeast: item.more === true && typeof item.at_least === "number" ? item.at_least : null,
       how: item.how || "query",
     });
   }

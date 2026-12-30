@@ -417,13 +417,27 @@ def first_last_seen(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         said = scan_note(whole) or said
     out["events"] = total
     out["seen"] = total > 0
+    found = problem = None
+    if total:
+        found, problem = _first_event(ctx, text, start, end, None if lower else first)
+    # A count that stopped early gave the first time among the newest events read. When
+    # the earliest event of the range was read all the same (from a narrower range that
+    # one read holds), the first time is the time of that event.
+    reached = bool(lower and found is not None and problem is None
+                   and isinstance(found.get("_time"), str))
+    if reached:
+        first = found["_time"]
     if lower:
         out["events_exact"] = False
         out["partial"] = ("The scan limit stopped the count early: `events` and the "
-                          "numbers of by_source_type are lower bounds, and first_seen is "
-                          "the first time among the newest events read, not in the whole "
-                          "range. Narrow the range.%s"
-                          % (" The server says: %s" % said if said else ""))
+                          "numbers of by_source_type are lower bounds, and %s. Narrow the "
+                          "range.%s"
+                          % ("the times of by_source_type are of the newest events read. "
+                             "first_seen and first_event are of the whole range: the "
+                             "earliest event was read from a narrower range" if reached
+                             else "first_seen is the first time among the newest events "
+                                  "read, not in the whole range",
+                             " The server says: %s" % said if said else ""))
     elif types_cut:
         # The totals are the engine's; the list by source type is not whole.
         out["partial"] = ("The count by source type stopped early: the numbers of "
@@ -446,7 +460,6 @@ def first_last_seen(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                              for row in rows[:TYPES_LISTED]]
     if len(rows) > TYPES_LISTED:
         out["source_types_not_listed"] = len(rows) - TYPES_LISTED
-    found, problem = _first_event(ctx, text, start, end, None if lower else first)
     if found is not None and problem is None:
         out["first_event"] = event_line(found)
     elif problem:
@@ -463,7 +476,8 @@ def _first_event(ctx: Any, text: str, start: Optional[int], end: Optional[int],
     """`(event, problem)`: the earliest event that matches `text` in the range. `first`
     is the time of it as the engine's aggregation gave it, when that is known: the
     event is then read from that one second, which a read holds whatever the range
-    holds. Without it the whole range is sorted, and a read that the scan limit stopped
+    holds. Without it the whole range is sorted, narrowed from its start when the scan
+    limit stopped the read (`tools_partial.oldest`); what cannot be read whole even so
     gives a problem and no event that could be taken for the earliest."""
     micros = rfc3339_micros(str(first)) if first else None
     if micros is not None:

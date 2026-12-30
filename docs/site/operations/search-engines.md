@@ -87,6 +87,8 @@ engine could not be reached at all.
 | `health()` | Return true when the engine answers, false when it does not, within a few seconds and without raising |
 | `index_exists(name)` | Say whether the index exists |
 | `index_uid(name)` | Return a text that is different for every time an index was created under this name, or nothing when the engine cannot tell. An ingest job uses it to see that the index it wrote its progress down for is still the same one. Optional |
+| `index_origins(name)` | Return the indexes this one is a copy of, nearest first, each with the text `index_uid` gave for it in its own engine and the moment up to which its events are here; an empty list for an index that was not copied. An ingest job uses it to see that what it wrote down for the index the events were copied from is true of the copy as well. Optional |
+| `set_index_origins(name, origins)` | Keep what `index_origins` answers from now on. `trailgrep engine move` calls it for an index that verified, and nothing else does. Optional, and there when `index_origins` is |
 | `create_index(name, commit_timeout_secs, retention_days, exist_ok, profile)` | Create the index with the mapping events need. Leave an existing index alone when `exist_ok` is true |
 | `index_caps(name)` | Say what the index can answer without a row check. The query compiler sends the engine only what this allows |
 | `field_types(indexes, fields, start, end)` | Say which kinds of value each field holds in the range, from index metadata and not by reading events. Optional |
@@ -115,7 +117,10 @@ to the engine, which is right for Quickwit. Without `snapshot`, every call of a 
 asks the engine as it is at that moment, which costs nothing where the engine is one
 connection away; the built-in engine has it for an index in a bucket, where each look is
 a request. Without `index_uid`, or when it returns nothing, an ingest job trusts what
-it wrote down about an index for as long as an index of that name exists. The
+it wrote down about an index for as long as an index of that name exists. Without
+`index_origins` and `set_index_origins`, `trailgrep engine move` keeps in the data
+directory which index a copy was made from, and an ingest job that works with
+another data directory sends the copy every file again; Quickwit has neither. The
 docstrings in `contract.py` are the full text of each guarantee: arguments, the shape
 of the answer and the errors.
 

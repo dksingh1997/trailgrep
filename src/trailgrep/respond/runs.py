@@ -12,9 +12,12 @@ a key, their own or one they created in another user's name.
 
 A playbook may ask for more than one approval (`approvals_required`). Each approval must
 come from a different person, by the same test, and the run carries on only when the
-last one is given. A run that waits longer than the approval expiry (7 days unless the
-playbook settings say otherwise) expires: the timer closes it, and so does the first
-attempt to approve it after that time.
+last one is given. The number is the one the run recorded when it was requested, and
+never fewer than its version of the playbook asks for (`Engine.approvals_needed`): a run
+that an earlier release recorded during a save of its playbook can say fewer. A run
+that waits longer than the approval expiry (7 days unless the playbook settings say
+otherwise) expires: the timer closes it, and so does the first attempt to approve it
+after that time.
 
 Who has approved a run is asked twice: before anything is done, so that a refusal costs
 nothing, and again inside the write that counts the approval (`approve`), of the run as
@@ -434,10 +437,11 @@ class RunsMixin(object):
                            {"reason": problem[0],
                             "requested_by": record.body.get("requested_by")}, "denied")
             raise ApiError.forbidden(problem[1], reason=problem[0])
-        reason = self.engine.blocked(record.body)
-        if reason:
-            self.engine.finish(record.id, "cancelled", reason, principal, "playbook_run.cancel")
-            raise ApiError.conflict(reason, code="playbook_changed")
+        stop = self.engine.stopper(record.body)
+        if stop is not None:
+            self.engine.finish(record.id, "cancelled", stop[1], principal,
+                               "playbook_run.cancel")
+            raise ApiError.conflict(stop[1], code=stop[0])
         limit = self.engine.expires_at(record.body)
         if limit is not None and self.app.now() >= limit:
             # The timer may not have come round yet; the run is expired all the same.
@@ -467,7 +471,13 @@ class RunsMixin(object):
                           "approver": approver})
             body["approvals"] = given
             body["touched_at"] = moment
-            if len(given) < (body.get("approvals_required") or 1):
+            # The number the run recorded, and never fewer than its version of the
+            # playbook asks for: a run that an earlier release recorded during a save
+            # may say fewer. Read here, inside the write, and put right in the record.
+            needed = self.engine.approvals_needed(body)
+            if needed > (body.get("approvals_required") or 1):
+                body["approvals_required"] = needed
+            if len(given) < needed:
                 return  # still waiting for someone else
             body.update({"status": "approved",
                          "approved_by": ", ".join(entry["by"] for entry in given),
@@ -536,8 +546,14 @@ class RunsMixin(object):
     def run_view(self, record: Any) -> Dict[str, Any]:
         out = dict(record.body)
         out.pop("nonce", None)
-        out["steps"] = out.pop("results", [])
+        # Without `holder`: the token of who is carrying a step out is the engine's own.
+        out["steps"] = [{key: value for key, value in step.items() if key != "holder"}
+                        if isinstance(step, dict) else step
+                        for step in out.pop("results", None) or []]
         required = out.get("approvals_required") or 1
+        if out.get("status") == "pending_approval":
+            # What it will be held to; see `Engine.approvals_needed`.
+            required = self.engine.approvals_needed(record.body)
         given = [{"by": entry.get("by"), "at": entry.get("at"), "comment": entry.get("comment")}
                  for entry in out.get("approvals") or []]
         out.update({"id": record.id, "run_id": record.id, "version": record.version,

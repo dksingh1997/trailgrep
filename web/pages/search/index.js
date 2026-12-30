@@ -37,12 +37,15 @@ export function render(ctx) {
     eventId: fromUrl.eventId,
     result: null,
     resultText: null, // the query that gave `result` (the editor's text may have changed since)
+    resultRange: null, // the time range that gave `result`
     limit: EVENT_LIMIT, // how many events the last run asked for ("Load more" raises it)
     fields: [],
     known: [], // field statistics for autocomplete: the index's, then the result's
   };
   let serverHistory = []; // GET /v1/query/history items, for Alt+Up in the editor
   let ran = null; // {text, range} of the last run
+  let shown = null; // {text, range} of the run that gave the result on screen, as they were run; null when no result is there
+  let running = false; // a search is on its way
   let runSeq = 0;
   let detail = null;
   let destroyed = false;
@@ -67,6 +70,7 @@ export function render(ctx) {
   // Not setBusy(): that disables the button, and a second Run must be able to replace
   // the first.
   const setRunning = (on) => {
+    running = on;
     runButton.classList.toggle("is-busy", on);
     if (on) runButton.setAttribute("aria-busy", "true");
     else runButton.removeAttribute("aria-busy");
@@ -108,7 +112,10 @@ export function render(ctx) {
       syncUrl(false);
       redraw();
     },
+    // "Load more" belongs to the result on screen. While another search is on its way that
+    // result is about to go: a click on it must not take the place of that search.
     onMore: (limit) => {
+      if (running) return;
       state.limit = limit;
       run({ more: true });
     },
@@ -131,9 +138,18 @@ export function render(ctx) {
   }
 
   function redraw() {
-    if (!state.result) return;
-    results.show(state);
+    if (state.result) results.show(state);
     sidebar.refresh();
+  }
+
+  // The result has left the screen: an error stands in its place, or the live tail does.
+  // From here on nothing is there to draw again, to export, or to make a panel of, until
+  // a search gives a result.
+  function forgetResult() {
+    state.result = null;
+    state.resultText = null;
+    state.resultRange = null;
+    shown = null;
   }
 
   function toggleColumn(field) {
@@ -193,7 +209,7 @@ export function render(ctx) {
 
   // Nothing matched in the range, but the indexes hold events outside it (a data set
   // from years ago, say): offer the range that holds all of them.
-  async function offerAllTime(mine, result, range) {
+  async function offerAllTime(mine, result, range, text) {
     const items = await loadIndexSpans();
     if (mine !== runSeq || destroyed || state.result !== result) return;
     const now = Date.now();
@@ -213,9 +229,9 @@ export function render(ctx) {
       emptyState({
         icon: "search",
         title: "No events match",
-        body: (state.text.trim() ? "Nothing matched this query in " : "There are no events in ") + rangeLabel(range).toLowerCase().replace(/^last /, "the last ") + ". " + (outside.names.length === 1 ? "The index " + outside.names[0] + " holds" : "The indexes " + outside.names.join(", ") + " hold") + " events from " + span + ".",
+        body: (text.trim() ? "Nothing matched this query in " : "There are no events in ") + rangeLabel(range).toLowerCase().replace(/^last /, "the last ") + ". " + (outside.names.length === 1 ? "The index " + outside.names[0] + " holds" : "The indexes " + outside.names.join(", ") + " hold") + " events from " + span + ".",
         action: { label: "Search all time", onClick: () => current.store.set("timeRange", { start: outside.start, end: outside.end }) },
-        secondary: state.text.trim() ? { label: "Clear the query", onClick: () => edit("") } : null,
+        secondary: text.trim() ? { label: "Clear the query", onClick: clearQuery } : null,
       }),
     );
   }
@@ -234,16 +250,26 @@ export function render(ctx) {
     );
   }
 
-  function showEmpty() {
+  // "Clear the query" under an empty result: search without the filter. The editor may be
+  // empty already, cleared while the search was on its way, and then it is run as it is.
+  function clearQuery() {
+    if (state.text === "") run({ push: true });
+    else edit("");
+  }
+
+  // `text` and `range` are those of the search that came back empty. The editor may hold
+  // another text by now: "there are no events" is said of a search without a filter, and
+  // not of one whose filter matched nothing.
+  function showEmpty(text, range) {
     // "All time" is already the widest there is: nothing wider to offer.
-    const wider = state.range.start !== "all" && (state.range.start !== "-7d" || state.range.end !== "now");
+    const wider = range.start !== "all" && (range.start !== "-7d" || range.end !== "now");
     results.setBody(
       emptyState({
         icon: "search",
         title: "No events match",
-        body: (state.text.trim() ? "Nothing matched this query in " : "There are no events in ") + rangeLabel(state.range).toLowerCase().replace(/^last /, "the last ") + ".",
+        body: (text.trim() ? "Nothing matched this query in " : "There are no events in ") + rangeLabel(range).toLowerCase().replace(/^last /, "the last ") + ".",
         action: wider ? { label: "Search the last 7 days", onClick: () => current.store.set("timeRange", { start: "-7d", end: "now" }) } : { label: "Connect a source", href: current.href("/connections") },
-        secondary: state.text.trim() ? { label: "Clear the query", onClick: () => edit("") } : null,
+        secondary: text.trim() ? { label: "Clear the query", onClick: clearQuery } : null,
       }),
     );
   }
@@ -301,6 +327,7 @@ export function render(ctx) {
     results.setStale(false);
     chart.setLoading(false);
     clear(facts);
+    forgetResult(); // the tail stands where the result was
     liveNote.replaceChildren();
     editor.setError(null);
     live = liveTail({
@@ -348,19 +375,28 @@ export function render(ctx) {
     }
     liveNote.replaceChildren();
     if (!more) state.limit = EVENT_LIMIT;
-    const text = state.text;
-    const range = state.range;
+    // "Load more" is the search on screen again with a higher limit: the query and the time
+    // range that gave the result, whatever was typed into the editor since. The editor's
+    // text stays what it is, unrun: not in the URL's history, not in the list of past
+    // queries, and its error mark is its own.
+    const again = more && shown ? shown : null;
+    const text = again ? again.text : state.text;
+    const range = again ? again.range : state.range;
     const problem = validateRange(range, Date.now());
     if (problem) {
+      forgetResult();
+      clear(facts);
       results.setBody(errorPanel({ what: "Could not run the search", why: problem, fix: "Choose a time range in the picker at the top of the page." }));
       return;
     }
-    validateSoon.cancel();
     const mine = (runSeq += 1);
-    const textChanged = !ran || ran.text !== text;
-    ran = { text, range };
-    syncUrl(Boolean(opts && opts.push) && textChanged);
-    pushHistory(storage, text, historyUser());
+    if (!again) {
+      validateSoon.cancel();
+      const textChanged = !ran || ran.text !== text;
+      ran = { text, range };
+      syncUrl(Boolean(opts && opts.push) && textChanged);
+      pushHistory(storage, text, historyUser());
+    }
     setRunning(true);
     results.setStale(true); // the previous result stays visible while this one loads
     if (!more) {
@@ -387,8 +423,10 @@ export function render(ctx) {
       if (mine !== runSeq || destroyed) return;
       state.result = result;
       state.resultText = queryText(text); // the query this result answers; the editor may move on
+      state.resultRange = range; // and the time range it was asked over
+      shown = { text, range };
       state.keepPlace = more;
-      editor.setError(null);
+      if (!again) editor.setError(null);
       if (!more) results.resetPaging();
       showFacts(result, state.resultText);
       if (resultKind(result) === "events") {
@@ -396,8 +434,8 @@ export function render(ctx) {
         sidebar.update({ fields: state.fields, total: result.events.length });
         if (result.events.length === 0 && result.meta && result.meta.more === true) showEmptyCut(result);
         else if (result.events.length === 0) {
-          showEmpty();
-          offerAllTime(mine, result, range);
+          showEmpty(text, range);
+          offerAllTime(mine, result, range, text);
         } else results.show(state);
         if (state.eventId) {
           const wanted = result.events.find((event) => event._id === state.eventId);
@@ -409,6 +447,7 @@ export function render(ctx) {
     } catch (err) {
       if ((err && err.cancelled) || mine !== runSeq || destroyed) return;
       clear(facts);
+      forgetResult(); // an error stands where the result was
       if (err.code === "invalid_query") {
         editor.setError({ message: err.message, position: err.position });
         // The old result is no longer the answer to what is in the editor.

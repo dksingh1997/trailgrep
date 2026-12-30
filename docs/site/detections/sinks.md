@@ -192,6 +192,8 @@ every alert.
 - After `breaker_threshold` failed deliveries in a row, the circuit opens.
 - While it is open, alerts for that sink are not attempted. Each gets a delivery record
   with the status `circuit_open`. They are not queued for later.
+- A [resolve notification](#resolve-notifications) is the exception. It waits for the
+  sink and is sent when the circuit closes.
 - After `breaker_cooldown_seconds` one delivery is let through with a single attempt. If
   it succeeds the circuit closes. If it fails the circuit opens again for the same time.
 - A `400`, `413` or `422` response does not count. It means one message was refused, not
@@ -228,7 +230,7 @@ digest_bypass_severity: critical
 - A window that holds one alert sends that alert as it is.
 - A digest that reaches `digest_max` alerts is sent at once.
 - Alerts at or above `digest_bypass_severity` are sent at once and on their own.
-- Resolve notifications are never held.
+- Resolve notifications never join a digest.
 
 For three alerts below `critical`, the digest of this sink reads:
 
@@ -260,6 +262,9 @@ expected.
 - When the minute is over the sink sends one summary that says how many alerts were held
   back and lists them. The count is exact. The list names at most 200 alerts.
 - The summary counts as the first message of the next minute.
+- A [resolve notification](#resolve-notifications) that arrives when the limit is used
+  up is not an alert that was held back, and the summary does not count or list it. It
+  waits for the sink and is sent when the limit has room again.
 
 ```yaml
 name: secops-slack-limited
@@ -286,9 +291,9 @@ sent, not what is detected.
 ## After a restart
 
 Alerts that wait to be sent are written to the metadata store. They are not only in the
-memory of the process. That covers three places: the queue between rule evaluation and
-delivery, the open digest of a sink, and the alerts a rate limit held back for its
-summary.
+memory of the process. That covers four places: the queue between rule evaluation and
+delivery, the open digest of a sink, the alerts a rate limit held back for its summary,
+and the resolve notifications that wait for a sink.
 
 An alert and its place in that queue are written in one transaction. A process that is
 killed while it opens an alert leaves the alert with its delivery waiting, or it leaves
@@ -303,6 +308,7 @@ replaced), the process that next does the delivery work takes up what waited:
 | An open digest | Goes on with the window the digest had. The digest is sent when that window ends, or at once when the window ended while no process ran. Alerts that arrive before then join it |
 | A digest or a summary that was being sent | Sends it again at once, with the same alerts in the same order |
 | Alerts held back by a rate limit | Sends the summary when the minute is over, or at once when it ended while no process ran |
+| A resolve notification that waited for a sink | Offers it to the sink again and sends it when the sink can take it |
 
 A sink holds an alert once. A process can be killed after it put an alert into a digest
 and before it wrote the delivery record that says so. The next process delivers that
@@ -466,10 +472,64 @@ record per sink with `action` set to `resolve`. A sink whose routing does not ta
 alert skips the notification with the same reason as the alert. A notification that
 waited when the server stopped or was killed is sent after the next start.
 
+The [demo data](../getting-started/demo-data.md) is the one exception. Its alerts are
+two weeks of history that no sink was sent, and the ones it closes while it is loaded
+are closed without a notification.
+
+The close and its notification are written to the metadata store together. A server that
+is killed while an alert is being closed leaves the alert closed with its notification
+waiting, or leaves the alert as it was. It never leaves a closed alert that no sink will
+be told about.
+
+A notification that waits is kept apart from the alerts that wait. During an upgrade a
+server of an earlier version can share the data directory for a while. It does not know
+such an entry and does not send it as an alert. A server of the new version sends the
+notification once the older server has stopped.
+
 A destination is told once for one alert. Closing an alert that is closed sends nothing.
+When two requests close the same alert at the same moment, one notification is queued.
 When an alert is reopened and closed again, a sink that was told the first time is not
 told again, and a sink whose notification failed the first time is tried again. Reopening
 an alert sends nothing.
+
+### When a sink cannot take the notification
+
+A sink cannot take a notification while its [rate limit](#rate-limits) is used up for
+the minute, or while its [circuit](#circuit-breaker) is open. The notification is not
+dropped then. It waits for that sink:
+
+- Its delivery record says `queued`, with the reason `rate_limit` or `circuit_open`.
+- Trailgrep offers it to the sink again every few seconds. It is sent when the limit has
+  room again, or when the circuit lets a message through and the destination accepts it.
+  The delivery log of the alert then gets a second record with the outcome.
+- It is written to the metadata store, so a restart or a kill does not lose it. See
+  [After a restart](#after-a-restart).
+- A sink holds the notification of one alert once.
+
+New alerts go first. While an alert storm uses up the limit of a sink minute after
+minute, the alerts of each new minute take what the limit allows, and a notification
+that waits is sent in the first minute that leaves room. It can wait as long as the
+storm lasts.
+
+A notification that waits is given up in three cases. Each gets a delivery record:
+
+| What happened | Status | Reason |
+|---|---|---|
+| The sink was deleted | `failed` | `unknown_sink` |
+| The alert was reopened | `skipped` | `alert_reopened` |
+| The sink could not take it for 24 hours | `failed` | `hold_expired` |
+
+The second case also holds for a notification that still waits in the queue: when its
+alert is reopened before it is sent, it is not sent.
+
+One environment variable sets the 24 hours. It is read once, when the process starts.
+
+| Variable | Default | Range | Meaning |
+|---|---|---|---|
+| `TRAILGREP_DETECT_RESOLVE_HOLD_SECONDS` | `86400` | `60` to `2592000` | How long a resolve notification waits for a sink that cannot take it |
+
+A value outside the range is replaced by the nearest end of the range. A value that is
+not a number is replaced by the default.
 
 ## Test alerts
 
@@ -535,7 +595,7 @@ a `reason`:
 | Status | Reasons |
 |---|---|
 | `skipped` | `sink_disabled`, `staging_rule`, `suppressed`, `below_min_severity`, `no_included_tag`, `excluded_tag`, `rule_not_included`, `rule_excluded`, `resolve_not_supported` |
-| `queued` | `digest` |
+| `queued` | `digest`. For a resolve notification that waits for the sink: `rate_limit`, `circuit_open` |
 | `rate_limited` | `rate_limit` |
 | `circuit_open` | `circuit_open` |
 | `duplicate` | `already_delivered` |

@@ -24,6 +24,12 @@ therefore loses none of them. `raise_alert` writes the row in the transaction th
 opens the alert, so there is no moment at which an alert is open and its delivery is
 not written down: a kill leaves both, or neither.
 
+**A resolve waits for a sink that cannot take it.** An alert that was closed goes the
+way of one that was opened, with the action `resolve` (a row of its own kind). A sink
+whose limit of the minute is used up, or whose circuit is open, does not get a record
+that says so and nothing more, as an alert does: the resolve is written down for that
+sink, and every flush offers it again until the sink takes it (`deliver`, `_resolves`).
+
 **The journal is the queue.** `submit` writes the row and tells the worker; it keeps
 nothing in memory. The worker takes up the rows that nobody holds (`_look`): at once
 for an alert this process accepted, and every `LOOK_SECONDS` for the ones it was not
@@ -87,11 +93,13 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .alerting import iso
-from .held import BEATS, DIGEST, QUEUED, SUMMARY, Claimant, Full, journal_of
+from .held import (BEATS, DIGEST, QUEUED, RESOLVE, RESOLVE_HELD, SUMMARY, WORK, Claimant, Full,
+                   journal_of)
 
 __all__ = ["Deliverer", "deliver", "raise_alert", "select_sinks", "delivery_record",
            "LOOK_VARIABLE", "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS",
-           "START_RETRY_VARIABLE", "START_RETRY_SECONDS"]
+           "START_RETRY_VARIABLE", "START_RETRY_SECONDS",
+           "RESOLVE_HOLD_VARIABLE", "RESOLVE_HOLD_SECONDS"]
 
 
 def _seconds(variable: str, default: float, least: float, most: float) -> float:
@@ -145,6 +153,19 @@ LEAST_START_RETRY_SECONDS = 0.1
 MOST_START_RETRY_SECONDS = 3600.0
 START_RETRY_SECONDS = _seconds(START_RETRY_VARIABLE, DEFAULT_START_RETRY_SECONDS,
                                LEAST_START_RETRY_SECONDS, MOST_START_RETRY_SECONDS)
+#: How long a resolve waits for a sink that could not take it (its rate limit was used
+#: up, its circuit was open) before it is given up and recorded as failed
+#: (`hold_expired`). `TRAILGREP_DETECT_RESOLVE_HOLD_SECONDS`, from a minute to 30 days.
+RESOLVE_HOLD_VARIABLE = "TRAILGREP_DETECT_RESOLVE_HOLD_SECONDS"
+DEFAULT_RESOLVE_HOLD_SECONDS = 86400.0
+LEAST_RESOLVE_HOLD_SECONDS = 60.0
+MOST_RESOLVE_HOLD_SECONDS = 2592000.0
+RESOLVE_HOLD_SECONDS = _seconds(RESOLVE_HOLD_VARIABLE, DEFAULT_RESOLVE_HOLD_SECONDS,
+                                LEAST_RESOLVE_HOLD_SECONDS, MOST_RESOLVE_HOLD_SECONDS)
+#: How many resolves that waited for a sink one flush brings to an end. The rest follow
+#: at the next flush, so that a sink that takes messages again after a long time does
+#: not keep the worker from the alerts in its queue.
+RESOLVES_A_FLUSH = 50
 #: The clock a refused start is timed with.
 _clock = time.monotonic
 _KEPT = ("status", "sink_id", "sink_name", "sink_type", "detection_id", "action", "reason",
@@ -218,6 +239,93 @@ def _write(store: Any, record: Dict[str, Any], journal: Any = None,
         return record
 
 
+def _named(sink: Dict[str, Any]) -> Dict[str, Any]:
+    """The sink as a delivery record names it."""
+    return {"sink_id": sink.get("id"), "sink_name": sink.get("name"),
+            "sink_type": sink.get("type")}
+
+
+def _reopened(store: Any, alert_id: Optional[str]) -> bool:
+    """Whether the alert of a resolve that waited is open again: there is nothing to
+    tell then. False when that cannot be said (no store, no such alert, an error): the
+    resolve goes out."""
+    get_alert = getattr(store, "get_alert", None)
+    if not alert_id or not callable(get_alert):
+        return False
+    try:
+        alert = get_alert(alert_id)
+    except Exception:  # noqa: BLE001 - then it is sent: at least once
+        return False
+    return isinstance(alert, dict) and alert.get("status") not in (None, "closed")
+
+
+def _opened(state: Any, sink: Dict[str, Any]) -> Optional[float]:
+    """When the circuit of a sink was last opened; None while it is closed."""
+    breakers = getattr(state, "breakers", None)
+    breaker = breakers.get(_sink_id(sink)) if isinstance(breakers, dict) else None
+    return breaker.get("opened_at") if isinstance(breaker, dict) else None
+
+
+def _waits(result: Any, state: Any, sink: Dict[str, Any],
+           opened: Optional[float]) -> Optional[str]:
+    """Why a sink did not take a resolve that is to be offered to it again: `rate_limit`
+    (the limit of its minute is used up) or `circuit_open` (its circuit is open, or
+    this was the one trial of an open circuit and it failed, which opened it again).
+    None for an outcome that stands, a failure after the retries of a closed circuit
+    among them. opened: when the circuit was opened, as it was before the offer."""
+    status = _as_dict(result).get("status")
+    if status == "rate_limited":
+        return "rate_limit"
+    if status == "circuit_open":
+        return "circuit_open"
+    if status == "failed" and opened is not None and _opened(state, sink) not in (None, opened):
+        return "circuit_open"
+    return None
+
+
+def _hold_resolve(journal: Any, state: Any, store: Any, sink: Dict[str, Any],
+                  detection: Dict[str, Any], rule: Any, alert_id: Optional[str],
+                  moment: Optional[float], record: Dict[str, Any]) -> Any:
+    """Write a resolve down for a sink that cannot take it now (`held.RESOLVE_HELD`),
+    held by the deliverer of `state`: `Deliverer.flush` offers it to the sink again.
+    Returns the delivery record that says so, written in the same transaction as the
+    row. False when the sink holds a resolve of this alert already: nothing is
+    written. None when it could not be written: it is not sent later, and the caller
+    records the outcome as it is."""
+    body = {"detection_id": detection.get("detection_id"), "detection": detection,
+            "rule": rule, "alert_id": alert_id}
+    try:
+        with journal.transaction():
+            _seq, written = journal.hold_once(
+                RESOLVE_HELD, _sink_id(sink), time.time() if moment is None else moment,
+                body, owner=getattr(state, "owner", None))
+            if not written:
+                return False
+            return store.record_delivery(record) if store is not None else record
+    except Exception:  # noqa: BLE001 - a full disk, a busy database
+        return None
+
+
+def _end(store: Any, record: Dict[str, Any], journal: Any, seq: int) -> Dict[str, Any]:
+    """Write the delivery record of a resolve that waited for a sink and take its row
+    out of the journal: both, or neither. A record that cannot be written does not
+    lose the result (`store_error`), and the row is then removed on its own, so that
+    what went out is not sent again."""
+    try:
+        with journal.transaction():
+            written = store.record_delivery(record)
+            journal.drop([seq])
+        return written
+    except Exception as err:  # noqa: BLE001 - a full disk must not lose the result
+        record = dict(record)
+        record["store_error"] = "%s: %s" % (type(err).__name__, err)
+        try:
+            journal.drop([seq])
+        except Exception:  # noqa: BLE001 - then it is offered again
+            pass
+        return record
+
+
 def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any = None,
             alert_id: Optional[str] = None, transport: Any = None,
             sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
@@ -232,6 +340,13 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
     handled: the ids and the names of the sinks that have a delivery record for this
     detection already (`Deliverer` gives them for an alert it takes up after a kill):
     those are left out, so that a sink is not sent the same alert twice.
+    action: `resolve` for an alert that was closed. A sink that cannot take a resolve
+    now, because the limit of its minute is used up or its circuit is open, has it
+    written down in the journal of the delivery state (`held.RESOLVE_HELD`) and is
+    offered it again by `Deliverer.flush`; the record says `queued` with the reason
+    (`rate_limit`, `circuit_open`). Without a journal there is nowhere to keep it: the
+    record says `rate_limited` or `circuit_open`, and it is not sent later. A resolve
+    of an alert that is open again is not sent (`skipped`, `alert_reopened`).
     """
     from trailgrep import sinks as sink_api
 
@@ -243,7 +358,9 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
         moment = None
     records: List[Dict[str, Any]] = []
 
-    journal = getattr(options.get("state"), "journal", None)
+    state = options.get("state")
+    journal = getattr(state, "journal", None)
+    reopened = action == "resolve" and _reopened(store, alert_id)
 
     def keep(result: Any) -> None:
         record = delivery_record(result, detection, alert_id, moment)
@@ -267,6 +384,11 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
                   "error": "No sink is named %s." % sink.get("name"), "action": action,
                   "attempts": []})
             continue
+        if reopened:
+            keep(dict(_named(sink), status="skipped", reason="alert_reopened", action=action,
+                      attempts=[]))
+            continue
+        opened = _opened(state, sink)
         try:
             result = sink_api.deliver(detection, sink, transport, sleep, now, rule=rule_dict,
                                       action=action, **options)
@@ -277,6 +399,17 @@ def deliver(detection: Any, sinks: Sequence[Any], store: Any = None, rule: Any =
             continue
         for flushed in getattr(result, "flushed", None) or []:
             keep(flushed)
+        cause = _waits(result, state, sink, opened) \
+            if action == "resolve" and journal is not None else None
+        if cause is not None:
+            record = dict(delivery_record(result, detection, alert_id, moment),
+                          status="queued", reason=cause)
+            held = _hold_resolve(journal, state, store, sink, detection, rule_dict, alert_id,
+                                 moment, record)
+            if held is not None:
+                if held is not False:
+                    records.append(held)
+                continue
         keep(result)
     return records
 
@@ -411,12 +544,12 @@ class Deliverer(object):
 
     @property
     def pending(self) -> int:
-        """How many alerts wait for a worker: with a journal, the ones written there,
-        whichever process accepted them."""
+        """How many alerts wait for a worker, and resolves of closed ones: with a
+        journal, the ones written there, whichever process accepted them."""
         waiting = self._queue.qsize()
         if self.journal is not None:
             try:
-                return max(waiting, self.journal.count(QUEUED))
+                return max(waiting, sum(self.journal.count(kind) for kind in WORK))
             except Exception:  # noqa: BLE001 - then what this process holds
                 pass
         return waiting
@@ -498,11 +631,16 @@ class Deliverer(object):
 
         None when there is no journal, or it could not be written: `submit` then queues
         the alert in memory. 0 when as many alerts wait as the queue allows: that is
-        recorded as a failed delivery, and `submit` returns False for it."""
+        recorded as a failed delivery, and `submit` returns False for it.
+
+        A resolve is a row of its own kind (`held.RESOLVE`), not a queued alert with
+        a mark in it: a process that does not know the kind leaves the row alone, where
+        it would send a queued alert as an alert that was opened."""
         if self.journal is None:
             return None
+        kind = RESOLVE if action == "resolve" else QUEUED
         try:
-            return self.journal.hold(QUEUED, "", self._moment(), {
+            return self.journal.hold(kind, "", self._moment(), {
                 "detection": dict(detection), "alert_id": alert_id,
                 "rule": _as_dict(rule) if rule is not None else None, "action": action},
                 most=self._queue.maxsize if self._queue.maxsize > 0 else None)
@@ -587,9 +725,9 @@ class Deliverer(object):
                           "journal: %s: %s" % (type(err).__name__, err), once="look")
                 return 0
             self._beaten = time.monotonic()
-            queued = [row for row in rows if row["kind"] == QUEUED]
+            queued = [row for row in rows if row["kind"] in WORK]
             self._more = room is not None and len(queued) >= room
-            self._hold([row for row in rows if row["kind"] != QUEUED])
+            self._hold([row for row in rows if row["kind"] not in WORK])
             return self._enqueue(queued)
 
     def _hold(self, rows: List[Dict[str, Any]]) -> None:
@@ -646,10 +784,12 @@ class Deliverer(object):
                 back.append(row["seq"])
                 continue
             try:
+                # A resolve by its kind; by the mark in a queued row for one that the
+                # version before this kind wrote.
                 self._queue.put_nowait((detection, body.get("rule"), body.get("alert_id"),
                                         row["seq"], bool(row.get("again")),
-                                        "resolve" if body.get("action") == "resolve"
-                                        else "trigger"))
+                                        "resolve" if row["kind"] == RESOLVE
+                                        or body.get("action") == "resolve" else "trigger"))
                 count += 1
             except queue.Full:
                 back.append(row["seq"])
@@ -766,7 +906,8 @@ class Deliverer(object):
 
     def flush(self, force: bool = False) -> List[Dict[str, Any]]:
         """Send digests whose window closed and rate-limit summaries whose minute is over,
-        and what a deliverer that is gone was sending."""
+        and what a deliverer that is gone was sending. Then offer the resolves that
+        wait for a sink to it again (`_resolves`)."""
         from trailgrep import sinks as sink_api
         self._look()
         try:
@@ -783,7 +924,85 @@ class Deliverer(object):
                                      moment if isinstance(moment, (int, float)) else None)
             records.append(_write(self.store, record, self.journal,
                                   getattr(result, "batch", None)))
+        records.extend(self._resolves(sinks))
         self._orphans(sinks)
+        return records
+
+    def _resolves(self, sinks: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Offer the resolves that wait for a sink (`held.RESOLVE_HELD`) to it again:
+        the ones this deliverer holds, oldest first. A sink that still cannot take one
+        (the limit of its minute is used up, its circuit is open, or the one trial of
+        its circuit failed) keeps what waits for it until the next flush. Every other
+        outcome stands, and its delivery record and the end of the row are one
+        transaction. Three are not offered and are recorded so: the sink is gone
+        (`failed`, `unknown_sink`), the alert is open again (`skipped`,
+        `alert_reopened`), and it waited longer than `RESOLVE_HOLD_SECONDS` (`failed`,
+        `hold_expired`). At most `RESOLVES_A_FLUSH` come to an end in one call.
+        Returns the delivery records written. Never raises."""
+        journal = self.journal
+        if journal is None or self.claimant is None:
+            return []
+        records: List[Dict[str, Any]] = []
+        try:
+            rows = journal.listed(RESOLVE_HELD, self.claimant)
+            if not rows:
+                return []
+            from trailgrep import sinks as sink_api
+            known = {_sink_id(sink): sink for sink in sinks}
+            options = self._options()
+            state, moment = options["state"], self._moment()
+            blocked: Set[str] = set()
+            ended = 0
+            for seq, sink_id, opened_at in rows:
+                if ended >= RESOLVES_A_FLUSH:
+                    break                           # the rest at the next flush
+                if sink_id in blocked:
+                    continue
+                body = journal.read(self.claimant, seq)
+                if body is None:
+                    continue                        # another deliverer offers it, or has
+                detection, alert_id = body.get("detection"), body.get("alert_id")
+                if not isinstance(detection, dict) or not detection:
+                    journal.drop([seq])             # it cannot be read: nothing to send
+                    continue
+                sink = known.get(sink_id)
+                if sink is None:
+                    outcome: Any = {
+                        "status": "failed", "sink_id": sink_id, "reason": "unknown_sink",
+                        "action": "resolve", "attempts": [],
+                        "error": "The sink was removed before it was told that this alert "
+                                 "is closed."}
+                elif moment - opened_at >= RESOLVE_HOLD_SECONDS:
+                    outcome = dict(
+                        _named(sink), status="failed", reason="hold_expired",
+                        action="resolve", attempts=[],
+                        error="The sink could not be told that this alert is closed in "
+                              "%d seconds." % RESOLVE_HOLD_SECONDS)
+                elif _reopened(self.store, alert_id):
+                    outcome = dict(_named(sink), status="skipped", reason="alert_reopened",
+                                   action="resolve", attempts=[])
+                else:
+                    opened = _opened(state, sink)
+                    busy, self._busy = self._busy, seq  # a stop leaves it this one's
+                    try:
+                        outcome = sink_api.deliver(
+                            detection, sink, self.transport, self._sleeper(), self.now,
+                            rule=body.get("rule"), action="resolve", **options)
+                    finally:
+                        self._busy = busy
+                    for flushed in getattr(outcome, "flushed", None) or []:
+                        records.append(_write(
+                            self.store, delivery_record(flushed, {}, None, moment), journal,
+                            getattr(flushed, "batch", None)))
+                    if _waits(outcome, state, sink, opened) is not None:
+                        blocked.add(sink_id)        # it still cannot: at the next flush
+                        continue
+                records.append(_end(self.store, delivery_record(outcome, detection, alert_id,
+                                                                moment), journal, seq))
+                ended += 1
+        except Exception as err:  # noqa: BLE001 - what is left is offered at the next flush
+            self._say("the resolves that wait for a sink could not all be offered again: "
+                      "%s: %s" % (type(err).__name__, err), once="resolves")
         return records
 
     def _orphans(self, sinks: Sequence[Dict[str, Any]]) -> int:

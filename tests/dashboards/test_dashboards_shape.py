@@ -95,7 +95,7 @@ def test_line_fills_every_bucket_of_the_range():
         "x": ["2026-12-21T11:00:00Z", "2026-12-21T11:10:00Z", "2026-12-21T11:20:00Z",
               "2026-12-21T11:30:00Z", "2026-12-21T11:40:00Z", "2026-12-21T11:50:00Z"],
         "series": [{"name": "count", "values": [10, 10, 10, 0, 0, 0]}],
-        "span_seconds": 600, "stacked": False, "truncated": False}
+        "span_seconds": 600, "stacked": False, "additive": True, "truncated": False}
     # an average has no value where there were no events
     found = draw(app, "line", "* | timechart span=10m avg(bytes) as avg_bytes, count()")
     assert [series["name"] for series in found["series"]] == ["avg_bytes", "count"]
@@ -125,7 +125,7 @@ def test_bar_over_names():
     found = draw(app, "bar", "* | top 2 ecs.user.name")
     assert found == {"kind": "bar", "categories": ["u0", "u1"], "x_label": "ecs.user.name",
                      "series": [{"name": "count", "values": [10, 10]}], "stacked": False,
-                     "truncated": False}
+                     "additive": True, "truncated": False}
     found = draw(app, "bar", "* | stats count(), sum(bytes) as bytes by eventName | sort eventName")
     assert found["categories"] == ["GetObject", "PutObject"]
     assert found["series"] == [{"name": "count", "values": [15, 15]},
