@@ -9,6 +9,10 @@ library plus PyYAML; there is no other build step.
 
 The build fails, listing every bad link, when a page links to a page, file or heading that
 does not exist. `--allow-broken-links` turns that into a warning.
+
+A site that is published needs `--site-url https://<its host>`. Without it the pages carry no
+canonical link and no `og:url`, `sitemap.xml` lists paths, which a search engine does not
+accept, and `robots.txt` names no sitemap.
 """
 
 import argparse
@@ -28,7 +32,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help="URL prefix the site is served under, for example / or /preview/; "
                              "a full URL such as https://example.com/ also sets the sitemap host")
     parser.add_argument("--site-url", default="",
-                        help="scheme and host for sitemap.xml and canonical links")
+                        help="scheme and host of the published site, for sitemap.xml, robots.txt, "
+                             "canonical links and og:url; leave it out only for a local preview")
     parser.add_argument("--relative", action="store_true",
                         help="write relative links with explicit index.html so the output can "
                              "be opened straight from disk without a server")
