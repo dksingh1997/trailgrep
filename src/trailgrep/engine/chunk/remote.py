@@ -2373,14 +2373,25 @@ class IndexBucket(IndexFolder):
                                              for name, size in sizes.items()),
                                  record, unread, [(entry[0], entry[1]) for entry in seen[4]],
                                  uid, strict, receipts, gated)
-            if (found.lost or found.resized or found.unread) and not go_on:
-                # Once more before the index is called damaged (`IndexFolder.survey`).
+            if found.lost or found.resized or found.unread:
+                # Once more before the index is called damaged, and before `repair`
+                # goes on without a segment (`IndexFolder.survey`).
                 mark = (found.record.number if found.record else 0, found.lost, found.resized)
-                if suspect == mark:
+                if suspect != mark:
+                    suspect = mark
+                    self._forget()
+                    continue
+                if not go_on:
                     raise self._damaged(found)
-                suspect = mark
-                self._forget()
-                continue
+                # What `repair` is about to go on without is asked for by its name.
+                there = [key + SUFFIX for key in found.lost
+                         if self.bucket.exists(self.prefix + key + SUFFIX)]
+                if there:
+                    raise EngineError(
+                        "chunk engine: the listing of the index %s does not name %d of the "
+                        "segments that are stored in it (%s). Nothing was changed. Run "
+                        "the command again when the store lists what it holds"
+                        % (self.name, len(there), ", ".join(there[:3])))
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
@@ -2394,6 +2405,11 @@ class IndexBucket(IndexFolder):
         if self.group not in view.surveys:
             view.surveys[self.group] = self.survey(reading=True)
         return view.surveys[self.group]
+
+    def checked_view(self) -> Tuple[Survey, List[Segment]]:
+        """`IndexFolder.checked_view` in a bucket: the look as it is. Whether the
+        store left the receipt of a segment out of its listing is not asked here."""
+        return self.read_view(), []
 
     def missing_receipt(self, segment: Segment) -> bool:
         name = receipt_name(segment.id, segment.size, segment.index_uid)

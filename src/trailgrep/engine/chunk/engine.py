@@ -678,9 +678,11 @@ class ChunkEngine(object):
     def verify_index(self, name: str, deep: bool = False) -> Dict[str, int]:
         """Read-only inventory of one publication view. Deep verification reads all bytes."""
         folder = self._folder(name)
-        view = folder.read_view()
-        unresolved = sum(1 for part in view.unacked
-                         if view.doubted or folder.missing_receipt(part))
+        # Not counted, and not verified: a segment whose receipt says "published"
+        # and that the look is without (`IndexFolder.checked_view`).
+        view, late = folder.checked_view()
+        unresolved = len(late) + sum(1 for part in view.unacked
+                                     if view.doubted or folder.missing_receipt(part))
         sizes = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
                  "unresolved": unresolved}
         for segment in view.live():

@@ -190,15 +190,40 @@ What the engine does about it:
   stood on after its segment was merged away, with no commit record that spoke for
   it. Now whoever removes a segment removes the receipt that says it is published
   first, by the name such a receipt has, whether or not it was listed.
+- **`trailgrep engine repair` asks the files before it changes anything.** It is
+  the command that acts on what a look finds, so it asks for more. Before it goes
+  on without a segment it asks for the segment by its name, as a search does.
+  Before it takes or removes segments that have no receipt it asks for the commit
+  record after the one it went by: with that record not listed, the segments the
+  record names look like segments without a receipt. Without a commit record it
+  asks for the receipt of every segment it is about to keep without one, so that
+  the proof of a cancellation that is not listed still counts. When a file is
+  there that the folder does not list, the command looks again with the same
+  pauses for the same time, then stops, changes nothing and names the files. A
+  process that is shown no commit record and has read none has no name to ask
+  for: it lists the folder again for that time before it believes the listing.
+- **`trailgrep engine verify` does not pass what it did not count.** A segment
+  whose receipt is there and not listed is left out of a look. The command looks
+  again for the same time, and reports a segment that is still left out as
+  unresolved, with status 1.
 - **A commit record that is in place counts as written.** A commit record and the
   reservation of a receipt are written to a temporary file and linked into place.
   A temporary file that cannot be removed afterwards is left for the next sweep, and
   a link that is said to have found its name taken is looked at: when the name
   holds the file that was linked, the link took it.
 
-`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, from 0 to
-60 seconds. With `0` a writer looks once and a look at the index is taken twice,
-which is what they did before.
+`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two and for the
+two commands, from 0 to 60 seconds. With `0` a writer looks once and a look at the
+index is taken twice, which is what they did before.
+
+Until 30 December 2026 `trailgrep engine repair` went by one listing. In a folder
+that left out a segment it gave the segment up, and the events were gone from an
+index that had lost nothing. With the newest commit record left out,
+`--unacknowledged drop` removed the segments that record names. `trailgrep engine
+verify` counted an index without a segment whose receipt was left out, and said ok.
+These were found by tests that hide the files from the listing, and were not seen
+to happen. A search leaves such a segment out in the same way and does not say so:
+that is not changed here, and is listed under "Limits" at the end of this page.
 
 Until 30 December 2026 the writer looked once. It took the answer to mean that its
 publication had been cancelled, asked the engine what had become of it, and that
@@ -683,6 +708,16 @@ which case nothing is changed. `--index` is required; repeat it or separate name
 with commas. The command talks to the engine and not to the server, so it refuses
 `--api-url`. [Run and check the server](../cli/server.md) has the JSON form and the
 exit statuses.
+
+You can run the command while events are ingested. It looks at the index twice, and
+asks for a segment by its name, before it gives the segment up. Until 30 December
+2026 it went by one look. A writer reserves the receipt of a segment, puts the
+segment in place and then publishes the receipt, and a look that listed the folder
+between the first two steps and read the receipt after the third found a published
+segment that was not stored. The command gave that segment up, in an index that had
+lost nothing, while its writer was told that the events are stored. A test that
+holds the writer between its steps lost 5 of 12 events that way, in a folder and in
+a bucket.
 
 When the commit record itself is gone or cannot be read, the command stops, changes
 nothing and ends with status 1:
@@ -1347,6 +1382,13 @@ printed `No indexes to verify.` for such a copy, with status 0.
   whose writer was stopped before its receipt cannot be told from one the lost
   record named, and when its events were sent again they are there twice.
   Trailgrep keeps no copy of the commit record; a bucket with versioning does.
+- **A search does not notice a receipt that its folder does not list.** In a
+  folder that lists its files late (see "Where the folder can be" above), a
+  segment whose receipt is there and not listed is left out of a search, and the
+  answer does not say so. `trailgrep engine verify` reports it. `trailgrep engine
+  repair --without-record` cannot ask for a commit record by its name when the
+  process has read none: it lists the folder again for
+  `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` and then goes by what is listed.
 - **A deletion that stopped is on record in the engine only.** Its task says
   `"state": "started"` in the settings of the index, which means that none or all of
   its events are gone. The engine does not run it again by itself. A deletion made
