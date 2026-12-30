@@ -22,6 +22,7 @@ from trailgrep.store.usage import USAGE_METRICS
 
 from . import events as shapes
 from . import usage as rollups
+from .journal import Journal
 from .names import AUDIT, DETECTIONS, SYSTEM_INDEXES, USAGE, SystemIndex, resolve_index
 from .writer import Writer, seconds_setting
 
@@ -69,6 +70,10 @@ class SysIndexService(object):
         self.now = now or time.time
         self.log = log
         self.config = dict(config or {})
+        # Where the requests for the events of the audit outbox are written down, so
+        # that a restart, a kill or a second process stores none of them twice.
+        self.journal = Journal(store)
+        writer_options.setdefault("journal", self.journal)
         self.writer = Writer(engine, now=self.now, log=log, **writer_options)
         self._missing = [entry.index for entry in SYSTEM_INDEXES]
         self._nonce = os.urandom(6).hex()
@@ -247,7 +252,13 @@ class SysIndexService(object):
     def drain_outbox(self, now: Optional[float] = None) -> int:
         """Move the store's audit outbox into the `_audit` index. Returns how many events
         were acknowledged. An event leaves the outbox only after the engine accepted it,
-        so an engine failure loses nothing; the next tick tries again."""
+        so an engine failure loses nothing; the next tick tries again.
+
+        An event is stored once, also when the process stops or is killed between the
+        engine's answer and the acknowledgement, and when a second process holds the
+        same events: the writer writes each request down in the store before the
+        engine publishes it (`trailgrep.sysindex.journal`), asks about what is written
+        down before it sends, and the record goes with the acknowledgement."""
         moment = self.now() if now is None else float(now)
         moved = 0
         for _ in range(OUTBOX_ROUNDS):
@@ -261,12 +272,21 @@ class SysIndexService(object):
                 except ValueError as err:
                     self._problem("an audit outbox event could not be indexed and was "
                                   "skipped: %s" % (err,))
-            if not self.writer.send(AUDIT, docs):
+            ids = [event["id"] for event in waiting]
+            if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids)):
                 break
-            moved += self.store.ack_audit([event["id"] for event in waiting])
+            with self.store.transaction():
+                moved += self.store.ack_audit(ids)
+                self.writer.settled(AUDIT, docs)
             if len(waiting) < OUTBOX_BATCH:
                 break
         return moved
+
+    def _wait(self, ids: List[int]) -> bool:
+        """Whether every one of these outbox events still waits in the store. Asked by
+        the writer in the transaction that writes a request down: events that another
+        process has written and acknowledged meanwhile are not published again."""
+        return len(self.store.audit_events(ids)) == len(ids)
 
     def flush(self) -> bool:
         """Send everything that is buffered now. True when nothing is left waiting."""

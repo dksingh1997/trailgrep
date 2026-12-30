@@ -111,11 +111,20 @@ is not answered, when a batch is held, and when writes work again. The
   in memory when the server stops are sent on shutdown. If the engine is unreachable at
   that moment, they are lost. The usage counters behind `GET /v1/usage/summary` are kept
   in the metadata store and are not affected.
-- **Delivery is at least once.** If the search engine stores a batch but its answer is
-  lost, the batch is sent again. Trailgrep remembers the last 20,000 event IDs per index and
-  skips those, but a restart in between can leave two copies with the same `_id`. A batch
-  that is held because the engine cannot say whether it is stored is held in memory: after
-  a restart its audit events are sent again from the metadata store.
+- **Audit events from the metadata store are stored once, also across a restart.**
+  Before the built-in search engine makes a batch of them part of `_audit`, Trailgrep
+  writes the request down in the metadata store. A server that starts after a stop or
+  a kill, or a second server that takes the work over, asks the engine about every
+  request that is written down before it sends anything, so a batch that is already
+  stored is not stored again, and a batch two servers hold is published by one of
+  them. The record is removed in the same transaction as the events. With an engine
+  that cannot name a request before it stores it (Quickwit, or the built-in engine
+  with `TRAILGREP_CHUNK_RECEIPTS` turned off) this covers a batch the engine could not
+  tell of, but a kill between the engine's answer and the removal from the store can
+  still leave two copies with the same `_id`.
+- **Buffered events are sent at least once.** If the search engine stores a batch of
+  usage or detection events but its answer is lost, the batch is sent again. Trailgrep
+  remembers the last 20,000 event IDs per index and skips those.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.
