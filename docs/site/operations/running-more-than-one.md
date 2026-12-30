@@ -263,6 +263,20 @@ and it is tried again soon and not a whole interval later. The environment varia
 `TRAILGREP_SCHEDULER_START_RETRY_SECONDS` bounds that wait: 5 seconds, from 0.1 to
 3600. A job with a shorter interval waits its interval.
 
+The scheduler itself runs on one thread, started when the process takes the worker
+lease. When the system has no thread for it at that moment, the process holds the lease
+and runs no job. It does not stay that way until a restart: at every renewal of the
+lease the process asks for the thread again, no sooner than
+`TRAILGREP_SCHEDULER_START_RETRY_SECONDS` after the last refusal, and the scheduler
+runs from the first thread it is given. A scheduler thread that ended is started again
+the same way, at the next renewal. While the scheduler does not run, the log says so at
+every refused start, `trailgrep_scheduler_expected` is 1 and
+`trailgrep_scheduler_running` is 0, `trailgrep_scheduler_start_failures_total` counts
+the refusals, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.scheduler`, and the alert `system.platform.scheduler-stalled` says that the
+thread could not be started. Giving up the lease, stopping the server and a scheduler
+that is turned off end the asking.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
