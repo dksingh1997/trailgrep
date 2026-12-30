@@ -51,7 +51,7 @@ from typing import Any, Dict, List, Optional
 
 from trailgrep.ingest import (DONE, FAILED, PARTIAL, FileRecord, IngestRunner, PushBuffer,
                               RunAborted, Totals)
-from trailgrep.ingest.push import MAX_BYTES
+from trailgrep.ingest.push import MAX_BYTES, NotWritable, encode_event
 from trailgrep.objstore import LocalStore
 
 from . import cloudstorage, delay, quality
@@ -64,7 +64,7 @@ from . import metering
 from .metering import Batch, MeteredEngine, rfc3339
 from .runtime import (Answer, BufferGone, ClaimedState, Kept, PrefixedStreamState,
                       RecordingBuffer, StoreAway, buffer_ids, buffer_payload, event_hook,
-                      event_id, explain, not_among, pack_ids, unpack_ids)
+                      event_id, explain, not_among, pack_ids, unpack_ids, unwritable_text)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -842,20 +842,30 @@ class Worker(object):
         still propagates).
 
         A key whose object is not in the store is not one of them, unless the object
-        was indexed to its end before it went: what the store called each object is
-        written down when it is first looked at, and the file state says by that name
-        whether the object is done. Such an object is not missed. Of any other object
-        that is gone nothing certain was indexed: the objects that are there are
-        indexed first, then the run fails with `BufferGone` (see `_gone`)."""
+        was indexed to its end before it went (`_over`): what the store called each
+        object is written down when it is first looked at, and the file state says by
+        that name, or by the key alone, whether the object is done. Such an object is
+        not missed. Of any other object that is gone nothing certain was indexed: the
+        objects that are there are indexed first, then the run fails with `BufferGone`
+        (see `_gone`)."""
         infos = [info for info in (object_info(live.store, key) for key in keys) if info]
         there = set(info.key for info in infos)
         state = self.svc.state
-        noted = state.pending_etags(connection_id, len(keys))
+        noted = state.pending_etags(connection_id, keys=keys)
+        for info in infos:
+            was = noted.get(info.key)
+            if was == info.etag:
+                continue
+            # Put back since it was looked at; or looked at for the first time, and
+            # then what an earlier version, or a backfill, sent of it is found by its
+            # key. What was sent is not sent again.
+            sent = self._sent(live, info.key, was) if was else self._earlier(live, info.key)
+            if sent is not None:
+                self._carry(live, info.key, sent.etag, info.etag, sent.events)
         state.note_pending(connection_id, {info.key: info.etag for info in infos
                                             if noted.get(info.key) != info.etag})
         gone = [key for key in keys if key not in there]
-        done = [key for key in gone if key in noted and self._settled(
-            live, _Named(key, noted[key]))]
+        done = [key for key in gone if self._over(live, key, noted.get(key))]
         if done:
             # Indexed, and then lost before it was taken off the list: a run that
             # stopped between the two, or a list that could not be written to.
@@ -865,6 +875,18 @@ class Worker(object):
         if gone:
             self._gone(connection_id, live, gone)
         return settled
+
+    def _over(self, live: Live, key: str, etag: Optional[str]) -> bool:
+        """True for a pushed or streamed buffer object that is not in the store and
+        needs no more work. It was indexed to its end, or given up, as the object the
+        list names (`etag`, what the store called it when it was looked at); or it was
+        indexed to its end under any other name the store had for it: by a version
+        that did not write that name down, by a backfill before this connection looked
+        at it, or before the object was put back (`_earlier`)."""
+        if etag and self._settled(live, _Named(key, etag)):
+            return True
+        earlier = self._earlier(live, key)
+        return earlier is not None and earlier.status == DONE
 
     def _gone(self, connection_id: str, live: Live, gone: List[str]) -> None:
         """Fail the run for pushed or streamed buffer objects that are remembered and
@@ -915,21 +937,49 @@ class Worker(object):
         "data"}`. `ids` names the events that go into the object, in their order
         (`runtime.pack_ids`); it is what tells, when the vendor has to be asked again,
         which events of its answer are indexed already. `data` is the bytes of the
-        object and `etag` is "" until it is written (`_write_poll`)."""
+        object and `etag` is "" until it is written (`_write_poll`).
+
+        An event that can never be written (`NotWritable`: half of a surrogate pair, a
+        value JSON has no form for) goes into no object: it is left out and kept in
+        the connection's rejected records, and the poll goes on with the others. The
+        same poll would bring it again for ever, and the position would never move."""
         kept = Kept()
         prefix = collect_prefix(record.body["collect_rule_id"])
         buffer = PushBuffer(kept, prefix, record.body["source_type"],  # type: ignore[arg-type]
                             max_bytes=MAX_BYTES, max_age=NEVER, clock=self.svc.now)
         files: List[Dict[str, Any]] = []
         ids: List[bytes] = []
+        refused: List[Dict[str, Any]] = []
         for event in events:
+            try:
+                line = encode_event(event)
+            except NotWritable:
+                refused.append(event)
+                continue
             ids.append(event_id(event))
-            if buffer.add(event):
+            if buffer.add_line(line):
                 files.append(self._laid(kept, ids))
                 ids = []
         if buffer.flush():
             files.append(self._laid(kept, ids))
+        self._not_writable(record, refused)
         return files
+
+    def _not_writable(self, record: Any, events: List[Dict[str, Any]], more: int = 0) -> None:
+        """Keep, in the rejected records of the connection, the events of a poll or of
+        a stream that can never be written to a buffer object. `more`: how many others
+        there were that are only counted. Never raises."""
+        if not events and not more:
+            return
+        code = rejected.RECORD_NOT_WRITABLE
+        rejected.collected_refused(
+            self.svc, record, "buffer", [(code, unwritable_text(event)) for event in events],
+            {code: more} if more else None)
+        self.svc.app.log(
+            "connections: %s (%s): %d event(s) can never be written to a buffer file "
+            "(text that is not valid Unicode, or a value JSON has no form for) and were "
+            "left out. They are in the connection's rejected records."
+            % (record.body.get("name"), record.id, len(events) + more))
 
     @staticmethod
     def _laid(kept: Kept, ids: List[bytes]) -> Dict[str, Any]:
@@ -1013,6 +1063,34 @@ class Worker(object):
             bad_records=before.bad_records if before is not None else 0,
             rejected=before.rejected if before is not None else 0))
 
+    @staticmethod
+    def _earlier(live: Live, key: str) -> Optional[FileRecord]:
+        """What is on record for a buffer object, found by its key alone: under whatever
+        etag the store had for it. None when nothing is on record.
+
+        For an object of which nothing says what the store called it when it was
+        read: a poll or a list that an earlier version saved, an object that a
+        backfill read before the connection looked at it. A buffer object is written
+        once, under a key of its own, so until this version writes it again a record
+        of that key is a record of the same events, whatever the etag: a file that was
+        put back (a data directory that was copied, a store that was restored) has
+        another etag in a folder. Of several records the one that got furthest.
+
+        Where the etag is written down, the record under that etag is the one to go
+        by (`_sent`), and this is not asked: a stream may write a lost object again
+        with fewer events, and writes its etag down when it does."""
+        versions = getattr(live.files.inner, "versions", None)
+        if versions is None:
+            return None
+        best: Optional[FileRecord] = None
+        for found in versions(live.plan.rule.id, key):
+            if found.pending is not None:  # ask the engine first what it has for certain
+                found = Worker._sent(live, key, found.etag) or found
+            if best is None or (found.status == DONE, found.events) > (
+                    best.status == DONE, best.events):
+                best = found
+        return best
+
     def _look(self, live: Live, item: Dict[str, Any]) -> Any:
         """Where one buffer object of a saved poll stands. Sets `item["where"]`,
         `item["events"]` (how many of its events the engine has) and `item["gone"]`,
@@ -1030,7 +1108,9 @@ class Worker(object):
                       other content.
         """
         key, etag = item["key"], item["etag"]
-        seen = self._sent(live, key, etag) if etag else None
+        # A poll that an earlier version saved does not say what the store called the
+        # object: what is on record for it is then found by its key.
+        seen = self._sent(live, key, etag) if etag else self._earlier(live, key)
         item["events"] = seen.events if seen is not None else 0
         item["where"], item["gone"] = LOST, False
         if seen is not None and seen.status == DONE:
@@ -1047,7 +1127,8 @@ class Worker(object):
             # object stopped, not from its start.
             if item["ids"] is not None and self._unreadable(live, item):
                 return None
-            self._carry(live, key, etag, info.etag, item["events"])
+            self._carry(live, key, seen.etag if seen is not None else etag, info.etag,
+                        item["events"])
             item["etag"] = info.etag
             seen = self._sent(live, key, info.etag)
             item["events"] = seen.events if seen is not None else 0
@@ -1318,7 +1399,14 @@ class Worker(object):
                     stage: List[str]) -> None:
         # Up to `STREAM_STEPS` reads, then the buffer files that wait are indexed.
         from trailgrep.streams.connection import run_stream
-        run_stream(self, record, live, now)
+        try:
+            run_stream(self, record, live, now)
+        finally:
+            # What the reads left out because it can never be written, however the
+            # run ended.
+            taken = getattr(live.stream, "take_unwritable", None)
+            if taken is not None:
+                self._not_writable(record, *taken())
 
     def _run_pull(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:

@@ -285,8 +285,10 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
     metered = MeteredEngine(engine, lambda batch: batches.append(
         (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest,
          batch.key, batch.void)))
+    # A read the store failed says nothing about the object and is none of its
+    # attempts, as for the connection's own reader: the next backfill reads it.
     runner = IngestRunner(store, metered, [plan], state, on_event=seen,
-                          max_rejects=max_rejects)
+                          max_rejects=max_rejects, retry_store_failures=True)
     refused: List[Any] = []
     if max_rejects:
         # A piece is kept under its own name: its line numbers count from its start.

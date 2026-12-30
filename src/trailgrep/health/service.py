@@ -54,6 +54,12 @@ LIFECYCLE_PERMISSIONS = {
     "deletion_stuck": ("indexes:read",),
 }
 _ITEM_KEYS = ("kind", "severity", "title", "detail", "count", "since", "link", "action")
+#: What the overall reading says while the platform watchdog is meant to run in this
+#: process and does not, and what to do about it.
+WATCHDOG_DOWN = "the platform watchdog is not running"
+WATCHDOG_FIX = ("The server asks for the watchdog's thread again by itself. If this stays, "
+                "the system gives the server no thread: check its limits on threads and "
+                "memory, then restart the server.")
 
 
 def _stamp(now: float) -> str:
@@ -127,11 +133,34 @@ class HealthService(object):
                 for ident, _ in CHECKS:
                     self._note(ident, found[ident], moment)
                     found[ident]["since"] = self._since[ident]
-                overall = self._summarise(found, moment)
-                self._note("overall", overall, moment)
-                overall["since"] = self._since["overall"]
-                self._checks, self._overall, self._read_at = found, overall, moment
-                return overall
+                self._checks, self._read_at = found, moment
+                self._overall = self._summarise(found, moment)
+                return self._watched(moment)
+
+    def _watched(self, moment: float) -> Dict[str, Any]:
+        """The overall reading as it is at `moment`: what the checks found, and whether
+        the platform watchdog runs, which is looked at now and not with the checks. The
+        caller holds the lock.
+
+        The watchdog is what reports a scheduler that stopped. While it is meant to run
+        in this process and does not, the parts can all read `ok` with nothing looking
+        at them, so the whole is not `ok`. A change of level is noted in the history
+        like any other, at the moment it is first seen."""
+        overall = dict(self._overall or {})
+        if not overall:
+            return overall
+        state = self.platform.watchdog()
+        if state["expected"] and not state["running"]:
+            if overall["level"] in ("ok", "unknown"):
+                overall["level"], overall["status"] = "warn", STATUS_WORDS["warn"]
+                overall["summary"] = _sentence(WATCHDOG_DOWN)
+            else:
+                overall["summary"] = "%s, %s" % (overall["summary"], WATCHDOG_DOWN)
+            overall["reason"] = overall["summary"]
+            overall["fix"] = overall["fix"] or WATCHDOG_FIX
+        self._note("overall", overall, moment)
+        overall["since"] = self._since["overall"]
+        return overall
 
     def _note(self, ident: str, result: Dict[str, Any], now: float) -> None:
         """Record a change of level. `since` is when the current level was first seen."""
@@ -220,7 +249,7 @@ class HealthService(object):
         """The whole system: status, the reason in words, and each part in brief."""
         self._fresh(refresh)
         with self._lock:
-            out = dict(self._overall or {})
+            out = self._watched(float(self.app.now()))
             out["components"] = [self._brief(self._checks[ident]) for ident, _ in CHECKS]
             out["history"] = self.history(limit=50)
             out["platform"] = self.platform.status()

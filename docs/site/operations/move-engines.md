@@ -72,8 +72,11 @@ and connections are in the data directory; see
 
 1. Start the new engine when it is a service, and make sure the machine you run the
    command on can reach both engines.
-2. Stop the Trailgrep server. Events that arrive while the indexes are copied may or may
-   not be in the copy, and the counts are then not equal at the end.
+2. Stop the Trailgrep server, and anything else that writes to the engine in use: a
+   second server, a `trailgrep ingest` on a timer. Events that arrive while the indexes
+   are copied may or may not be in the copy. The command looks at the engine in use
+   again when the copy is made, says when it changed, and does not call such an index
+   verified.
 3. Look at what the deployment uses now:
 
 ```bash
@@ -127,6 +130,13 @@ detections included:
    standard error says how far each index is.
 4. It waits until the new engine has made the events searchable, then compares the
    counts and, when they are equal, the events themselves.
+5. It reads the events of the engine in use once more and counts them again. The copy
+   took a while, and the index is verified only when the engine in use still holds
+   what was read from it.
+6. When every index is done, it counts each of them on the engine in use one last
+   time, and lists the indexes of the engine in use again.
+7. It tells each index that verified which index it is a copy of, and as of when: the
+   moment the command started to read it. See "Ingest after the move".
 
 An event is copied as the engine in use stores it: every field with its value, its
 time, its type, its id, the file it came from and the time it was ingested. The text
@@ -148,6 +158,18 @@ Use `--index` to move one index, or several: `--index cloudtrail --index okta`.
   `content_differences`. Equal counts alone do not show that: a copy can miss one
   event and hold another twice. An event without an `_id` is compared by the second
   of its `_time` and all of its fields.
+- **The engine in use stood still.** What the command says of an index it says of
+  the engine in use as it is when the command ends, not as it was when it began. After
+  the copy, the events of each UTC day are read from the engine in use a second time
+  and must give the same number as the first time, and the index is counted again, by
+  day. A count alone would not do: one event that arrives while another is deleted
+  leaves it as it was. When every index is done, each is counted one last time. An
+  index whose events changed meanwhile is not verified. The lines below the table say
+  `the source changed while the index was copied`, with each day and the number of
+  events it held then and holds now, the column `SOURCE` shows the number at the end,
+  and `--json` lists the days in `source_changes`. An index that was made on the
+  engine in use during the move is listed with the status `new`: it was not copied.
+  See "When the engine in use changed".
 - **The settings.** The index profile and the retention are the same on both. A commit
   timeout that differs is reported as a note, not as a failure.
 - **Rejections.** The new engine refused no event.
@@ -156,10 +178,11 @@ An index that fails one of these is marked `NOT VERIFIED`, the lines below the t
 say what differs, and the command ends with exit status 1. Do not switch the server
 over until every index says `verified`.
 
-What the comparison of the events costs: the engine in use is read once, while the
-events are copied. The new engine is read once in full after the copy. An index that
-is on the new engine already is read in full on both. When the counts differ, nothing
-more is read: the index has failed already. `--dry-run` compares counts only.
+What the comparison of the events costs: the engine in use is read twice, while the
+events are copied and once more after the copy. The new engine is read once in full
+after the copy. An index that is on the new engine already is read in full on both,
+once. When the counts differ, nothing more is read: the index has failed already.
+`--dry-run` compares counts only.
 
 The command does not compare the events field by field. An event with an `_id` is
 taken for the same event when its `_id` and its time are the same, because engines
@@ -187,6 +210,23 @@ on the new engine is not copied again, so:
 
 `--force` deletes only on the new engine, never on the engine in use. The check
 described under "What the command does" runs before it deletes anything.
+
+### When the engine in use changed
+
+The command says `the source changed while the index was copied` (or `after the index
+was compared`, when it happened while a later index was moved) and ends with exit
+status 1. Something still writes to the engine in use or deletes from it. Find it and
+stop it, then run the command again. What the second run does depends on what changed:
+
+- **Events that the copy holds too.** They reached their day before the command read
+  it. Nothing is copied: the events are compared, and the index verifies.
+- **Events on a day the copy does not have,** or a whole index that was made during
+  the move. The day, or the index, is copied.
+- **Events on a day that was copied before they arrived,** and events that were
+  deleted after their day was copied. The copy holds that day in part, or holds events
+  that are gone, and the command does not complete a day: it would double events. The
+  index is reported as `differs`, and `--force` copies it whole. With `--index` only
+  that index is copied again.
 
 ## What it does not move
 
@@ -220,6 +260,49 @@ trailgrep doctor
 
 Keep the old engine and its data until you are sure. It costs disk space and nothing
 else.
+
+## Ingest after the move
+
+`trailgrep ingest` remembers in the data directory which files it ingested, for each
+index apart. The index on the new engine is another index than the one the files went
+into, so the command would take it for one that holds none of them and ingest every
+file again: the copy would hold every event twice.
+
+The move prevents that. An index that verified is told which index it is a copy of
+and the moment the command started to read that index. `trailgrep ingest` asks the
+engine, and gives the copy what it remembered for the index it was copied from, up
+to that moment. The first run for the new engine therefore reads only the files that
+arrived since, and says "were ingested before" of the others. From then on the two
+indexes have lists of their own. A file that you ingest into the new engine is not
+taken to be in the old one: when you go back, the command reads it for the old
+engine, once. An index that did not verify is told nothing.
+
+Three things to know:
+
+- **Where it is kept.** The built-in engine keeps it in the settings of the index, so
+  it travels with the index and any data directory finds it. Quickwit has no place for
+  it. For such an engine the command writes it into the data directory it runs with
+  (`ingest.db`), where `trailgrep ingest` looks. Run the move with the data directory
+  that `trailgrep ingest` uses. An ingest that runs with another data directory, on
+  another machine for example, does not find it and reads every file again for the
+  new engine.
+- **Files ingested just before the move, from Quickwit.** Quickwit makes an event
+  searchable up to one commit timeout after it accepted it (10 seconds unless the
+  index says otherwise), and the move copies what a search finds. So a copy from
+  Quickwit is taken to hold what was ingested up to one commit timeout before the
+  move started. A file that was ingested later than that is read again for the new
+  engine, where its events may then be twice. Wait one commit timeout after the last
+  ingest before you start the move, and there is no such file. The built-in engine
+  makes an event searchable at once and needs no wait.
+- **Run the move again and it tells the index again.** After a move that copied the
+  missing days, the copy is told the later moment, and the command does not send it
+  what the move brought.
+
+A copy of the folder of the built-in engine that you make with the file system (to
+another disk, or back from a backup) is the same index for the command: it has the
+same identity, which is in its settings, and nothing is read again. The command
+cannot tell two such copies apart. If you ingest into both of them, use
+`trailgrep engine move` to make the second one.
 
 ## Go back
 
@@ -274,12 +357,19 @@ tested with stand-ins.
   page of 2,000 events at a time, in one process. An index with tens of millions of
   events is better filled again from the bucket with a backfill.
 - **The server must be stopped.** There is no way to copy while events arrive and end
-  with equal counts.
+  with a verified copy. The command sees that the engine in use changed and says so;
+  it does not catch up with it.
+- **A change after the last look is not seen.** No engine gives the command a view of
+  an index that stands still while it is read. Between the second reading of a day and
+  the last count of its index, one event that arrives on that day while another event
+  of the same day is deleted changes no number the command looks at again. Any other
+  change before the last count is reported.
 - **Events are compared by their `_id` and time, not field by field.** A copy whose
   `_id` and time are right and whose other fields are not is taken for the same
   event. See "What it checks".
-- **The comparison reads the new engine once in full**, and both engines in full for
-  an index that was moved before. What that costs in time was not measured.
+- **The comparison reads the engine in use a second time and the new engine once in
+  full**, and both engines in full for an index that was moved before. What that
+  costs in time was not measured.
 - **One spelling of a timestamp is lost for bare search.** An engine stores a timestamp
   in a field as an instant and hands it back in UTC. A timestamp that was written
   another way, for example `2026-12-20T15:30:00+05:30`, is found on the new engine by a

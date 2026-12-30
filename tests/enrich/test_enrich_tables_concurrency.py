@@ -10,7 +10,9 @@ forced at the exact step:
   it reads the upload (`Upload`);
 - whoever runs beside a writer that is in the middle of its write is a thread, or a
   second process, that has finished or has come to the lock of the store before the
-  writer goes on (`beside`, `beside_in_a_process`).
+  writer goes on (`beside`, `beside_in_a_process`);
+- a writer that waits for the lock does so by a clock that the test moves
+  (`a_clock_that_only_waiting_moves`): thirty seconds of waiting take no time.
 """
 
 import ast
@@ -54,6 +56,17 @@ def values(rows):
 
 def version(data):
     return hashlib.sha256(data).hexdigest()[:16]
+
+
+#: The longest the lock of the store may be waited for. Where a test has one writer
+#: wait for another, it is the test that says when the other goes on: a machine that
+#: is slow must not turn that into "not in time".
+LONGEST = "3600"
+
+
+@pytest.fixture(autouse=True)
+def the_longest_wait_for_the_lock(monkeypatch):
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", float(LONGEST), raising=False)
 
 
 @pytest.fixture
@@ -170,9 +183,16 @@ class beside(object):
     def __init__(self, monkeypatch, action):
         self.there = threading.Event()
         self.result = {}
-        real = fcntl.flock
+        real, real_pause = fcntl.flock, getattr(tables, "_pause", None)
+
+        def pause(seconds):
+            # The lock is taken and the writer waits for it to be asked for again.
+            if threading.current_thread() is self.thread:
+                self.there.set()
+            real_pause(seconds)
 
         def flock(handle, operation):
+            # The same for the code that waited inside the system's call.
             if threading.current_thread() is self.thread \
                     and operation & fcntl.LOCK_EX and not operation & fcntl.LOCK_NB:
                 self.there.set()
@@ -188,6 +208,7 @@ class beside(object):
 
         self.thread = threading.Thread(target=body)
         monkeypatch.setattr(fcntl, "flock", flock)
+        monkeypatch.setattr(tables, "_pause", pause, raising=False)
         self.thread.start()
         assert self.there.wait(120), "it neither finished nor came to the lock"
 
@@ -201,42 +222,59 @@ class beside(object):
 
 CHILD = r"""
 import fcntl, sys
-real = fcntl.flock
-def flock(handle, operation):
-    if operation & fcntl.LOCK_EX and not operation & fcntl.LOCK_NB:
+from trailgrep.enrich import tables
+real, real_pause = fcntl.flock, getattr(tables, "_pause", None)
+said = []
+def at_the_lock():
+    if not said:
+        said.append(True)
         sys.stdout.write("at the lock\n")
         sys.stdout.flush()
+def pause(seconds):
+    at_the_lock()
+    real_pause(seconds)
+def flock(handle, operation):
+    if operation & fcntl.LOCK_EX and not operation & fcntl.LOCK_NB:
+        at_the_lock()
     return real(handle, operation)
 fcntl.flock = flock
-from trailgrep.enrich.tables import LookupTableStore
-store = LookupTableStore(sys.argv[1])
+tables._pause = pause
+store = tables.LookupTableStore(sys.argv[1])
 action, number = sys.argv[2], sys.argv[3]
-if action == "put":
-    rows = "".join("k%d,%s\n" % (index, number) for index in range(200))
-    store.put("t", ("key,value\n" + rows).encode("ascii"), now=sys.argv[4])
-else:
-    store.delete("t")
-sys.stdout.write("done\n")
+try:
+    if action == "put":
+        rows = "".join("k%d,%s\n" % (index, number) for index in range(200))
+        store.put("t", ("key,value\n" + rows).encode("ascii"), now=sys.argv[4])
+    else:
+        store.delete("t")
+    sys.stdout.write("done\n")
+except getattr(tables, "LookupTableBusy", ()) as err:
+    sys.stdout.write("busy: %s\n" % (err,))
 sys.stdout.flush()
 """
 
 
 class beside_in_a_process(object):
     """As `beside`, with a second process on the same directory: it puts the table that
-    holds `number`, or deletes the table."""
+    holds `number`, or deletes the table. It waits for the lock as long as `wait` says,
+    and then says `busy` and why."""
 
-    def __init__(self, root, action, number=0):
-        env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1")
+    def __init__(self, root, action, number=0, wait=LONGEST):
+        env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1",
+                   TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS=wait)
         self.child = subprocess.Popen(
             [sys.executable, "-B", "-c", CHILD, root, action, str(number), NOW],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, universal_newlines=True)
         self.first = self.child.stdout.readline().strip()
-        assert self.first in ("at the lock", "done"), self.child.stderr.read()
+        assert self.first.split(":")[0] in ("at the lock", "done", "busy"), \
+            self.child.stderr.read()
 
-    def finish(self):
+    def finish(self, how="done"):
+        """Wait for it to end as `how` says. What it printed is in `said`."""
         out, err = self.child.communicate(timeout=120)
         assert self.child.returncode == 0, err
-        assert (self.first + "\n" + out).strip().endswith("done")
+        self.said = (self.first + "\n" + out).strip().splitlines()
+        assert self.said[-1].split(":")[0] == how, self.said
 
 
 # -- a reader against writers ----------------------------------------------------------
@@ -576,6 +614,102 @@ def test_the_upload_of_a_slow_writer_is_not_cleaned_away(store, other):
     assert uploads(store) == []
 
 
+def looking_two_hours_old(store):
+    """Make the copy of the one upload that is under way look two hours old, and put a
+    copy that a dead writer left beside it. Returns the name of the first."""
+    (mine,) = [entry for entry in uploads(store) if not entry.startswith("tmp-1-")]
+    path = os.path.join(folder_of(store), mine)
+    old = os.stat(path).st_mtime - 7200
+    os.utime(path, (old, old))
+    left_behind(store, {"tmp-1-dead": 7200})
+    return mine
+
+
+def test_the_upload_of_a_slow_writer_is_not_cleaned_away_by_another_process(store):
+    """The same when the folder is cleaned by a writer in another process. All it knows
+    of this writer is the lock on the copy: it takes away what a dead writer left, and
+    leaves the copy of the one that is alive."""
+    store.put("t", content(1), now=NOW)
+
+    def a_put_in_another_process_cleans_up():
+        mine = looking_two_hours_old(store)
+        beside_in_a_process(store.root, "put", 2).finish()
+        assert uploads(store) == [mine]
+
+    info = store.put("t", Upload(content(3), a_put_in_another_process_cleans_up), now=NOW)
+    assert info.version == version(content(3)) and values(store.rows("t")) == ["3"]
+    assert check_whole(store)["previous_version"] == version(content(2))
+    assert uploads(store) == []
+
+
+def test_a_delete_in_another_process_leaves_an_upload_that_is_under_way_alone(store):
+    store.put("t", content(1), key_type="ci", description="one")
+
+    def the_table_is_deleted_by_another_process():
+        mine = looking_two_hours_old(store)
+        beside_in_a_process(store.root, "delete").finish()
+        assert files_of(store) == [mine]
+
+    info = store.put("t", Upload(content(2), the_table_is_deleted_by_another_process))
+    assert (info.version, info.key_type, info.description) == (version(content(2)), "exact", "")
+    assert "previous_version" not in check_whole(store)
+    assert files_of(store) == ["data-%s.csv" % version(content(2)), "meta.json"]
+
+
+@pytest.mark.parametrize("locks", ["of the process", "none"])
+def test_the_writers_of_one_process_know_each_other_without_a_lock(store, tmp_path,
+                                                                    monkeypatch, locks):
+    """On some file systems a lock belongs to the process and not to the open file: a
+    second thread that asks for it is granted it, and gives the lock of the first up
+    when it closes the file. On some systems there are no locks. Neither tells a
+    writer that the copy of an upload belongs to another thread of its own process.
+    It knows that without a lock and does not open the copy, however the folder is
+    spelled: a clean-up and a delete beside an upload that is under way leave it
+    alone, and still take away what a dead writer left."""
+    if locks == "none":
+        monkeypatch.setattr(tables, "fcntl", None, raising=False)
+    else:
+        monkeypatch.setattr(fcntl, "flock", lambda handle, operation: None)
+    opened = []
+
+    def spy(path, mode="r", *args, **kwargs):
+        if "+" in mode and os.path.basename(os.fspath(path)).startswith("tmp-"):
+            opened.append(os.path.basename(os.fspath(path)))
+        return open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(tables, "open", spy, raising=False)
+    os.symlink(store.root, str(tmp_path / "by another name"))
+    other = LookupTableStore(str(tmp_path / "by another name"))
+    store.put("t", content(1))
+
+    def a_clean_up_and_a_delete():
+        mine = looking_two_hours_old(store)
+        other.put("t", content(2))
+        assert uploads(store) == [mine]
+        left_behind(store, {"tmp-1-dead": 7200})
+        assert other.delete("t") is True
+        assert files_of(store) == [mine]
+
+    info = store.put("t", Upload(content(3), a_clean_up_and_a_delete))
+    assert info.version == version(content(3)) and values(other.rows("t")) == ["3"]
+    assert "previous_version" not in check_whole(store) and uploads(store) == []
+    # Only what the dead writer left was asked about, where there is something to ask.
+    assert opened == ([] if locks == "none" else ["tmp-1-dead", "tmp-1-dead"])
+    assert tables._UPLOADS == {}
+
+
+def test_a_copy_that_a_process_inherited_is_not_its_own(store, monkeypatch):
+    """A process that was forked while its parent was writing knows the parent's copy
+    by name. It is the parent's: the child asks about it as about any other."""
+    store.put("t", content(1))
+    left_behind(store, {"tmp-1-inherited": 0})
+    path = os.path.join(folder_of(store), "tmp-1-inherited")
+    monkeypatch.setitem(tables._UPLOADS, os.path.realpath(path), os.getpid() + 1)
+    assert store._abandoned(path, None) is True
+    monkeypatch.setitem(tables._UPLOADS, os.path.realpath(path), os.getpid())
+    assert store._abandoned(path, None) is False
+
+
 def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
     store.put("t", content(1))
     folder = folder_of(store)
@@ -593,6 +727,72 @@ def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
     # A delete takes what no writer holds, whatever its age.
     assert store.delete("t") is True
     assert not os.path.exists(folder)
+
+
+def left_behind(store, ages):
+    """Files as writers that died left them in the table's folder: `{name: seconds
+    since the file was last written}`."""
+    for name, age in ages.items():
+        path = os.path.join(folder_of(store), name)
+        with open(path, "wb") as out:
+            out.write(b"left behind")
+        then = os.stat(path).st_mtime - age
+        os.utime(path, (then, then))
+
+
+def test_the_time_after_which_a_writer_is_taken_for_dead_is_a_setting(store, other,
+                                                                     monkeypatch):
+    """With the setting at two minutes, what nobody holds and was last written three
+    minutes ago is cleaned away, and what was written one minute ago stays. A writer
+    that is alive is not judged by the time at all."""
+    monkeypatch.setattr(tables, "WRITER_SILENT_SECONDS", 120.0, raising=False)
+    store.put("t", content(1))
+    left_behind(store, {"tmp-1-dead": 180, "tmp-1-young": 60, "meta-1-dead.tmp": 180,
+                        "meta-1-young.tmp": 60})
+
+    def another_put_cleans_up():
+        (mine,) = [entry for entry in uploads(store) if not entry.startswith("tmp-1-")]
+        path = os.path.join(folder_of(store), mine)
+        old = os.stat(path).st_mtime - 180
+        os.utime(path, (old, old))
+        other.put("t", content(2))
+        assert sorted(uploads(store)) == sorted([mine, "tmp-1-young"])
+
+    store.put("t", Upload(content(3), another_put_cleans_up))
+    assert files_of(store) == sorted([
+        "meta.json", "data-%s.csv" % version(content(2)), "data-%s.csv" % version(content(3)),
+        "tmp-1-young", "meta-1-young.tmp"])
+    # With the setting as it comes, an hour: three minutes are nothing.
+    monkeypatch.setattr(tables, "WRITER_SILENT_SECONDS", 3600.0)
+    left_behind(store, {"tmp-1-dead": 180, "meta-1-dead.tmp": 180})
+    store.put("t", content(4))
+    assert {"tmp-1-dead", "meta-1-dead.tmp"} <= set(files_of(store))
+
+
+def test_the_silence_of_a_writer_is_a_setting_with_a_range(monkeypatch):
+    variable = "TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS"
+    assert tables.WRITER_SILENT_VARIABLE == variable
+
+    def read(text):
+        if text is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, text)
+        return tables._seconds(variable, tables.DEFAULT_WRITER_SILENT_SECONDS,
+                               tables.WRITER_SILENT_LEAST, tables.WRITER_SILENT_MOST)
+
+    assert [read(text) for text in (None, "", "900", "5", "0", "-1", "1e9", "later", "nan")] \
+        == [3600.0, 3600.0, 900.0, 60.0, 60.0, 60.0, 2592000.0, 3600.0, 3600.0]
+    # The program reads it when it starts, and keeps it within its range.
+    for text, kept in (("900", "900.0"), ("5", "60.0")):
+        child = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from trailgrep.enrich import tables; print(tables.WRITER_SILENT_SECONDS)"],
+            env=dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1",
+                     **{variable: text}),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            timeout=120)
+        assert child.stdout.strip() == kept, child.stderr
 
 
 def test_a_write_that_fails_in_the_middle_leaves_the_table_and_the_lock_as_they_were(
@@ -959,3 +1159,241 @@ def test_the_view_of_a_feed_survives_the_delete_of_its_table(store, other, monke
     assert waiting == [] and not other.exists("blocklist")
     assert (facts["total"] == 1) if counted else (facts == {})
     assert facts_by(reader) == {} and facts_by(store) == {}
+
+
+# -- a writer that does not get the lock of the store in time ----------------------------
+
+
+@pytest.fixture
+def no_wait_without_end(monkeypatch):
+    """A wait for a lock inside the system's call has no limit. Whoever asks for one
+    fails here, at once, and does not hang the test. Gives the tries for a file lock
+    that were made."""
+    real, tries = fcntl.flock, []
+
+    def flock(handle, operation):
+        assert operation & fcntl.LOCK_NB or not operation & fcntl.LOCK_EX, \
+            "a lock is waited for without a limit"
+        if operation & fcntl.LOCK_EX:
+            tries.append(operation)
+        return real(handle, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    return tries
+
+
+def a_clock_that_only_waiting_moves(monkeypatch):
+    """The time by which a wait for the lock is measured stands still, and each pause
+    of a waiting writer moves it by what the writer meant to wait: thirty seconds of
+    waiting take no time. Returns the pauses."""
+    now, pauses = [1000.0], []
+
+    def pause(seconds):
+        pauses.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(tables, "_clock", lambda: now[0], raising=False)
+    monkeypatch.setattr(tables, "_pause", pause, raising=False)
+    return pauses
+
+
+class a_writer_in_the_middle(object):
+    """A writer on a thread of its own that has put its data file in place, holds the
+    lock of the store, and stays there until `go_on()`."""
+
+    def __init__(self, monkeypatch, store, data, name="t"):
+        self.inside, self.release, self.result = threading.Event(), threading.Event(), {}
+        real = os.replace
+
+        def replace(source, destination, *args, **kwargs):
+            real(source, destination, *args, **kwargs)
+            if threading.current_thread() is self.thread and not self.inside.is_set() \
+                    and os.path.basename(os.fspath(destination)).startswith("data-"):
+                self.inside.set()
+                assert self.release.wait(120), "nobody let the writer go on"
+
+        def body():
+            try:
+                self.result["value"] = store.put(name, data)
+            except BaseException as err:  # noqa: BLE001 - reported by go_on()
+                self.result["error"] = err
+            finally:
+                self.inside.set()
+
+        self.thread = threading.Thread(target=body, daemon=True)
+        monkeypatch.setattr(os, "replace", replace)
+        self.thread.start()
+        assert self.inside.wait(120) and "error" not in self.result, self.result
+
+    def go_on(self):
+        self.release.set()
+        self.thread.join(120)
+        assert not self.thread.is_alive(), "the writer in the middle never finished"
+        if "error" in self.result:
+            raise self.result["error"]
+        return self.result["value"]
+
+
+@pytest.fixture
+def in_the_middle(monkeypatch):
+    """Makes writers that stay in the middle of their write; none is left there."""
+    made = []
+
+    def make(store, data, name="t"):
+        made.append(a_writer_in_the_middle(monkeypatch, store, data, name))
+        return made[-1]
+
+    yield make
+    for writer in made:
+        writer.release.set()
+        writer.thread.join(120)
+
+
+CHANGES = {
+    "put": lambda store: store.put("t", content(3)),
+    "put of a new table": lambda store: store.put("new", content(3)),
+    "update": lambda store: store.update("t", description="two"),
+    "delete": lambda store: store.delete("t"),
+}
+
+
+@pytest.mark.parametrize("of_another_process", [False, True])
+@pytest.mark.parametrize("change", sorted(CHANGES))
+def test_a_writer_that_does_not_get_the_lock_in_time_gives_up_and_changes_nothing(
+        store, other, monkeypatch, no_wait_without_end, in_the_middle, change,
+        of_another_process):
+    """A writer is in the middle of its write and stays there. Whoever else changes a
+    table of the directory asks for the lock again and again for as long as the setting
+    says, thirty seconds, is then told to try again, and has changed nothing. Once the
+    lock is free the same change is made."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 30.0, raising=False)
+    store.put("t", content(1), description="one")
+    held = in_the_middle(store, content(2))
+    before = (files_of(store), sorted(os.listdir(store.root)), meta_of(store))
+    pauses = a_clock_that_only_waiting_moves(monkeypatch)
+    del no_wait_without_end[:]
+    with monkeypatch.context() as patch:
+        if of_another_process:
+            # What a writer of another process has: a lock of its own process, which is
+            # free, and the lock file, which is taken.
+            patch.setattr(tables, "_guard", lambda root: threading.Lock(), raising=False)
+        with pytest.raises(LookupTableError) as refused:
+            CHANGES[change](other)
+    assert type(refused.value).__name__ == "LookupTableBusy"
+    told = str(refused.value)
+    assert "try again" in told and "nothing was changed" in told
+    assert "30 seconds (TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS)" in told and store.root in told
+    # It asked every fiftieth of a second, for thirty seconds and no longer: a writer
+    # of another process for the lock file, a thread of this process for the lock of
+    # the process, and not once for the file while another thread has it.
+    assert sum(pauses) == pytest.approx(30.0) and max(pauses) <= 0.02 and len(pauses) >= 1500
+    assert len(no_wait_without_end) == (len(pauses) + 1 if of_another_process else 0)
+    assert (files_of(store), sorted(os.listdir(store.root)), meta_of(store)) == before
+    assert held.go_on().version == version(content(2))
+    assert (check_whole(store)["description"], values(other.rows("t"))) == ("one", ["2"])
+    # Sent again, as it was told, the change is made.
+    del pauses[:]
+    CHANGES[change](other)
+    assert pauses == []
+    found = {"put": lambda: check_whole(store)["version"] == version(content(3)),
+             "put of a new table": lambda: values(store.rows("new")) == ["3"],
+             "update": lambda: check_whole(store)["description"] == "two",
+             "delete": lambda: not store.exists("t")}
+    assert found[change]()
+
+
+def test_a_writer_refused_at_the_switch_takes_its_upload_away(
+        store, other, monkeypatch, no_wait_without_end, in_the_middle):
+    """The upload has been copied when another writer takes the lock and keeps it. The
+    writer waits its time at the switch and gives up: its copy of the upload goes with
+    it, and the table is the one the other writer leaves."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 30.0, raising=False)
+    store.put("t", content(1))
+    pauses = a_clock_that_only_waiting_moves(monkeypatch)
+    held = []
+
+    def another_writer_takes_the_lock():
+        held.append(in_the_middle(other, content(2)))
+        assert len(uploads(store)) == 1     # this writer's copy, to be put in place
+
+    with pytest.raises(LookupTableError) as refused:
+        store.put("t", Upload(content(3), another_writer_takes_the_lock))
+    assert type(refused.value).__name__ == "LookupTableBusy"
+    assert sum(pauses) == pytest.approx(30.0)
+    assert uploads(store) == [] and meta_of(store)["version"] == version(content(1))
+    assert held[0].go_on().version == version(content(2))
+    assert files_of(store) == sorted(["meta.json", "data-%s.csv" % version(content(1)),
+                                      "data-%s.csv" % version(content(2))])
+    assert check_whole(store)["version"] == version(content(2))
+
+
+def test_a_writer_that_waits_gets_the_lock_once_it_is_free(
+        store, other, monkeypatch, no_wait_without_end, in_the_middle):
+    """The lock is taken when the writer comes to it and is given back while it waits:
+    at its fourth try the writer has it, well inside its thirty seconds."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 30.0, raising=False)
+    store.put("t", content(1))
+    held = in_the_middle(store, content(2))
+    pauses = a_clock_that_only_waiting_moves(monkeypatch)
+    count = tables._pause
+
+    def pause(seconds):
+        count(seconds)
+        if len(pauses) == 3:
+            assert held.go_on().version == version(content(2))
+
+    monkeypatch.setattr(tables, "_pause", pause)
+    assert other.put("t", content(3)).version == version(content(3))
+    assert len(pauses) == 3 and sum(pauses) == pytest.approx(0.06)
+    meta = check_whole(store)
+    assert (meta["version"], meta["previous_version"]) == (version(content(3)),
+                                                           version(content(2)))
+
+
+@pytest.mark.parametrize("action", ["put", "delete"])
+def test_a_process_told_not_to_wait_is_refused_at_the_lock_and_changes_nothing(
+        store, in_the_middle, action):
+    """Between two processes, with the setting at 0: the second process does not wait
+    at all. Started again once the lock is free, it makes its change."""
+    store.put("t", content(1))
+    held = in_the_middle(store, content(2))
+    before = (files_of(store), meta_of(store))
+    refused = beside_in_a_process(store.root, action, 3, wait="0")
+    assert refused.first.startswith("busy: "), \
+        "the second process waits for the lock: %r" % (refused.first,)
+    refused.finish("busy")
+    assert "0 seconds (TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS)" in refused.said[0]
+    assert "nothing was changed, try again" in refused.said[0]
+    assert (files_of(store), meta_of(store)) == before
+    assert held.go_on().version == version(content(2))
+    again = beside_in_a_process(store.root, action, 3)
+    again.finish()
+    assert again.said == ["done"]
+    if action == "put":
+        assert check_whole(store)["version"] == version(content(3))
+    else:
+        assert not store.exists("t") and not os.path.exists(folder_of(store))
+
+
+def test_the_wait_for_the_lock_is_a_setting_with_a_range(monkeypatch):
+    variable = "TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS"
+    assert tables.LOCK_WAIT_VARIABLE == variable
+
+    def read(text):
+        if text is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, text)
+        return tables._seconds(variable, tables.DEFAULT_LOCK_WAIT_SECONDS, 0.0,
+                               tables.LOCK_WAIT_MOST)
+
+    assert [read(text) for text in (None, "", " 12.5 ", "0", "-3", "7200", "soon", "nan")] \
+        == [30.0, 30.0, 12.5, 0.0, 0.0, 3600.0, 30.0, 30.0]
+    # The program reads it when it starts.
+    child = subprocess.run(
+        [sys.executable, "-B", "-c",
+         "from trailgrep.enrich import tables; print(tables.LOCK_WAIT_SECONDS)"],
+        env=dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1",
+                 **{variable: "12.5"}),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+    assert child.stdout.strip() == "12.5", child.stderr

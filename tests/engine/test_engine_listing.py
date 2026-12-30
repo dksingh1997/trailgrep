@@ -24,9 +24,10 @@ The engine took one listing at its word:
   committed beside the merge that had replaced the same segments already: every event
   was in the index twice.
 
-Now a name that is listed twice is one file. What a writer wrote itself it knows
-without a listing. A receipt is asked for by its name before a segment is taken to
-have none, and one that reads as a reservation beside its segment is read itself. A
+Now a name that is listed twice is one file, and a key a bucket lists twice with two
+sizes is listed again and then refused. What a writer wrote itself it knows without
+a listing. A receipt is asked for by its name before a segment is taken to have
+none, and one that reads as a reservation beside its segment is read itself. A
 commit record is written only from a look that holds what its writer knows; the look
 is taken again for a bounded time, and after that the rewrite fails and nothing is
 changed. And a sweep removes nothing as abandoned while a newer record is stored.
@@ -34,11 +35,17 @@ changed. And a sweep removes nothing as abandoned while a newer record is stored
 Each test runs for an index in a folder and for one in a bucket, where that makes
 sense. The bucket is the one the tests for several machines on one bucket use: a
 folder opened as a bucket. Its listing is changed at `Bucket.list`, where the listing
-of every store comes through; the folder's at `os.listdir`.
+of every store comes through; the folder's at `os.listdir`. The last tests have a
+second process on the index, which is told what to do one step at a time and
+answers each step, so that nothing depends on how fast either process is.
 """
 
 import dataclasses
+import datetime
+import multiprocessing
 import os
+import pathlib
+import queue
 import time
 
 import pytest
@@ -59,6 +66,8 @@ LONG_WAIT = 30.0
 NO_WAIT = 10.0
 #: The receipts stand: no commit record names a segment of new events by itself.
 NEVER_SEALED = 86400.0
+#: How long one process waits for the other to answer, before the test fails.
+ANSWER_WAIT = 120.0
 
 
 @pytest.fixture(params=["folder", "bucket"])
@@ -92,10 +101,12 @@ def fill(writer, calls, start=0, per=3):
 
 def ids(reader):
     """The numbers of the events a search returns, in order, each as often as it came
-    back. The answer must not be a partial one."""
+    back. The answer must not be a partial one, and its total is their number."""
     found = reader.search(["t"], {"size": 5000, "track_total_hits": True,
                                   "query": {"match_all": {}}})
     assert not found.get("partial") and not found.get("unacknowledged")
+    # The total the search gives is the number of events it returns, and exact.
+    assert found["hits"]["total"] == {"value": len(found["hits"]["hits"]), "relation": "eq"}
     return sorted(int(hit["_source"]["_id"][1:]) for hit in found["hits"]["hits"])
 
 
@@ -214,6 +225,32 @@ def test_a_merge_under_a_listing_that_shows_names_twice_stores_every_event_once(
     whole(tmp_path, kind, 12)
 
 
+@pytest.mark.parametrize("which", ["every", "in turn"])
+def test_an_ingest_whose_merge_reads_names_twice_stores_every_event_once(
+        tmp_path, monkeypatch, kind, which):
+    """The merge nobody asked for, which an ingest sets off: every listing of the call
+    shows each name twice, or every second one shows some of them twice."""
+    writer = open_at(tmp_path, kind, "writer", grace_seconds=0)
+    writer.create_index("t")
+    stored = fill(writer, 7)                     # the eighth batch sets off a merge
+    doubled = []
+
+    def twice(names, number):
+        if which == "in turn" and number % 2 == 0:
+            return names
+        doubled.append(number)
+        return names + (names if which == "every" else names[:3])
+
+    lists(monkeypatch, writer, twice)
+    assert writer.ingest("t", [event(stored + number) for number in range(3)]) == {
+        "ingested": 3, "rejected": 0}
+    assert ids(writer) == list(range(24)) and count(writer) == (24, True)
+    assert len(doubled) > 1
+    monkeypatch.undo()
+    assert len(segments_of(writer)) < 8          # the merge was made
+    whole(tmp_path, kind, 24)
+
+
 def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatch, kind):
     writer = open_at(tmp_path, kind, "writer")
     writer.create_index("t")
@@ -223,6 +260,157 @@ def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatc
     assert ids(writer) == []
     monkeypatch.undo()
     assert ids(open_at(tmp_path, kind, "reader")) == []
+
+
+# -- a key that is listed twice, with two sizes -------------------------------------------
+
+#: The object the listing of a bucket shows twice, by what it is.
+TWICE = {"a segment": lambda names: [name for name in names if name.endswith(SUFFIX)][1],
+         "a receipt": lambda names: [name for name in names if name.startswith(RECEIPT)][0],
+         "a commit record": lambda names: [name for name in names
+                                           if number_of(name) is not None][-1]}
+
+
+def two_sizes(monkeypatch, chunk, what, start=1, times=None):
+    """Make the listing of the index in the bucket of `chunk` show one object twice,
+    the second time with another size, as a store does that lists an object as it is
+    and as it was: from the `start`-th listing on, `times` times or every time. A
+    receipt is shown published and reserved, which are its sizes. Returns two lists:
+    one item for every listing, and one for every listing that showed the two."""
+    real, prefix = chunk.bucket.list, chunk._folder("t").prefix
+    asked, shown = [], []
+
+    def objects(asked_for, delimiter=None):
+        found = real(asked_for, delimiter)
+        if asked_for != prefix:
+            return found
+        asked.append(len(found))
+        if len(asked) < start or (times is not None and len(shown) >= times):
+            return found
+        name = TWICE[what]([info.key[len(prefix):] for info in found])
+        shown.append(name)
+        listed = []
+        for info in found:
+            listed.append(info)
+            if info.key[len(prefix):] == name:
+                other = len(store.PENDING) - info.size if what == "a receipt" else info.size + 1
+                listed.append(dataclasses.replace(info, size=other))
+        return listed
+
+    monkeypatch.setattr(chunk.bucket, "list", objects)
+    return asked, shown
+
+
+@pytest.mark.parametrize("what", sorted(TWICE))
+def test_a_key_that_is_listed_with_two_sizes_is_listed_again(tmp_path, monkeypatch, what):
+    """A name that is listed twice is one object only when both say the same of it.
+    With two sizes the listing shows the object in two states: taken as it came, the
+    last one counted, whichever it was."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    reader = open_at(tmp_path, "bucket", "reader")
+    asked, shown = two_sizes(monkeypatch, reader, what, times=1)
+    assert count(reader) == (12, True)
+    assert ids(reader) == list(range(12))
+    assert len(shown) == 1 and len(asked) > 1
+
+
+@pytest.mark.parametrize("what", sorted(TWICE))
+def test_a_key_that_stays_listed_with_two_sizes_ends_the_call(tmp_path, monkeypatch, what):
+    """The limit: the index is listed twice, and then nothing is concluded. Every
+    way into the index says so, and none of them changes anything."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = names_of(writer)
+    other = open_at(tmp_path, "bucket", "other")
+    asked, shown = two_sizes(monkeypatch, other, what)
+    calls = [lambda: count(other), lambda: ids(other), lambda: other.compact("t"),
+             lambda: other.delete_matching("t", '_id:"e1"'),
+             lambda: other.apply_retention("t"), lambda: other.verify_index("t"),
+             lambda: other.ingest("t", [event(12)])]
+    for number, call in enumerate(calls, 1):
+        with pytest.raises(EngineError, match="twice, with different sizes") as failed:
+            call()
+        assert failed.value.status == 503 and shown[-1] in str(failed.value)
+        assert len(asked) == 2 * number          # listed twice, and not for ever
+    monkeypatch.undo()
+    assert names_of(writer) == before
+    whole(tmp_path, "bucket", 12)
+
+
+def test_a_key_that_is_listed_twice_with_two_times_is_as_old_as_the_later(
+        tmp_path, monkeypatch):
+    """One size and two times is one object. What goes by its age does not go sooner
+    for the earlier time: a segment without a receipt, which is kept for a time so
+    that `repair` can take it in, is still there after a sweep."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    monkeypatch.setattr(store, "UNACKED_SECONDS", 3600.0)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 2)
+    os.unlink(os.path.join(files_of(writer), receipts_of(writer)[-1]))      # a receipt is lost
+    sweeper = open_at(tmp_path, "bucket", "sweeper")
+    folder = sweeper._folder("t")
+    real, prefix, doubled = sweeper.bucket.list, folder.prefix, []
+
+    def objects(asked_for, delimiter=None):
+        listed = []
+        for info in real(asked_for, delimiter):
+            if asked_for == prefix and info.key.endswith(SUFFIX):
+                doubled.append(info.key)
+                listed.append(dataclasses.replace(
+                    info, last_modified=info.last_modified - datetime.timedelta(hours=2)))
+            listed.append(info)
+        return listed
+
+    monkeypatch.setattr(sweeper.bucket, "list", objects)
+    before = segments_of(writer)
+    with folder.locked():
+        assert len(folder.survey().unacked) == 1
+        folder.sweep()
+    monkeypatch.undo()
+    assert doubled and segments_of(writer) == before
+
+
+@pytest.mark.parametrize("merge", [False, True], ids=["ingest", "ingest and merge"])
+def test_an_ingest_that_meets_two_sizes_stores_its_events_once_or_not_at_all(
+        tmp_path, monkeypatch, merge):
+    """The listing that starts to show a segment with two sizes is the first of an
+    ingest, then the second, and so on to its last. A call that answers has stored
+    its events, once. A call that fails has stored them once or not at all, and what
+    was there before is there, once."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
+    step, failed, answered = 1, 0, 0
+    while True:
+        root = tmp_path / ("step%d" % step)
+        # What became of a batch is asked for this long, and no longer.
+        writer = open_at(root, "bucket", "writer", check_seconds=0.1)
+        writer.create_index("t")
+        stored = fill(writer, 7 if merge else 2)     # the eighth batch sets off a merge
+        with monkeypatch.context() as patch:
+            asked, shown = two_sizes(patch, writer, "a segment", start=step)
+            try:
+                answer = writer.ingest("t", [event(stored + number) for number in range(3)])
+            except EngineError as err:
+                assert err.status == 503
+                answer = None
+        if len(asked) < step:
+            break
+        found = ids(open_at(root, "bucket", "reader"))
+        if answer is None:
+            failed += 1
+            assert found in (list(range(stored)), list(range(stored + 3)))
+        else:
+            answered += 1
+            assert answer == {"ingested": 3, "rejected": 0}
+            assert found == list(range(stored + 3))
+        step += 1
+    # An ingest without a merge lists the index twice; with one, it goes on listing.
+    assert failed and (answered or not merge)
 
 
 # -- a listing that does not show yet what its reader wrote --------------------------
@@ -689,7 +877,10 @@ def test_a_look_that_stays_behind_ends_the_rewrite_and_changes_nothing(
         writer.compact("t")
     assert failed.value.status == 503
     assert store.RECEIPT_WAIT_VARIABLE in str(failed.value)
-    assert 0 < len(hidden) <= 4                  # and not looked at for ever
+    # Not looked at for ever. In a bucket the segments the merge replaced stay for a
+    # while, and by the record before the merge they are segments without a receipt:
+    # such a look is taken `LOOKS` times before it is given up (`_gaps`).
+    assert 0 < len(hidden) <= 2 * store.LOOKS
     monkeypatch.undo()
     assert len(records_of(writer)) == 2          # the merge's, and the one before it
     whole(tmp_path, kind, 12)
@@ -757,3 +948,183 @@ def test_a_receipt_a_discard_did_not_list_stands_for_nothing(tmp_path, monkeypat
     reader.compact("t")
     assert left[0] not in names_of(reader)
     whole(tmp_path, "folder", 3)
+
+
+# -- two processes on one index ----------------------------------------------------------
+
+
+class Plain(object):
+    """What `lists` needs of `monkeypatch`, for a process that ends with its test."""
+
+    @staticmethod
+    def setattr(target, name, value):
+        setattr(target, name, value)
+
+
+def second_process(root, kind, steps, done):
+    """What a second process does with the index store under `root`: it opens an
+    engine of its own and does what it is told, one step at a time, and answers each
+    step. A step that fails is answered with what failed."""
+    store.SEAL_SECONDS = NEVER_SEALED
+    engine = open_at(pathlib.Path(root), kind, "second")
+    while True:
+        step = steps.get(timeout=ANSWER_WAIT)
+        if step[0] == "stop":
+            return
+        try:
+            if step[0] == "ingest":
+                answer = engine.ingest("t", [event(number) for number in step[1]])
+            elif step[0] == "compact":
+                answer = engine.compact("t")
+            elif step[0] == "compact and wait":
+                answer = compact_and_wait(engine, steps, done)
+            elif step[0] == "a listing that is not the truth":
+                # Every name twice, and no receipt, from here on.
+                answer = len(lists(Plain, engine,
+                                   lambda names, number: without_receipts(names + names, number)))
+            elif step[0] == "read":
+                answer = (ids(engine), count(engine))
+            else:
+                answer = "not a step: %r" % (step,)
+        except Exception as err:  # noqa: BLE001 - the test says what it expected
+            answer = "failed: %s: %s" % (type(err).__name__, err)
+        done.put(answer)
+
+
+def compact_and_wait(engine, steps, done):
+    """A forced merge that stops where its commit record is about to be written,
+    says so, and goes on when it is told to: the merged segment is stored, the lock
+    is held, and no record names the segment yet."""
+    commit, waited = store.IndexFolder.commit, []
+
+    def waiting(self, removing=(), found=None):
+        if removing and not waited:
+            waited.append(1)
+            done.put("at the commit record")
+            assert steps.get(timeout=ANSWER_WAIT) == ("go on",)
+        return commit(self, removing, found)
+
+    store.IndexFolder.commit = waiting
+    try:
+        return engine.compact("t")
+    finally:
+        store.IndexFolder.commit = commit
+
+
+class Second(object):
+    """A second process on the index store of a test (`second_process`)."""
+
+    def __init__(self, root, kind):
+        context = multiprocessing.get_context("spawn")
+        self.steps, self.done = context.Queue(), context.Queue()
+        self.process = context.Process(target=second_process,
+                                       args=(str(root), kind, self.steps, self.done))
+        self.process.start()
+
+    def tell(self, *step):
+        """Give the process a step, without waiting for its answer."""
+        self.steps.put(step)
+
+    def answer(self):
+        """The next answer of the process. Waits for it, not for ever, and not for a
+        process that has ended."""
+        waited = 0
+        while True:
+            try:
+                return self.done.get(timeout=1.0)
+            except queue.Empty:
+                waited += 1
+                assert self.process.is_alive(), "the second process ended without an answer"
+                assert waited < ANSWER_WAIT, "the second process did not answer"
+
+    def ask(self, *step):
+        self.tell(*step)
+        return self.answer()
+
+    def stop(self):
+        self.steps.put(("stop",))
+        self.process.join(ANSWER_WAIT)
+        if self.process.is_alive():
+            self.process.terminate()
+            self.process.join(ANSWER_WAIT)
+        return self.process.exitcode
+
+
+@pytest.fixture
+def second(tmp_path, kind, monkeypatch):
+    """A second process on the index `t`, which this process has created. The
+    receipts stand in both."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    process = Second(tmp_path, kind)
+    try:
+        yield writer, process
+    finally:
+        process.stop()
+
+
+def test_a_batch_another_process_stores_while_a_merge_is_listed_late_is_kept(
+        tmp_path, monkeypatch, kind, second):
+    """The second writer is a process of its own: it stores a batch while this one is
+    at the listing its commit record is written from, which does not show the merged
+    segment."""
+    writer, process = second
+    before = set(names_of(writer))
+    hidden, answers = [], []
+
+    def late(names, number):
+        new = new_segments(names, before)
+        if not new or hidden:
+            return names
+        hidden.extend(new)
+        answers.append(process.ask("ingest", [12, 13, 14]))
+        return [name for name in names if name not in new]
+
+    with monkeypatch.context() as patch:
+        lists(patch, writer, late)
+        assert writer.compact("t") >= 1
+    assert hidden and answers == [{"ingested": 3, "rejected": 0}]
+    whole(tmp_path, kind, 15)
+    assert process.ask("read") == (list(range(15)), (15, True))
+    assert process.stop() == 0
+
+
+def test_a_search_during_the_merge_of_another_process_finds_every_event_once(
+        tmp_path, monkeypatch, kind, second):
+    """The other process holds the lock and has written its merged segment, which no
+    commit record names yet. This one searches meanwhile, and afterwards, under a
+    listing that shows every name twice and no receipt."""
+    writer, process = second
+    process.tell("compact and wait")
+    assert process.answer() == "at the commit record"
+    reader = open_at(tmp_path, kind, "reader")
+    with monkeypatch.context() as patch:
+        asked = lists(patch, reader,
+                      lambda names, number: without_receipts(names + names, number))
+        assert count(reader) == (12, True)
+        assert ids(reader) == list(range(12))
+        process.tell("go on")
+        assert process.answer() == 1             # one merge, and its record is written
+        assert count(reader) == (12, True)
+        assert ids(reader) == list(range(12))
+    assert asked
+    whole(tmp_path, kind, 12)
+    assert process.stop() == 0
+
+
+def test_a_process_whose_listing_is_not_the_truth_reads_and_merges_what_another_wrote(
+        tmp_path, kind, second):
+    """A process that starts later lists every name twice and no receipt, in every
+    listing it takes: it finds every event once, merges them, and finds them again."""
+    writer, process = second
+    assert process.ask("a listing that is not the truth") == 0
+    assert process.ask("read") == (list(range(12)), (12, True))
+    assert process.ask("compact") == 1
+    assert process.ask("read") == (list(range(12)), (12, True))
+    assert process.ask("ingest", [12, 13, 14]) == {"ingested": 3, "rejected": 0}
+    assert process.ask("read") == (list(range(15)), (15, True))
+    whole(tmp_path, kind, 15)
+    assert ids(writer) == list(range(15)) and count(writer) == (15, True)
+    assert process.stop() == 0
