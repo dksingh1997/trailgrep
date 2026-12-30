@@ -28,15 +28,27 @@ while the first of them is there to read the port:
   entered again (`_serve`). Should the thread end all the same, `serving` is False
   and `ensure` starts another one.
 
+Who may send. `networks` is the listener's allow list, and it is a permission, not
+only a check at the door: a datagram is checked when it arrives, a connection when it
+is taken, and when the list is replaced (`listener.networks = ...`) every connection
+that is open from an address the new list does not admit is closed. From that moment
+nothing such a connection delivers goes into the buffer: the lines it had read and not
+buffered yet, and what arrives before its socket is closed, are dropped and counted
+under `not_allowed`.
+
 Counters (since the listener was created in this process):
 
     received          datagrams and framed messages seen, refused connections included
+                      (also a connection closed because the allow list changed)
     accepted          lines put in the buffer
     stored            lines written to object storage
     dropped           by reason: too_large, not_allowed, buffer_full, malformed,
                       connection_limit (also a connection no thread could be
                       started for), no_receiver (the receiver was deleted),
-                      not_stored (storage refused them until the listener stopped)
+                      not_stored (storage refused them until the listener stopped),
+                      not_writable (a line that can never be written to storage, such
+                      as JSON with half a surrogate pair; it is in the connection's
+                      rejected records, and the reason is listed once it happened)
     last_message_at   when the last message arrived
 """
 
@@ -240,6 +252,9 @@ class Session(object):
         self.pending: Deque[bytes] = deque()
         self.ready = listener.protocol != "tls"   # false until the TLS handshake is done
         self.ended = False                        # the sender closed; only draining is left
+        #: Its address was taken off the allow list while it was connected. Set by the
+        #: listener under its lock; nothing of this connection is buffered after it.
+        self.refused = False
         self.thread: Any = None
 
     def run(self) -> None:
@@ -255,11 +270,15 @@ class Session(object):
     def step(self) -> bool:
         """Do one thing for this connection. False when it is finished."""
         listener = self.listener
+        if self.refused:
+            return self._turned_away()
         if not self.ready:
             try:
                 self.conn = listener.layer.handshake(listener.context, self.conn,
                                                      HANDSHAKE_SECONDS)
             except (OSError, ValueError) as err:
+                if self.refused:  # the handshake ended because the listener closed it
+                    return self._turned_away()
                 listener.counters.drop("malformed")
                 listener.note("A sender at %s did not complete the TLS handshake (%s). "
                               "Check that it speaks TLS to this port and accepts the "
@@ -270,8 +289,13 @@ class Session(object):
             self.ready = True
             return True
         if self.pending and not self._drain():
+            if self.refused:
+                return self._turned_away()
             # The buffer is full: leave the socket unread, so the sender has to wait.
-            listener.buffer.wait_room(POLL_SECONDS)
+            # Wait for room for the line that waits, not for any room at all: a buffer
+            # full by its bytes has a byte to spare, and this thread would spin. The
+            # wait ends after `POLL_SECONDS` at the latest, so a stop is noticed.
+            listener.buffer.wait_room(POLL_SECONDS, len(self.pending[0]) + LINE_OVERHEAD)
             return True
         if self.ended:
             return False
@@ -281,6 +305,11 @@ class Session(object):
             return True
         except OSError:
             data = b""
+        if self.refused:
+            # The allow list changed while this read was waiting. What the read brought
+            # arrived from an address that may not send any more: it is not taken, and
+            # neither is the line the sender had begun.
+            return self._turned_away()
         if data:
             self._take(self.framer.feed(data))
         else:
@@ -289,8 +318,17 @@ class Session(object):
         if self.framer.closed and not self.ended:
             self.ended = True  # the framing is broken: stop reading, keep what is whole
         if not self._drain():
-            return True
+            return True if not self.refused else self._turned_away()
         return not self.ended
+
+    def _turned_away(self) -> bool:
+        """The end of a connection whose address was taken off the allow list: the
+        lines it had read and not buffered are dropped and counted. Always False."""
+        if self.pending:
+            self.listener.counters.drop("not_allowed", len(self.pending))
+            self.pending.clear()
+        self.ended = True
+        return False
 
     def _take(self, results: Sequence[Tuple[str, Any]]) -> None:
         listener = self.listener
@@ -306,10 +344,11 @@ class Session(object):
                 self.pending.append(payload)
 
     def _drain(self) -> bool:
-        """Move waiting messages into the buffer. False when it has no room left."""
+        """Move waiting messages into the buffer. False when it has no room left, and
+        when the connection may not send any more (`refused` is true then)."""
         listener = self.listener
         while self.pending:
-            if not listener.offer(self.pending[0], self.peer, listener.clock()):
+            if not listener.offer_from(self, self.pending[0]):
                 return False
             self.pending.popleft()
         return True
@@ -337,7 +376,7 @@ class Listener(object):
         self.receiver_id = receiver_id
         self.layer = layer or SocketLayer()
         self.clock = clock or time.time
-        self.networks = list(allow)
+        self._networks: List[Any] = list(allow)
         self.tls = dict(tls or {})
         self.counters = counters or Counters()
         self.buffer = buffer or LineBuffer()
@@ -359,6 +398,40 @@ class Listener(object):
     @property
     def stopping(self) -> bool:
         return self._stop.is_set()
+
+    @property
+    def networks(self) -> List[Any]:
+        """The allow list: the networks that may send. Empty means everyone."""
+        return self._networks
+
+    @networks.setter
+    def networks(self, allow: Sequence[Any]) -> None:
+        """Replace the allow list. A connection that is open from an address the new
+        list does not admit is closed and counted like one that was refused at the
+        door. When this returns, nothing more of such a connection is buffered: its
+        thread finds the socket closed, drops what it holds and ends."""
+        allow = list(allow)
+        with self._lock:
+            if allow == self._networks:
+                return
+            self._networks = allow
+            shut = [session for session in self._sessions
+                    if not syslog.is_allowed(allow, session.peer)]
+            for session in shut:
+                session.refused = True
+                self._sessions.remove(session)
+            self.counters.connections = len(self._sessions)
+        for session in shut:
+            _close(session.conn)
+            self.counters.got(self.clock())
+            self.counters.drop("not_allowed")
+        if shut:
+            self._say("The allow list changed: %d open connection%s from %s %s closed, "
+                      "because the list does not include %s any more."
+                      % (len(shut), "" if len(shut) == 1 else "s",
+                         ", ".join(sorted(set(session.peer for session in shut))[:5]),
+                         "was" if len(shut) == 1 else "were",
+                         "that address" if len(shut) == 1 else "those addresses"))
 
     @property
     def sessions(self) -> List[Session]:
@@ -571,17 +644,21 @@ class Listener(object):
         except socket.timeout:
             return None
         host = peer_host(peer)
-        if not syslog.is_allowed(self.networks, host):
+        session = None
+        with self._lock:
+            # Asked under the lock that a change of the list takes: a connection is
+            # either refused by the new list here, or it is among those the change
+            # closes. None slips in between the two.
+            allowed = syslog.is_allowed(self._networks, host)
+            if allowed and len(self._sessions) < self.max_connections:
+                session = Session(self, conn, host)
+                self._sessions.append(session)
+                self.counters.connections = len(self._sessions)
+        if not allowed:
             self.counters.got(self.clock())
             self.counters.drop("not_allowed")
             _close(conn)
             return None
-        session = None
-        with self._lock:
-            if len(self._sessions) < self.max_connections:
-                session = Session(self, conn, host)
-                self._sessions.append(session)
-                self.counters.connections = len(self._sessions)
         if session is None:
             self.counters.drop("connection_limit")
             self.note("A connection from %s was refused: the listener already holds %d. "
@@ -604,6 +681,16 @@ class Listener(object):
 
     # -- the buffer ------------------------------------------------------------------
 
+    def offer_from(self, session: Session, message: bytes) -> bool:
+        """Buffer one message of a connection. False when the buffer is full, and when
+        the connection's address was taken off the allow list (`session.refused`). The
+        lock is the one a change of the list holds, so no message of a connection goes
+        in after the change that shut it out."""
+        with self._lock:
+            if session.refused:
+                return False
+            return self.offer(message, session.peer, self.clock())
+
     def offer(self, message: bytes, peer: str, now: float) -> bool:
         """Buffer one message. False when the buffer is full."""
         if not self.buffer.offer((syslog.text(message), peer, now, len(message)),
@@ -622,16 +709,22 @@ class Listener(object):
     def flush(self, store: Callable[[List[Dict[str, Any]], int], Any]) -> int:
         """Hand the oldest buffered lines to `store(records, size)`. They leave the
         buffer only when `store` returns; when it raises they stay for the next try.
-        Returns how many were stored."""
+        `store` may return how many of the lines can never be written: those leave
+        the buffer too, counted as dropped (`not_writable`), so that one such line
+        does not hold up every line behind it. Returns how many were stored."""
         with self._flushing:
             items = self.buffer.peek(FLUSH_LINES, FLUSH_BYTES)
             if not items:
                 return 0
             records = [self.record(line, peer, at) for line, peer, at, _ in items]
-            store(records, sum(size for _, _, _, size in items))
+            refused = store(records, sum(size for _, _, _, size in items))
+            if type(refused) is not int or not 0 < refused <= len(items):
+                refused = 0
             self.buffer.drop(len(items))
-            self.counters.kept(len(items))
-            return len(items)
+            self.counters.kept(len(items) - refused)
+            if refused:
+                self.counters.drop("not_writable", refused)
+            return len(items) - refused
 
     def discard(self, reason: str) -> int:
         """Throw away what is buffered and count it under `reason`. Waits for a

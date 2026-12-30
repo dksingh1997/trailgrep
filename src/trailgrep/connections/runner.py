@@ -13,11 +13,18 @@ metered and matched against detection rules exactly like one that arrived in a b
 
 Cursor safety for pull. The events of a poll and the cursor that follows them are
 saved together as `pending` before anything is indexed, with the buffer objects they
-went into and, for each object, the ids of its events (`runtime.event_id`). While
+go into and, for each object, the ids of its events (`runtime.event_id`). While
 `pending` exists the vendor is not polled again; the same buffer objects are retried,
 and the ingest file state remembers how many events of each the engine already
 accepted. The cursor moves only when every pending object is indexed, so an engine
 failure neither loses events nor reads them from the vendor twice.
+
+The poll is saved before its buffer objects are written, with the keys they will have
+(`Worker._buffer_poll`, `Worker._write_poll`). A run that stops in between leaves a
+poll of which objects are not there, and that is asked for again like any poll that
+lost an object. So there is never an object under the prefix of the connection that
+nothing knows of: such an object would be one that "was not read yet" for a backfill,
+which would index its events a second time.
 
 A pending object that is not in the store any more, or that cannot be read to its end,
 is asked for again: the cursor stays and the run fails, so the next one asks the vendor
@@ -49,13 +56,14 @@ from trailgrep.objstore import LocalStore
 
 from . import cloudstorage, delay, quality
 from . import rejects as rejected
+from .checks import scrub
 from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
-from .metering import Batch, MeteredEngine, rfc3339
-from .runtime import (Answer, BufferGone, ClaimedState, PrefixedStreamState,
-                      RecordingBuffer, buffer_ids, buffer_payload, event_hook, event_id,
-                      explain, not_among, pack_ids, unpack_ids)
+from .metering import Batch, MeteredEngine, claim, first_time, rfc3339
+from .runtime import (Answer, BufferGone, ClaimedState, Kept, PrefixedStreamState,
+                      RecordingBuffer, StoreAway, buffer_ids, buffer_payload, event_hook,
+                      event_id, explain, not_among, pack_ids, unpack_ids)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -78,29 +86,56 @@ THROTTLE_SECONDS = 60.0
 NEVER = 365 * 86400.0          # a buffer age that never passes: callers flush themselves
 #: Polls for which a pull keeps what it remembers of a poll it had to ask for again
 #: (`Worker._ask_again`). The first answer holds that poll whole unless the vendor cut
-#: it short; what it left out comes with the next ones.
-REFETCH_POLLS = 5
+#: it short; what it left out comes with the next ones. A vendor that answers a
+#: question in many small parts needs more of them.
+REFETCH_POLLS_VARIABLE = "TRAILGREP_CONNECTIONS_REFETCH_POLLS"
+DEFAULT_REFETCH_POLLS = 5
+REFETCH_POLLS_MOST = 1000
 #: Where a buffer object of a saved poll stands (`Worker._look`).
 FINISHED, READY, LOST = "finished", "ready", "lost"
 BUFFER_FIX = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
               "and that no lifecycle rule removes files under collect/.")
+INTERRUPTED_FIX = ("Nothing is lost and nothing has to be done: the run that made the poll "
+                   "stopped half way, and the next run asks the vendor for its events "
+                   "again.")
+BUFFER_AWAY_FIX = ("Check that the disk or bucket that holds Trailgrep's own files can be "
+                   "read. Nothing is lost: Trailgrep keeps retrying and indexes the files "
+                   "when it can read them.")
+STORE_AWAY_FIX = ("Check that the bucket or folder of this connection can be read (a disk "
+                  "that answers errors, a bucket that is throttled or away). Nothing is "
+                  "lost: Trailgrep keeps retrying and indexes the files when it can read "
+                  "them.")
+
+
+def _whole_number(variable: str, default: int, most: int) -> int:
+    """An environment variable that is a whole number from 1 to `most`: the default
+    when it is not set or is no such number, `most` when it is more than that."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    if found < 1:
+        found = default
+    return min(found, most)
 
 
 def _gone_attempts() -> int:
     """`TRAILGREP_CONNECTIONS_GONE_ATTEMPTS`, read once when the program starts: a
     whole number from 1 to `GONE_ATTEMPTS_MOST`; the default when it is not set or is
     no such number."""
-    text = os.environ.get(GONE_ATTEMPTS_VARIABLE, "").strip()
-    try:
-        found = int(text) if text else DEFAULT_GONE_ATTEMPTS
-    except ValueError:
-        found = DEFAULT_GONE_ATTEMPTS
-    if found < 1:
-        found = DEFAULT_GONE_ATTEMPTS
-    return min(found, GONE_ATTEMPTS_MOST)
+    return _whole_number(GONE_ATTEMPTS_VARIABLE, DEFAULT_GONE_ATTEMPTS, GONE_ATTEMPTS_MOST)
+
+
+def _refetch_polls() -> int:
+    """`TRAILGREP_CONNECTIONS_REFETCH_POLLS`, read once when the program starts: a
+    whole number from 1 to `REFETCH_POLLS_MOST`; the default when it is not set or is
+    no such number."""
+    return _whole_number(REFETCH_POLLS_VARIABLE, DEFAULT_REFETCH_POLLS, REFETCH_POLLS_MOST)
 
 
 GONE_ATTEMPTS: int = _gone_attempts()
+REFETCH_POLLS: int = _refetch_polls()
 
 
 class Live(object):
@@ -110,6 +145,8 @@ class Live(object):
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        # Set by `Worker.forget` while a run holds the lock: the run drops it at its end.
+        self.stale = False
         self.signature: Any = None
         self.plan: Any = None
         self.store: Any = None
@@ -129,6 +166,17 @@ class Live(object):
         self.rejects: Any = None
         # While a run goes on: what it counted about the data itself (`quality.note`).
         self.quality: Optional[Dict[str, Any]] = None
+        # While a run goes on: the files it could not read because the store failed.
+        self.away: Optional[List[Any]] = None
+        # How many of them `_count` has still to leave out of the files that failed.
+        self.spared = 0
+
+
+class _Named(object):
+    """A buffer object by its key and by what the store called it."""
+
+    def __init__(self, key: str, etag: str) -> None:
+        self.key, self.etag = key, etag
 
 
 def object_info(store: Any, key: str) -> Any:
@@ -192,12 +240,41 @@ class Worker(object):
             return found
 
     def forget(self, connection_id: str) -> None:
-        """Drop what is cached for a connection (it was changed, paused or deleted)."""
+        """Drop what is cached for a connection (it was changed, paused or deleted).
+
+        A run that is under way keeps what it works with, and above all its lock: the
+        next tick must still find the connection taken. It drops it when it ends
+        (`_done`), and the run after that builds everything again."""
         with self._guard:
-            live = self._lives.pop(connection_id, None)
             self._buffers.pop(connection_id, None)
-        if live is not None:
+            live = self._lives.get(connection_id)
+            if live is None:
+                return
+            if not live.lock.acquire(False):
+                live.stale = True
+                return
+            del self._lives[connection_id]
+        try:
             self._close(live)
+        finally:
+            live.lock.release()
+
+    def _done(self, connection_id: str, live: Live) -> None:
+        """The end of a run: give the connection free, and first drop what `forget` had
+        to leave to the run. Under the guard, so that a `forget` either finds the run
+        still there or finds the connection free."""
+        with self._guard:
+            if not live.stale:
+                live.lock.release()
+                return
+        try:
+            self._close(live)
+        finally:
+            with self._guard:
+                live.stale = False
+                if self._lives.get(connection_id) is live:
+                    del self._lives[connection_id]
+                live.lock.release()
 
     def close(self) -> None:
         for connection_id in list(self._lives):
@@ -235,7 +312,9 @@ class Worker(object):
             svc.app.engine, lambda batch: self.on_batch(record.id, source_type, batch, live),
             clock=svc.now,
             published=delay.published_reader(source_type) if method == "pull" else None,
-            on_failure=lambda err, index, batch: self.not_counted(record.id, err, index, batch))
+            on_failure=lambda err, index, batch: self.not_counted(record.id, err, index, batch),
+            first_time=lambda request: first_time(svc.state, record.id, request),
+            claim=lambda meter, request: claim(svc.state, record.id, meter, request))
         if method == "s3":
             live.settings = store.reveal("storage_accounts", account.id).body if account else {}
             live.store = svc.clients.object_store(live.settings)
@@ -256,21 +335,56 @@ class Worker(object):
                 live.collector = svc.clients.collector(source_type, dict(live.settings))
             elif method == "stream":
                 from trailgrep.streams.runner import StreamRunner
+                with self._guard:
+                    # The reader before this one may have left events in its buffer
+                    # that it could not write. It did not commit them, so this reader
+                    # reads them again, and must not find them in the buffer as well.
+                    self._buffers.pop(record.id, None)
                 live.buffer = self.buffer(record.id, collect.id, source_type)
                 source = svc.clients.stream_source(
                     dict(live.settings), PrefixedStreamState(svc.stream_state, record.id + "/"))
-                live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None)
+                live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None,
+                                           store=live.store)
+        # A read that failed because of the store is none of a file's attempts: a store
+        # that was away for a few runs must not leave a file behind that nobody reads
+        # any more. Such a run fails (`_store_answered`), which is what makes the
+        # connection wait longer between two tries.
         live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
                                    on_event=event_hook(detect, live.plan),
-                                   max_rejects=rejected.PER_OBJECT)
+                                   max_rejects=rejected.PER_OBJECT,
+                                   retry_store_failures=True)
         live.runner.on_object = lambda result: self._object(live, result)
         live.signature = signature
+
+    @staticmethod
+    def _not_there(live: Live, result: Any) -> bool:
+        """True for a read that failed because the object is not in the store any more
+        (it was removed after it was listed or announced), which the store says when
+        it is asked. That is not a store that failed: asking again gives the same. So
+        it is counted as one of the attempts of the object, as it always was, and a
+        notification for such an object is not delivered for ever."""
+        try:
+            if object_info(live.store, result.key) is not None:
+                return False
+        except Exception:  # noqa: BLE001 - the store cannot be asked: it is the store
+            return False
+        files, rule_id = live.files.inner, live.plan.rule.id
+        seen = files.get(rule_id, result.key, result.etag)
+        if seen is not None and seen.status == FAILED:
+            seen.attempts += 1
+            files.put(seen)
+            result.attempts = seen.attempts
+        return True
 
     @staticmethod
     def _object(live: Live, result: Any) -> None:
         """Told each object's outcome by the ingest runner, right after it was
         recorded: note it for the delay measurement, count what is wrong with its
         events, and keep what it refused."""
+        if result.status == FAILED and getattr(result, "store_failed", False) \
+                and not Worker._not_there(live, result) and live.away is not None:
+            live.away.append(result)
+            live.spared += 1
         if live.finished is not None:
             live.finished.append((result, time.time()))
         if live.quality is not None:
@@ -373,18 +487,23 @@ class Worker(object):
         if totals.bad_records or totals.objects:
             self.svc.state.add_hour(connection_id, now, bad_records=totals.bad_records,
                                     files=totals.objects)
-        if totals.failed:
+        # A file that the store did not hand out is not a file that failed: none of
+        # its attempts is used up, and the run says what happened (`_store_answered`).
+        live = self.live(connection_id)
+        failed, live.spared = totals.failed - live.spared, 0
+        if failed > 0:
             self.svc.state.mutate(connection_id, lambda state: state.update(
-                failed_objects=int(state.get("failed_objects") or 0) + totals.failed))
+                failed_objects=int(state.get("failed_objects") or 0) + failed))
 
     # -- one run -------------------------------------------------------------------------
 
     def run(self, record: Any, now: Optional[float] = None) -> bool:
         """Do one connection's due work. Returns False when nothing was attempted: the
         previous run is still going, or the connection is backing off."""
-        live = self.live(record.id)
-        if not live.lock.acquire(False):
-            return False
+        with self._guard:   # with `forget`: never a run on what is being dropped
+            live = self._lives.setdefault(record.id, Live())
+            if not live.lock.acquire(False):
+                return False
         try:
             now = self.svc.now() if now is None else float(now)
             state = self.svc.state.get(record.id)
@@ -392,6 +511,8 @@ class Worker(object):
                 return False
             live.arrived = False
             live.quality = quality.new()
+            live.away = []
+            live.spared = 0
             stage = [""]
             try:
                 self._build(record, live)
@@ -400,6 +521,7 @@ class Worker(object):
                     [live.settings.get(name) for name in ACCOUNT_SECRETS + ("external_id",)]
                     if live.method == "s3" else ())
                 getattr(self, "_run_" + record.body["method"])(record, live, state, now, stage)
+                self._store_answered(live)
             except Exception as err:  # noqa: BLE001 - recorded, shown in health, retried
                 self._failed(record, live, err, now, stage[0])
             else:
@@ -423,7 +545,33 @@ class Worker(object):
                                      "recorded: %s: %s" % (record.id, type(err).__name__, err))
             return True
         finally:
-            live.lock.release()
+            self._done(record.id, live)
+
+    @staticmethod
+    def _store_answered(live: Live) -> None:
+        """Fail a run in which a file could not be read because of the store, after
+        everything else of the run was done. Nothing of such a file is given up: the
+        read was none of its attempts, it is still on the list of what waits (the
+        cursor of a pull stays, a notification is not acknowledged, the listing shows
+        it again), and it is read again by the next runs. Those come later and later
+        while the store hands nothing out; a run that did index other files is
+        followed by the next one at the usual time (`_failed`)."""
+        away, live.away = live.away, None
+        if not away:
+            return
+        first = away[0]
+        own = live.method != "s3"
+        # What the store said, without the name of the file, which comes before it.
+        why = scrub(str(first.error or "").split(first.key, 1)[-1].lstrip(": "),
+                    () if own else [live.settings.get(name)
+                                    for name in ACCOUNT_SECRETS + ("external_id",)])
+        raise StoreAway(
+            "%d file(s) could not be read because %s did not answer: %s%s%s. Nothing of "
+            "them is given up: they are read again by the next runs."
+            % (len(away), "Trailgrep's own store" if own else "the store of this connection",
+               first.key, " (%s)" % (why,) if why else "",
+               " and %d more" % (len(away) - 1,) if len(away) > 1 else ""),
+            BUFFER_AWAY_FIX if own else STORE_AWAY_FIX)
 
     def _failed(self, record: Any, live: Live, err: BaseException, now: float,
                 stage: str) -> None:
@@ -443,8 +591,15 @@ class Worker(object):
                 state["consecutive_errors"] = streak
                 if why["kind"] == "auth":
                     state["auth_failures"] = int(state.get("auth_failures") or 0) + 1
+                # A stream of which one partition or shard failed while the others
+                # were read (`partial`) is not made to wait longer and longer for it.
                 state["next_run_at"] = now + min(
-                    MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** min(streak - 1, 10))
+                    MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** (
+                        0 if getattr(err, "partial", False) else min(streak - 1, 10)))
+                if isinstance(err, StoreAway) and live.arrived:
+                    # The store handed other files out in this run, so it is not away:
+                    # the files that do come must not wait for one that does not.
+                    state.pop("next_run_at", None)
             state["last_error"] = {"at": rfc3339(now), "kind": why["kind"],
                                    "message": why["message"], "fix": why["fix"]}
         self.svc.state.mutate(record.id, change)
@@ -476,6 +631,8 @@ class Worker(object):
                 newest = info
         if newest is not None:
             self._count(record.id, live.runner.watch([newest]), now)
+            if live.away:
+                return  # the store did not hand it out: the next run tries it again
         self.svc.state.update(record.id, warm_started=True,
                               warm_start_key=newest.key if newest is not None else None)
 
@@ -599,13 +756,27 @@ class Worker(object):
         no more work, also when the engine stopped the run half way (the exception
         still propagates).
 
-        A key whose object is not in the store is not one of them: nothing of it was
-        indexed. The objects that are there are indexed first, then the run fails with
-        `BufferGone` (see `_gone`)."""
+        A key whose object is not in the store is not one of them, unless the object
+        was indexed to its end before it went: what the store called each object is
+        written down when it is first looked at, and the file state says by that name
+        whether the object is done. Such an object is not missed. Of any other object
+        that is gone nothing certain was indexed: the objects that are there are
+        indexed first, then the run fails with `BufferGone` (see `_gone`)."""
         infos = [info for info in (object_info(live.store, key) for key in keys) if info]
         there = set(info.key for info in infos)
+        state = self.svc.state
+        noted = state.pending_etags(connection_id, len(keys))
+        state.note_pending(connection_id, {info.key: info.etag for info in infos
+                                            if noted.get(info.key) != info.etag})
         gone = [key for key in keys if key not in there]
-        settled = self._index(connection_id, live, infos, now)
+        done = [key for key in gone if key in noted and self._settled(
+            live, _Named(key, noted[key]))]
+        if done:
+            # Indexed, and then lost before it was taken off the list: a run that
+            # stopped between the two, or a list that could not be written to.
+            state.remove_pending(connection_id, done)
+            gone = [key for key in gone if key not in done]
+        settled = self._index(connection_id, live, infos, now) + done
         if gone:
             self._gone(connection_id, live, gone)
         return settled
@@ -654,32 +825,58 @@ class Worker(object):
 
     def _buffer_poll(self, record: Any, live: Live,
                      events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Write the events of a poll to buffer objects. Returns one entry for each
-        object, in the order of the events: `{"key", "etag", "ids"}`. `ids` names the
-        events that went into the object, in their order (`runtime.pack_ids`); it is
-        what tells, when the vendor has to be asked again, which events of its answer
-        are indexed already."""
-        buffer = PushBuffer(live.store, collect_prefix(record.body["collect_rule_id"]),
-                            record.body["source_type"], max_bytes=MAX_BYTES,
-                            max_age=NEVER, clock=self.svc.now)
+        """Lay the events of a poll out in buffer objects, without writing one. Returns
+        one entry for each object, in the order of the events: `{"key", "etag", "ids",
+        "data"}`. `ids` names the events that go into the object, in their order
+        (`runtime.pack_ids`); it is what tells, when the vendor has to be asked again,
+        which events of its answer are indexed already. `data` is the bytes of the
+        object and `etag` is "" until it is written (`_write_poll`)."""
+        kept = Kept()
+        prefix = collect_prefix(record.body["collect_rule_id"])
+        buffer = PushBuffer(kept, prefix, record.body["source_type"],  # type: ignore[arg-type]
+                            max_bytes=MAX_BYTES, max_age=NEVER, clock=self.svc.now)
         files: List[Dict[str, Any]] = []
         ids: List[bytes] = []
         for event in events:
             ids.append(event_id(event))
-            key = buffer.add(event)
-            if key:
-                files.append(self._written(live, key, ids))
+            if buffer.add(event):
+                files.append(self._laid(kept, ids))
                 ids = []
-        last = buffer.flush()
-        if last:
-            files.append(self._written(live, last, ids))
+        if buffer.flush():
+            files.append(self._laid(kept, ids))
         return files
 
     @staticmethod
-    def _written(live: Live, key: str, ids: List[bytes]) -> Dict[str, Any]:
-        info = object_info(live.store, key)
-        return {"key": key, "etag": info.etag if info is not None else "",
-                "ids": pack_ids(ids)}
+    def _laid(kept: Kept, ids: List[bytes]) -> Dict[str, Any]:
+        key, data = kept.objects.pop()
+        return {"key": key, "etag": "", "ids": pack_ids(ids), "data": data}
+
+    def _write_poll(self, connection_id: str, live: Live, pending: Dict[str, Any],
+                    files: List[Dict[str, Any]]) -> None:
+        """Write the buffer objects of a poll that was saved a moment ago
+        (`_buffer_poll`), and write down what the store calls them.
+
+        The poll is saved first, so that a run that stops here leaves no object behind
+        that nothing knows of. What it leaves is a poll of which objects are not there,
+        or one whose objects are there under an etag that was not written down: the
+        first is asked for again, the second is taken from the objects when they hold
+        the events of the poll (`_look`)."""
+        for item in files:
+            data = item.pop("data", None)
+            if data is None:
+                continue  # written again by `_rewrite`, under the key it had
+            live.store.put(item["key"], data)
+            info = object_info(live.store, item["key"])
+            item["etag"] = info.etag if info is not None else ""
+        pending.pop("written", None)
+        pending["files"] = self._named(files)
+        self.svc.state.update(connection_id, pending=pending)
+
+    @staticmethod
+    def _named(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The buffer objects of a poll as they are saved with it."""
+        return [{"key": item["key"], "etag": item["etag"], "ids": item["ids"]}
+                for item in files]
 
     @staticmethod
     def _poll_files(pending: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -698,9 +895,7 @@ class Worker(object):
     def _save_poll(self, connection_id: str, pending: Dict[str, Any],
                    files: List[Dict[str, Any]]) -> None:
         """Write down the buffer objects of the saved poll as they are now."""
-        self.svc.state.update(connection_id, pending=dict(pending, files=[
-            {"key": item["key"], "etag": item["etag"], "ids": item["ids"]}
-            for item in files]))
+        self.svc.state.update(connection_id, pending=dict(pending, files=self._named(files)))
 
     @staticmethod
     def _sent(live: Live, key: str, etag: str) -> Optional[FileRecord]:
@@ -808,6 +1003,11 @@ class Worker(object):
         before = [item["etag"] for item in files]
         ready = [info for info in [self._look(live, item) for item in files]
                  if info is not None]
+        if pending.get("written") is False and not any(item["gone"] for item in files):
+            # Every object of the poll is in the store: the run that saved the poll
+            # wrote them all and stopped before it could say so.
+            pending = {name: value for name, value in pending.items() if name != "written"}
+            before = []
         if [item["etag"] for item in files] != before:
             self._save_poll(record.id, pending, files)
         if ready:
@@ -829,7 +1029,12 @@ class Worker(object):
             return not waiting
         names = lost[0]["key"] if len(lost) == 1 \
             else "%s and %d more" % (lost[0]["key"], len(lost) - 1)
-        if all(item["gone"] for item in lost):
+        fix = BUFFER_FIX
+        if pending.get("written") is False and all(item["gone"] for item in lost):
+            # The run that saved the poll stopped before it had written this object.
+            what = "was not written before the poll was interrupted"
+            fix = INTERRUPTED_FIX
+        elif all(item["gone"] for item in lost):
             what = "is not in Trailgrep's store any more"
         elif any(item["gone"] for item in lost):
             what = "is not in Trailgrep's store any more or cannot be read to its end"
@@ -839,12 +1044,12 @@ class Worker(object):
             raise BufferGone(
                 "A buffer file of the last poll %s (%s). The other files of that poll "
                 "are indexed first; then its events are asked for again from the "
-                "position before that poll." % (what, names), BUFFER_FIX)
+                "position before that poll." % (what, names), fix)
         said = self._ask_again(record.id, live, pending, files)
         raise BufferGone(
             "A buffer file of the last poll %s (%s), so not all events of that poll "
             "were indexed. They are asked for again from the position before that "
-            "poll.%s" % (what, names, said), BUFFER_FIX)
+            "poll.%s" % (what, names, said), fix)
 
     def _ask_again(self, connection_id: str, live: Live, pending: Dict[str, Any],
                    files: List[Dict[str, Any]]) -> str:
@@ -870,6 +1075,8 @@ class Worker(object):
         restore: List[Dict[str, Any]] = []
         kept = unsure = 0
         for item in files:
+            if item["where"] == LOST and not item["gone"]:
+                self._leave(live, item["key"])
             ids = unpack_ids(item["ids"]) if item["ids"] is not None else None
             if ids is None and item["where"] == FINISHED:
                 # A poll that was saved before ids were written down: read them from
@@ -908,6 +1115,27 @@ class Worker(object):
                      "vendor's answer (the poll was saved by an earlier version), so "
                      "they are stored twice." % (unsure,))
         return said
+
+    @staticmethod
+    def _leave(live: Live, key: str) -> None:
+        """A buffer object of a poll that is forgotten is still in the store and is not
+        what the poll wrote. Its events are asked for again, so what it holds now must
+        not be indexed by anybody: not by a later run and not by a backfill, for which
+        an object without a record is one that was not read yet. It is written down as
+        an object that was given up."""
+        info = object_info(live.store, key)
+        if info is None:
+            return
+        files, rule_id = live.files.inner, live.plan.rule.id
+        seen = files.get(rule_id, key, info.etag)
+        if seen is not None and (seen.status == DONE
+                                 or seen.attempts >= live.runner.max_attempts):
+            return
+        files.put(FileRecord(
+            rule_id=rule_id, key=key, etag=info.etag, status=FAILED,
+            events=seen.events if seen is not None else 0,
+            error="it is not the buffer file the poll wrote; its events were asked for "
+                  "again", attempts=live.runner.max_attempts))
 
     def _rewrite(self, live: Live, entry: Dict[str, Any],
                  events: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1003,17 +1231,9 @@ class Worker(object):
 
     def _run_stream(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                     stage: List[str]) -> None:
-        for _ in range(STREAM_STEPS):
-            with live.buffer.lock:
-                added = live.stream.step()
-            if live.stream.blocked:
-                raise IOError("the object store refused a write: %s"
-                              % (live.stream.stats.last_error,))
-            if not added:
-                break
-        keys = self.svc.state.pending(record.id, PENDING_PER_RUN)
-        if keys:
-            self._ingest(record.id, live, keys, now)
+        # Up to `STREAM_STEPS` reads, then the buffer files that wait are indexed.
+        from trailgrep.streams.connection import run_stream
+        run_stream(self, record, live, now)
 
     def _run_pull(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:
@@ -1042,13 +1262,15 @@ class Worker(object):
                                                                     events)
         if events or files:
             files = files + self._buffer_poll(record, live, events)
+            # `written` is False until every object of the poll is in the store.
             pending = {"cursor": cursor, "keys": [item["key"] for item in files],
-                       "files": files}
+                       "files": self._named(files), "written": False}
             if skipped:
                 # Until the cursor is past this poll the vendor may be asked for it
                 # once more, and these events must be left out again.
                 pending["skipped"] = pack_ids(skipped)
             update(record.id, pending=pending, refetch=keep)
+            self._write_poll(record.id, live, pending, files)
             if self._poll_indexed(record, live, pending, now):
                 update(record.id, cursor={"value": cursor}, pending=None)
         else:

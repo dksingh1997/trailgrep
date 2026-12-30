@@ -195,7 +195,7 @@ def _alert(**changes):
                    {"label": "Region", "value": "us-east-1"}],
         "samples": [sample],
         "provenance": {
-            "indexes": ["trail"], "runbook": [],
+            "indexes": ["trail"], "runbook": [], "samples": {"stored": True},
             "title": ["ecs.user.name", "ecs.user.target.name", "ecs.source.ip"],
             "fields": [["ecs.user.name"], ["ecs.user.target.name"], ["ecs.source.ip"],
                        ["awsRegion"]],
@@ -252,7 +252,7 @@ def test_a_glob_mask_does_not_withhold_text_made_from_a_plain_value():
                    title="alice made a key in us-east-1",
                    fields=[{"label": "Region", "value": "us-east-1"},
                            {"label": "Who", "value": "{'type': 'IAMUser', ...}"}],
-                   provenance={"indexes": ["trail"], "runbook": [],
+                   provenance={"indexes": ["trail"], "runbook": [], "samples": {"stored": True},
                                "title": ["userIdentity.userName", "awsRegion"],
                                "fields": [["awsRegion"], ["userIdentity"]],
                                "group": {"userIdentity.userName": ["userIdentity.userName"]}})

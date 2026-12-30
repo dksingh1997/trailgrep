@@ -78,6 +78,16 @@
   min-width: 160px;
 }
 
+/* What is said of a list of choices stands under the control it is about. */
+.dashboards-var p {
+  margin: var(--s-1) 0 0;
+  max-width: 320px;
+}
+
+.dashboards-var-problem[data-problem="error"] {
+  color: var(--danger-text);
+}
+
 .dashboards-status {
   margin: 0 0 var(--s-3);
   font-size: var(--fs-sm);
@@ -122,6 +132,11 @@
   justify-content: flex-end;
   gap: var(--s-2);
   font-size: var(--fs-xs);
+}
+
+/* What the server says of a drawing, under the drawing. */
+.dashboards-panel-note {
+  margin: var(--s-2) 0 0;
 }
 
 .dashboards-panel-error {

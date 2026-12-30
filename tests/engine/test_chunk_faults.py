@@ -1035,7 +1035,12 @@ def test_an_index_whose_record_is_gone_is_not_read_by_guessing(place, monkeypatc
     with pytest.raises(EngineError) as refused:
         engine.repair("t")
     assert refused.value.status == 409 and place.records() == []
-    assert engine.repair("t", without_record=True) == {
+    answer = engine.repair("t", without_record=True)
+    # In a folder the record that is gone had named the segment of event 3, and its
+    # receipt went with that: it is taken without one, and the answer says so.
+    taken = answer.pop("assumed", [])
+    assert [item["events"] for item in taken] == ([1] if place.kind == "folder" else [])
+    assert answer == {
         "index": "t", "lost_segments": [], "record_rewritten": True, **NO_BARE}
     reader = place.open()
     assert ids(reader) == ["1", "2", "3", "4"] and len(reader._folder("t").live()) == 3

@@ -164,46 +164,64 @@ class SharedSavedQueries(SavedQueries):
                            self._viewer(request))
 
     def update(self, request: Any, record_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        record = self._editable(request, record_id)
-        viewer = self._viewer(request)
-        stored = _effective(record.body)
-        clean = self._clean(body, record.body)
-        if not sharing.is_owner(stored, viewer, None, **_KEYS) \
-                and sharing.changed(stored, clean):
-            raise forbidden("Only its owner can change who may see or change a saved "
-                            "query. Take ownership of it first.")
-        clean["owner"] = record.body.get("owner")
-        clean["owner_name"] = record.body.get("owner_name")
-        version = body.get("version")
-        if isinstance(version, bool) or not isinstance(version, int):
-            version = None
-        return self._shown(self.app.store.update(SAVED, record_id, clean, version=version,
-                                                 actor=request.principal), viewer)
+        """Replace a saved query with what is sent, keeping its owner and the sharing
+        the request does not name.
+
+        One transaction, which holds the store's write lock from the look at the stored
+        query to the write: who may change it, who owns it and the sharing that is kept
+        are those of the query as it is stored at that moment. Read before the write,
+        they could be a moment old. An update that said nothing about sharing then put
+        back the sharing it had read, so a query its owner had just made private was
+        shared again; an editor whose role had just been taken off the query still
+        wrote it; and the owner it had read was written over the one who had just taken
+        ownership. None of these gave an error."""
+        with self.app.store.transaction():
+            record = self._editable(request, record_id)
+            viewer = self._viewer(request)
+            stored = _effective(record.body)
+            clean = self._clean(body, record.body)
+            if not sharing.is_owner(stored, viewer, None, **_KEYS) \
+                    and sharing.changed(stored, clean):
+                raise forbidden("Only its owner can change who may see or change a saved "
+                                "query. Take ownership of it first.")
+            clean["owner"] = record.body.get("owner")
+            clean["owner_name"] = record.body.get("owner_name")
+            version = body.get("version")
+            if isinstance(version, bool) or not isinstance(version, int):
+                version = None
+            return self._shown(self.app.store.update(SAVED, record_id, clean, version=version,
+                                                     actor=request.principal), viewer)
 
     def delete(self, request: Any, record_id: str) -> Dict[str, Any]:
-        self._editable(request, record_id, "delete")
-        self.app.store.delete(SAVED, record_id, actor=request.principal)
+        # One transaction: the caller may delete the query as it is stored now.
+        with self.app.store.transaction():
+            self._editable(request, record_id, "delete")
+            self.app.store.delete(SAVED, record_id, actor=request.principal)
         return {"deleted": True, "id": record_id}
 
     def take_ownership(self, request: Any, record_id: str) -> Dict[str, Any]:
         """Make the caller the owner of a saved query they can see. The audit log keeps
         who took it and who owned it before."""
         viewer = self._viewer(request)
-        record = self.app.store.find(SAVED, record_id)
-        if record is None or not self._sees(viewer, record):
-            raise not_found("saved query")
         principal = request.principal
-        previous = (record.body.get("owner"), record.body.get("owner_name"))
 
         def change(body: Dict[str, Any]) -> None:
             effective = _effective(body)
             body["visibility"] = effective["visibility"]
             body["owner"] = owner_of(principal)
             body["owner_name"] = getattr(principal, "username", None)
-        changed = self.app.store.mutate(
-            SAVED, record_id, change, actor=principal,
-            detail={"reason": "ownership taken", "previous_owner_id": previous[0],
-                    "previous_owner": previous[1]})
+
+        # One transaction: the caller sees the query as it is stored now, and the owner
+        # before is the one this change takes it from, not one read a moment earlier.
+        with self.app.store.transaction():
+            record = self.app.store.find(SAVED, record_id)
+            if record is None or not self._sees(viewer, record):
+                raise not_found("saved query")
+            previous = (record.body.get("owner"), record.body.get("owner_name"))
+            changed = self.app.store.mutate(
+                SAVED, record_id, change, actor=principal,
+                detail={"reason": "ownership taken", "previous_owner_id": previous[0],
+                        "previous_owner": previous[1]})
         audit = getattr(self.app, "audit", None)
         if callable(audit):      # the one event to search for: who took it, and from whom
             audit(request, "saved_query.take_ownership",

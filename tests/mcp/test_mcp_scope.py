@@ -266,7 +266,7 @@ def test_alerts_follow_the_data_scope(app, limited):
         "fields": [{"label": "Password", "value": "hunter2-0"},
                    {"label": "Region", "value": "us-east-1"}],
         "group": {"ecs.user.name": "bob"},
-        "provenance": {"indexes": ["cloudtrail"],
+        "provenance": {"indexes": ["cloudtrail"], "samples": {"stored": True},
                        "title": ["ecs.user.name", "requestParameters.password"],
                        "fields": [["requestParameters.password"], ["awsRegion"]],
                        "group": {"ecs.user.name": ["ecs.user.name"]}, "runbook": []}}).id

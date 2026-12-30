@@ -354,16 +354,20 @@ def test_a_deletion_also_needs_to_search_and_to_see_what_it_removes(records):
     for body in ({"dry_run": True}, {"reason": "x", "confirm": 3}):
         refused = delete(nell, "team=b", **body)
         assert refused.status == 403 and "cannot read the index" in error_message(refused)
-    # a restriction filter that hides a matching event: refused
+    # deleting events needs sight of the whole index. A restriction filter hides a part
+    # of it, so the caller is refused whatever the filter of the deletion matches: a
+    # refusal only where a hidden event matched told the caller that such events exist
     tess = with_role(records, admin, "tess@example.com", RECORDS_MANAGER,
                      restriction_filter="team=a")
-    hidden = delete(tess, "team=b", reason="x", confirm=3)
-    assert hidden.status == 403 and "does not show you every event" in error_message(hidden)
-    mixed = delete(tess, "user.name=user0 or user.name=user1", dry_run=True)
-    assert mixed.status == 403 and "(1 of 2)" in error_message(mixed)
-    # the same caller may delete events it sees all of
-    seen = delete(tess, "user.name=user0", dry_run=True)
-    assert seen.status == 200 and seen.json_body()["count"] == 1
+    answers = [delete(tess, "team=b", reason="x", confirm=3),
+               delete(tess, "user.name=user0 or user.name=user1", dry_run=True),
+               delete(tess, "user.name=user0", dry_run=True)]
+    for answer in answers:
+        assert answer.status == 403, answer.status
+        assert "only a part of the index" in error_message(answer)
+        # and it gives no number: nothing is counted for this caller
+        assert not any(char.isdigit() for char in error_message(answer))
+    assert len({error_message(answer) for answer in answers}) == 1
     # an index outside the role's indexes: neither a hold nor a deletion
     omar = with_role(records, admin, "omar@example.com", RECORDS_MANAGER, indexes=["other"])
     assert omar.post(HOLD, {"reason": "x"}).status == 403
@@ -382,5 +386,10 @@ def test_the_roles_page_says_how_to_delegate_holds_and_deletions():
     assert "records manager" in bullet
     for permission in RECORDS_MANAGER:
         assert "`%s`" % permission in bullet, permission
-    assert "a restriction filter must not hide a matching event" in bullet
+    assert "a data scope that shows the caller the whole index" in bullet
     assert "the index must be inside the role's indexes" in bullet
+    assert "with no restriction filter and no masked fields on it" in bullet
+    # and why: the answer may not depend on events the caller cannot see
+    assert "whatever the filter of the deletion matches" in bullet
+    assert ("a refusal that depended on the hidden events would tell the caller that "
+            "they exist") in bullet

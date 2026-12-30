@@ -50,12 +50,16 @@ class LineBuffer(object):
             self._bytes += size
             return True
 
-    def wait_room(self, timeout: float) -> bool:
-        """Wait up to `timeout` seconds for space. True when there is some."""
+    def wait_room(self, timeout: float, size: int = 1) -> bool:
+        """Wait up to `timeout` seconds for space for a line of `size` bytes. True when
+        there is room for it. Pass the size of the line that is waiting: a queue that
+        is full by its bytes nearly always has a byte to spare, so asking for less
+        than the line needs is answered yes at once, the line still does not fit, and
+        the caller goes round without ever waiting."""
         with self._room:
-            if not self._fits(1):
+            if not self._fits(size):
                 self._room.wait(timeout)
-            return self._fits(1)
+            return self._fits(size)
 
     def peek(self, max_lines: int, max_bytes: int) -> List[Any]:
         """The oldest lines, up to the two limits and at least one. They stay in the

@@ -29,7 +29,7 @@ trailgrep --data-dir /srv/data backup /srv/backups/trailgrep-backup.tar.gz
 ```text
 Backup written to /srv/backups/trailgrep-backup.tar.gz (8.6 KB).
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
-Store schema version 5, Trailgrep 0.1.0.
+Store schema version 6, Trailgrep 0.1.0.
 Not in the backup: 1 other file in the data directory (24 B), such as lookup table files. Copy them separately.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
@@ -41,7 +41,7 @@ trailgrep restore /srv/backups/trailgrep-backup.tar.gz --check
 ```
 
 ```text
-The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T07:14:21Z by Trailgrep 0.1.0, store schema version 5.
+The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T07:14:21Z by Trailgrep 0.1.0, store schema version 6.
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
 ```
 
@@ -307,8 +307,12 @@ backup is the only copy.
    empty. Where an old state is still there, add `--force`; every old database, also
    one the backup does not hold, is moved aside with its `-wal` and `-shm` files.
 3. Start the server with the **same** secret key as when the backup was made.
-4. Check `GET /v1/status`: `store.schema_version` is the version you expect and
-   `services.missing` is empty.
+4. Check `GET /v1/status`, or run `trailgrep status`: `status` is `ok`,
+   `store.schema_version` is the version you expect and `services.missing` is empty.
+   A status of `degraded` names the fault under `reasons`: a service that did not
+   start or runs without its state file (`services.failed`, `services.impaired`), or
+   stored secrets that the secret key of step 3 cannot read
+   (`store.secrets_unreadable`). `trailgrep doctor` fails on the same faults.
 5. Check `GET /v1/health`.
 
 What to expect afterwards:
@@ -465,7 +469,7 @@ the in-memory test engine:
    `PRAGMA integrity_check`.
 3. A second server started on the copies, with the same secret key and an **empty**
    engine. It showed the user, the three rules and the three alerts, and
-   `schema_version` 5.
+   `schema_version` 6.
 4. A backfill on the existing index rule: 0 objects.
 5. A new index rule with the same settings and a backfill: 1 object, 5 events,
    searchable.

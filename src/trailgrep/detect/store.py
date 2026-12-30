@@ -37,12 +37,15 @@ _KEEP_READ = 1000
 
 
 class AlertError(ValueError):
-    """A change to an alert that cannot be made. `field` names what was wrong."""
+    """A change to an alert that cannot be made. `field` names what was wrong. `status`
+    is 400, or 409 when the change contradicts what is stored (the alert is in another
+    case)."""
 
-    def __init__(self, message: str, field: Optional[str] = None):
+    def __init__(self, message: str, field: Optional[str] = None, status: int = 400):
         ValueError.__init__(self, message)
         self.message = message
         self.field = field
+        self.status = status
 
 
 def _actor_name(actor: Any) -> str:
@@ -407,6 +410,34 @@ class DetectionStore(object):
                    and (sink_id is None or record.get("sink_id") == sink_id)]
         return out[-limit:] if limit else out
 
+    def delivery_counts(self, sink_id: str, since: Optional[float] = None) -> Dict[str, Any]:
+        """Of every delivery to one destination: `last_delivered_at`, `last_failed_at`,
+        `last_error` (what the newest failure said), `failures` (how many failed since
+        `since`, all of them without it; a failure without a time counts) and `newest`
+        (`delivered` or `failed`, whichever the newest attempt was; None without one).
+        Nothing stops at a number of records: the health of a destination is made of
+        these."""
+        last_ok = last_failed = last_error = newest = None
+        failures = 0
+        for item in self.list_deliveries(sink_id=sink_id):
+            moment = epoch(item.get("time"))
+            status = item.get("status")
+            if status == "delivered":
+                if last_ok is None or (moment or 0) > (epoch(last_ok) or 0):
+                    last_ok = item.get("time")
+            elif status == "failed":
+                if since is None or moment is None or moment >= since:
+                    failures += 1
+                if last_failed is None or (moment or 0) >= (epoch(last_failed) or 0):
+                    last_failed = item.get("time")
+                    last_error = item.get("error") or item.get("reason")
+            if status in ("delivered", "failed") and (
+                    newest is None or (moment or 0) >= (epoch(newest.get("time")) or 0)):
+                newest = item
+        return {"last_delivered_at": last_ok, "last_failed_at": last_failed,
+                "last_error": last_error, "failures": failures,
+                "newest": newest.get("status") if newest is not None else None}
+
 
 def _position(cursor: Optional[str], size: int) -> int:
     """Where a page of the store in memory starts: the number of alerts, in the order
@@ -660,3 +691,37 @@ class StoreDetectionStore(DetectionStore):
         else:
             records = self.store.list_all("deliveries", filters)
         return [dict(record.body, id=record.id) for record in records]
+
+    def delivery_counts(self, sink_id: str, since: Optional[float] = None) -> Dict[str, Any]:
+        """See `DetectionStore.delivery_counts`: grouped and counted in the database."""
+        mine = {"sink_id": sink_id}  # type: Dict[str, Any]
+        groups = self.store.count_by("deliveries", "status", mine, latest="time")
+        delivered, failed = groups.get("delivered"), groups.get("failed")
+        last_ok = delivered["latest"] if delivered else None
+        last_failed = failed["latest"] if failed else None
+
+        def newest_of(status: Any, time: Any) -> Optional[Dict[str, Any]]:
+            page = self.store.list("deliveries", dict(mine, status=status, time=time),
+                                   limit=1, order="desc")
+            return page.items[0].body if page.items else None
+
+        last_error, failures, newest = None, 0, None
+        if failed:
+            found = newest_of("failed", last_failed) or {}
+            last_error = found.get("error") or found.get("reason")
+            failures = failed["count"]
+            if since is not None:
+                failures = self.store.count("deliveries", dict(
+                    mine, status="failed", time={"gte": iso(since)})) + self.store.count(
+                        "deliveries", dict(mine, status="failed", time=None))
+        if delivered or failed:
+            ok, bad = epoch(last_ok) or 0, epoch(last_failed) or 0
+            if not failed or (delivered and ok > bad):
+                newest = "delivered"
+            elif not delivered or bad > ok:
+                newest = "failed"
+            else:       # the same instant: the one recorded last
+                found = newest_of(["delivered", "failed"], last_ok) or {}
+                newest = found.get("status") or "failed"
+        return {"last_delivered_at": last_ok, "last_failed_at": last_failed,
+                "last_error": last_error, "failures": failures, "newest": newest}

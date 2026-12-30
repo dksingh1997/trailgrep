@@ -326,7 +326,7 @@ one file per day.
 |---|---|
 | `pending` | Saved. The server starts it within one scheduler tick |
 | `scanning` | Listing the prefix to count the work |
-| `running` | Reading objects. `progress` updates as each group of objects reports back |
+| `running` | Reading objects. `progress` updates as each group of objects reports back, and with the built-in engine after each request of a group that is still being read |
 | `done` | Every object that matched was read or had been read before, and the engine has committed |
 | `cancelled` | Stopped on request. Objects already read stay indexed |
 | `failed` | Stopped by an error. `progress.error` says what happened and `progress.fix` what to do |
@@ -383,12 +383,31 @@ answer, the backfill fails and sends nothing again. So does the next one, for as
 long as the engine cannot tell. Start a backfill when the store answers again: it
 asks once more and ends as `done` only when every request is accounted for.
 
+What is counted follows the same record. A worker does not wait until its group of
+objects is read to say what it stored: each time the position of a request is
+written down, the requests before it are counted, and `progress.events` and
+`progress.bytes` move. The request that was on its way when the server stopped was
+counted by nobody. Its receipt says what it holds, and the next backfill counts it
+when the engine says that the segment is part of the index, and not when it says
+that it is not. So the ingest volume of the connection ends as what the index
+holds, each event once. `progress` starts at zero when a backfill is picked up: it
+then counts what that process counted, which is the events the stopped server had
+stored and not counted and the events that were still to send. What the stopped
+server had counted is in the ingest volume of the connection and in its usage, not
+in that `progress`.
+
 This was tried against the server code with the built-in engine and a local folder
 as the bucket. The server process, a worker process, or both were ended at each of
 these steps, for small files and for a file read in ranges, with one worker, with
 threads and with worker processes. Every following backfill ended with each event
 of the source in the index once, under the `_id` an uninterrupted backfill gives it.
 It was not tried with the index in a bucket.
+
+The counts were tried the same way: with one worker at each of these steps, for
+small files and for one large file, and with threads and worker processes when the
+segment was part of the index and when the engine had answered. Each time the
+ingest volume of the connection ended as the number and the bytes of the events in
+the index.
 
 An engine that gives no receipt cannot be asked. Quickwit is one, and so is an index
 of the built-in engine that was created before segments had receipts. There a
@@ -443,10 +462,15 @@ backfill belongs to.
   when it died is read again by the next backfill, so the events of the files it had
   finished in that group can be indexed twice. With the built-in engine they are not;
   see "A server that stops".
-- Events that were in the index when the server stopped, and that the next backfill
-  found there by their receipt, are not in `progress.events` or `progress.bytes` of
-  either backfill, and not in the ingest volume of the connection. They are counted in
-  the `events` of the file's row in the record of finished files.
+- A server that is killed in the moment between writing down that it counts a
+  request and counting it leaves those events out of `progress.events`,
+  `progress.bytes` and the ingest volume of the connection: the requests one worker
+  finished since it last wrote a position down, which is one request of 2,000 events
+  as a rule. They are in the index, and in the `events` of the file's row in the
+  record of finished files.
+- With an engine that gives no receipt, a worker says what it stored only when its
+  group of objects is read, and what a group stored before the server stopped is
+  counted when the next backfill sends it again.
 - A file that is replaced while a backfill reads it in ranges is not finished. The
   ranges that were read before it was replaced stay ingested, and the new file is read
   in full under its own ETag. Lines that the new file repeats, as in a file that was
