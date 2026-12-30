@@ -278,8 +278,21 @@ def _match_none() -> Dict[str, Any]:
     return {"bool": {"must": [_match_all()], "must_not": [_match_all()]}}
 
 
+#: `İ` (U+0130) is the one letter whose lower case is not a run of letters: it is `i`
+#: and a combining dot above. A token is a run of letters and digits, so a lower-cased
+#: token holds that pair only where the text had this letter.
+_DOTTED_LOWER = "i\u0307"
+_DOTTED_CAPITAL = "\u0130"
+
+
 def _phrase(name: str, tokens: List[str]) -> Dict[str, Any]:
-    return {"match_phrase": {name: " ".join(tokens)}}
+    """The phrase of these lower-cased tokens. An engine splits the text of a phrase into
+    tokens before it lower cases them, as it does with a value, so each token has to be
+    written as text that is read as that one token. Lower case is, except for `İ`: its
+    dot would end the token, and the engine would look for `i` and the rest of the word,
+    which no value holds. It is written as the letter, and the engine lower cases it."""
+    return {"match_phrase": {name: " ".join(token.replace(_DOTTED_LOWER, _DOTTED_CAPITAL)
+                                            for token in tokens)}}
 
 
 def _range(name: str, bounds: Dict[str, Any]) -> Dict[str, Any]:
