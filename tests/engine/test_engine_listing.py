@@ -93,10 +93,12 @@ def fill(writer, calls, start=0, per=3):
 
 def ids(reader):
     """The numbers of the events a search returns, in order, each as often as it came
-    back. The answer must not be a partial one."""
+    back. The answer must not be a partial one, and its total is their number."""
     found = reader.search(["t"], {"size": 5000, "track_total_hits": True,
                                   "query": {"match_all": {}}})
     assert not found.get("partial") and not found.get("unacknowledged")
+    # The total the search gives is the number of events it returns, and exact.
+    assert found["hits"]["total"] == {"value": len(found["hits"]["hits"]), "relation": "eq"}
     return sorted(int(hit["_source"]["_id"][1:]) for hit in found["hits"]["hits"])
 
 
@@ -213,6 +215,32 @@ def test_a_merge_under_a_listing_that_shows_names_twice_stores_every_event_once(
     assert writer.compact("t") == 1
     monkeypatch.undo()
     whole(tmp_path, kind, 12)
+
+
+@pytest.mark.parametrize("which", ["every", "in turn"])
+def test_an_ingest_whose_merge_reads_names_twice_stores_every_event_once(
+        tmp_path, monkeypatch, kind, which):
+    """The merge nobody asked for, which an ingest sets off: every listing of the call
+    shows each name twice, or every second one shows some of them twice."""
+    writer = open_at(tmp_path, kind, "writer", grace_seconds=0)
+    writer.create_index("t")
+    stored = fill(writer, 7)                     # the eighth batch sets off a merge
+    doubled = []
+
+    def twice(names, number):
+        if which == "in turn" and number % 2 == 0:
+            return names
+        doubled.append(number)
+        return names + (names if which == "every" else names[:3])
+
+    lists(monkeypatch, writer, twice)
+    assert writer.ingest("t", [event(stored + number) for number in range(3)]) == {
+        "ingested": 3, "rejected": 0}
+    assert ids(writer) == list(range(24)) and count(writer) == (24, True)
+    assert len(doubled) > 1
+    monkeypatch.undo()
+    assert len(segments_of(writer)) < 8          # the merge was made
+    whole(tmp_path, kind, 24)
 
 
 def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatch, kind):
