@@ -106,7 +106,8 @@ a consumer group, because none is used.
 | `state` | Required | Where offsets are stored. Use `SqliteStreamState` |
 | `name` | `default` | Part of the offset key. Give each reader of the same topics its own name when they share a state file |
 | `partitions` | All | A mapping such as `{"audit-logs": [0, 1]}` to read only some partitions of a topic |
-| `start` | `earliest` | Where to begin a partition that has no stored offset: `earliest` or `latest` |
+| `start` | `earliest` | Where to begin a topic this reader never read: `earliest` or `latest`. A partition that is added to the topic later is read from its oldest record with both |
+| `metadata_seconds` | `60` | How often the brokers are asked which partitions the topics have. See [Offsets](#offsets) |
 | `security` | None | A `KafkaSecurity` |
 | `max_wait_ms` | `500` | How long a broker may hold a fetch when there is nothing to read |
 | `max_bytes` | 8 MiB | Most data per fetch request |
@@ -122,8 +123,25 @@ a consumer group, because none is used.
 - With `start="latest"`, the offset found at the first run is stored at once. A restart
   therefore continues from there and does not skip what arrived while the reader was
   down.
+- The reader asks the brokers which partitions its topics have every 60 seconds, and
+  not only after an error. A partition that was added to a topic is found at the latest
+  that long after it was made, without a restart. It is read from its oldest record,
+  also with `start="latest"`: `latest` holds for the partitions the topic had when the
+  reader first read it, which are written down under `kafka/<name>/<topic>/_started`.
+  A topic that an earlier version began has no such note; a partition of it without a
+  stored offset is read from its oldest record.
+- The environment variable `TRAILGREP_KAFKA_METADATA_SECONDS` sets the 60 seconds. It is
+  a number from 1 to 3600, read when the program starts. A value outside that range is
+  moved to the nearest end of it, and a value that is no number counts as 60.
 - If a stored offset is no longer in the log, because retention removed it, the reader
-  logs a warning and continues from the oldest offset that still exists.
+  continues from the oldest offset that still exists and writes down what it jumped
+  over: the partition, the offsets and how many records they are. The note is in
+  `source.gaps`, and `source.skipped_records` counts the records. A stream connection
+  shows the note in its health for 24 hours and writes it to the server's log; see
+  `stream_gap` in [Source health](../source-health.md#data-that-is-wrong).
+- If a stored offset is past the end of the log, as it is when the topic was deleted
+  and created again, the reader starts at the oldest record of the new log and says so
+  in the same places. How many records the old topic still held is not known.
 - To read a topic again from the start, stop the reader and use a new `name`.
 
 ## What becomes an event
@@ -142,13 +160,15 @@ value.
 |---|---|
 | The leader of a partition moves to another broker | Reads the cluster metadata again and continues from the same offset |
 | A broker cannot be reached | Reads from the other brokers and tries again. Fails only when no broker answers |
-| A batch uses Snappy, LZ4 or Zstandard | Reports an error that names the codec. That partition makes no progress until the cause is fixed. The other partitions continue, more slowly, because the reader pauses after each error |
+| A batch uses Snappy, LZ4 or Zstandard | Reports an error that names the codec. That partition makes no progress until the cause is fixed. The other partitions continue. With `run()` they continue more slowly, because the reader pauses after each error. A stream connection reads and indexes them in every run and runs again after 10 seconds |
 | A batch fails its checksum | Reports an error and reads the same offset again at the next attempt |
-| A record value cannot be decoded | Skips the record, logs its offset and counts it in `source.undecodable` |
+| A record value cannot be decoded | Skips the record, logs its offset, counts it in `source.undecodable` and adds a note to `source.gaps`. A stream connection shows the note in its health for 24 hours |
+| Records were removed from the topic before they were read | Continues after them and reports how many they were. See [Offsets](#offsets) |
 
 Errors are logged under the logger name `trailgrep.streams` and kept in
 `runner.stats.last_error`. Watch that value: a reader that is stuck on one partition
-keeps running and does not exit.
+keeps running and does not exit. A stream connection with such a partition is
+`failing`, and its health names the partition's error.
 
 ## Limits
 
@@ -165,8 +185,12 @@ keeps running and does not exit.
 - Message formats 0 and 1, from before Kafka 0.11, are refused.
 - The reader uses request versions that Kafka 0.11 introduced and Kafka 4.0 still
   accepts. SASL needs Kafka 1.0 or later. No broker version was tried.
-- Partitions that are added to a topic later are noticed only when the reader reads the
-  cluster metadata again: after a connection or leadership error, or at a restart.
+- A partition that is added to a topic is not read in the first seconds after it was
+  made: the reader finds it when it next asks the brokers for the partitions, at most
+  60 seconds later. Nothing of it is skipped.
+- With `start="latest"`, a partition that had no leader when the reader first read the
+  topic begins at its end once it has a leader. Records written to it in the seconds
+  between are not read.
 - Kerberos (GSSAPI) is not built.
 - Checksums are verified in pure Python. One megabyte of batch data took 0.073 seconds
   on the development machine, about 14 MB per second on one core. `verify_crc=False`

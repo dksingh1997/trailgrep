@@ -15,6 +15,12 @@ Rules whose query needs the engine at evaluation time (`let`, subqueries, sets) 
 replayed; `Replay.skipped` names them. Rules that fire when nothing matches are not
 evaluated for sources the demo does not have. Nothing is delivered to alert destinations.
 
+A window of a rule that could not be evaluated, or whose detection could not be
+recorded, is not tried again: the replay goes through the period once. `Replay.errors`
+then names the rule with how many of its evaluations failed, the windows and the error,
+wherever in the period they are. What the other windows of the rule raised is kept, and
+the rule is not in `runs`.
+
 Every detection and alert is written as of the end of its window: its own times, and,
 through `clock`, the creation time of its record in the store. The events it was made
 from carry the index they were written to, as the live service's do, because that is
@@ -36,11 +42,56 @@ from trailgrep.query import ast, compile_predicate
 
 DAY = 86400
 MAX_HELD = 60000        # events kept for one scheduled rule
+NAMED_FAILURES = 3      # windows that the error of a rule names; the rest is counted
 
 
 def _epoch(text: Any) -> Optional[float]:
     from trailgrep.detect.alerting import epoch
     return epoch(text)
+
+
+def _failures(failed: Dict[int, str], evaluated: int) -> str:
+    """What `Replay.errors` says of a rule when some of its evaluations failed.
+    `failed` is the error of each by the end of its window, `evaluated` how many
+    evaluations of the rule were made."""
+    from trailgrep.detect.alerting import iso
+    ends = sorted(failed)
+    named = ends[:NAMED_FAILURES]
+    more = len(ends) - len(named)
+    return ("%d of %d evaluations failed, so detections of this rule may be missing: the "
+            "window%s ending at %s%s (%s)."
+            % (len(ends), max(evaluated, len(ends)), "" if len(ends) == 1 else "s",
+               ", ".join(iso(end) for end in named), " and %d more" % more if more > 0 else "",
+               "; ".join(dict.fromkeys(failed[end] for end in named))))
+
+
+class _Kept(Evaluator):
+    """The evaluator, keeping every evaluation that failed.
+
+    The live evaluator keeps the error of the last evaluation of a rule only (`errors`):
+    the next window that works takes it away, and the window that failed is tried again
+    at the next evaluation time. The replay goes through the period once. So what
+    failed is kept here by rule and by window, and is taken away only when that same
+    window is evaluated again and works.
+    """
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        #: rule id -> {end of the window: error} of the evaluations that failed
+        self.failed: Dict[str, Dict[int, str]] = {}
+        #: rule id -> the ends of the windows that were evaluated
+        self.windows: Dict[str, Set[int]] = {}
+        Evaluator.__init__(self, *args, **options)
+
+    def _evaluate(self, rule: Any, slot: int, now: float, stream: bool,
+                  caught: bool = False) -> List[Dict[str, Any]]:
+        found = Evaluator._evaluate(self, rule, slot, now, stream, caught)
+        self.windows.setdefault(rule.id, set()).add(int(slot))
+        problem = self.errors.get(rule.id)
+        if problem is None:
+            self.failed.get(rule.id, {}).pop(int(slot), None)
+        else:
+            self.failed.setdefault(rule.id, {})[int(slot)] = str(problem.get("error"))
+        return found
 
 
 class _Recorder(object):
@@ -261,8 +312,8 @@ class Replay(object):
                 self.scheduled.append(rule)
         late = (self.end - self.start) + 2 * DAY
         self.matcher = StreamMatcher(self.stream, since=None, late_seconds=late)
-        self.evaluator = Evaluator(self.stream, self.recorder, None, matcher=self.matcher,
-                                   lag=0.0, on_detection=self._recorded)
+        self.evaluator = _Kept(self.stream, self.recorder, None, matcher=self.matcher,
+                               lag=0.0, on_detection=self._recorded)
         self.evaluator.tick(self.end)       # every rule now stands at the last window
         self.recorder.recording = True
         self._by_type: Dict[str, List[Tuple[str, Any, Any]]] = {}
@@ -337,8 +388,7 @@ class Replay(object):
         say = progress or (lambda stage: None)
         say("stream rules")
         self.evaluator.tick(self.end)
-        for rule_id, problem in self.evaluator.errors.items():
-            self.errors[rule_id] = str(problem.get("error"))
+        self._keep(self.evaluator)
         self.prepare(progress)
         for rule in self.scheduled:
             found = self._prepared.pop(rule.id, None)
@@ -359,10 +409,26 @@ class Replay(object):
                 "alerts": list(self.recorder.alerts), "skipped": list(self.skipped),
                 "errors": dict(self.errors), "fired": fired, "runs": runs}
 
+    def _keep(self, evaluator: _Kept) -> None:
+        """Copy into `errors` what `evaluator` could not do: for a rule, every window
+        whose evaluation failed (the evaluator's own `errors` holds a rule only while
+        its last evaluation failed), and what is not of one rule (`_on_detection`: a
+        detection that was not written to the detections index) as it stands."""
+        for name, problem in evaluator.errors.items():
+            if name.startswith("_"):
+                self.errors.setdefault(name, str(problem.get("error")))
+            else:
+                self.errors[name] = str(problem.get("error"))
+        for rule_id, failed in evaluator.failed.items():
+            if failed:
+                self.errors[rule_id] = _failures(failed, len(evaluator.windows[rule_id]))
+
     def _evaluate(self, rule: Any, events: List[Dict[str, Any]]
                   ) -> Optional[Tuple[Dict[str, Any], List[str]]]:
         """The backtest report of one scheduled rule over its held events, with the
-        indexes those were read from. None when the rule could not be evaluated."""
+        indexes those were read from. None when the rule could not be evaluated at all.
+        When some of its evaluations failed, `errors` names them and the report holds
+        what the others raised."""
         held = _Held(events)
         # Evaluate four times per window instead of at every `every`: each evaluation is
         # one the live evaluator would also make, and a week of them stays affordable.
@@ -374,6 +440,11 @@ class Replay(object):
         except Exception as err:  # noqa: BLE001
             self.errors[rule.id] = "%s: %s" % (type(err).__name__, err)
             return None
+        if report.get("evaluations_failed"):
+            # The backtest goes on after an evaluation that failed and lists it.
+            failed = {int(_epoch(window["window_end"]) or 0): str(window["error"])
+                      for window in report.get("failed_windows") or ()}
+            self.errors[rule.id] = _failures(failed, int(report.get("evaluations") or 0))
         # The indexes the rule's events were read from, for a result that is a table and
         # so has no sample events to say it (the live evaluator gets this from the search).
         read = sorted({event["_index"] for event in events
@@ -406,10 +477,8 @@ class Replay(object):
             moment = _epoch(member.get("event_time"))
             if moment is not None:
                 slots.add(min(last, (int(moment) // every + 1) * every))
-        evaluator = Evaluator([rule], _Members(self.recorder, members), None, catch_up=0,
-                              on_detection=self._recorded)
+        evaluator = _Kept([rule], _Members(self.recorder, members), None, catch_up=0,
+                          on_detection=self._recorded)
         for slot in sorted(slots):
             evaluator.tick(float(slot))
-        problem = evaluator.errors.get(rule.id)
-        if problem:
-            self.errors[rule.id] = str(problem.get("error"))
+        self._keep(evaluator)

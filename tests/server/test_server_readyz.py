@@ -214,6 +214,73 @@ def test_every_role_says_not_ready_when_its_database_is_gone(serve, name, role, 
     assert served.get("/healthz")[0] == 200
 
 
+# -- a process that cannot start the thread of a check ----------------------------------
+
+CHECKS = (("database", 1), ("engine", 2))       # the checks run in this order
+
+
+def _out_of_threads(monkeypatch, number, error=RuntimeError):
+    """`threading.Thread.start` raises for the thread of one readiness check, the
+    `number`-th that is started from now on, as it does in a process that has no
+    thread left. Every other thread starts: the HTTP server needs its own."""
+    real, seen = threading.Thread.start, []
+
+    def start(self):
+        if self.name == "trailgrep-readyz":
+            seen.append(self)
+            if len(seen) == number:
+                raise error("can't start new thread")
+        return real(self)
+    monkeypatch.setattr(threading.Thread, "start", start)
+    return seen
+
+
+@pytest.mark.parametrize("error", (RuntimeError, MemoryError, OSError))
+@pytest.mark.parametrize("part, number", CHECKS, ids=[row[0] for row in CHECKS])
+def test_a_check_that_cannot_start_its_thread_is_answered_not_ready(app, monkeypatch, part,
+                                                                   number, error):
+    seen = _out_of_threads(monkeypatch, number, error)
+    assert ask(app) == (503, {"status": "not ready", "reason": "threads"})
+    assert len(seen) == number, "the checks after the one that failed are not made"
+    assert ask(app) == (200, {"status": "ready"}), "the next request tries again"
+    assert Client(app).get("/healthz").status == 200
+
+
+@pytest.mark.parametrize("part, number", CHECKS, ids=[row[0] for row in CHECKS])
+def test_a_process_that_stays_out_of_threads_answers_every_probe(app, monkeypatch, part,
+                                                                 number):
+    real = threading.Thread.start
+
+    def start(self):
+        if self.name == "trailgrep-readyz":
+            raise RuntimeError("can't start new thread")
+        return real(self)
+    monkeypatch.setattr(threading.Thread, "start", start)
+    for _ in range(3):
+        assert ask(app) == (503, {"status": "not ready", "reason": "threads"})
+    monkeypatch.undo()
+    assert ask(app) == (200, {"status": "ready"})
+
+
+def test_a_check_that_could_not_start_does_not_hide_what_is_wrong_next_time(app, monkeypatch):
+    monkeypatch.setattr(app.engine, "health", lambda: False)
+    _out_of_threads(monkeypatch, 2)
+    assert ask(app) == (503, {"status": "not ready", "reason": "threads"})
+    assert ask(app) == (503, {"status": "not ready", "reason": "engine"})
+
+
+@pytest.mark.parametrize("part, number", CHECKS, ids=[row[0] for row in CHECKS])
+@pytest.mark.parametrize("name, role, behind, reports", ROLES, ids=[row[0] for row in ROLES])
+def test_every_role_answers_the_probe_when_a_check_cannot_start_its_thread(
+        serve, monkeypatch, name, role, behind, reports, part, number):
+    served = serve(role, behind)
+    assert served.app.coordinator.role == reports
+    _out_of_threads(monkeypatch, number)
+    assert served.get("/readyz") == (503, {"status": "not ready", "reason": "threads"})
+    assert served.get("/healthz")[0] == 200, "liveness is another question"
+    assert served.get("/readyz") == (200, {"status": "ready"})
+
+
 def test_a_process_that_has_not_started_answers_the_probe_too(serve):
     served = serve(started=False)
     assert served.app.coordinator.role == "inactive"

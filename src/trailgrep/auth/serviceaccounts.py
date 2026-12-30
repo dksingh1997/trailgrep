@@ -36,7 +36,6 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from trailgrep.store import NotFoundError, ValidationError
 from trailgrep.store.errors import VersionConflictError
 
-from .errors import GrantExceedsOwn
 from .permissions import role_problem
 from .rbac import USER, Access, Principal, account_scope, is_service
 from .scope import DataScope
@@ -191,19 +190,10 @@ class ServiceAccounts:
         the account as it is at the moment of the write: an account that was turned off
         a moment ago stays off, and roles or a scope that were taken away a moment ago
         are a grant again, with the ceiling over them. The roles are looked up in the
-        same transaction, so none of them can be deleted in between."""
-        refused = None  # type: Optional[GrantExceedsOwn]
-        updated = None  # type: Any
-        with self.store.transaction():
-            try:
-                updated = self._update(ident, changes, actor, version)
-            except GrantExceedsOwn as err:
-                # Nothing was written but the audit event of the refusal. The
-                # transaction ends here without an error, so that the event stays.
-                refused = err
-        if refused is not None:
-            raise refused
-        return updated
+        same transaction, so none of them can be deleted in between. A refusal of the
+        ceiling writes nothing and keeps its audit event (`GrantCeiling.deciding`)."""
+        with self.auth.ceiling.deciding():
+            return self._update(ident, changes, actor, version)
 
     def _update(self, ident: str, changes: Mapping[str, Any], actor: Any,
                 version: Optional[int]) -> Any:

@@ -164,6 +164,28 @@ characters other than letters, digits, `.`, `_` and `-` replaced by `_`.
 - **Order** is kept within one Kafka partition and within one Kinesis shard, not across
   them.
 
+A reader that the server runs as a stream connection does more:
+
+- **A normal stop stores nothing twice.** One read can hold more than a file takes, so
+  a file is written in the middle of a read whose position cannot be saved yet.
+  Trailgrep writes down which events of that read are in a file already. When the store
+  refuses the next write and the server is stopped, the read comes again after the
+  start, and those events are left out of it.
+- **One partition that cannot be read does not hold up the others.** The files that
+  wait are indexed in every run, also in a run that could not read the stream. The run
+  still fails and names the partition, so the connection is not `healthy`. While the
+  other partitions deliver events, the connection runs again after 10 seconds, however
+  long the one partition stays unreadable.
+- **Records that were never read are reported.** When the stream dropped records before
+  Trailgrep read them, or a record could not be decoded, the connection is `warning`
+  for 24 hours and the server's log has one line for each case. See `stream_gap` in
+  [Source health](../source-health.md#data-that-is-wrong).
+- **A file that is lost before it is indexed is read again** from a Kafka topic that
+  still holds its records. See
+  [Landed objects](../landed-objects.md#a-landed-object-that-is-lost-before-it-is-indexed).
+
+The last three hold for Kafka. For Kinesis see the [limits](#limits).
+
 ## Positions
 
 Positions are kept by Trailgrep, not by the stream service. `SqliteStreamState` stores them
@@ -172,7 +194,14 @@ in a SQLite file and commits each write to disk before it returns.
 | Key | Value |
 |---|---|
 | `kafka/<name>/<topic>/<partition>` | The next offset to read |
+| `kafka/<name>/<topic>/_started` | The partitions the topic had when a reader with `start="latest"` first read it |
 | `kinesis/<stream>/<shard id>` | The last sequence number that was stored, or a marker that the shard was read to its end |
+| `runner/ahead` | The events of a read that is not stored whole yet and that a file holds already |
+| `runner/objects/<file>` | For a file that the server has not indexed yet: its events, and the positions before and after them in the stream |
+| `runner/gaps` | Notes about records that were never read, until the health of the connection has them |
+
+The three `runner` keys hold 16 characters for each event. A reader that the server
+runs keeps all its keys under the id of its connection.
 
 Keep the file. If you delete it, each source starts again from its configured starting
 point. One process should own a given file. Two processes that read the same partitions
@@ -193,7 +222,8 @@ A record is a sequence of bytes. The readers accept these shapes:
 
 Bytes that are not valid UTF-8 are replaced by the Unicode replacement character. A
 record that is damaged gzip, or that would decompress to more than 64 MiB, is skipped,
-logged and counted in the source's `undecodable` attribute.
+logged and counted in the source's `undecodable` attribute. For a Kafka reader that the
+server runs, the health of the connection says so as well.
 
 Avro, Protobuf and schema-registry framing are not decoded. Such a record becomes
 unreadable text in `message`.
@@ -209,6 +239,7 @@ unreadable text in `message`.
 | Records aggregated by the Kinesis Producer Library are not split apart | Kinesis | Turn aggregation off, or deliver through Firehose to S3 |
 | Transactions are not interpreted. Records of aborted transactions are delivered | Kafka | Avoid transactional producers on these topics |
 | Kinesis is read by polling. Enhanced fan-out and lease tables are not built | Kinesis | Run one process per stream |
+| A shard that cannot be read stops the shards that are read after it. A record that is skipped, and a stored position that Kinesis no longer accepts, are logged and not shown in the health of the connection. A lost file is not read again from the stream | Kinesis | Watch the server's log, and see [Landed objects](../landed-objects.md#a-landed-object-that-is-lost-before-it-is-indexed) |
 | Record keys, headers and broker timestamps are not copied into events | Kafka | Put what you need into the record value |
 | Batch checksums are verified in pure Python, at about 14 MB of batch data per second on one core, measured on a laptop | Kafka | Split partitions across processes, or set `verify_crc=False` |
 | Kerberos (GSSAPI) sign-in is not built | Kafka | Use SCRAM, PLAIN over TLS, or mutual TLS |

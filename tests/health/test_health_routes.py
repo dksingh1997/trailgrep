@@ -183,14 +183,14 @@ def test_part_routes_success_shapes():
 
     status, body = get(app, router, "/v1/health/sinks")
     assert status == 200 and set(body) == common | {
-        "items", "total", "counts", "next", "window_seconds", "truncated"}
+        "items", "total", "counts", "next", "window_seconds", "truncated", "case_events"}
     assert body["items"][0]["status"] == "healthy" and body["items"][0]["kind"] == "slack"
     assert body["items"][0]["failures_24h"] == 0 and body["level"] == "ok"
 
     status, body = get(app, router, "/v1/health/engine")
     assert status == 200 and set(body) == common | {
         "reachable", "url", "provider", "indexes", "system_indexes", "events", "size_bytes",
-        "per_index", "ingest", "ingest_lag_seconds"}
+        "per_index", "partial", "indexes_counted", "ingest", "ingest_lag_seconds"}
     assert body["reachable"] is True and body["indexes"] == 1 and body["ingest_lag_seconds"] == 38
     assert body["summary"] == (
         "Reachable, 1 index; Delay p95 38 seconds, median 38 seconds at the slowest source "

@@ -197,7 +197,9 @@ def test_a_search_that_stops_at_its_scan_limit_does_not_end_the_log_in_silence(l
     # A page after the first reads the cursor's second from its start, so with 60 events
     # to a search the fourth page cannot reach an event that was not shown yet. An event
     # that waits in the outbox and is older than all of them must not be shown then: the
-    # reader would go on from it, past the 60 events that no search has reached.
+    # reader would go on from it, past the 60 events that no search has reached. Nor is
+    # the last event a search reached: more of its millisecond may be unread, and what
+    # is unread of a millisecond may come before what was read.
     app, admin, clock = log([event(n, at(600, micros=1000 * (n + 1))) for n in range(120)],
                             query_max_scan=60)
     clock.now = NOW - 3600
@@ -205,7 +207,7 @@ def test_a_search_that_stops_at_its_scan_limit_does_not_end_the_log_in_silence(l
     clock.now = NOW
     read, answers = pages(admin, 20)
     assert read == [name(n) for n in range(119, 119 - len(read), -1)]   # in order, none twice
-    assert len(read) == 60 and older not in read
+    assert len(read) == 59 and older not in read
     last = answers[-1]
     assert last["items"] == [] and last["truncated"] is True and last["next"] is None
     assert "stopped before it had read every event" in last["note"]
@@ -247,24 +249,35 @@ def test_a_cursor_is_checked_before_anything_of_it_is_used(log):
     app, admin, _ = log([event(n, at(600, micros=1000 * (n + 1))) for n in range(5)])
     url = "/v1/audit?action=probe.*&limit=2&cursor="
     good = admin.get("/v1/audit?action=probe.*&limit=2").json_body()["next"]
-    mark, moment, keys = json.loads(base64.urlsafe_b64decode(good))
-    assert type(moment) is int and keys == [name(3)]
+    # A place in the log: a millisecond and an id, or a millisecond and no id for the
+    # place before every event of it. Here the search returned one event more than the
+    # page, and the page ends before the millisecond of that one.
+    mark, moment, key = json.loads(base64.urlsafe_b64decode(good))
+    assert mark == 3 and type(moment) is int and key == ""
+    assert moment == (NOW - 600) * 1000 + 4                  # the millisecond of event 3
     after = admin.get(url + good).json_body()
     assert [item["id"] for item in after["items"]] == [name(2), name(1)]
+    named = admin.get(url + cursor_of([mark, moment, name(3)])).json_body()
+    assert [item["id"] for item in named["items"]] == [name(2), name(1)]
 
     before_this_form = base64.urlsafe_b64encode(b"1798106400.0~" + name(3).encode()).decode()
-    refused = [before_this_form, "nonsense", cursor_of(None), cursor_of({"at": moment}),
-               cursor_of([mark + 1, moment, keys]), cursor_of([mark, moment, keys, 0]),
-               cursor_of([mark, str(moment), keys]), cursor_of([mark, float(moment), keys]),
-               cursor_of([mark, True, keys]), cursor_of([mark, -1, keys]),
-               cursor_of([mark, 10 ** 30, keys]), cursor_of([mark, moment, name(3)]),
-               cursor_of([mark, moment, [3]]),
-               cursor_of([mark, '1" or _index=main or _time<"9', keys])]
+    refused = [before_this_form, cursor_of([2, moment, [name(3)]]), "nonsense", cursor_of(None),
+               cursor_of({"at": moment}), cursor_of([mark + 1, moment, key]),
+               cursor_of([mark, moment, key, 0]), cursor_of([mark, str(moment), key]),
+               cursor_of([mark, float(moment), key]), cursor_of([float(mark), moment, key]),
+               cursor_of([mark, True, key]), cursor_of([mark, -1, key]),
+               cursor_of([mark, 10 ** 30, key]), cursor_of([mark, moment, [name(3)]]),
+               cursor_of([mark, moment, 3]), cursor_of([mark, moment, "k" * 5000]),
+               cursor_of([mark, '1" or _index=main or _time<"9', key])]
     for cursor in refused:
         answer = admin.get(url + cursor)
         assert answer.status == 400, cursor
         assert "`cursor`" in answer.json_body()["error"]["message"]
     # An id in a cursor is only ever compared with the ids of events: it is no query text.
-    odd = admin.get(url + cursor_of([mark, moment, ['" or _index=main or action="x']]))
+    # This one stands before the id of event 3, the next one after it.
+    odd = admin.get(url + cursor_of([mark, moment, '" or _index=main or action="x']))
+    assert odd.status == 200
+    assert [item["id"] for item in odd.json_body()["items"]] == [name(2), name(1)]
+    odd = admin.get(url + cursor_of([mark, moment, '~" or _index=main or action="x']))
     assert odd.status == 200
     assert [item["id"] for item in odd.json_body()["items"]] == [name(3), name(2)]

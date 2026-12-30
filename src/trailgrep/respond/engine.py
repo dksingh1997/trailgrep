@@ -23,6 +23,10 @@ Rules the engine keeps:
   (`first_started_at` of the step) and given to every attempt as `Env.started`: the
   retries of one start and the repeat after a restart. An action whose request holds a
   time takes it from there, not from the clock.
+- A step is executed by whoever took it. The write that makes a step `running` gives
+  it to one caller; a second caller, in this process or in another one that shares the
+  data directory, starts neither that step nor the one after it. Only `recover` hands a
+  step on, and only one that nobody has touched for a while.
 - Every change of state is written to the run record and to the audit trail.
 
 The run record never holds a secret: requests are stored as `Mask.request` shows them.
@@ -343,11 +347,16 @@ class Engine(object):
         def start(body: Dict[str, Any]) -> None:
             if body.get("status") not in ("running", "approved"):
                 raise _Stop()
+            result = body["results"][index]
+            if result.get("status") != "pending":
+                # This write is what gives the step to one caller. Whoever comes second
+                # (another process that read the run when the step was still pending)
+                # finds it taken, or done, and starts nothing.
+                raise _Stop()
             body["status"] = "running"
             body["touched_at"] = moment
             if not body.get("started_at"):
                 body["started_at"] = moment
-            result = body["results"][index]
             if not result.get("first_started_at"):
                 # Written once and never again. A step that an earlier release left
                 # interrupted has only `started_at`, the start of that attempt.
@@ -446,6 +455,12 @@ class Engine(object):
                     # run ends there. To go on to the next step would run what the
                     # failure was to stop, and call the run succeeded.
                     return self.finish(run_id, "failed", _failed_at(broken), principal)
+                if any(step.get("status") == "running" for step in steps):
+                    # A step is with whoever started it: another process on the same
+                    # data directory. That one carries on with the run. This call does
+                    # not start the step after it, and does not end the run under it.
+                    # If the holder has stopped, `recover` hands the step on.
+                    return record
                 index = next((i for i, step in enumerate(steps)
                               if step.get("status") == "pending"), None)
                 if index is None:
