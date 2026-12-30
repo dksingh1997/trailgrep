@@ -229,6 +229,30 @@ def test_a_report_deleted_before_its_outcome_is_written_leaves_no_run_behind(tmp
     assert service.tick() == [] and len(audited(app)) == 1 and len(mails(wire)) == 1
 
 
+def test_an_audit_event_that_cannot_be_written_is_written_later(tmp_path):
+    """The report went out and its record says so. The audit event of a report that
+    went out is not lost with the first try to write it."""
+    _, app, service, clock, wire, record = site(tmp_path)
+    audit, left = app.audit, [1]
+
+    def fails_once(*args, **options):
+        if left:
+            left.pop()
+            raise OSError("the audit log did not answer")
+        return audit(*args, **options)
+
+    app.audit = fails_once
+    assert service.tick() == [] and len(mails(wire)) == 1 and audited(app) == []
+    assert service.log.last(record.id)["status"] == "delivered"
+    assert any("the audit log did not answer" in line for line in app.logs)
+    clock.now += 60
+    (run,) = service.tick()
+    assert run["status"] == "delivered" and len(mails(wire)) == 1
+    assert [entry["outcome"] for entry in audited(app)] == ["success"]
+    clock.now += 60
+    assert service.tick() == [] and len(audited(app)) == 1 and len(mails(wire)) == 1
+
+
 def test_a_send_that_fails_is_recorded_as_that_and_not_tried_every_minute(tmp_path):
     _, app, service, clock, wire, record = site(tmp_path)
 

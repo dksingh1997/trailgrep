@@ -485,10 +485,11 @@ class ReportService(object):
     def _settle(self, run_id: str,
                 files: Sequence[Mapping[str, Any]] = ()) -> Optional[Dict[str, Any]]:
         """Write the outcome of a run that was sent over its record, then its audit
-        event. Raises when the record cannot be written: the outcome then stays in
-        `_unwritten` for the next tick. None when there is nothing to write over,
-        because the report was deleted in the meantime; the audit event is written all
-        the same, since the report did go out."""
+        event. Raises when either cannot be written: the outcome then stays in
+        `_unwritten` for the next tick, so a report that went out is not left without
+        its audit event. None when there is nothing to write over, because the report
+        was deleted in the meantime; the audit event is written all the same, since the
+        report did go out."""
         held = self._unwritten.get(run_id)
         if held is None:
             return None             # written already
@@ -496,8 +497,8 @@ class ReportService(object):
         kept = self.store.find("reports", run["report_id"]) is not None
         if kept:
             self.log.add(run, files)
-        self._unwritten.pop(run_id, None)
         self._audited(actor, run, why)
+        self._unwritten.pop(run_id, None)
         return run if kept else None
 
     def _audited(self, actor: Any, run: Dict[str, Any],
