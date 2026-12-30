@@ -149,6 +149,21 @@ def test_one_bad_setting_gets_one_plain_message(env, words):
     assert "Traceback" not in str(error)
 
 
+@pytest.mark.parametrize("name", ["request_timeout", "search_timeout_seconds",
+                                  "commit_timeout_secs", "lease_timeout"])
+def test_a_wait_no_machine_can_make_is_refused_at_the_start(name):
+    """A wait of 99999999999999999999 seconds was taken as given. The server started, and
+    with such a `request_timeout` it dropped every connection: setting the timeout of a
+    socket to it raises OverflowError, once for each request, in the log only."""
+    variable = "TRAILGREP_" + name.upper()
+    error = _problems({variable: "99999999999999999999"})
+    assert len(error.problems) == 1
+    assert ("%s (%s) cannot be more than 31536000, a year of seconds" % (name, variable)
+            in error.problems[0])
+    assert "Traceback" not in str(error)
+    load_config({variable: "31536000"}, None, None)  # the longest wait is accepted
+
+
 def test_a_bad_secret_is_not_echoed():
     error = _problems({"TRAILGREP_ADMIN_API_KEY": "hunter2-not-a-key", "TRAILGREP_SECRET_KEY": "pw"})
     assert "hunter2" not in str(error) and "'pw'" not in str(error)

@@ -380,6 +380,10 @@ The [production checklist](production-checklist.md) and the
   table and that the server does not validate at start. This page lists what
   `src/trailgrep/server/config.py` defines.
 - There is no setting for the number of worker threads.
+- A wait counted in seconds (`request_timeout`, `search_timeout_seconds`,
+  `commit_timeout_secs`, `lease_timeout`) cannot be more than 31536000, a year. A longer
+  one is refused at start: no machine can wait that long, and a server given such a
+  `request_timeout` would start and then answer no request.
 - With several server processes on one data directory, each reads its own
   environment. Give them the same secret key and old keys, or one of them cannot read
   what another saved. See [Running more than one process](running-more-than-one.md).
