@@ -65,13 +65,34 @@ def _actor_name(actor: Any) -> str:
     return "unknown"
 
 
-def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
-    """The alert opened for a detection. It carries a copy of what triage needs."""
+def raised_at(detection: Dict[str, Any], now: Optional[float] = None) -> Optional[str]:
+    """When a detection was raised, as the text an alert keeps as its `time`: the
+    detection's `_time`. For a detection that does not say, the end of the window it
+    was found in, or the time of its newest event; and with none of these `now`, the
+    moment the alert is opened (None without one)."""
+    for name in ("_time", "window_end", "event_time"):
+        value = detection.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return iso(now) if now is not None else None
+
+
+def alert_from_detection(detection: Dict[str, Any],
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """The alert opened for a detection. It carries a copy of what triage needs.
+
+    This is the one place the body of an alert is made, whoever opens it (a rule's
+    evaluation, a check of past data that keeps its alerts, the server about itself,
+    the demo). Every alert gets a `time` here (`raised_at`): the lists and the counts
+    that ask for a period ask the database for a range of it, and an alert without it
+    would be in none of their answers. `now` is the moment the alert is opened.
+    """
+    raised = raised_at(detection, now)
     alert: Dict[str, Any] = {"detection_id": detection.get("detection_id"), "status": "open",
                              "assignee": None, "notes": [], "resolution": None, "case_id": None,
-                             "created_at": detection.get("_time"),
-                             "updated_at": detection.get("_time"),
-                             "time": detection.get("_time"),
+                             "created_at": raised,
+                             "updated_at": raised,
+                             "time": raised,
                              "acknowledged_at": None, "closed_at": None,
                              "resolved_at": None, "reopened_count": 0}
     for key in _COPIED:
@@ -254,7 +275,9 @@ class DetectionStore(object):
     # -- alerts ------------------------------------------------------------------
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        """Open the alert for a detection and return it."""
+        """Open the alert for a detection and return it. Its `time` is what the detection
+        says (`raised_at`); this store has no clock to give one to a detection that
+        says nothing."""
         alert = alert_from_detection(detection)
         with self._lock:
             alert["id"] = "alr_" + str(detection.get("detection_id") or len(self._alerts))[2:]
@@ -529,7 +552,9 @@ class StoreDetectionStore(DetectionStore):
         return alert
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        body = alert_from_detection(detection)
+        """The one place a record of an alert is created. It always has a `time`: a
+        detection that says nothing of when it was raised is an alert of this moment."""
+        body = alert_from_detection(detection, self.store.now())
         return self._alert(self.store.create("alerts", body))
 
     def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:

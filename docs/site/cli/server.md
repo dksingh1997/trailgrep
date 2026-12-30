@@ -606,7 +606,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 6, Trailgrep 0.1.0.
+Store schema version 7, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 
@@ -626,7 +626,7 @@ trailgrep restore --check trailgrep-backup.tar.gz
 ```
 
 ```text
-The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 6.
+The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 7.
   connections.db                  57.3 KB  sha256 7d052c74ed41c614
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
