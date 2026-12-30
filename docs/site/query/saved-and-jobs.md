@@ -599,7 +599,10 @@ What to know before you rely on an export:
   headers did not say that the query stopped early, the server ends the transfer
   without finishing it. Your HTTP client then reports an error and does not take half a
   file for a whole one: `curl` exits with an error (status 18), and `trailgrep export`
-  and the SDK keep nothing. The server's log says why. Two things do that:
+  and the SDK keep nothing. The server's log says why. An error of the operating
+  system while a later page is read (too many open files, a disk or network error)
+  ends the transfer the same way, on HTTP/1.0 and on HTTP/1.1. Two things in the query
+  do that:
     - A page stopped at the scan limit. Send a larger `max_scan`, narrow the time range
       or add a filter.
     - More matching events share one second than one query returns, and the server
