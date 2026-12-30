@@ -583,8 +583,25 @@ What to know before you rely on an export:
   `X-Trailgrep-More: unknown`, the file is complete exactly when it holds fewer rows than
   the cap. An administrator can change the cap.
 - **Events are read in pages.** A query that is only a filter is read newest first, a
-  page at a time, so it can export more events than one query may return. A query with
-  stages, `let` or a subquery runs once and is bound by the limits of one query.
+  page at a time, so it can export more events than one query may return. Events that
+  share one second are all read, however many there are. Each page is one query, so
+  `max_scan` is the scan limit of each page and not of the file. A query with stages,
+  `let` or a subquery runs once and is bound by the limits of one query.
+- **A download that breaks off is not the file.** The headers are sent before the first
+  row and cannot be taken back. When a later page cannot be read in full and the
+  headers did not say that the query stopped early, the server ends the transfer
+  without finishing it. Your HTTP client then reports an error and does not take half a
+  file for a whole one: `curl` exits with an error (status 18), and `trailgrep export`
+  and the SDK keep nothing. The server's log says why. Two things do that:
+    - A page stopped at the scan limit. Send a larger `max_scan`, narrow the time range
+      or add a filter.
+    - More matching events share one second than one query returns, and the server
+      answers the query from several reads. It does when your roles restrict or mask
+      the indexes it reads in different ways, when a role hides fields from you and the
+      query has a free-text term or names an `ecs.` field, and while events of those
+      indexes wait to be deleted. Add a filter so that fewer events of that second
+      match. Naming one index (`_index=name`) is enough when only your roles differ
+      between the indexes.
 - **Spreadsheet formulas.** In CSV, text that a spreadsheet would run as a formula (it
   starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. Set
   `raw_cells` to `true` when a program reads the file and not a spreadsheet.
