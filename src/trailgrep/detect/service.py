@@ -287,17 +287,29 @@ class DetectService(object):
         with self._lock:
             self.evaluator.restore_stream(self.now())
             self._say_restore()
-        self.deliverer.start()
+        try:
+            self.deliverer.start()
+        except Exception:  # noqa: BLE001 - "can't start new thread": the deliverer said so
+            pass                        # `keep_running` and the next alert ask again
+
+    def keep_running(self) -> None:
+        """Ask again for what `start` could not get: a delivery worker whose thread the
+        system refused is started once it gives one. The server calls this at every
+        renewal of its worker lease. Never raises."""
+        self.deliverer.retry()
 
     def stop(self) -> None:
         """Stop delivering, and write the buckets of the stream rules once more, so that
         a stop loses none of the matches counted since the last tick. What is counted
         after this (the server stops its collectors after this service) is written a
-        moment later (`_write_late`)."""
-        self.deliverer.stop()
-        with self._lock:
-            self.evaluator.release_stream(self.now())
-        self._stopped = True
+        moment later (`_write_late`). The buckets are written whatever the stop of the
+        deliverer does."""
+        try:
+            self.deliverer.stop()
+        finally:
+            with self._lock:
+                self.evaluator.release_stream(self.now())
+            self._stopped = True
 
     def _take_up(self) -> None:
         """Read the stored stream buckets back before the first event is counted, when
@@ -728,7 +740,10 @@ class DetectService(object):
             "matcher_errors": matcher["errors"],
             "delivery": {"pending": self.deliverer.pending, "sent": self.deliverer.sent,
                          "dropped": self.deliverer.dropped,
-                         "worker": self.deliverer.running},
+                         "worker": self.deliverer.running,
+                         # Meant to run and not running: its thread was refused.
+                         "worker_expected": self.deliverer.expected,
+                         "worker_start_failures": self.deliverer.start_failures},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {

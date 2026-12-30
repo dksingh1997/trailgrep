@@ -62,6 +62,15 @@ waiting for its window to close. What is still waiting after that (the time was 
 or the destination's breaker is open) stays in the journal and is given back there, so
 that whoever delivers next takes it up at once.
 
+**A worker that could not be started.** The system can refuse the worker's thread
+("can't start new thread"). `start` then raises what the system raised, and the
+deliverer is `expected` and not `running`: alerts are accepted and wait. It is asked
+for again (`retry`) by the next alert that is accepted and by whoever keeps the
+background work going (the server, at every renewal of its worker lease), no sooner
+than `START_RETRY_SECONDS` after the refused start, until it runs. Every refused start
+is counted (`start_failures`) and logged. A `stop` after a refused start is a stop
+like any other: nothing is waited for, and what waits is kept or recorded as above.
+
 **Without a journal** (a detection store in memory: tests, backtests) the queue and the
 digests are in memory only. A stop then records what it could not send as failed
 deliveries with the reason `shutdown`, one record per alert, so that it is seen on the
@@ -81,7 +90,8 @@ from .alerting import iso
 from .held import BEATS, DIGEST, QUEUED, SUMMARY, Claimant, Full, journal_of
 
 __all__ = ["Deliverer", "deliver", "raise_alert", "select_sinks", "delivery_record",
-           "LOOK_VARIABLE", "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS"]
+           "LOOK_VARIABLE", "LOOK_SECONDS", "CLAIM_VARIABLE", "CLAIM_SECONDS",
+           "START_RETRY_VARIABLE", "START_RETRY_SECONDS"]
 
 
 def _seconds(variable: str, default: float, least: float, most: float) -> float:
@@ -125,6 +135,18 @@ LEAST_CLAIM_SECONDS = 15.0
 MOST_CLAIM_SECONDS = 3600.0
 CLAIM_SECONDS = _seconds(CLAIM_VARIABLE, DEFAULT_CLAIM_SECONDS, LEAST_CLAIM_SECONDS,
                          MOST_CLAIM_SECONDS)
+#: After a start of the worker's thread that the system refused ("can't start new
+#: thread"), how long until it is asked for again: by the next alert that is accepted,
+#: and by the server at every renewal of its worker lease.
+#: `TRAILGREP_DETECT_DELIVERY_START_RETRY_SECONDS`, from a tenth of a second to an hour.
+START_RETRY_VARIABLE = "TRAILGREP_DETECT_DELIVERY_START_RETRY_SECONDS"
+DEFAULT_START_RETRY_SECONDS = 5.0
+LEAST_START_RETRY_SECONDS = 0.1
+MOST_START_RETRY_SECONDS = 3600.0
+START_RETRY_SECONDS = _seconds(START_RETRY_VARIABLE, DEFAULT_START_RETRY_SECONDS,
+                               LEAST_START_RETRY_SECONDS, MOST_START_RETRY_SECONDS)
+#: The clock a refused start is timed with.
+_clock = time.monotonic
 _KEPT = ("status", "sink_id", "sink_name", "sink_type", "detection_id", "action", "reason",
          "error", "http_status", "attempts", "idempotency_key", "template_errors")
 #: What a rate window that is read back from the journal has sent: alerts are only held
@@ -314,6 +336,8 @@ class Deliverer(object):
         yet (`LOOK_SECONDS` when left out).
     claim_seconds: how long what this deliverer holds stays its own without a sign of
         it (`CLAIM_SECONDS` when left out).
+    start_retry_seconds: how long after a start of the worker that the system refused
+        it is asked for again (`START_RETRY_SECONDS` when left out).
     """
 
     def __init__(self, store: Any, sinks: Any = (), transport: Any = None,
@@ -321,7 +345,8 @@ class Deliverer(object):
                  state: Any = None, base_url: Optional[str] = None,
                  max_queue: int = MAX_QUEUE, log: Optional[Callable[[str], None]] = None,
                  journal: Any = None, look_seconds: Optional[float] = None,
-                 claim_seconds: Optional[float] = None):
+                 claim_seconds: Optional[float] = None,
+                 start_retry_seconds: Optional[float] = None):
         self.store = store
         self._sinks = sinks
         self.transport = transport
@@ -345,6 +370,16 @@ class Deliverer(object):
         # somebody held that row before). With a journal the queue holds what this
         # deliverer has claimed there; `submit` only writes the row.
         self._queue: "queue.Queue[Any]" = queue.Queue(maxsize=max_queue)
+        self.start_retry_seconds = max(0.0, float(
+            START_RETRY_SECONDS if start_retry_seconds is None else start_retry_seconds))
+        #: The worker is meant to run: `start` was called, and `stop` not since.
+        self.expected = False
+        #: Starts of the worker's thread that the system refused: all of them, and the
+        #: ones in a row since it last ran.
+        self.start_failures = 0
+        self.start_refused = 0
+        self._retry_at: Optional[float] = None  # no new start before this moment
+        self._starting = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._wake = threading.Event()  # something was accepted: the worker need not wait
@@ -503,6 +538,7 @@ class Deliverer(object):
             ticket = self.accept(detection, rule, alert_id)
         if ticket is not None:
             self._wake.set()
+            self._want()
             return ticket > 0
         try:
             self._queue.put_nowait((dict(detection), rule, alert_id, None, False))
@@ -510,7 +546,14 @@ class Deliverer(object):
             self._refuse(detection, alert_id)
             return False
         self._wake.set()
+        self._want()
         return True
+
+    def _want(self) -> None:
+        """An alert was accepted and needs the worker: one that is meant to run and
+        does not is asked for again."""
+        if self.expected and not self.running:
+            self.retry()
 
     # -- what the journal holds ----------------------------------------------------
 
@@ -767,12 +810,61 @@ class Deliverer(object):
     # -- worker thread -----------------------------------------------------------
 
     def start(self) -> None:
-        """Start the worker. It first takes up what the journal holds (`_look`)."""
-        if self._thread is not None and self._thread.is_alive():
-            return
+        """Start the worker. It first takes up what the journal holds (`_look`). Asking
+        again while it runs changes nothing. When the system gives no thread, what it
+        raised is raised here; the worker is then `expected` and not `running`, and
+        `retry` asks for it again."""
+        with self._starting:
+            self.expected = True
+            if not self.running:
+                self._begin()
+
+    def retry(self) -> bool:
+        """Start the worker when it is meant to run and does not: after a start the
+        system refused, once `start_retry_seconds` have passed since, and at once for a
+        thread that ended. True when the worker runs. Never raises, and starts nothing
+        before `start` or after `stop`."""
+        with self._starting:
+            if not self.expected:
+                return False
+            if self.running:
+                return True
+            if self._retry_at is not None and _clock() < self._retry_at:
+                return False
+            try:
+                self._begin()
+            except Exception:  # noqa: BLE001 - counted and logged where it was raised
+                return False
+            return True
+
+    def _begin(self) -> None:
+        """Start the worker's thread; the caller holds `_starting`. A refused start is
+        counted, logged and raised."""
+        ended, self._thread = self._thread is not None, None
         self._stop.clear()
-        self._thread = threading.Thread(target=self._work, name="trailgrep-delivery", daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._work, name="trailgrep-delivery", daemon=True)
+        try:
+            thread.start()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            self.start_failures += 1
+            self.start_refused += 1
+            self._retry_at = _clock() + self.start_retry_seconds
+            self._say("delivery: the thread that sends alerts could not be started (%d in "
+                      "a row); alerts are accepted and none is sent until it runs; asked "
+                      "for again in %g seconds: %s" % (
+                          self.start_refused, self.start_retry_seconds, type(err).__name__))
+            raise
+        # Kept once it runs. A thread the system would not start is not one to wait
+        # for in `stop`.
+        self._thread = thread
+        self._retry_at = None
+        if self.start_refused:
+            self._say("delivery: the thread that sends alerts runs, after %d refused "
+                      "starts" % self.start_refused)
+            self.start_refused = 0
+        elif ended:
+            self._say("delivery: the thread that sends alerts had ended and was started "
+                      "again")
 
     def _work(self) -> None:
         # The first look at what is due comes at once: a window may have ended, and a
@@ -819,31 +911,38 @@ class Deliverer(object):
         the journal and is given back there, so that whoever delivers next takes it up
         at once (`waiting` counts it); without a journal it is taken off the queue and
         out of the digests and recorded as failed deliveries (`reason: shutdown`), and
-        counted in `dropped`. Without a worker (`start` was not called) nothing is sent
-        here: the caller drains, and flushes with `flush(force=True)`."""
+        counted in `dropped`. That also holds for a worker that was meant to run and
+        that the system gave no thread for: there is nothing to wait for. Without a
+        worker (`start` was not called) nothing is sent here: the caller drains, and
+        flushes with `flush(force=True)`."""
         timeout = max(0.0, float(timeout))
         self._drain_until = time.monotonic() + timeout
-        self._stop.set()
-        self._wake.set()
-        thread = self._thread
-        if thread is None:
+        with self._starting:
+            expected, self.expected = self.expected, False
+            self._retry_at, self.start_refused = None, 0
+            self._stop.set()
+            self._wake.set()
+            thread = self._thread
+        if thread is None and not expected:
             if self.journal is not None:
                 self.waiting = 0
                 self._abandon(keep=True)
                 self._abandon_held()
                 self._release(False)
             return
-        thread.join(timeout)
+        if thread is not None:
+            thread.join(timeout)
         self._thread = None
         self.waiting = 0
         left = self._abandon() + self._abandon_held()
-        self._release(thread.is_alive())
-        if left or self.waiting or thread.is_alive():
+        sending = thread is not None and thread.is_alive()
+        self._release(sending)
+        if left or self.waiting or sending:
             self._say("delivery stopped after %.1f seconds with %d alert(s) not sent%s%s" % (
                 timeout, left,
                 " and %d left in the journal for whoever delivers next" % self.waiting
                 if self.waiting else "",
-                " and one still being sent" if thread.is_alive() else ""))
+                " and one still being sent" if sending else ""))
 
     def _release(self, sending: bool) -> None:
         """Give back what this deliverer holds in the journal. While its worker is

@@ -170,6 +170,16 @@ the time the destination asks for instead. If that time is longer than
 `max_retry_after_seconds`, the delivery fails with the reason `retry_after_too_long` and
 the record holds the requested wait.
 
+Alerts are sent by one thread of the server, apart from rule evaluation. When the system
+gives no thread for it at the start, the server log says so, alerts are still accepted
+and wait in the metadata store, and the server asks for the thread again: at the next
+alert, and each time it renews its worker lease, but not sooner than 5 seconds after
+the refused start. `TRAILGREP_DETECT_DELIVERY_START_RETRY_SECONDS` sets that time, from
+0.1 to 3600 seconds. The detection status shows `delivery.worker` (the thread runs),
+`delivery.worker_expected` (this process is meant to send) and
+`delivery.worker_start_failures`. [Metrics](../operations/metrics.md) has the same three
+as `trailgrep_alert_delivery_worker_*`.
+
 Some sinks read more than the status. Slack reports errors inside a `200` response, Amazon
 SNS reports throttling inside a `400`, GitHub reports rate limits with a `403`, and SMTP
 reply codes have their own meaning. The page of each sink says what is retried.
