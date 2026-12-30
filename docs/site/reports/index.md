@@ -433,6 +433,12 @@ with one account's data scope, so who may download it depends on the reader:
   run. When the dashboard was deleted after the run, the sharing it had when the run
   was made decides.
 
+A reader for whom `readable` is `false` is told that the run exists, what started it,
+when, as which account and how it ended. Nothing that was made from its data is on the
+record they get, in the list of runs or in a single run: no `cut`, `incomplete`,
+`skipped`, `error`, `errors`, `complete`, `files`, `bytes` or `delivery`. `withheld`
+lists the fields that were left out.
+
 Give a report an owner whose data scope fits everyone who should read it, and put only
 dashboards in it that those readers may see. The rules for data scope are in
 [Data scope](../admin/data-scope.md).

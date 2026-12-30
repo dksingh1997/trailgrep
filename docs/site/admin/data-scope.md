@@ -365,6 +365,15 @@ same scope. Every run in the API carries `readable`. When it is `false`, `downlo
 `null`, `not_readable_reason` says whose access the run was made with, and the download
 route answers 403 with the code `run_not_readable`.
 
+A run that is not readable for a caller tells them that it exists, what started it,
+when, as which account and how it ended (`status`). Everything on the record that was
+made from the data is left out, in the list of runs and in a single run alike: how many
+rows a part kept of how many (`cut`), the parts that are incomplete, skipped or failed
+and why (`incomplete`, `skipped`, `error`, `errors`), `complete`, the files with their
+names and sizes (`files`, `bytes`) and what was sent (`delivery`). A count of events
+the caller's filter hides would give them away, and so would the title of a panel of a
+dashboard that is not shared with them. `withheld` lists the fields that were left out.
+
 ## It fails closed
 
 When Trailgrep cannot tell whether a caller may see something, the answer is no.
