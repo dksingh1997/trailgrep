@@ -673,6 +673,7 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     not (`services.failed`) or runs without something it needs (`services.impaired`),
     or stored secrets cannot be read with the key the server has
     (`store.secrets_unreadable`). `reasons` says which, in words."""
+    from . import casenotify
     from .app import VERSION
     from .main import secret_key_set
     from trailgrep.api.services import SERVICE_MODULES
@@ -696,6 +697,12 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
             app.log("status: rule health failed: %s: %s" % (type(err).__name__, err))
     else:
         reasons["rules.errors"] = "The health service is not running."
+    try:
+        case_events = casenotify.figures(app)  # type: Optional[Dict[str, Any]]
+    except Exception as err:  # noqa: BLE001 - status must answer
+        app.log("status: the case events could not be read: %s: %s"
+                % (type(err).__name__, err))
+        case_events, reasons["case_events"] = None, FAILED
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
@@ -719,6 +726,7 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
                   "audit_backlog": app.store.audit_backlog(),
                   "secret_key_set": secret_key_set(app),
                   "secrets_unreadable": unreadable},
+        "case_events": case_events,
         "services": {"running": sorted(app.services),
                      "missing": [name for name in planned if name not in app.services],
                      "failed": failed, "impaired": impaired},

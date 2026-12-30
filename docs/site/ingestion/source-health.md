@@ -90,6 +90,11 @@ the events and could not write down that it received them, the connection goes o
 saying that it waits for the first event until they are indexed; see "Errors of the
 native endpoint" in [HTTP push](http-push.md). The events are stored all the same.
 
+A file that the store did not hand out (an I/O error of the disk, a 503 of the bucket)
+is not given up and is not counted in `failed_objects`. The run fails with an error
+that names the file, and the connection reads the file again on its next runs; see
+[Landed objects](landed-objects.md).
+
 ## What is measured
 
 | Field | Meaning |

@@ -216,6 +216,13 @@ Errors use the SCIM error body:
 
 A `PATCH` is all or nothing. If one operation is refused, none is applied.
 
+A change reads what is stored and writes in one step. Two requests for the same user or
+group that arrive together take turns, and the second one works on what the first one
+left. A `PATCH` that renames a user does not undo a deactivation that was answered a
+moment earlier, and a `PATCH` that adds a member to a group does not put back a member
+who was just removed. `PUT` and `DELETE` decide in the same way: a `PUT` with `active`
+set to `false` ends every session and key the user has at that moment.
+
 ## Audit
 
 Every change made through SCIM is in the [audit log](audit.md) with the SCIM token as the

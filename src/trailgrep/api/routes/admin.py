@@ -127,19 +127,6 @@ def _same_version(record: Any, version: Any, what: str) -> None:
             expected=version, actual=record.version)
 
 
-def _keep_setup_closed(app: Any, was_open: bool, record: Any, what: str) -> None:
-    """Refuse, with the change made and not yet committed, a change after which
-    nobody could sign in: first-run setup would open again on a workspace that is in
-    use, for whoever reaches the server first. Where the admin API key is configured
-    setup asks for that key, so it opens for its holder only; that way back in stays."""
-    if not was_open and app.auth.setup_required() \
-            and not app.auth.firstrun.needs_bootstrap_key():
-        raise ApiError.conflict(
-            "%s is the only person who can sign in, so you cannot %s: first-run setup "
-            "would open again. Give another person an account first."
-            % (record.body.get("username"), what), "last_admin")
-
-
 def register(router: Any) -> None:
     users, config = "users:manage", "settings:write"
     router.get("/v1/users", list_users, permission="users:read")
@@ -250,20 +237,59 @@ def _names(app: Any) -> Dict[str, str]:
 
 
 def _is_admin(app: Any, record: Any) -> bool:
-    return record.body.get("active") is not False and "admin" in \
-        app.access.user_role_names(record.body, record.id)
+    """True when the account holds the `admin` role and somebody can act as it. Who
+    counts is one rule, `FirstRun.can_act_as`, which first-run setup asks too: a
+    disabled account, a service account without a key that works and a person with no
+    password and no single sign-on link are administrators for nobody."""
+    return app.auth.firstrun.is_administrator(record.id)
 
 
-def _keep_an_admin(app: Any, record: Any, what: str) -> None:
-    """Refuse a change that would leave the workspace with no administrator."""
-    if not _is_admin(app, record):
-        return
-    others = [user for user in app.store.list_all("users")
-              if user.id != record.id and _is_admin(app, user)]
-    if not others:
+def _keep_an_admin(app: Any, record: Any, what: str, leaves: bool = True) -> None:
+    """The one check for a change that takes an account away (deleted, disabled:
+    `leaves`) or takes the `admin` role from it (`leaves=False`). Call it inside the
+    transaction of the change, before the change. It refuses a change that would leave:
+
+    - no administrator, or no administrator who is a person: a service account with
+      the role does not stand in for the last person who holds it;
+    - nobody who can sign in, so that first-run setup would open again on a workspace
+      that is in use, for whoever reaches the server first.
+
+    Who counts is one rule for both, `FirstRun.can_act_as`. The one exception to the
+    person and to the setup rule is a server that runs with `TRAILGREP_ADMIN_API_KEY`:
+    setup then asks for that key, so it opens for its holder only, and that way back
+    in stays."""
+    first = app.auth.firstrun
+    guarded = first.needs_bootstrap_key()
+    if _is_admin(app, record):
+        left = first.administrators(without=record.id)
+        person = record.body.get("type") != "service"
+        if not left or (person and not guarded
+                        and all(user.body.get("type") == "service" for user in left)):
+            raise ApiError.conflict(
+                "%s is the only administrator, so you cannot %s. Give another user the "
+                "admin role first." % (record.body.get("username"), what), "last_admin")
+    if leaves and not guarded and not first.required() \
+            and first.required(without=record.id):
         raise ApiError.conflict(
-            "%s is the only administrator, so you cannot %s. Give another user the admin "
-            "role first." % (record.body.get("username"), what), "last_admin")
+            "%s is the only person who can sign in, so you cannot %s: first-run setup "
+            "would open again. Give another person an account first."
+            % (record.body.get("username"), what), "last_admin")
+
+
+def _revoke_but_keep_an_admin(app: Any, record: Any, actor: Any) -> None:
+    """Revoke an API key, unless it is the last key that works of a service account that
+    is the only administrator: the role would stay and nobody could use it. The look and
+    the revocation are one transaction, so two such requests take turns."""
+    with app.store.transaction():
+        owner = record.body.get("user_id")
+        first = app.auth.firstrun
+        if first.is_administrator(owner) \
+                and not first.administrators(without_key=record.id):
+            raise ApiError.conflict(
+                "This is the last API key of the only administrator, so you cannot revoke "
+                "it. Give another user the admin role first, or create another key for "
+                "this account.", "last_admin")
+        app.auth.keys.revoke(record.id, actor)
 
 
 def _users_shown(app: Any, request: Request, records: Any) -> List[Dict[str, Any]]:
@@ -336,14 +362,13 @@ def update_user(app: Any, request: Request) -> Any:
         # refused, none of them is made.
         record = app.store.get("users", ident)
         _same_version(record, body.get("version"), "user")
-        was_open = app.auth.setup_required()
         if "roles" in body:
             roles = body["roles"]
             if not isinstance(roles, list):
                 raise ApiError.bad_request("`roles` must be a list of role names.",
                                            field="roles")
             if "admin" not in roles:
-                _keep_an_admin(app, record, "remove their admin role")
+                _keep_an_admin(app, record, "remove their admin role", leaves=False)
             app.auth.set_roles(ident, roles, actor)
         changes = {}
         if "email" in body:
@@ -362,7 +387,6 @@ def update_user(app: Any, request: Request) -> Any:
                 raise ApiError.conflict("You cannot disable your own account.", "self_change")
             _keep_an_admin(app, record, "disable them")
             app.auth.disable_user(ident, actor)
-            _keep_setup_closed(app, was_open, record, "disable them")
         elif active is True:
             app.auth.enable_user(ident, actor)
     return _users_shown(app, request, [app.store.get("users", ident)])[0]
@@ -379,9 +403,7 @@ def delete_user(app: Any, request: Request) -> Any:
         if request.principal.user_id == ident:
             raise ApiError.conflict("You cannot delete your own account.", "self_change")
         _keep_an_admin(app, record, "delete them")
-        was_open = app.auth.setup_required()
         app.auth.delete_user(ident, request.principal)
-        _keep_setup_closed(app, was_open, record, "delete them")
     return _deleted(ident)
 
 
@@ -569,7 +591,7 @@ def revoke_key(app: Any, request: Request) -> Any:
         if not access.allowed("keys:manage", record.body.get("user_id")):
             raise ApiError.forbidden("Your role does not allow revoking this API key.",
                                      needs=["keys:manage"])
-        app.auth.keys.revoke(record.id, request.principal)
+        _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 
@@ -624,7 +646,7 @@ def update_service_account(app: Any, request: Request) -> Any:
         if body.get("enabled") is False:
             _keep_an_admin(app, record, "turn them off")
         if isinstance(body.get("roles"), list) and "admin" not in body["roles"]:
-            _keep_an_admin(app, record, "remove their admin role")
+            _keep_an_admin(app, record, "remove their admin role", leaves=False)
         updated = accounts.update(record.id, {key: value for key, value in body.items()
                                               if key != "version"},
                                   request.principal, body.get("version"))
@@ -679,7 +701,7 @@ def revoke_service_account_key(app: Any, request: Request) -> Any:
         _still_allowed(app, request, "keys:manage")
         record = app.auth.service_accounts.key(request.params["id"],
                                                request.params["key_id"])
-        app.auth.keys.revoke(record.id, request.principal)
+        _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 

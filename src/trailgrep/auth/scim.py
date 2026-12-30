@@ -140,11 +140,17 @@ class Scim:
             return 200, self._replace(kind, ident, self._payload(body), actor)
         if method == "PATCH":
             payload = self._payload(body)
-            current = self._resource(kind, self._owned(kind, ident))
             multi = ("emails", "roles", "groups") if kind == "users" else ("members",)
-            patched = apply_patch(current, payload.get("Operations",
-                                                       payload.get("operations")), multi)
-            return 200, self._replace(kind, ident, patched, actor)
+            # The read, the operations and the write are one transaction. The write puts
+            # back every attribute of the resource, so the copy the operations are
+            # applied to must be the stored one: read with the write lock held, a change
+            # that another request made a moment earlier (the provider deactivated the
+            # user, took a member out of the group) is in it and is kept.
+            with self.store.transaction():
+                current = self._resource(kind, self._owned(kind, ident))
+                patched = apply_patch(current, payload.get(
+                    "Operations", payload.get("operations")), multi)
+                return 200, self._replace(kind, ident, patched, actor)
         if method == "DELETE":
             self._delete(kind, ident, actor)
             return 204, None
@@ -319,32 +325,35 @@ class Scim:
 
     def _replace(self, kind: str, ident: str, payload: Dict[str, Any],
                  actor: Dict[str, Any]) -> Dict[str, Any]:
-        record = self._owned(kind, ident)
-        if kind == "groups":
-            fields = self._group_fields(payload)
-
-            def change_group(body: Dict[str, Any]) -> None:
-                body["name"] = fields["name"]
-                body["members"] = fields["members"]
-                if fields["external_id"]:
-                    body["external_id"] = fields["external_id"]
-                else:
-                    body.pop("external_id", None)
-
-            return self._resource(kind, self.store.mutate("groups", ident, change_group,
-                                                          actor=actor))
-        fields = self._user_fields(payload)
-        was_active = record.body.get("active") is not False
-
-        def change_user(body: Dict[str, Any]) -> None:
-            body["source"] = "scim"
-            for key, value in fields.items():
-                if value is None:
-                    body.pop(key, None)
-                else:
-                    body[key] = value
-
+        """Write a whole resource. What it decides on (may SCIM touch this record, was
+        the user active, are the members users that SCIM manages) is read inside the
+        transaction of the write, never before it."""
         with self.store.transaction():
+            record = self._owned(kind, ident)
+            if kind == "groups":
+                fields = self._group_fields(payload)
+
+                def change_group(body: Dict[str, Any]) -> None:
+                    body["name"] = fields["name"]
+                    body["members"] = fields["members"]
+                    if fields["external_id"]:
+                        body["external_id"] = fields["external_id"]
+                    else:
+                        body.pop("external_id", None)
+
+                return self._resource(kind, self.store.mutate("groups", ident, change_group,
+                                                              actor=actor))
+            fields = self._user_fields(payload)
+            was_active = record.body.get("active") is not False
+
+            def change_user(body: Dict[str, Any]) -> None:
+                body["source"] = "scim"
+                for key, value in fields.items():
+                    if value is None:
+                        body.pop(key, None)
+                    else:
+                        body[key] = value
+
             updated = self.store.mutate("users", ident, change_user, actor=actor)
             if was_active and not fields["active"]:
                 reason = "deprovisioned through SCIM"
@@ -352,14 +361,17 @@ class Scim:
                 self.auth.keys.revoke_all(ident, actor, reason)
             elif not was_active and fields["active"]:
                 self.store.touch("users", ident, {"auth_state": None})
-        return self._resource(kind, updated)
+            return self._resource(kind, updated)
 
     def _delete(self, kind: str, ident: str, actor: Dict[str, Any]) -> None:
-        self._owned(kind, ident)
-        if kind == "users":
-            self.auth.delete_user(ident, actor)
-        else:
-            self.store.delete("groups", ident, actor=actor)
+        # One transaction: the record that is deleted is the one that was just seen to
+        # be SCIM's. An account that was made local in between is not deleted.
+        with self.store.transaction():
+            self._owned(kind, ident)
+            if kind == "users":
+                self.auth.delete_user(ident, actor)
+            else:
+                self.store.delete("groups", ident, actor=actor)
 
     # --- groups --------------------------------------------------------------------------
 

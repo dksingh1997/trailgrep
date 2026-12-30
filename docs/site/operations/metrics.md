@@ -122,6 +122,10 @@ Detections:
 | `trailgrep_alerts` | gauge | `status` | Alerts in the store, by status |
 | `trailgrep_sink_deliveries_total` | counter | `status` | Deliveries of alerts to destinations recorded in the store |
 | `trailgrep_sink_delivery_failures_total` | counter | | Deliveries that failed for good |
+| `trailgrep_case_events_waiting`, `trailgrep_case_events_begun` | gauge | | Case messages that wait in the store to be sent to the destinations, and how many of them have a delivery that began and is not finished |
+| `trailgrep_case_events_oldest_seconds` | gauge | | How long the oldest waiting case message has waited; 0 when none waits |
+| `trailgrep_case_events_sent_total`, `trailgrep_case_events_failed_total` | counter | | Case messages this process sent, and case messages a destination did not get |
+| `trailgrep_case_events_removed_total` | counter | | Case messages removed unsent because more than 10,000 waited. Read from the store, so it keeps its count across restarts |
 | `trailgrep_alert_delivery_worker_running`, `trailgrep_alert_delivery_worker_expected` | gauge | | 1 when the thread that sends alerts to the destinations is alive, and 1 when this process is meant to send them: it holds the worker lease. A standby has both at 0 |
 | `trailgrep_alert_delivery_worker_start_failures_total` | counter | | Starts of that thread that the system refused. The server asks again until it runs |
 
@@ -157,6 +161,7 @@ The server itself:
 | `trailgrep_sysindex_held_events` | gauge | `index` | Events of requests the engine cannot say the outcome of; they are held and not sent again |
 | `trailgrep_sysindex_request_seconds` | gauge | `index` | How long the engine request of a built-in index that is out now has been out; 0 when none is |
 | `trailgrep_sysindex_stalls_total` | counter | `index` | Times the writer stopped waiting for a request the engine did not answer within `TRAILGREP_SYSINDEX_REQUEST_SECONDS` |
+| `trailgrep_sysindex_timeouts_total` | counter | `index` | Times a pass ran out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS` before everything of a built-in index was written. The writing goes on behind the pass, and nothing is lost or written twice |
 | `trailgrep_sysindex_dropped_events_total` | counter | `index` | Events dropped because the buffer of a built-in index was full |
 | `trailgrep_usage_events_lost_total` | counter | | Usage events that could not be recorded |
 | `trailgrep_data_dir_free_bytes`, `trailgrep_data_dir_total_bytes` | gauge | | The disk that holds the data directory |
@@ -183,11 +188,13 @@ zero when the server starts; a listener that is deleted takes its series with it
 | `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
 | `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
 | `trailgrep_sysindex_request_seconds` above the request limit, or `trailgrep_sysindex_stalls_total` that grows | The engine does not answer the writer of the built-in indexes |
+| `trailgrep_sysindex_timeouts_total` that grows | The engine answers, but too slowly for what waits to be written to a built-in index |
 | `trailgrep_sysindex_held_events > 0` for long | The engine cannot say whether a batch of a built-in index is stored |
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
 | `trailgrep_intake_listener_listening == 0` or `trailgrep_intake_flusher_running == 0` for more than a minute | A syslog listener takes nothing in, or syslog lines are stored late. The sources check of the [health answer](health.md) names the listener and says why |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
+| `trailgrep_case_events_oldest_seconds` above a few minutes, or `trailgrep_case_events_removed_total` rising | Case messages are not being sent to the destinations, or were removed unsent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
 | `trailgrep_alert_delivery_worker_running == 0` where `trailgrep_alert_delivery_worker_expected == 1` | Alerts are accepted and none is sent: the system gave no thread for the delivery work. The alerts wait in the metadata store and are sent when the thread runs |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
