@@ -26,14 +26,20 @@ raised a second time.
 The watchdog is a thread of its own, not a scheduler job: a job cannot report that the
 scheduler has stopped.
 
-Nothing the watchdog asks can stop it. The engine is asked through
+Nothing the watchdog asks about the four conditions can stop it. The engine is asked through
 `trailgrep.health.probe` and waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`:
-an engine whose health call does not come back is unreachable, like one that refuses.
+an engine whose health call, or whose listing of its indexes, does not come back is
+unreachable, like one that refuses.
 The disk and the audit outbox are waited for no longer than
 `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check did not finish stays as it
 was, says so (`checked` is false) and does not hold up the others. `status()` never
 waits for a check: it answers from what the last one found, and `checking_since` says
 when a check that is still under way began.
+
+Handing an alert over is not such a question. The detect service writes it to the
+store, queues its delivery and gives the detection to the writer of the system indexes;
+none of the three waits for the engine. The watchdog waits for the store there, as
+every request of the server does, and `checking_since` shows since when.
 
 The watchdog's own thread can be refused ("can't start new thread"). `start` then
 raises, and the watchdog is `wanted` and not `watching`: nothing but the scheduler's
@@ -415,7 +421,8 @@ class PlatformMonitor(object):
     def status(self) -> Dict[str, Any]:
         """What the last check found, for `GET /v1/health`. It never waits for a check:
         `checking_since` is when the one under way began (None between checks), and a
-        condition whose own check did not finish has `checked` false."""
+        condition whose own check did not finish has `checked` false. `watchdog` says
+        whether the thread that makes the checks is meant to run here and runs."""
         with self._lock:
             items = []
             for rule_id in RULE_IDS:
@@ -432,9 +439,19 @@ class PlatformMonitor(object):
             under_way = self.checking_since
             return {"checked_at": _stamp(self.checked_at) if self.checked_at else None,
                     "checking_since": _stamp(under_way) if under_way is not None else None,
-                    "active": sum(1 for item in items if item["active"]), "items": items}
+                    "active": sum(1 for item in items if item["active"]), "items": items,
+                    "watchdog": self.watchdog()}
 
     # -- the watchdog --------------------------------------------------------------------
+
+    def watchdog(self) -> Dict[str, Any]:
+        """Whether the watchdog is meant to run in this process (`expected`), whether
+        its thread is alive (`running`), and how many starts of it the system has
+        refused since the process began. Nothing is asked and nothing is waited for.
+        Meant to run and not running means that the four conditions are checked by the
+        scheduler's job alone, which cannot report a scheduler that stopped."""
+        return {"expected": bool(self.wanted), "running": self.watching,
+                "start_failures": int(self.start_failures)}
 
     def _watch(self, stop: threading.Event) -> None:
         while not stop.wait(self.watch_seconds):
@@ -451,11 +468,18 @@ class PlatformMonitor(object):
         """Run the watchdog on a thread of its own, from now until `stop`. Asking again
         while it runs changes nothing. When the system gives no thread, what it raised
         is raised here; the watchdog is then `wanted` and not `watching`, and `retry`
-        asks again."""
+        asks again.
+
+        It is `wanted` only once the start is over, whichever way it went. A reader
+        that looks while the thread is being started must not find a watchdog that is
+        meant to run and does not: the status of a server that starts would read
+        `degraded` for that moment, with nothing wrong."""
         with self._starting:
-            self.wanted = True
-            if not self.watching:
-                self._begin()
+            try:
+                if not self.watching:
+                    self._begin()
+            finally:
+                self.wanted = True
 
     def retry(self) -> bool:
         """Start the watchdog when it is meant to run and does not: after a start the

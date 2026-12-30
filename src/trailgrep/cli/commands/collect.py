@@ -304,7 +304,7 @@ def run_ingest(ctx: Context) -> None:
             raise CliError("The index %s was deleted while this command was running, so "
                            "nothing more is ingested. Run the command again: it creates "
                            "the index and ingests every file into it." % args.index)
-        if runner.bind(rule.id, uid):
+        if runner.bind(rule.id, uid, origins=_index_origins(engine, state, args.index, uid)):
             summary["index_replaced"] = True
             ctx.note("The index %s was deleted and created again while this command "
                      "was running. Every file is ingested into it again." % args.index)
@@ -394,6 +394,28 @@ def _index_uid(engine: Any, name: str) -> Optional[str]:
     return None if found is None else str(found)
 
 
+def _index_origins(engine: Any, state: Any, name: str, uid: Optional[str]) -> List[Dict[str, Any]]:
+    """Which indexes the index is a copy of, nearest first: what `trailgrep engine
+    move` told the engine when the copy had verified (`Engine.index_origins`), or, for
+    an engine with no place for it, what that command wrote into the data directory.
+    An engine can only hand on what it was told, so where the last index it names is
+    one of an engine that could not be told, the data directory says what lies behind
+    that one."""
+    from trailgrep.engine.contract import MAX_ORIGINS
+    from trailgrep.ingest.runner import noted_origins
+    asked = getattr(engine, "index_origins", None)
+    found = list(asked(name)) if callable(asked) else noted_origins(state, uid)
+    named = set(entry.get("uid") for entry in found if isinstance(entry, dict))
+    while found and len(found) < MAX_ORIGINS and isinstance(found[-1], dict):
+        behind = [entry for entry in noted_origins(state, found[-1].get("uid"))
+                  if isinstance(entry, dict) and entry.get("uid") not in named]
+        if not behind:
+            break
+        found.extend(behind)
+        named.update(entry.get("uid") for entry in behind)
+    return found
+
+
 def _prepare_index(ctx: Context, engine: Any, runner: Any, rule: Any,
                    profile: str) -> Tuple[bool, bool]:
     """Create the index when it is missing, and tie what the data directory remembers
@@ -414,7 +436,9 @@ def _prepare_index(ctx: Context, engine: Any, runner: Any, rule: Any,
             # the files went into.
             replaced = runner.bind(rule.id, None, created=True)
             engine.create_index(name, profile=profile)
-        replaced = runner.bind(rule.id, _index_uid(engine, name)) or replaced
+        uid = _index_uid(engine, name)
+        replaced = runner.bind(rule.id, uid, origins=_index_origins(
+            engine, runner.state, name, uid)) or replaced
     except EngineError as err:
         if err.status is None:
             raise CliError("The search engine at %s cannot be reached: %s. Start it, or "

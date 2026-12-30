@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import kube, stories
 from . import world as w
-from .content import _principal, detection_store, saved_queries
+from .content import _principal, _service, detection_store, saved_queries
 from .objects import HOUR, iso
 
 MINUTE = 60.0
@@ -185,7 +185,17 @@ def triage(app: Any, alerts: List[Dict[str, Any]], told_stories: List[Dict[str, 
 
     Which alert gets what depends on the seed and on `stable_key` only.
     Returns how many alerts are `open`, `acknowledged`, `closed`, `assigned`, `in_case`.
+
+    The changes are made where every change of an alert is made, in the detect
+    service's `update_alert`, as of the moment each would have happened. Nothing is
+    told to a sink: these alerts were never sent to one when they were raised, and a
+    workspace that has sinks of its own must not hear of two weeks of made-up history,
+    so the alerts are closed with `notify=False`. Only an app that runs without the
+    detect service, which has no delivery either, changes them in the store.
     """
+    service = _service(app, "detect")
+    through = getattr(service, "update_alert", None) \
+        if getattr(service, "detections", None) is not None else None
     detections = detection_store(app)
     analyst = _principal(users, "demo-analyst")
     engineer = _principal(users, "demo-detection-engineer")
@@ -198,7 +208,10 @@ def triage(app: Any, alerts: List[Dict[str, Any]], told_stories: List[Dict[str, 
         if moment > now - 60:
             return False                 # it would not have happened yet
         with clock.at(moment):
-            detections.update_alert(alert_id, changes, actor=actor, now=moment)
+            if callable(through):
+                through(alert_id, changes, actor, notify=False, now=moment)
+            else:
+                detections.update_alert(alert_id, changes, actor=actor, now=moment)
         return True
 
     for alert in sorted(alerts, key=stable_key):
