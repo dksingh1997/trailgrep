@@ -195,6 +195,21 @@ def test_title_and_lead_come_from_front_matter(built):
     assert description.attrs["content"] == "Find out which fields an index has."
 
 
+def test_a_long_title_leaves_the_section_name_out(tmp_path):
+    docs = lib.copy_docs(tmp_path / "docs")
+    name = "Find which service account an agent used to read a secret"
+    lib.write(os.path.join(docs, "query", "long.md"),
+              "---\ntitle: %s\ndescription: A page whose own name is long.\norder: 90\n---\n"
+              "Body text.\n" % name)
+    result = lib.build(tmp_path / "out", docs, write=False)
+    # A search result shows about 65 characters. With the section's name this title would
+    # run well past that and lose the product's name, so the section's is left out.
+    assert page(result, "docs/query/long/").find("title").text == name + " · Trailgrep"
+    assert page(result, "docs/query/exploring/").find("title").text == (
+        "Exploring data · Query and analysis · Trailgrep")
+    assert len("Exploring data · Query and analysis · Trailgrep") <= 65
+
+
 def test_page_without_front_matter_still_builds_with_a_warning(built):
     _out, result = built
     assert page(result, "docs/extras/notes/").find("h1").text == "Notes without front matter"
@@ -396,6 +411,31 @@ def test_sitemap_and_robots(built, tmp_path):
     assert "Sitemap: https://example.com/preview/sitemap.xml" in hosted.files["robots.txt"].decode("utf-8")
     canonical = page(hosted, "pricing/").find("link", rel="canonical")
     assert canonical.attrs["href"] == "https://example.com/preview/pricing/"
+
+
+def test_every_page_carries_what_a_link_preview_reads(built, tmp_path):
+    _out, result = built
+    for path in result.pages:
+        head = page(result, path).find("head")
+        title = head.find("title").text
+        assert head.find("meta", property="og:title").attrs["content"] == title, path
+        assert head.find("meta", property="og:type").attrs["content"] == "website", path
+        assert head.find("meta", name="twitter:card").attrs["content"] == "summary", path
+        description = head.find("meta", name="description")
+        shared = head.find("meta", property="og:description")
+        assert (description is None) == (shared is None), path
+        if description is not None:
+            assert shared.attrs["content"] == description.attrs["content"], path
+        # Without a host there is no full address to give, and a bare path is not one.
+        assert head.find("meta", property="og:url") is None, path
+        assert head.find("link", rel="canonical") is None, path
+    hosted = lib.build(tmp_path, write=False, base_url="/preview/", site_url="https://example.com")
+    assert sorted(hosted.pages) == sorted(result.pages)
+    for path in hosted.pages:
+        head = page(hosted, path).find("head")
+        address = "https://example.com/preview/" + path
+        assert head.find("link", rel="canonical").attrs["href"] == address, path
+        assert head.find("meta", property="og:url").attrs["content"] == address, path
 
 
 def test_not_found_page(built):
