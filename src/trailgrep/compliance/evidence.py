@@ -13,9 +13,11 @@ Every item ends in one of five states, and the report shows which:
                     connected
     partial         it ran, and its query stopped before it had read every matching event
                     (the scan limit, a read of the engine that stopped early, segments
-                    left out because their publication could not be verified). Its rows
+                    left out because their publication could not be verified), or the
+                    source of a platform item knows of rows that it could not read
+                    (changes whose audit events still wait to be indexed). Its rows
                     are a lower bound, and no rows does not mean that nothing matches.
-                    The note says why, in the query's own words
+                    The note says why, in the query's or the source's own words
     not_collected   the account that built the report may not read this, or the part of
                     the product that holds it is not running. The note says what is needed
     error           it could not be run. The note says why
@@ -96,6 +98,13 @@ _PARTIAL_ROWS = ("Partial: the query did not read every matching event, so these
                  "lower bound and some may be missing.")
 _PARTIAL_NO_ROWS = ("Partial: the query did not read every matching event. It found no rows "
                     "in the part it read, which does not mean that nothing matches.")
+#: The same two for a platform item whose source says that it could not read every row.
+_SOURCE_ROWS = ("Partial: this table does not hold every row that belongs in it, so its "
+                "rows are a lower bound and some may be missing.")
+_SOURCE_NO_ROWS = ("Partial: this table does not hold every row that belongs in it. It has "
+                   "no rows, which does not mean that there are none.")
+#: How the note of a platform item that was cut at its limit names the rows it had.
+_THERE_ARE, _COULD_READ = "there are", "the source could read"
 _NO_EVENTS = "No matching events were found for the period in the logs this account may read."
 _NOT_CHECKED = ("No matching events were found in the logs this account may read. Whether "
                 "a source for this item is connected was not checked: %s. The activity "
@@ -374,10 +383,16 @@ def _platform_item(app: Any, request: Any, item: Mapping[str, Any],
             out["status"] = "partial"
             out["meta"] = _said(stopped[0])
             notes.insert(0, _partial_note(stopped[0], bool(out["rows"])))
+        elif table.get("incomplete"):
+            # The source knows of rows that it could not read, and says which in its
+            # note: changes whose audit events still wait to be indexed.
+            out["status"] = "partial"
+            notes.insert(0, _SOURCE_ROWS if out["rows"] else _SOURCE_NO_ROWS)
         else:
             out["status"] = "collected" if out["rows"] else "empty"
         if out["truncated"]:
-            notes.append(_cut_note(item["limit"], len(rows), bool(stopped), "there are"))
+            notes.append(_cut_note(item["limit"], len(rows), False,
+                                   _COULD_READ if out["status"] == "partial" else _THERE_ARE))
         out["note"] = " ".join(note for note in notes if note)
     except Exception as err:  # noqa: BLE001 - the reason goes into the report
         _failed(app, err, out)

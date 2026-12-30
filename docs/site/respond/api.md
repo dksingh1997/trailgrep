@@ -408,6 +408,8 @@ One entry of `steps`:
 |---|---|
 | `status` | `pending`, `awaiting_approval`, `running`, `succeeded`, `failed` or `skipped` |
 | `attempts` | How many times the step was tried |
+| `started_at` | When the step was started the last time |
+| `first_started_at` | When the step was started the first time. It differs from `started_at` only when the step was repeated after the server was restarted. It is missing until the step starts |
 | `summary` | What the step does, in a sentence, with the values of this run |
 | `requests` | Every request of the step with secrets masked. `sent` says whether it left the server, and `status` is the answer's status code |
 | `error` | Why the step failed. Text from the other side is masked and cut short |
@@ -444,7 +446,11 @@ only.
 
 When the playbook asks for more than one approval, each must come from a different
 person. A second approval by someone who already approved, or through a key that leads
-back to them, is refused with 403 and `"reason": "already_approved"`.
+back to them, is refused with 403 and `"reason": "already_approved"`. This also holds
+when the two arrive at the same moment: the same click sent twice, a session and a key
+of one person, or two server processes that share the data directory. Who has approved
+is looked at again in the write that counts the approval, so one of the two is counted
+and the other is refused, and the run keeps waiting for someone else.
 
 A run that waited longer than the approval expiry cannot be approved. The call answers
 409 `run_expired`, and the run is `expired` from then on, even when the timer had not

@@ -193,9 +193,31 @@ store.ack_audit([event["id"] for event in events])
 - Delivery is at least once. If indexing fails, or the process stops between the two
   calls, the events stay in the outbox and are drained again. The `event_id` lets the
   indexer drop a repeat.
+- The server's own background task does drop it. Before the built-in search engine
+  makes a batch part of `_audit`, the task writes the request down in the metadata
+  store, and it asks the engine about every such request before it sends anything. So
+  an event is in `_audit` once, also after a stop, a kill, or when a second server
+  takes the work over. [System indexes](../system-indexes/index.md#limits) says what
+  holds with another engine.
 - `store.audit_backlog()` returns the number of events waiting. A number that keeps
   growing means the background task is not running.
 - Until an event is indexed, it exists only in `trailgrep.db`.
+
+### Reading events that still wait
+
+`GET /v1/audit` reads both places: the events that still wait in the outbox and the
+`_audit` index. It starts with the newest event, so a change made a second ago is on the
+first page whether or not it is indexed yet.
+
+- `truncated` says that older events match, or may. To read everything, follow `next`
+  until `truncated` is false. A page can hold no event and still have a `next`.
+- One read looks at 20,000 waiting events at most. `TRAILGREP_AUDIT_OUTBOX_SCAN` changes
+  that number, from 100 to 1,000,000; it is read when the server starts. When more
+  events wait and the page is not full yet, `note` says so and `next` goes on where the
+  look stopped. This only happens when the background task is far behind and the filters
+  match few of the waiting events.
+- A query of `_index=_audit` reads the index only. It shows an event once the background
+  task has moved it.
 
 ## What is not recorded here
 

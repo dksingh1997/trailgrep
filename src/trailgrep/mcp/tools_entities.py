@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 from trailgrep.core.tokenize import tokenize
 from trailgrep.entities import KIND_LABELS, KINDS, match_filter, resolve
 from trailgrep.entities import manager as _manager
+from trailgrep.query.predicate import rfc3339_micros
 
 from .common import END, START, bounded, field_ref, quote, records
 from .registry import ToolError, tool
@@ -296,6 +297,17 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     return fitted
 
 
+def _edge(rows: Any, name: str, pick: Any) -> Optional[str]:
+    """The earliest (`pick` is `min`) or latest (`max`) of the rows' `name`, by the
+    instant and as the engine printed it. The engine cuts a fraction after its last
+    digit that is not zero, so as text a whole second reads later than its fractions."""
+    timed = [(micros, text) for micros, text in
+             ((rfc3339_micros(text), text) for text in
+              (str(row.get(name)) for row in rows if row.get(name)))
+             if micros is not None]
+    return pick(timed)[1] if timed else None
+
+
 @tool(
     "first_last_seen",
     title="First and last time a value was seen",
@@ -344,8 +356,8 @@ def first_last_seen(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["note"] = ("Not seen in this range. That does not prove it was never seen: "
                        "widen start to check older data.")
         return out
-    out["first_seen"] = min(str(row.get("first_seen")) for row in rows if row.get("first_seen"))
-    out["last_seen"] = max(str(row.get("last_seen")) for row in rows if row.get("last_seen"))
+    out["first_seen"] = _edge(rows, "first_seen", min)
+    out["last_seen"] = _edge(rows, "last_seen", max)
     out["by_source_type"] = [{"type": row.get("_type"), "events": row.get("events"),
                               "first_seen": row.get("first_seen"),
                               "last_seen": row.get("last_seen")} for row in rows]

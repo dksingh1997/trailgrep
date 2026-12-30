@@ -205,6 +205,11 @@ query item, `meta` holds what the query said about its result: `partial`, `appro
 every matching event has the `status` `partial`, whatever rows it has; see "Evidence
 made from part of the events" in [Compliance evidence](index.md).
 
+`truncated` says one thing: the item's limit cut the table, and `total_rows` says how
+many rows there were. A table that lacks rows for another reason is `partial`: for the
+tables of rule changes and of access changes, some changes still wait to be indexed, or
+the search of the audit index stopped early. The `note` says which.
+
 A query item also says whether the logs it reads are there at all. See "No events or
 no logs" in [Compliance evidence](index.md) for what the values mean:
 

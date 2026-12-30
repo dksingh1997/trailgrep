@@ -7,7 +7,8 @@
 
 import { h, debounce } from "../../lib/dom.js";
 import { formatNumber, plural } from "../../lib/format.js";
-import { badge, button, checkbox, emptyState, input, table } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, checkbox, emptyState, input, listCut, table } from "../../components/index.js";
 import { loadFailure, noAccess, patchedQuery, stateSlot, timeAgo } from "../alerts/kit.js";
 import { openTable, refreshBadge } from "./tabledetail.js";
 import { KEY_TYPE_WORDS, feedDialog, uploadDialog } from "./uploads.js";
@@ -45,6 +46,8 @@ export function lookupsView(context, options) {
   let key = JSON.stringify(filters);
   let rows = [];
   let tableEl = null;
+  // What was read of the list (lib/listing.js): whether `rows` is all of it.
+  let read = null;
   let opened = null; // {name, panel}
   let leaving = false;
 
@@ -114,13 +117,15 @@ export function lookupsView(context, options) {
     }
     if (!tableEl) tableEl = table({ columns, rows, label: feeds ? "Feeds" : "Lookup tables", onRowClick: (row) => show(row.name, true) });
     else tableEl.setRows(rows);
-    slot.show(tableEl);
+    slot.show(listCut(read, "table", "tables", { onMore: () => load(read) }), tableEl);
   }
 
-  async function load() {
+  // `from`: what Load more goes on from.
+  async function load(from) {
     slot.loading();
     try {
-      const page = await ctx.api.listLookupTables(tableParams(filters, feeds), { cancelKey: "library-tables" });
+      const page = await everyPage((query) => ctx.api.listLookupTables(query, { cancelKey: "library-tables" }), { query: tableParams(filters, feeds), from: from && from.cursor ? from : null });
+      read = page;
       const items = (page && page.items) || [];
       rows = feeds ? items.filter((item) => item.refresh && item.refresh.url) : items;
       draw();

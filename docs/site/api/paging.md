@@ -124,7 +124,7 @@ def read_all(base, path, key, params=""):
 |---|---|
 | `GET /v1/dashboards`, `GET /v1/saved-queries`, `GET /v1/reports`, `GET /v1/playbooks` | Also take `offset`, a count of items to skip. `next` is the following offset |
 | `GET /v1/query/jobs/{id}` | Pages the rows of a finished job with `offset` and `limit`; the default page is 100 rows and the maximum 10,000 |
-| `GET /v1/audit` | Pages with `cursor`. The answer also carries `truncated`, `sources` and `note`, which say where the events were read from |
+| `GET /v1/audit` | Pages with `cursor`. The answer also carries `truncated`, `sources` and `note`, which say where the events were read from. Read until `truncated` is false: a page can hold no event and still have a `next` |
 | `POST /v1/query` | Not paged. A query returns up to its `limit`; for more rows, start a job or export. See [Query and analysis](../query/index.md) |
 | `GET /v1/dashboards/builtin`, `GET /v1/rule-packs`, `GET /v1/health/sources` | Return everything in one answer with `"next": null` |
 

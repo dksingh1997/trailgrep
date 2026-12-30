@@ -145,7 +145,9 @@ has to check too many events one by one, a read of the engine can stop early, an
 segments whose publication cannot be verified are left out. An item made from such a
 read is `partial`. It is never `empty`, because rows that the query did not reach may
 match, and never `collected`, because its counts are a lower bound. This holds for the
-items that read Trailgrep's own audit trail too.
+items that read Trailgrep's own audit trail too, and there for one more reason: a change
+whose audit event still waits to be indexed is not in the table yet, and the table
+knows how many such changes there are.
 
 The note of a partial item says what the part that was read means for it, and gives
 the reason in the query's own words:
@@ -328,6 +330,12 @@ under them how many rows there were and how many the other formats hold.
   another limit (at most 1000). A cut table is marked `truncated`, `total_rows` says how
   many rows there were, and the note gives both numbers: `Only the first 200 rows are
   shown, of the 1,250 the query returned.`
+- The tables of rule changes and of access changes read the audit index and keep at most
+  1000 rows; a cut table is marked `truncated`. A change whose audit event still waits to
+  be indexed is not in them yet. The note of the table then says how many such changes
+  there are, and the item is `partial`, with rows or without, as it is when the search
+  of the audit index stopped early. Build the report again once the `sysindex` service
+  has caught up (see [Audit log](../admin/audit.md)).
 - The event names in the queries follow each vendor's audit log as mapped by the sources
   that ship with Trailgrep. A source you mapped yourself is covered only when it fills the
   same `ecs.*` fields.

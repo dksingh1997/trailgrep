@@ -38,7 +38,7 @@ curl \
 
 ## GET /readyz
 
-Readiness for load balancers and container probes. Ready when the database opens and the search engine answers its health call, each within two seconds. Otherwise the answer is 503 with one word, `database` or `engine`. It needs no sign-in and says nothing else, and a hung engine holds it no longer than those two seconds.
+Readiness for load balancers and container probes. Ready when the database opens and the search engine answers its health call, each within its bound: two seconds, or what `TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS` say. Otherwise the answer is 503 with one word, `database` or `engine`. It needs no sign-in and says nothing else, a hung engine holds it no longer than the bound, and a process of every role answers it, a worker too.
 
 - Permission: Public.
 

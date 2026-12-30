@@ -284,21 +284,37 @@ def propose_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                  "again. explain_query shows how the query was read.")
     doc.setdefault("author", "AI agent through MCP (%s)"
                    % (getattr(ctx.principal, "username", None) or ctx.owner))
+    # The tests above took a while. The write names the version that was read before
+    # them, so the store refuses it when the rule was promoted, paused, changed or
+    # deleted meanwhile, and a create is refused when the id was taken meanwhile: the
+    # staging rule that was looked at is the only thing this tool ever writes over.
     try:
         if existing is None:
-            store.create("rules", doc, actor=ctx.principal)
+            saved = store.create("rules", doc, actor=ctx.principal)
         else:
-            store.update("rules", rule_id, doc, actor=ctx.principal)
+            saved = store.update("rules", rule_id, doc, version=existing.version,
+                                 actor=ctx.principal)
     except Exception as err:  # noqa: BLE001 - the store's validation and conflict errors
         if getattr(err, "status", 500) >= 500:
             raise
+        if getattr(err, "code", None) in ("version_conflict", "duplicate", "not_found"):
+            raise ToolError("The rule %s was created, changed or deleted by someone else "
+                            "while this proposal was being tested. Nothing was changed."
+                            % rule_id, code="conflict",
+                            hint="Read it with get_rule. If it is still in staging and you "
+                                 "still want to replace it, propose again; otherwise "
+                                 "propose your version under a new id.")
         raise ToolError("The store refused the rule: %s" % (err,), code="invalid_rule",
                         hint="Fix the named field and propose again.")
-    saved = store.find("rules", rule_id)
+    # What the write stored, as the store read it back inside that write. A promotion
+    # that lands right after it is somebody's decision and is left alone.
+    if getattr(saved, "body", None) is None:
+        saved = store.find("rules", rule_id)       # a store that does not answer its writes
     if saved is None or (saved.body or {}).get("status") != STAGING:
         # Never leave anything behind that is not in staging.
         if saved is not None and existing is None:
-            store.delete("rules", rule_id, actor=ctx.principal)
+            store.delete("rules", rule_id, version=getattr(saved, "version", None),
+                         actor=ctx.principal)
         raise ToolError("The rule could not be saved in staging.", code="not_saved",
                         hint="Tell a person; nothing was changed.")
     out = {"saved": True, "rule_id": rule_id, "status": STAGING,
