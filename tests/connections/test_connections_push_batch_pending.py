@@ -256,6 +256,23 @@ def test_a_file_of_a_refused_request_that_cannot_be_removed_is_not_indexed(
     assert numbers(app, svc, clock) == list(range(12))
 
 
+def test_a_store_that_cannot_be_reached_at_all_refuses_the_request_as_before(
+        app, api, svc, clock, push, monkeypatch):
+    made, path, headers = push
+    body = batch(events=3, pad=100)
+
+    def down():
+        raise OSError(errno.ENOSPC, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(svc.clients, "system_store", down)
+        refused = api("POST", path, body=body, headers=headers)
+    assert refused.status == 503, refused.json_body()
+    assert "none were accepted" in refused.json_body()["error"]["message"]
+    assert svc.state.pending(made["id"], 1000) == []
+    assert api("POST", path, body=body, headers=headers).status == 200
+    assert numbers(app, svc, clock) == list(range(3))
+
+
 # -- the list itself -----------------------------------------------------------------------
 
 

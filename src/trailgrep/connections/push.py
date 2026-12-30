@@ -208,10 +208,11 @@ class Receivers(object):
                 if isinstance(record, dict) and record]
         if not kept:
             return 0
-        store = Written(svc.clients.system_store())
+        store: Any = None
         try:
             # A buffer of its own: when the store refuses the write nothing stays
             # behind, so the sender's retry cannot double the events.
+            store = Written(svc.clients.system_store())
             buffer = PushBuffer(store, collect_prefix(collect.id),
                                 source_type, max_bytes=MAX_BYTES, max_age=NEVER,
                                 clock=svc.now)
@@ -223,7 +224,7 @@ class Receivers(object):
         except Exception as err:  # noqa: BLE001 - the sender is told to send again
             # None of its buffer files is on the list (`add_pending` takes all or
             # none), and none is left for a backfill to read as events that came.
-            left = store.remove()
+            left = store.remove() if store is not None else []
             svc.app.log("connections: push to %s could not be stored: %s: %s%s"
                         % (connection.id, type(err).__name__, err,
                            ". %d buffer file(s) of it could not be removed and are not "
