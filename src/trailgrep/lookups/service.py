@@ -584,7 +584,32 @@ class LookupService(object):
         body["updated_by"] = actor_dict(actor)["id"]
         body["updated_at"] = self._stamp()
         self._sync_file_meta(name, body)
-        return self._public(self._replace(name, record, body, actor))
+        try:
+            saved = self._replace(name, record, body, actor)
+        except LookupsError:
+            # The record is not the one that was read, so this change is not made. Its
+            # options are in the table's folder already: they are taken out again, or
+            # the folder would hold options that no record has, and ingest would use
+            # them.
+            self._options_of_the_record(name)
+            raise
+        return self._public(saved)
+
+    def _options_of_the_record(self, name: str) -> None:
+        """Put the options in the table's folder back in step with the record as it is
+        stored now, after a change of options whose record was refused. The gate of the
+        table is held. Should this fail, the reason is logged and the refusal stays the
+        answer; `reconcile` then finds the two apart, and the record takes the options
+        of the folder as after any change that was cut off between the two."""
+        try:
+            record = self._record(name)
+            if record is not None:
+                self._sync_file_meta(name, record.body)
+        except Exception as err:  # noqa: BLE001 - the refusal is what the caller gets
+            if self.log is not None:
+                self.log("lookups: the options of %s in its folder could not be put back "
+                         "after a change that was refused: %s: %s"
+                         % (name, type(err).__name__, err))
 
     def _need(self, name: Any) -> Any:
         """The record of an uploaded table, or the right refusal."""
@@ -864,6 +889,12 @@ class LookupService(object):
         without its record (a crash in between, or a feed that writes tables into the same
         folder) gets or updates its record. Returns how many records changed.
 
+        The same for the key column, the key type and the description of a table whose
+        content is the record's: where the folder says something else (a change of the
+        options that was cut off between the folder and the record, or a feed that put
+        the same rows with its own options), the record takes what the folder says. It
+        stays the same version of the table: there is nothing new to roll back from.
+
         With `only`, just the table of that name. A writer that has replaced a table's
         file (a threat feed refresh) calls this before it returns, so that queries and
         rules read the new rows at once and not after the next tick."""
@@ -884,6 +915,14 @@ class LookupService(object):
                     record = self._record(info.name)
                     if record is not None \
                             and record.body.get("content_version") == info.version:
+                        options = {"key_column": info.key_column, "key_type": info.key_type,
+                                   "description": info.description}
+                        if any(record.body.get(key) != value
+                               for key, value in options.items()):
+                            self._replace(info.name, record, dict(
+                                record.body, updated_by=actor_dict(None)["id"],
+                                updated_at=self._stamp(), **options), None)
+                            done += 1
                         continue
                     old = record.body if record is not None else None
                     self._save(info.name, record, self._body(

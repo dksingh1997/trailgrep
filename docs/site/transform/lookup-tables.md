@@ -231,6 +231,21 @@ A request to the API that does not get `.lock` in time is answered with 503
 so send it again. A threat feed that does not get it in time has failed that refresh
 with the reason, its table is as it was, and it is fetched again in the next round.
 
+The server keeps the key column, the key type and the description of a table in two
+places. Its own record of the table holds them for the API and for queries. The
+table's folder holds them for the steps that run at ingest. The server keeps the two
+equal:
+
+- A change of these options through the API writes the folder first and the record
+  after it. If the record cannot be written, the request is answered with 409
+  `lookup_table_changed` and the folder gets the options of the record back.
+- If a server stops between the two, or a program of your own changes the options
+  with `store.update` or `store.put`, the record takes the options of the folder the
+  next time the server looks at the table files. It looks when it starts, every 60
+  seconds, and after each refresh of a threat feed. A threat feed writes its own
+  three options at every refresh, so options that you set on a feed's table through
+  the API last until the feed is refreshed.
+
 A step that names a table with `table` follows replacements while ingest runs. It asks
 the store at most once every 30 seconds, so a new version is in use within about 30
 seconds. If the table is deleted or the new file becomes unreadable, the step continues
