@@ -640,6 +640,18 @@ minute then writes the event:
 - its actor is the one who asked, without the address and the session of the request;
 - it is written once, whichever server process writes it.
 
+The check does not write it at once. It cannot see whether the request is still at
+work, in its own process or in another one on the same data directory, so it leaves
+the event to the request for 3 minutes from the moment the deletion was asked for. A
+deletion that the engine has finished in that time is `applied` before its
+`events.delete` is written: `events.delete_applied` then comes first in the audit log,
+and `asked_at` says when the deletion was asked for. Set
+`TRAILGREP_DELETION_AUDIT_WAIT_SECONDS` (0 to 86400; with 0 the next check writes the
+event) to change the 3 minutes. They are the longest a request takes with the other
+settings as they come, and a minute, so raise them together with
+`TRAILGREP_INDEX_GATE_WAIT_SECONDS`. A request that takes longer than the wait still
+leaves one event: it finds the event of the check and writes none.
+
 A request that made the deletion and could not write its audit event is answered 201,
 not 500: the events are hidden and the engine has the request. `events.delete_applied`
 is written together with the end of the deletion, in one change of the store. A

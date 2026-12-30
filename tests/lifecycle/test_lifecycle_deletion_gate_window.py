@@ -302,8 +302,9 @@ def test_a_deletion_a_check_ended_stays_ended_when_its_request_gives_up(
         % (item["state"], item["note"]))
     assert item["note"] == "The index was deleted, and its events with it."
     assert [entry["action"] for entry in app.audit_log].count("events.delete_applied") == 1
-    life.deletions.tick()
-    [event] = asked(app)                    # who asked for it is still told, by the check
+    # Who asked for it is still told, by a check, once the request has had its time.
+    life.deletions.tick(app.now() + deletions.AUDIT_WAIT_SECONDS)
+    [event] = asked(app)
     assert event["detail"]["reason"] == REASON and event["detail"]["recovered"] is True
 
 
@@ -394,13 +395,24 @@ import os
 import sys
 import time
 
-folder = sys.argv[1]
+mode, folder = sys.argv[1], sys.argv[2]
 
 from trailgrep import lifecycle
-from trailgrep.api.testing import FakeApp
+from trailgrep.api import Router
+from trailgrep.api.routes import indexes, query
+from trailgrep.api.routes import lifecycle as lifecycle_routes
+from trailgrep.api.testing import FakeApp, call
 from trailgrep.engine.chunk.engine import ChunkEngine
 
 READY, GO = os.path.join(folder, "ready"), os.path.join(folder, "go")
+URL = "/v1/indexes/main/deletions"
+
+
+def data(response):
+    body = response.body
+    if not isinstance(body, (bytes, bytearray)):
+        body = b"".join(body)
+    return json.loads(body.decode("utf-8"))
 
 
 def stand_still():
@@ -428,22 +440,34 @@ def delete_matching(*args, **kwargs):
 
 
 engine.delete_matching = delete_matching
-counts = lifecycle.get(app).tick()["deletions"]
-print(json.dumps({"deletions": counts,
-                  "asked": [event["detail"] for event in app.audit_log
-                            if event["action"] == "events.delete"]}))
+if mode == "check":
+    out = {"deletions": lifecycle.get(app).tick()["deletions"]}
+else:
+    router = Router()
+    for module in (query, indexes, lifecycle_routes):
+        module.register(router)
+    body = {"query": "user.name=alice"}
+    preview = data(call(app, router, "POST", URL, dict(body, dry_run=True)))
+    answer = call(app, router, "POST", URL, dict(body, reason="Erasure request of alice",
+                                                 confirm=preview["count"]))
+    out = {"status": answer.status, "opstamp": data(answer).get("opstamp")}
+out["asked"] = [event["detail"] for event in app.audit_log
+                if event["action"] == "events.delete"]
+print(json.dumps(out))
 engine.close()
 '''
 
 
 class Other(object):
-    """The check of a second process, standing in its delete request."""
+    """A second process, standing in the delete request it sends to the engine: its
+    periodic check (`check`), or a request for the deletion of the events of alice
+    (`request`)."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, mode="check"):
         self.folder = str(folder)
         env = dict(os.environ, PYTHONPATH=SOURCE, PYTHONDONTWRITEBYTECODE="1")
         self.process = subprocess.Popen(
-            [sys.executable, "-B", "-c", CHILD, self.folder], env=env,
+            [sys.executable, "-B", "-c", CHILD, mode, self.folder], env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         limit = time.time() + PATIENCE
         while not os.path.exists(os.path.join(self.folder, "ready")):
@@ -500,5 +524,8 @@ def test_a_request_here_that_gives_up_while_another_process_sends_keeps_its_dele
         "sent its delete request" % (answer.status, states))
     assert here.tick() == {"applied": 1, "requeued": 0, "pending": 0}
     assert here.visible("alice") == 0 and here.visible("bob") == 2
-    events = asked(here.app) + said["asked"]
-    assert len(events) == 1, "the deletion has %d audit events" % len(events)
+    # The check of the other process left the audit event to the request, which was
+    # at work: the one event is the one of the request.
+    assert said["asked"] == []
+    [event] = asked(here.app)
+    assert event["detail"]["sent_by_check"] is True and "recovered" not in event["detail"]

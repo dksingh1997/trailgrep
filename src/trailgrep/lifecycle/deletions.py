@@ -99,10 +99,18 @@ writes the event such a deletion owes, from what the deletion keeps about who as
 are one transaction of the store, so it is written once, whoever writes it. A deletion
 that failed before anything was hidden or sent owes nothing: its request is answered
 with the error.
+
+A check cannot see whether the request of a deletion is still at work: it may run in
+another process on the same data directory. An event it wrote for a request that was
+only on its way would say `recovered` for a deletion nothing went wrong with, and
+would lack the address and the session of the request. So a check leaves the event to
+the request for `AUDIT_WAIT_SECONDS` from the moment the deletion was asked for
+(`asked_epoch`), which is longer than a request takes, and writes it after that.
 """
 
 import contextlib
 import dataclasses
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
@@ -116,7 +124,8 @@ from ..store.records import actor_dict, new_id
 from . import holds
 from .querytext import TIME_STYLES, Untranslatable, bounded, to_text
 
-__all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts", "waiting"]
+__all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts", "waiting",
+           "AUDIT_WAIT_VARIABLE", "DEFAULT_AUDIT_WAIT_SECONDS", "AUDIT_WAIT_SECONDS"]
 
 SETTING = "lifecycle.deletions"
 FIELDS = ("query", "start", "end", "reason", "dry_run", "confirm")
@@ -149,6 +158,34 @@ _UNRESOLVED = (ast.Subquery, ast.InSet, ast.TableVar, ast.Var, ast.ToScalar)
 _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined with and, "
           "or and not, for example user.email=\"alice@example.com\".")
 
+
+#: How long a check leaves the audit event of a deletion to the request that asked for
+#: it, counted from the moment the deletion was asked for. The default is the longest a
+#: request takes from there with the settings as they come, and a minute: three writes
+#: of the store that wait up to 10 seconds each for another writer, the wait for the
+#: gate of the index (30 seconds, `holds.GATE_WAIT_SECONDS`) and the answer of the
+#: engine (60 seconds). Nothing but the word `recovered` depends on it: the event is
+#: written once whoever writes it, so a request that takes longer finds it written.
+AUDIT_WAIT_VARIABLE = "TRAILGREP_DELETION_AUDIT_WAIT_SECONDS"
+DEFAULT_AUDIT_WAIT_SECONDS = 180.0
+AUDIT_WAIT_MOST = 86400.0
+
+
+def _audit_wait_seconds() -> float:
+    """`TRAILGREP_DELETION_AUDIT_WAIT_SECONDS`, read once when the program starts: from
+    0 (the next check writes the event) to a day; the default when it is not set or is
+    no number."""
+    text = os.environ.get(AUDIT_WAIT_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_AUDIT_WAIT_SECONDS
+    except ValueError:
+        found = DEFAULT_AUDIT_WAIT_SECONDS
+    if found != found:
+        found = DEFAULT_AUDIT_WAIT_SECONDS
+    return max(0.0, min(found, AUDIT_WAIT_MOST))
+
+
+AUDIT_WAIT_SECONDS = _audit_wait_seconds()  # type: float
 
 #: What a deletion keeps of the actor who asked for it, for an audit event that is
 #: written late. The address and the session of the request are left out: the late event
@@ -241,6 +278,18 @@ def _whole_index(request: Any, public: str) -> None:
                         "filter or masked fields), so you cannot delete events from it or "
                         "preview a deletion. Ask someone whose role reads the whole index."
                         % public, index=public)
+
+
+def _left_to_its_request(item: Dict[str, Any], now: float) -> bool:
+    """True while the request that asked for the deletion may still be at work and
+    write the audit event itself: the deletion was asked for less than
+    `AUDIT_WAIT_SECONDS` ago. A deletion that does not say when it was asked for (an
+    older version stored it) and one that was asked for after `now` (the clock was
+    set back) are not waited for: how long that would be is not known."""
+    asked = item.get("asked_epoch")
+    if isinstance(asked, bool) or not isinstance(asked, (int, float)):
+        return False
+    return 0 <= now - asked < AUDIT_WAIT_SECONDS
 
 
 def _refused(err: BaseException) -> bool:
@@ -337,7 +386,7 @@ def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
     shown = dict(item)
     for private in ("exclusion", "start_epoch", "end_epoch", "engine_index", "index_uid",
-                    "attempt_epoch", "audit_owed", "asked_by", TAKEN):
+                    "attempt_epoch", "audit_owed", "asked_by", "asked_epoch", TAKEN):
         shown.pop(private, None)
     return shown
 
@@ -783,8 +832,9 @@ class Deletions(object):
                 "applied_at": None, "note": None, "attempts": 0, "stuck": False,
                 "index_uid": _uid_of(app.engine, engine_name),
                 # Stored with the deletion: from here on it goes on without this
-                # request, and `tick` writes the audit event if the request does not.
-                "audit_owed": True,
+                # request, and `tick` writes the audit event if the request does not,
+                # once the request has had its time (`AUDIT_WAIT_SECONDS`).
+                "audit_owed": True, "asked_epoch": now,
                 "asked_by": {key: actor[key] for key in ASKER_KEYS
                              if actor.get(key) is not None}}
         self._making.add(item["id"])
@@ -950,12 +1000,15 @@ class Deletions(object):
                     % (item.get("id"), type(err).__name__, err))
             return False
 
-    def _late(self, items: List[Dict[str, Any]]) -> None:
+    def _late(self, items: List[Dict[str, Any]], now: float) -> None:
         """Write the audit event of every deletion that still owes it: its request was
         cut short after the deletion was stored, or could not write the audit log. The
-        request that is at work on a deletion in this process writes its own."""
+        request that is at work on a deletion in this process writes its own, and so
+        does one in another process, which is not seen from here: a deletion is left
+        to its request until that has had its time (`_left_to_its_request`)."""
         for item in items:
-            if item.get("audit_owed") is not True or item.get("id") in self._making:
+            if item.get("audit_owed") is not True or item.get("id") in self._making \
+                    or _left_to_its_request(item, now):
                 continue
             asked = item.get("asked_by")
             who = _Asker(asked) if isinstance(asked, dict) and asked.get("id") else _system()
@@ -974,7 +1027,7 @@ class Deletions(object):
         out = {"applied": 0, "requeued": 0, "pending": 0}
         moment = self.app.now() if now is None else now
         items = self.items(fresh=True)
-        self._late(items)
+        self._late(items, moment)
         for item in items:
             if item.get("state") != "pending":
                 continue
