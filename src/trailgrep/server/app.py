@@ -1033,6 +1033,27 @@ class App(object):
         for entry in reversed(self.service_entries):
             if not callable(getattr(entry.service, "start", None)):
                 self._call(entry, "stop")
+        self._keep_usage()
+
+    def _keep_usage(self) -> None:
+        """Write the usage events that still wait in memory to the store, where the
+        `sysindex` service of the server that runs next finds them. They wait there
+        only in a process that has no such service to take them. Never raises."""
+        events = self.drain_usage(MAX_USAGE_BACKLOG)
+        if not events:
+            return
+        kept = 0
+        try:
+            from trailgrep.sysindex.service import keep_usage
+            kept = keep_usage(self.store, events, self.now())
+        except Exception as err:  # noqa: BLE001 - a stop goes on
+            self.log("usage events that waited in memory were not kept: %s: %s"
+                     % (type(err).__name__, err))
+        lost = len(events) - kept
+        if lost > 0:
+            self.metrics.inc("trailgrep_usage_events_lost_total", None, lost)
+            self.log("%d usage events that waited in memory were lost when the server "
+                     "stopped" % lost)
 
     def close(self) -> None:
         self.stop()

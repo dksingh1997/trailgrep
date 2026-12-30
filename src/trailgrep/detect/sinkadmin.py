@@ -61,8 +61,13 @@ def _routes(body: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def sink_view(record: Any, deliveries: Optional[List[Dict[str, Any]]] = None,
-              now: Optional[float] = None, breaker: Optional[str] = None) -> Dict[str, Any]:
-    """A stored sink (secrets already redacted by the store) with its delivery health."""
+              now: Optional[float] = None, breaker: Optional[str] = None,
+              counts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A stored sink (secrets already redacted by the store) with its delivery health.
+
+    counts: `delivery_counts` of the detection store for this sink, made over every
+    delivery to it. Without them the health is worked out from `deliveries`, which is
+    then all the caller has."""
     body = dict(record.body)
     out = dict(body)
     out["id"] = record.id
@@ -87,6 +92,10 @@ def sink_view(record: Any, deliveries: Optional[List[Dict[str, Any]]] = None,
         if status in ("delivered", "failed") and (
                 newest is None or (moment or 0) >= (epoch(newest.get("time")) or 0)):
             newest = item
+    if counts is not None:
+        last_ok, last_error_at = counts["last_delivered_at"], counts["last_failed_at"]
+        last_error, failures = counts["last_error"], counts["failures"]
+        newest = {"status": counts["newest"]} if counts["newest"] else None
     if not out["enabled"]:
         status = "disabled"
     elif breaker in ("open", "half_open") or (newest is not None
@@ -120,14 +129,17 @@ class SinkAdmin(object):
     # -- reading -----------------------------------------------------------------
 
     def _view(self, record: Any) -> Dict[str, Any]:
-        deliveries = self.detections.list_deliveries(sink_id=record.id, limit=200)
+        # Counted by the store over every delivery to this sink, not over the newest few.
+        now = self.now() if self.now else None
+        counts = self.detections.delivery_counts(
+            record.id, since=now - 86400 if now is not None else None)
         breaker = None
         if self.state is not None:
             try:
                 breaker = self.state.breaker_status(record.id)
             except Exception:  # noqa: BLE001
                 breaker = None
-        return sink_view(record, deliveries, self.now() if self.now else None, breaker)
+        return sink_view(record, None, now, breaker, counts=counts)
 
     def list(self) -> List[Dict[str, Any]]:
         return [self._view(record) for record in self.store.list_all("sinks")]

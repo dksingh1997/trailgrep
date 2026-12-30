@@ -143,3 +143,89 @@ def test_the_binding_survives_in_the_database_and_two_processes_agree(store, tmp
     finally:
         one.close()
         two.close()
+
+
+def test_a_rule_that_goes_back_to_an_index_finds_what_it_wrote_down_for_it(store):
+    """One folder, two engines in turn: each index has its own records, and going
+    back to the first one reads nothing a second time."""
+    first, second, state = RecordingEngine(), RecordingEngine(), MemoryFileState()
+    one = runner_for(store, first, state)
+    assert one.bind("r1", "uid-a") is False and one.run_once().events == 6
+    two = runner_for(store, second, state)
+    assert two.bind("r1", "uid-b") is True and two.run_once().events == 6
+
+    back = runner_for(store, first, state)
+    assert back.bind("r1", "uid-a") is False             # known: nothing is set aside
+    assert back.run_once().events == 0
+    again = runner_for(store, second, state)
+    assert again.bind("r1", "uid-b") is False and again.run_once().events == 0
+    assert (first.count(), second.count()) == (6, 6)
+
+
+def test_each_index_gets_what_is_new_to_it_and_a_third_one_gets_everything(store):
+    engines = {uid: RecordingEngine() for uid in ("uid-a", "uid-b", "uid-c")}
+    state = MemoryFileState()
+
+    def run(uid):
+        runner = runner_for(store, engines[uid], state)
+        return runner.bind("r1", uid), runner.run_once().events
+
+    assert run("uid-a") == (False, 6) and run("uid-b") == (True, 6)
+    store.put("trail/object-0003.json.gz", cloudtrail_file([sample_event(90)]))
+    assert run("uid-a") == (False, 1)                    # only the new object
+    assert run("uid-c") == (True, 7)                     # new to the rule: all of them
+    assert run("uid-b") == (False, 1)
+    assert run("uid-a") == (False, 0) and run("uid-c") == (False, 0)
+    assert [engines[uid].count() for uid in sorted(engines)] == [7, 7, 7]
+
+
+def test_an_index_created_anew_never_gets_the_records_of_one_it_was_bound_to(store):
+    """Created now: its records start empty, whatever number the sets on file have."""
+    engine, state = RecordingEngine(), MemoryFileState()
+    for uid in ("uid-a", "uid-b"):
+        runner = runner_for(store, engine, state)
+        runner.bind("r1", uid)
+        assert runner.run_once().events == 6
+    back = runner_for(store, engine, state)
+    assert back.bind("r1", "uid-a") is False and back.run_once().events == 0
+
+    made = runner_for(store, engine, state)              # the index is gone: made anew
+    assert made.bind("r1", None, created=True) is True
+    assert made.bind("r1", "uid-c") is False
+    assert made.run_once().events == 6
+    assert state.get("r1", BINDING_KEY, "").pending["indexes"] == {
+        "uid-a": 0, "uid-b": 1, "uid-c": 2}
+    for uid in ("uid-b", "uid-a", "uid-c"):              # each still finds its own
+        runner = runner_for(store, engine, state)
+        assert runner.bind("r1", uid) is False and runner.run_once().events == 0
+
+
+@pytest.mark.parametrize("indexes", [None, "junk", ["uid-a"], {"uid-a": "x"}, {}],
+                         ids=["a binding of before", "a text", "a list", "no number",
+                              "empty"])
+def test_a_binding_written_before_the_sets_were_kept_apart_is_read(store, indexes):
+    """What an earlier release wrote, and what is damaged: the index written down is
+    known under its number, and anything else is taken as not there."""
+    from trailgrep.ingest.runner import DONE, FileRecord
+    engine, state = RecordingEngine(), MemoryFileState()
+    first = runner_for(store, engine, state)
+    first.bind("r1", "uid-a")
+    assert first.run_once().events == 6
+    pending = {"index_uid": "uid-a", "generation": 0}
+    if indexes is not None:
+        pending["indexes"] = indexes
+    state.put(FileRecord(rule_id="r1", key=BINDING_KEY, etag="", status=DONE,
+                         pending=pending))
+
+    away = runner_for(store, engine, state)
+    assert away.bind("r1", "uid-b") is True and away.run_once().events == 6
+    back = runner_for(store, engine, state)
+    assert back.bind("r1", "uid-a") is False and back.run_once().events == 0
+
+
+def test_an_engine_that_cannot_tell_keeps_the_set_in_use(store):
+    engine, state = RecordingEngine(), MemoryFileState()
+    for uid, events in (("uid-a", 6), ("uid-b", 6), (None, 0), ("uid-b", 0), ("uid-a", 0)):
+        runner = runner_for(store, engine, state)
+        runner.bind("r1", uid)
+        assert runner.run_once().events == events, uid

@@ -85,7 +85,7 @@ curl -X PATCH http://127.0.0.1:8280/v1/alerts/alr_01ma9n5v4rp83aptrpvx1cxr51 \
 | `assignee` | A user name, or `null` to unassign |
 | `note` | Text added to the alert's notes, with you as the author. At most 10,000 characters |
 | `resolution` | How the alert was judged; see below. `verdict` is accepted as another name for it |
-| `case_id` | Link the alert to a [case](cases.md) |
+| `case_id` | Link the alert to a [case](cases.md), or `null` to take it out of the case it is in. Needs `cases:write` as well; see "Alerts and cases" below |
 
 In the server code the call above returned the alert with `"status": "acknowledged"`,
 `"assignee": "root2"`, an `acknowledged_at` time and `"notes_count": 1`.
@@ -165,6 +165,22 @@ An alert belongs to at most one case. Link it by opening a case with the alert, 
 adding it to a case, or by setting `case_id` on the alert. Closing a case does not close
 its alerts, and closing an alert does not change its case; they are separate records
 with separate permissions. See [Cases](cases.md).
+
+The alert's `case_id` and the case's list of alerts are one fact, and the three ways
+write both in one step. Setting `case_id` on an alert puts the alert on the page of
+that case, and `null` takes it off the page of the case it was in. Because that
+changes a case, it needs the permission `cases:write` as well as `alerts:write`; without
+it the answer is 403. The other answers when `case_id` is in a change of an alert:
+
+| Answer | When |
+|---|---|
+| 400 `invalid_alert_change`, `field` `case_id` | There is no case with that id, or none that you may see |
+| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases |
+| 403 `forbidden` | Your role does not allow changing cases; or, with a limited data scope, the alert is in a case that holds more than you may see, so you cannot take it out |
+
+Nothing of the change is kept then: a status or a note sent in the same request is
+not written either. In `PATCH /v1/alerts`, an alert that is in another case is listed
+in `failed` and the others are linked.
 
 ## What does not open an alert
 

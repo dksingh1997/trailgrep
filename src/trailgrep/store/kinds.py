@@ -170,7 +170,9 @@ ALERT_AUDIT_FIELDS = (
     "detection_id", "created_at", "updated_at", "acknowledged_at", "acknowledged_by",
     "closed_at", "closed_by", "resolved_at", "resolved_by", "reopened_at", "reopened_by",
     "reopened_count")
-register(KindSpec("alerts", "alr", "alert", indexed=("status", "rule_id", "severity"),
+# `time` is indexed: lists and counts by time, the per-rule counts of the last days and
+# the suggestions of a case ask for a range of it.
+register(KindSpec("alerts", "alr", "alert", indexed=("status", "rule_id", "severity", "time"),
                   label="rule_name", audit_fields=ALERT_AUDIT_FIELDS))
 register(KindSpec(
     "sinks", "snk", "sink", unique="name",

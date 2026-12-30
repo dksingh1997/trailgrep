@@ -99,6 +99,10 @@ def sysindex_samples(app: Any) -> List[Sample]:
         Sample("trailgrep_sysindex_stalls_total", "counter",
                "Times the writer stopped waiting for a request the engine did not "
                "answer in time.", per_index("stalls")),
+        Sample("trailgrep_sysindex_timeouts_total", "counter",
+               "Times a pass ran out of its total time before everything of a "
+               "built-in index was written; the writing goes on behind it.",
+               per_index("timeouts")),
         Sample("trailgrep_sysindex_dropped_events_total", "counter",
                "Events dropped because the buffer of a built-in index was full.",
                per_index("dropped")),
@@ -247,6 +251,51 @@ def register_collectors(app: Any) -> None:
         ]
 
     metrics.add_collector(delivery, "delivery")
+
+    def intake() -> List[Sample]:
+        # The threads of the syslog intake (`trailgrep.intake.service`), in the process
+        # that runs the listeners. A process that runs none leaves these out.
+        state = getattr(app.services.get("intake"), "state", None)
+        if not callable(state):
+            return []
+        found = state()
+        flusher, listeners = found["flusher"], found["listeners"]
+        samples = []  # type: List[Sample]
+        if flusher["wanted"]:
+            samples += [
+                Sample("trailgrep_intake_flusher_running", "gauge",
+                       "1 while the thread that stores buffered syslog lines runs, 0 "
+                       "while it does not; the lines are then stored every few seconds.",
+                       [({}, 1 if flusher["running"] else 0)]),
+                Sample("trailgrep_intake_flusher_start_failures_total", "counter",
+                       "Tries to start the thread that stores buffered syslog lines "
+                       "that failed.", [({}, flusher["not_started"])]),
+                Sample("trailgrep_intake_flusher_restarts_total", "counter",
+                       "Times the thread that stores buffered syslog lines had ended "
+                       "and another one was started.", [({}, flusher["restarts"])]),
+            ]
+
+        def per_listener(key: str) -> List[Tuple[Dict[str, str], Any]]:
+            return [({"listener": item["id"], "protocol": item["protocol"]},
+                     int(item[key])) for item in listeners]
+
+        if listeners:
+            samples += [
+                Sample("trailgrep_intake_listener_listening", "gauge",
+                       "1 while the port of a syslog listener is open and a thread "
+                       "reads it, 0 while the listener is failed or its thread ended.",
+                       per_listener("listening")),
+                Sample("trailgrep_intake_listener_restarts_total", "counter",
+                       "Times the thread of a syslog listener had ended and was "
+                       "started again.", per_listener("restarts")),
+                Sample("trailgrep_intake_listener_start_failures_total", "counter",
+                       "Tries to start a syslog listener that failed: its port could "
+                       "not be opened, its thread could not be started, or its "
+                       "connection is gone.", per_listener("start_failures")),
+            ]
+        return samples
+
+    metrics.add_collector(intake, "intake")
 
     engine_state = _Cached(app, lambda: _engine_up(app))
 
