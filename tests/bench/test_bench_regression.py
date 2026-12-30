@@ -384,6 +384,34 @@ def test_gate_binds_reports_to_captures_and_the_git_range(tmp_path, defect):
         assert "base includes multiple revisions" in outcome["hard_failures"]
 
 
+@pytest.mark.parametrize("group, number", [("base", 0), ("base", 2), ("candidate", 1),
+                                           ("drills", 0), ("drills", 1)])
+def test_a_report_that_was_changed_after_it_was_sealed_is_no_evidence(tmp_path, group, number):
+    files = dict(base=series(tmp_path), candidate=series(tmp_path, True),
+                 drills=reports(tmp_path))
+    assert gate.compare(**files)["passed"] is True
+    path = files[group][number]
+    sealed = json.loads(path.read_text())
+    label = "%s[%d] missing or invalid capture checksum" % (group, number + 1)
+
+    def refused(report):
+        path.write_text(json.dumps(report))             # as it is: not sealed again
+        outcome = gate.compare(**files)
+        assert outcome["passed"] is False and not outcome["metrics"]
+        assert outcome["hard_failures"][0] == label
+        # Only this report is at fault, and the plan it was the only report of.
+        assert [said for said in outcome["hard_failures"] if "[" in said] == [label]
+
+    # Something the gate does not read: the report is still not the one that was sealed.
+    refused(dict(sealed, operator_note="looked at by hand"))
+    refused({key: value for key, value in sealed.items() if key != "report_sha256"})
+    refused(dict(sealed, report_sha256="0" * 64))
+    refused(dict(sealed, capture_sha256="1" * 64))
+    # Sealed again, it is evidence again: a seal says that nothing changed since.
+    save(path, dict(sealed, operator_note="looked at by hand"))
+    assert gate.compare(**files)["passed"] is True
+
+
 def test_gate_prohibits_tolerance_larger_than_the_published_budget():
     with pytest.raises(ValueError, match="tolerance"):
         gate.compare([], [], [], 99)

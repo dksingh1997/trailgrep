@@ -362,13 +362,14 @@ def a_run():
     return events, [dict(record, client="client1", partial=False, exact=True) for record in answers]
 
 
-def judged(tmp_path, events, answers, logs=None, plan="smoke", only="kill", limits=None):
+def judged(tmp_path, events, answers, logs=None, plan="smoke", only="kill", limits=None,
+           monitor=False, phases=("search", "merge", "sweep")):
     out = tmp_path / "run"
     (out / "logs").mkdir(parents=True)
     (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
     ingest, search = drills.only_kinds(*drills.plan_of(plan, 1), kinds=only)
-    plan = dict(plan=plan, seed=1, only=only, writers=1, readers=1, monitor=False,
-                phases=["search", "merge", "sweep"], ingest=ingest, search=search,
+    plan = dict(plan=plan, seed=1, only=only, writers=1, readers=1, monitor=monitor,
+                phases=list(phases), ingest=ingest, search=search,
                 merge_kills=[], commit="a" * 40)
     if limits is not None:
         plan["limits"] = limits
@@ -1366,6 +1367,374 @@ def test_each_planner_must_answer_around_standard_faults(phase, missing):
     del data[missing]
     drills._client_coverage(begin, end, data, failures)
     assert failures and missing in failures[0]
+
+
+# --------------------------------------------------------------------------- what a run is held to
+
+
+SHORT = "drill shorter than requested "
+
+
+def a_run_with(kind, target, options, ended, begun=270):
+    """`a_run` whose drill when the files are in is this one, from `begun` to `ended`."""
+    events, answers = a_run()
+    for line in events:
+        if line["action"] == "drill_start":
+            line.update(kind=kind, target=target, options=options, t=begun)
+        elif line["action"] == "drill_end":
+            line.update(kind=kind, target=target, t=ended)
+    return events, answers
+
+
+@pytest.mark.parametrize("plan, kind, target, options, ended, short", [
+    ("smoke", "kill", "reader1", {"back_after": 6}, 276.0, False),
+    ("smoke", "kill", "reader1", {"back_after": 6}, 275.96, False),    # as near as a clock is
+    ("smoke", "kill", "reader1", {"back_after": 6}, 275.9, True),
+    ("smoke", "kill", "reader1", {"back_after": 6}, 270.5, True),
+    ("smoke", "pause", "reader2", {"hold": 8}, 278.0, False),
+    ("smoke", "pause", "reader2", {"hold": 8}, 277.9, True),
+    ("smoke", "stall", "reader3", {"hold": 8}, 290.0, False),
+    ("smoke", "stall", "reader3", {"hold": 8}, 274.0, True),
+    ("standard", "rolling", "readers", {"between": 12}, 282.0, False),
+    ("standard", "rolling", "readers", {"between": 12}, 281.9, True),
+    ("standard", "restart", "reader3", {}, 270.02, False),             # no time was asked for
+    ("standard", "restart", "reader3", {}, 270.005, True),             # and none was taken
+])
+def test_a_drill_that_was_over_before_its_time_fails_the_run(tmp_path, plan, kind, target,
+                                                            options, ended, short):
+    events, answers = a_run_with(kind, target, options, ended)
+    report = judged(tmp_path, events, answers, plan=plan, only=kind)
+    assert ((SHORT + target) in report["hard_failures"]) is short
+    assert report["drills"][0]["seconds"] == round(ended - 270, 1)
+    if plan == "smoke":
+        # Nothing else is wrong with the run: it passes when the drill took its time.
+        assert report["hard_failures"] == ([SHORT + target] if short else [])
+        assert report["passed"] is not short
+
+
+@pytest.mark.parametrize("kind", ["throttle", "store_full", "squeeze"])
+def test_a_shortage_that_was_over_before_its_time_fails_the_run(tmp_path, kind):
+    events, answers, limits = short_run(kind)
+    (start,) = [line for line in events if line["action"] == "drill_start"]
+    for line in events:
+        if line["action"] == "drill_end":
+            assert line["t"] - start["t"] >= start["options"]["hold"]
+            line["t"] = start["t"] + start["options"]["hold"] - 0.1
+        elif line["action"] == "shortage":
+            line["t"] = start["t"] + 0.01
+    events.sort(key=lambda line: line["t"])
+    report = short_judged(tmp_path, kind, events, answers, limits)
+    assert report["passed"] is False
+    assert report["hard_failures"] == [SHORT + start["target"]]
+
+
+TIMING = "ingest timing does not match the recorded events"
+
+
+@pytest.mark.parametrize("seconds, agrees", [
+    (100.0, True), (100.2, True), (99.8, True), (100.3, False), (99.7, False), (60.0, False),
+    (140.0, False), (0.0, False), (-100.0, False)])
+def test_what_an_ingest_says_it_took_is_what_lies_between_its_events(tmp_path, seconds, agrees):
+    # The files went in from 100 to 200 by the events of the run.
+    events, answers = a_run()
+    report = judged(tmp_path, change(events, "ingest_complete", seconds=seconds), answers)
+    assert report["hard_failures"] == ([] if agrees else [TIMING])
+    assert report["passed"] is agrees
+    if agrees:
+        assert report["summary"]["ingest_seconds"] == seconds
+
+
+@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), None, "100.0"])
+def test_a_time_that_is_no_time_is_no_evidence(tmp_path, seconds):
+    events, answers = a_run()
+    report = judged(tmp_path, change(events, "ingest_complete", seconds=seconds), answers)
+    assert report["passed"] is False and report["hard_failures"]
+
+
+OUTSIDE_INGEST, OUTSIDE_SEARCH = "fault outside ingestion", "fault outside search"
+WITH_INGEST_DRILLS = ("ingest-drills", "search", "merge", "sweep")
+
+
+def a_run_with_ingest_drills(first=104.0, second=112.0):
+    """`a_run` of the short plan with its two kills while the files go in (from 100 to
+    200), each over after six seconds, and an answer while each of them held."""
+    events, answers = a_run()
+    for begun, target in ((first, "writer1"), (second, "reader2")):
+        events += [
+            {"t": begun, "action": "drill_start", "phase": "ingest", "kind": "kill",
+             "target": target, "options": {"back_after": 5}},
+            {"t": begun + 6, "action": "drill_end", "phase": "ingest", "kind": "kill",
+             "target": target, "error": None, "states": {}}]
+    events.sort(key=lambda line: line["t"])
+    more = [dict(at=at, client="client1", query="count", n=n, seconds=0.2, partial=False,
+                 exact=True) for at, n in ((98.0, 0), (106.0, 40), (120.0, 50))]
+    return events, sorted(answers + more, key=lambda record: record["at"])
+
+
+@pytest.mark.parametrize("first, second, outside", [
+    (104.0, 112.0, 0), (100.0, 112.0, 0), (104.0, 193.9, 0),
+    (99.9, 112.0, 1),               # before the first writer was started
+    (96.0, 112.0, 1),
+    (104.0, 200.0, 1),              # when the last file was in
+    (104.0, 201.5, 1),
+    (97.0, 203.0, 2),
+])
+def test_a_drill_of_the_ingest_has_to_begin_while_the_files_go_in(tmp_path, first, second,
+                                                                 outside):
+    events, answers = a_run_with_ingest_drills(first, second)
+    report = judged(tmp_path, events, answers, phases=WITH_INGEST_DRILLS)
+    assert report["hard_failures"] == [OUTSIDE_INGEST] * outside
+    assert report["passed"] is (not outside)
+    assert [drill["phase"] for drill in report["drills"]].count("ingest") == 2
+
+
+@pytest.mark.parametrize("begun, ended, outside", [
+    (270.0, 280.0, False), (260.0, 270.0, False), (298.9, 305.0, False),
+    (259.9, 270.0, True),           # while the search was left alone
+    (251.0, 262.0, True),
+    (299.0, 306.0, True),           # when the search was over
+])
+def test_a_drill_of_the_search_has_to_begin_while_the_search_is_drilled(tmp_path, begun, ended,
+                                                                       outside):
+    # The search began at 250, was left alone until 260, and was over at 299.
+    events, answers = a_run_with("kill", "reader1", {"back_after": 6}, ended, begun)
+    events.sort(key=lambda line: line["t"])
+    report = judged(tmp_path, events, answers)
+    assert report["hard_failures"] == ([OUTSIDE_SEARCH] if outside else [])
+
+
+def by_action(events):
+    import collections
+    grouped = collections.defaultdict(list)
+    for line in events:
+        grouped[line["action"]].append(line)
+    return grouped
+
+
+def a_plan(name="standard", **changes):
+    plan = dict(plan=name, seed=1, only="", writers=1, readers=1, monitor=True,
+                phases=["ingest-drills", "merge", "search", "sweep"],
+                merge_kills=[3.0, 9.0], commit="a" * 40)
+    plan.update(changes)
+    ingest, search = drills.only_kinds(*drills.plan_of(name, 1), kinds="")
+    return dict(json.loads(json.dumps(dict(ingest=ingest, search=search))), **plan)
+
+
+ALL_OF_IT = "standard requires all monitored phases, drills and both merge kills"
+
+
+@pytest.mark.parametrize("changes", [
+    dict(only="kill"), dict(only="kill,pause,oom"),
+    dict(monitor=False), dict(monitor=None), dict(monitor=1), dict(monitor="true"),
+    dict(phases=["ingest-drills", "merge", "sweep"]), dict(phases=["merge", "search", "sweep"]),
+    dict(phases=["ingest-drills", "search", "sweep"]),
+    dict(phases=["ingest-drills", "merge", "search"]), dict(phases=[]),
+    dict(merge_kills=[]), dict(merge_kills=[3.0]), dict(merge_kills=[9.0]),
+    dict(merge_kills=[9.0, 3.0]), dict(merge_kills=[3.0, 9.0, 12.0]), dict(merge_kills=None),
+])
+def test_a_standard_run_is_the_whole_standard_plan_and_is_watched(changes):
+    def said(plan):
+        failures = []
+        drills._check_plan(plan, by_action(a_run()[0]), [], MANIFEST, failures)
+        return failures
+
+    assert ALL_OF_IT not in said(a_plan())
+    # The phases of a run are a set: the order they are named in is not what is asked.
+    assert ALL_OF_IT not in said(a_plan(phases=["sweep", "search", "merge", "ingest-drills"]))
+    assert ALL_OF_IT in said(a_plan(**changes))
+    # Any other plan may be played in part: that is what a short round is.
+    for name in ("smoke", "shortage", "store-away"):
+        assert ALL_OF_IT not in said(a_plan(name, **changes))
+
+
+def test_a_standard_run_that_is_not_all_of_it_fails_whatever_else_it_shows(tmp_path):
+    # Through the judge: a run that names the standard plan and was not watched.
+    report = judged(tmp_path, *a_run(), plan="standard", only="")
+    assert report["passed"] is False and ALL_OF_IT in report["hard_failures"]
+    assert report["plan"] == "standard" and report["monitor"] is False
+
+
+def a_watched_run():
+    """`a_run` of a plan that watches its nodes: what each was when the drill on it was
+    over, when the writers were stopped and at the end, and that it answered between."""
+    events, answers = a_run()
+    seen = {name: dict(up=True, ready=True) for name in ("writer1", "reader1")}
+    writer = dict(running=False, exit=0, restarts=2, oom_killed=False)
+    for line in events:
+        if line["action"] == "writers_stopped":
+            line["states"] = {"writer1": dict(writer)}
+        elif line["action"] == "stopped":
+            line["states"] = {"writer1": dict(writer), "reader1": _healthy(0),
+                              "store": _healthy(0)}
+        elif line["action"] == "drill_end":
+            line.update(states={"reader1": _healthy(1)},
+                        recovered={"reader1": dict(up=True, ready=True)})
+    events += [dict(t=t, action="node_sample", rc=0, nodes=json.loads(json.dumps(seen)))
+               for t in (105, 205, 285, 305)]
+    events.sort(key=lambda line: line["t"])
+    return events, answers
+
+
+NOT_RUNNING = "drill target not running after "
+
+
+def test_a_run_that_watches_its_nodes_passes_when_each_came_back(tmp_path):
+    report = judged(tmp_path, *a_watched_run(), monitor=True)
+    assert report["passed"] is True and report["hard_failures"] == []
+    (drill,) = report["drills"]
+    assert drill["ready"] == ["reader1"] and drill["states"] == {"reader1": _healthy(1)}
+    assert report["monitor"] is True and report["summary"]["node_samples"] == 4
+
+
+@pytest.mark.parametrize("state", [
+    dict(running=False), dict(running=None), dict(running="true"), dict(oom_killed=True),
+    dict(oom_killed=None), dict(exit=137), dict(exit=1), dict(exit=None), dict(restarts=None),
+    dict(restarts=-1), dict(restarts="0"), dict(restarts=1.0), dict(restarts=True)])
+def test_a_node_has_to_run_when_the_drill_on_it_is_over(tmp_path, state):
+    events, answers = a_watched_run()
+    for line in events:
+        if line["action"] == "drill_end":
+            line["states"]["reader1"].update(state)
+    report = judged(tmp_path, events, answers, monitor=True)
+    assert report["passed"] is False
+    assert report["hard_failures"] == [NOT_RUNNING + "reader1"]
+
+
+@pytest.mark.parametrize("states", [
+    {}, {"reader2": _healthy(0)}, {"reader1": _healthy(0), "reader2": _healthy(0)},
+    {"writer1": _healthy(0)}, {"reader1": {}}])
+def test_what_runs_after_a_drill_has_to_be_what_the_drill_was_on(tmp_path, states):
+    events, answers = a_watched_run()
+    for line in events:
+        if line["action"] == "drill_end":
+            line["states"] = states
+    report = judged(tmp_path, events, answers, monitor=True)
+    assert report["passed"] is False and NOT_RUNNING + "reader1" in report["hard_failures"]
+
+
+@pytest.mark.parametrize("target, plan, states, running", [
+    ("writer2", {}, {"writer2": _healthy(0)}, True),
+    ("writer2", {}, {"writer2": _healthy(9)}, True),         # how often is another rule's
+    ("writer2", {}, {"writer2": dict(_healthy(0), running=False)}, False),
+    ("writer2", {}, {"writer2": dict(_healthy(0), oom_killed=True)}, False),
+    ("writer2", {}, {"writer1": _healthy(0)}, False),
+    ("writer2", {}, {}, False),
+    ("reader1,reader2", {}, {"reader1": _healthy(0), "reader2": _healthy(0)}, True),
+    ("reader1,reader2", {}, {"reader1": _healthy(0)}, False),
+    ("reader1,reader2", {}, {"reader1": _healthy(0), "reader2": dict(_healthy(0), exit=137)},
+     False),
+    ("writers", dict(writers=2), {"writer1": _healthy(0), "writer2": _healthy(0)}, True),
+    ("writers", dict(writers=3), {"writer1": _healthy(0), "writer2": _healthy(0)}, False),
+    ("readers", dict(readers=1), {"reader1": _healthy(0)}, True),
+    ("readers", dict(readers=1), {"reader1": _healthy(0), "reader2": _healthy(0)}, False),
+    ("store", {}, {"store": _healthy(0)}, True),
+    ("store", {}, {"store": dict(_healthy(0), running=False)}, False),
+    ("client2", {}, {"client2": _healthy(0)}, True),
+])
+def test_every_target_of_a_drill_is_looked_at_when_it_is_over(target, plan, states, running):
+    start = dict(kind="kill", target=target)
+    ready = {name: dict(up=True, ready=True) for name in states}
+    hard = []
+    drills._check_recovered(start, dict(t=52, states=states, recovered=ready), plan,
+                            by_action([]), hard)
+    assert (NOT_RUNNING + target in hard) is not running
+    if running:
+        assert hard == []
+
+
+def a_run_to_its_end(tmp_path, monkeypatch, runtimes):
+    """`run` from its first word to its last with a fleet that does nothing: the out
+    folder, and what `run` came to (its status, or what it raised)."""
+    oracle = tmp_path / "oracle"
+    oracle.mkdir(parents=True, exist_ok=True)
+    (oracle / "manifest.json").write_text(json.dumps(MANIFEST))
+    out = tmp_path / "out"
+    args = drills._parser().parse_args(
+        ["run", "--raw", str(tmp_path / "raw"), "--oracle", str(oracle), "--out", str(out),
+         "--tree", "/checkout", "--tag", "x", "--plan", "smoke", "--quiet-seconds", "0"])
+    asked = iter(runtimes)
+    monkeypatch.setattr(drills, "_runtime", lambda fleet: dict(next(asked)))
+    monkeypatch.setattr(drills.Fleet, "setup", lambda fleet: os.makedirs(fleet.logs))
+    monkeypatch.setattr(drills.Fleet, "ingest_phase", lambda fleet, plan: True)
+    for name in ("stop_writers", "idle_writers", "compaction_phase", "teardown"):
+        monkeypatch.setattr(drills.Fleet, name, lambda fleet: None)
+    for name in ("audit", "search_phase", "sweep_phase"):
+        monkeypatch.setattr(drills.Fleet, name, lambda fleet, _: None)
+    try:
+        return out, drills.run(args)
+    except drills.DrillError as error:
+        return out, error
+
+
+RUNTIME = dict(commit="a" * 40, image_id="sha256:" + "d" * 64, library_sha256="e" * 64)
+
+
+@pytest.mark.parametrize("after", [
+    dict(commit="b" * 40),                      # another commit was checked out
+    dict(image_id="sha256:" + "f" * 64),        # the tag was given to another image
+    dict(library_sha256="0" * 64),              # the native library was built again
+    dict(library_sha256=None),
+])
+def test_what_a_run_ran_on_has_to_be_there_unchanged_at_its_end(tmp_path, monkeypatch, capsys,
+                                                               after):
+    out, came_to = a_run_to_its_end(tmp_path / "same", monkeypatch, [RUNTIME, RUNTIME])
+    # Nothing of a fleet was there, so the run fails: and it is judged and written down.
+    assert came_to == 1
+    assert {"plan.json", "capture.json", "report.json"} <= set(os.listdir(out))
+    assert json.loads((out / "plan.json").read_text())["commit"] == "a" * 40
+    capsys.readouterr()
+    out, came_to = a_run_to_its_end(tmp_path / "changed", monkeypatch,
+                                    [RUNTIME, dict(RUNTIME, **after)])
+    assert isinstance(came_to, drills.DrillError)
+    assert str(came_to) == "runtime changed during benchmark"
+    # What was measured is not known: nothing says that it was this commit.
+    assert not (out / "capture.json").exists() and not (out / "report.json").exists()
+    assert '"passed"' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("image_id", [
+    "trailgrep:local", "trailgrep-lab:" + "a" * 40, "d" * 64, "sha256:" + "d" * 63,
+    "sha256:" + "d" * 65, "sha256:" + "D" * 64, "sha256:" + "g" * 64, "md5:" + "d" * 64,
+    "sha256:" + "d" * 64 + "\n", " sha256:" + "d" * 64, "", None, 7])
+def test_an_image_is_named_by_what_it_holds_and_by_nothing_else(tmp_path, monkeypatch, image_id):
+    fleet = fleet_of(tmp_path, image="trailgrep:local", revision="a" * 40, library=None)
+    monkeypatch.setattr(fleet, "docker", lambda *args: json.dumps({"Id": image_id}))
+    monkeypatch.setattr(evidence, "checkout", lambda path: "a" * 40)
+    with pytest.raises(drills.DrillError):
+        drills._runtime(fleet)
+    # No container is started from a name that can be given to another image.
+    assert fleet.args.image == "trailgrep:local"
+
+
+def test_the_native_library_of_a_run_is_named_by_what_it_holds(tmp_path, monkeypatch):
+    import hashlib
+
+    library = tmp_path / "libtrailgrep_core.so"
+    library.write_bytes(b"\x7fELF as it was built")
+    image_id = "sha256:" + "d" * 64
+    labels = {"Config": {"Labels": {"org.opencontainers.image.revision": "c" * 40}}}
+    fleet = fleet_of(tmp_path, revision=None, library=str(library))
+    monkeypatch.setattr(fleet, "docker", lambda *args: json.dumps(dict(labels, Id=image_id)))
+    monkeypatch.setattr(evidence, "checkout", lambda path: "a" * 40)
+    first = drills._runtime(fleet)
+    assert first == dict(commit="a" * 40, image_id=image_id,
+                         library_sha256=hashlib.sha256(b"\x7fELF as it was built").hexdigest())
+    assert drills._runtime(fleet) == first
+    # Built again, it is another library, and the run that began with the first one sees it.
+    library.write_bytes(b"\x7fELF built once more")
+    second = drills._runtime(fleet)
+    assert second["library_sha256"] == hashlib.sha256(b"\x7fELF built once more").hexdigest()
+    assert second != first
+    # One that is not there is not a library that is unknown: the run does not start.
+    library.unlink()
+    with pytest.raises(drills.DrillError, match="cannot resolve"):
+        drills._runtime(fleet)
+    # With the code of the image the library of the image runs, and none is mounted.
+    fleet.args.code = "image"
+    assert drills._runtime(fleet) == dict(commit="c" * 40, image_id=image_id,
+                                          library_sha256=None)
+    fleet.args.code, fleet.args.library = "tree", None
+    assert drills._runtime(fleet)["library_sha256"] is None
 
 
 # --------------------------------------------------------------------------- shortages
