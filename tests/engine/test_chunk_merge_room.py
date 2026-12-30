@@ -161,3 +161,51 @@ def test_the_room_is_what_is_left_under_the_pressure_mark_by_the_factor(monkeypa
         monkeypatch.setenv(writerlimits.MERGE_MEMORY, bad)
         with pytest.raises(ValueError, match=writerlimits.MERGE_MEMORY):
             writerlimits.merge_room()
+
+
+MERGE_SETTINGS = [(writerlimits.MERGE_MEMORY, "abc"), (writerlimits.MERGE_MEMORY, "-1"),
+                  (writerlimits.MERGE_MEMORY, "1025"), (writerlimits.MERGE_FORCE, "abc"),
+                  (writerlimits.MERGE_FORCE, "1"), (writerlimits.MIN_FREE, "abc")]
+
+
+@pytest.mark.parametrize("variable,value", MERGE_SETTINGS)
+def test_an_engine_is_not_made_with_a_malformed_merge_setting(tmp_path, monkeypatch, variable, value):
+    """A merge reads these when it starts. Left to the merge, the eighth ingest call of
+    a server raised a bare `ValueError`, after its batch was stored."""
+    from trailgrep.engine import EngineError
+    from trailgrep.engine.chunk.engine import ChunkEngine
+
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(EngineError, match=variable):
+        ChunkEngine(str(tmp_path / "indexes"))
+    assert not (tmp_path / "indexes").exists() or not os.listdir(str(tmp_path / "indexes"))
+
+
+@pytest.mark.parametrize("variable,value", [(writerlimits.MERGE_MEMORY, "0"),
+                                            (writerlimits.MERGE_MEMORY, " 12 "),
+                                            (writerlimits.MERGE_FORCE, "2"),
+                                            (writerlimits.MIN_FREE, "0")])
+def test_an_engine_is_made_with_a_merge_setting_at_its_bounds(tmp_path, monkeypatch, variable, value):
+    from trailgrep.engine.chunk.engine import ChunkEngine
+
+    monkeypatch.setenv(variable, value)
+    assert ChunkEngine(str(tmp_path / "indexes")).root
+
+
+def test_every_setting_a_merge_reads_is_read_by_the_check(monkeypatch):
+    """The check and the merge read the same settings: one the merge reads and the
+    check does not would be refused only by the merge again."""
+    read = []
+    real = writerlimits._number
+
+    def number(name, *rest):
+        read.append(name)
+        return real(name, *rest)
+
+    monkeypatch.setattr(writerlimits, "_number", number)
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: False)
+    writerlimits.check_merge_settings()
+    checked, read[:] = set(read), []
+    writerlimits.merge_room()
+    writerlimits.defer_merge(None, 1, 0)
+    assert set(read) and set(read) <= checked

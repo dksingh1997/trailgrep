@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from ..contract import EngineError
 from .rows import (ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, tokens_of,
                    visible)
 from .segment import ChunkInfo, Segment, identify_chunks, new_chunk_uid, new_segment_id
@@ -521,6 +522,19 @@ def _pools(live: Sequence[Segment], force: bool) -> List[List[Segment]]:
 def wants_merge(live: Sequence[Segment]) -> bool:
     """True when `compact` without `force` would merge some of these live segments."""
     return bool(_pools(live, False))
+
+
+def check_merge_settings() -> None:
+    """Read the settings an automatic merge reads when it starts, and refuse a
+    malformed one in the engine's own words. An engine does this when it is made:
+    left to the merge, the error came out of the ingest call that set the merge off,
+    after its batch was stored."""
+    from ...cluster.writerlimits import check_merge_settings as check
+
+    try:
+        check()
+    except ValueError as error:
+        raise EngineError(str(error))
 
 
 def _compact_once(folder: IndexFolder, force: bool,

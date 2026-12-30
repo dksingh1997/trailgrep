@@ -20,6 +20,7 @@ MAX_INPUT = "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES"
 MIN_FREE = "TRAILGREP_INGEST_MIN_FREE_BYTES"
 STALL = "TRAILGREP_INGEST_STALL_SECONDS"
 MERGE_MEMORY = "TRAILGREP_MERGE_MEMORY_FACTOR"
+MERGE_FORCE = "TRAILGREP_MERGE_FORCE_SEGMENTS"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -94,6 +95,21 @@ def merge_factor() -> int:
     return _number(MERGE_MEMORY, 6, 0, 1024)
 
 
+def merge_force_segments() -> int:
+    """From this many segments on, an automatic merge is made although the node is
+    short of memory or CPU."""
+    return _number(MERGE_FORCE, 256, 2, 1000000)
+
+
+def check_merge_settings() -> None:
+    """Read every setting an automatic merge reads when it starts. A malformed one
+    raises `ValueError` here, where a node or an engine is started, and not at the
+    first merge, which comes after the batch that set it off was stored."""
+    merge_factor()
+    merge_force_segments()
+    reserve()
+
+
 def merge_room() -> Optional[int]:
     """The bytes of segments one merge may read so that it fits in the memory this
     node has left; None when nothing bounds it.
@@ -124,7 +140,7 @@ def merge_waits() -> None:
 
 
 def defer_merge(folder: Any, bytes_in: int, segments: int = 0) -> bool:
-    limit = _number("TRAILGREP_MERGE_FORCE_SEGMENTS", 256, 2, 1000000)
+    limit = merge_force_segments()
     room = merge_room()
     if (segments < limit and telemetry.pressure()) or (room is not None and bytes_in > room) \
             or disk_full(folder, None, bytes_in):

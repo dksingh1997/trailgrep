@@ -229,6 +229,9 @@ class ChunkEngine(object):
         self.base = self.root
         self.timeout = timeout
         self.formats = Formats(options.get("reference"))
+        # A malformed setting of the automatic merge is refused here, before anything
+        # is stored, and not by the first merge.
+        maintain.check_merge_settings()
         self._maintenance = _Maintenance() if options.get("background_maintenance") else None
         #: `CHECK_VARIABLE`.
         self.check_seconds = min(remote._seconds(options.get("check_seconds"), CHECK_VARIABLE,

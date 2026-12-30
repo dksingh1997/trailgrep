@@ -227,6 +227,7 @@ class NodeSettings:
         writerlimits.reserve()
         writerlimits.stall_seconds()
         writerlimits.pressure_wait()
+        writerlimits.check_merge_settings()
 
 
 def partition_of(key: str, partitions: int) -> int:

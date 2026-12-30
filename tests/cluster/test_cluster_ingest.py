@@ -1256,7 +1256,8 @@ def test_a_node_shares_its_batch_allowance_among_workers(tmp_path, monkeypatch):
     settings = settings_of(tmp_path, workers=8)
     monkeypatch.setenv(writerlimits.MAX_INPUT, str(80 << 20))
     assert Claimer(settings, threading.Event()).batch_bytes == 10 << 20
-    for key in (writerlimits.STALL, writerlimits.MAX_INPUT, writerlimits.MIN_FREE):
+    for key in (writerlimits.STALL, writerlimits.MAX_INPUT, writerlimits.MIN_FREE,
+                writerlimits.MERGE_MEMORY, writerlimits.MERGE_FORCE):
         with monkeypatch.context() as isolated:
             isolated.setenv(key, "invalid")
             with pytest.raises(ValueError, match=key):
