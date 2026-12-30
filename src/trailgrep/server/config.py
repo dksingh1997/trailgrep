@@ -213,6 +213,11 @@ _RANGES = {"search_max_concurrent": (1, 1024), "search_queue_size": (0, 10000),
            "landed_retention_days": (0, 36500)}
 #: Number settings that 0 does not make sense for.
 _ABOVE_ZERO = ("search_timeout_seconds", "commit_timeout_secs", "lease_timeout")
+#: Settings that are a wait in seconds, and the longest one that is taken. No machine can
+#: wait much longer than this: a longer `request_timeout` was accepted, and the server
+#: then started and dropped every connection, because a socket cannot be given it.
+_WAITS = ("request_timeout", "search_timeout_seconds", "commit_timeout_secs", "lease_timeout")
+_LONGEST_WAIT = 365 * 86400
 # The same rule as trailgrep.connections.awslink, which is what reads the setting.
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$")
 
@@ -339,6 +344,7 @@ def _convert(name: str, kind: str, raw: Any, where: str) -> Any:
             raise ValueError("%s must be at least %d" % (label, low) if high is None else
                              "%s must be between %d and %d, not %d" % (label, low, high,
                                                                       number))
+        _not_too_long(name, number, label)
         return number
     if kind == "number":
         return _number(name, raw, label)
@@ -432,7 +438,15 @@ def _number(name: str, raw: Any, label: str) -> Any:
         raise ValueError("%s cannot be below 0" % label)
     if name in _ABOVE_ZERO and value == 0:
         raise ValueError("%s must be above 0; leave it out for the default" % label)
+    _not_too_long(name, value, label)
     return int(value) if float(value).is_integer() else float(value)
+
+
+def _not_too_long(name: str, value: Any, label: str) -> None:
+    """Refuse a wait in seconds that is longer than a year."""
+    if name in _WAITS and value > _LONGEST_WAIT:
+        raise ValueError("%s cannot be more than %d, a year of seconds"
+                         % (label, _LONGEST_WAIT))
 
 
 def _prefix(raw: Any) -> str:

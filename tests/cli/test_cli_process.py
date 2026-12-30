@@ -220,6 +220,28 @@ def test_a_real_process_with_a_malformed_prefix_prints_one_line(tmp_path):
     assert not (tmp_path / "data").exists()
 
 
+@pytest.mark.parametrize("variable, accepted", [
+    ("TRAILGREP_PRESSURE_MEMORY_PERCENT", "between 10 and 100"),
+    ("TRAILGREP_PRESSURE_CPU_PERCENT", "between 1 and 100"),
+    ("TRAILGREP_PRESSURE_CPU_LOST_MS", "between 1 and 60000"),
+    ("TRAILGREP_PRESSURE_CPU_SECONDS", "between 1 and 3600"),
+])
+def test_a_real_process_with_a_malformed_pressure_setting_prints_one_line(
+        tmp_path, variable, accepted):
+    """The pressure settings are read when a module that the `node` commands name is
+    loaded, which is while the commands are registered and before anything catches an
+    error: a wrong one ended every command, `index list` as much as `serve`, in a
+    traceback."""
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": os.path.join(REPO, "src"),
+           variable: "abc", "TRAILGREP_SECRET_KEY": "test-only-secret-key-0123456789abcdef"}
+    done = subprocess.run([sys.executable, "-m", "trailgrep", "index", "list", "--data-dir",
+                           str(tmp_path / "data")], env=env, cwd=str(tmp_path),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    assert done.returncode == 2 and done.stdout == b""
+    assert done.stderr.decode("utf-8") == "trailgrep: %s must be %s\n" % (variable, accepted)
+    assert not (tmp_path / "data").exists()
+
+
 def test_the_engine_module_is_the_loaded_one_again_after_those_tests():
     """Last in this file: the tests above set the engine module aside. The one every
     other module holds is back, so nothing later runs against a second copy."""
