@@ -48,6 +48,19 @@ def total(engine, tag=None):
     return answer["hits"]["total"]["value"]
 
 
+def rows(engine):
+    """Every event a search of the index returns, as `(tag, n)`: an event that is
+    returned twice is in the list twice."""
+    answer = engine.search(["main"], {"size": 1000, "track_total_hits": True,
+                                      "query": {"match_all": {}}})
+    return sorted((hit["_source"]["tag"], hit["_source"]["n"])
+                  for hit in answer["hits"]["hits"])
+
+
+FIFTEEN = sorted([("a", place) for place in range(7)] + [("b", place) for place in range(5)]
+                 + [("c", place) for place in range(3)])
+
+
 def opened(tmp_path):
     engine = ChunkEngine(str(tmp_path / "chunks"), scan_workers=0)
     engine.create_index("main")
@@ -108,6 +121,7 @@ def test_a_merged_segment_that_is_stored_again_is_not_taken_in(tmp_path, action)
                     **NO_BARE}, "nothing is offered, taken in or removed as a segment of new events"
     for reader in (engine, other(tmp_path)):
         assert total(reader) == 15 and total(reader, "a") == 7
+        assert rows(reader) == FIFTEEN, "each of the 15 once, in a newly opened engine too"
 
 
 def test_a_segment_one_merge_ago_is_not_said_to_be_taken_in(tmp_path, monkeypatch):
@@ -260,6 +274,7 @@ def test_a_copy_made_in_two_passes_counts_every_event_once(tmp_path, monkeypatch
     assert total(copy) == 15 and total(copy, "a") == 7
     assert copy.repair("main") == {"index": "main", "lost_segments": [],
                                    "record_rewritten": False, **NO_BARE}
+    assert rows(other(tmp_path)) == FIFTEEN, "each of the 15 once after the repair"
     # The copy is an index like any other from here on.
     copy.ingest("main", events("d", 4))
     copy.compact("main")
@@ -277,6 +292,7 @@ def test_such_a_copy_without_its_commit_record_is_not_repaired_into_two_of_each(
     done = other(tmp_path).repair("main", without_record=True)
     assert done["record_rewritten"] and "assumed" not in done
     assert total(other(tmp_path)) == 15 and total(other(tmp_path), "a") == 7
+    assert rows(other(tmp_path)) == FIFTEEN, "each of the 15 once after the repair"
 
 
 def objects(root):
@@ -314,3 +330,7 @@ def test_a_replica_that_keeps_removed_objects_counts_every_event_once(tmp_path):
     done = copy.repair("main", unacknowledged="adopt")
     assert done["lost_segments"] == [] and done["unacknowledged"] == []
     assert total(copy) == 15
+    copy.close()
+    again = ChunkEngine(replica, as_bucket=True, cache_dir=str(tmp_path / "cache-3"),
+                        lease_settle=0, scan_workers=0)
+    assert rows(again) == FIFTEEN, "each of the 15 once after the repair, opened again"
