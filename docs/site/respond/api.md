@@ -408,6 +408,8 @@ One entry of `steps`:
 |---|---|
 | `status` | `pending`, `awaiting_approval`, `running`, `succeeded`, `failed` or `skipped` |
 | `attempts` | How many times the step was tried |
+| `started_at` | When the step was started the last time |
+| `first_started_at` | When the step was started the first time. It differs from `started_at` only when the step was repeated after the server was restarted. It is missing until the step starts |
 | `summary` | What the step does, in a sentence, with the values of this run |
 | `requests` | Every request of the step with secrets masked. `sent` says whether it left the server, and `status` is the answer's status code |
 | `error` | Why the step failed. Text from the other side is masked and cut short |

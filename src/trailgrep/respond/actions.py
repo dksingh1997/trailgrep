@@ -406,16 +406,25 @@ class Mask(object):
 
 class Env(object):
     """What an action is given: its settings (secrets in clear), the template scope, and
-    the only way to send anything."""
+    the only way to send anything.
+
+    Two times. `now` is the clock at this attempt: what a signature or a freshness
+    header needs. `started` is the moment the step was first started in its run, and it
+    is the same for every attempt, also for the one a restarted server makes days
+    later. A time that is part of what the step asks for (revoke the sessions issued
+    before ...) is taken from `started`, so that a repeat asks for the same thing as
+    the first attempt and not for more. In a dry run the two are equal."""
 
     def __init__(self, app: Any, params: Dict[str, Any], scope: Dict[str, Any],
                  transport: Optional[Callable[[Request], Response]], dry: bool = False,
                  timeout: float = DEFAULT_TIMEOUT, key: str = "", actor: Any = None,
                  now: float = 0.0, secrets: Iterable[Any] = (),
-                 sleep: Optional[Callable[[float], Any]] = None):
+                 sleep: Optional[Callable[[float], Any]] = None,
+                 started: Optional[float] = None):
         self.app, self.params, self.scope = app, params, scope
         self.transport, self.dry, self.timeout = transport, dry, float(timeout)
         self.key, self.actor, self.now, self.sleep = key, actor, now, sleep
+        self.started = now if started is None else float(started)
         self.mask = Mask(secrets)
         self.requests = []  # type: List[Dict[str, Any]]
         self.summary = ""
