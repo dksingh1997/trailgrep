@@ -133,6 +133,13 @@ export function render(ctx) {
   searches should read the range from `ctx.query` in `update` (`rangeFromQuery` in
   `lib/time.js`), so that the store subscription that follows sees nothing new and one
   request is sent, not two. `pages/search/index.js` is the worked example.
+- A page with an editor and a result keeps apart what the editor holds and what gave the
+  result on screen. Whatever is made from the result (its chart, a dashboard panel, an
+  export, "Load more") uses the query and the time range that gave it, and says so when
+  the editor holds another text: one that was typed and not run. A result that has left
+  the screen, because an error or a live view stands in its place, is forgotten, so that
+  nothing draws it again and nothing is made of it. In `pages/search` these are
+  `resultQuery` and `editorMoved` (model.js) and `forgetResult` (index.js).
 
 `ctx` holds: `params` (path parameters), `query` (query-string values), `path`, `route`,
 `navigate(path, query)`, `replace(path, query)`, `setQuery(patch, {push})`,
@@ -192,7 +199,7 @@ Hash-based, so the app works from any static host. `#/search?q=errorCode%3A*&sta
 | `me` | `GET /v1/me`: `{user, workspace, roles, permissions, data_scope, csrf_token}`, or `null` signed out |
 | `timeRange` | `{start, end}`; each side is relative (`-24h`, `now`) or RFC 3339. Send it to the API unchanged |
 | `theme` | `system`, `light` or `dark` |
-| `health` | The last `GET /v1/health`, refreshed every minute |
+| `health` | The last `GET /v1/health`, read again every minute while someone is signed in. The timer is the page's and the session's (`app.js`): it stops at sign-out and when the page is put away, so a page that is gone asks for nothing |
 
 Permissions: `import { can } from "../../lib/perms.js"` then `can("rules:write")` or
 `can(["rules:write", "rules:promote"])` (any of); `ctx.can` is the same function. Hide
@@ -255,7 +262,7 @@ listCut(read, "API key", "API keys", { onMore: () => load(read) })   // null, or
 
 The numbers that are a choice are in `lib/limits.js` and nowhere else: `PAGE_ROWS` (500
 rows a page), `MAX_PAGES` (40 pages before a list stops and says so) and `REFRESH_MS`
-(a live queue asks again every 60 seconds). The server has no answer that tells the app
+(a live queue and the health mark ask again every 60 seconds). The server has no answer that tells the app
 its settings (`GET /v1/me` carries the caller and the permissions), so they are constants;
 change them there.
 

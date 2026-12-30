@@ -236,8 +236,11 @@ def _chart(block: Mapping[str, Any], label: Any = None) -> str:
     if kind == "stat" and data.get("value") is None:
         return '<p class="note">No value in this period: the query returned no rows.</p>'
     if kind == "stat":
-        return ('<div class="stat"><div class="stat-value">%s%s</div><div class="stat-label">'
-                '%s</div></div>' % (esc(svg.number(data.get("value"))),
+        # A number that is a lower bound says so where it is read, above the number.
+        bound = '<div class="stat-label">at least</div>' if data.get("at_least") is True \
+            else ""
+        return ('<div class="stat">%s<div class="stat-value">%s%s</div><div class="stat-label">'
+                '%s</div></div>' % (bound, esc(svg.number(data.get("value"))),
                                     esc(" " + data["unit"]) if data.get("unit") else "",
                                     esc(data.get("label") or "")))
     if kind == "table":
@@ -270,6 +273,33 @@ def _chart(block: Mapping[str, Any], label: Any = None) -> str:
         return svg.legend(names) + svg.columns(data.get("x") or [], series, span, title) + more
     return svg.legend(names) + svg.lines(data.get("x") or [], series, span, title,
                                          area=kind == "area") + more
+
+
+#: What a drawing that leaves part of its result out says: the sentence that is true of
+#: every such drawing, then how a chart of its kind chooses what it keeps. A chart does
+#: not always keep the largest groups, so no sentence here says that it did.
+NOT_ALL = "Not all of the result is drawn."
+_KEEPS = {
+    "heatmap": "A heatmap keeps the first columns the query returned and the rows with "
+               "the largest totals.",
+    "pie": "A pie keeps the largest slices.",
+    "map-table": "A map table keeps the countries with the largest values.",
+}
+_KEEPS_BY_NAME = ("A chart over names keeps the first groups the query returned, so sort "
+                  "the query to choose them.")
+_KEEPS_OVER_TIME = "A chart over time keeps the series with the largest totals."
+
+
+def _left_out(data: Mapping[str, Any]) -> str:
+    """What the page says under a drawing whose data is marked `truncated`."""
+    kind = data.get("kind")
+    if kind in _KEEPS:
+        rule = _KEEPS[kind]
+    elif data.get("categories") is not None and not data.get("time"):
+        rule = _KEEPS_BY_NAME
+    else:
+        rule = _KEEPS_OVER_TIME
+    return "%s %s" % (NOT_ALL, rule)
 
 
 #: What a part says when it carries only the query's own word that it is partial.
@@ -336,7 +366,14 @@ def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> 
     found = rows_of(block)
     drawn = isinstance(cut, Mapping) and cut.get("figure") is True and found is not None \
         and data.get("kind") != "table"
-    if drawn:
+    several = _whole(data.get("total_rows")) if data.get("kind") == "stat" else None
+    if several is not None and several > 1:
+        # The number of a result with several rows is the first row's. It does not
+        # change with the rows that were kept, so it is not said to be made from them.
+        facts.append("This number is from the first of the %s%s rows the query returned."
+                     % ("at least " if data.get("at_least") is True
+                        or (found is not None and found[2]) else "", svg.number(several)))
+    elif drawn:
         # The table says so itself; a chart or a number is told here, where it prints.
         facts.append("%s the first %s rows the query returned. This part keeps no more rows "
                      "than its limit, in any format. Raise the limit, or sort the query so "
@@ -346,7 +383,7 @@ def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> 
     if meta.get("approximate"):
         facts.append("Approximate: distinct counts or percentiles are engine estimates.")
     if data.get("truncated") and data.get("kind") != "table":
-        facts.append("Only the largest groups are drawn.")
+        facts.append(_left_out(data))
     for fact in facts:
         out.append('<p class="note">%s</p>' % esc(fact))
     table = block.get("table")

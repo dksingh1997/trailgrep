@@ -329,10 +329,11 @@ def test_a_partial_item_of_a_compliance_pack_is_an_incomplete_part():
     assert failures([section]) == 1
     from trailgrep.reports.runner import unfinished
     assert unfinished([section]) == [{
-        "id": "sec_01.sign-ins", "title": "Access control, Sign-ins by user",
+        "id": "sec_01.AC-1.sign-ins", "title": "Access control, AC-1, Sign-ins by user",
         "code": "partial_result", "message": unfinished([section])[0]["message"]}]
     found = first_failure({"sections": [section]})
-    assert found["where"] == "Access control, Sign-ins by user" and WORDS in found["message"]
+    assert found["where"] == "Access control, AC-1, Sign-ins by user"
+    assert WORDS in found["message"]
     assert failures([dict(section, evidence={"controls": [{"id": "AC-1",
                                                            "items": [whole]}]})]) == 0
 

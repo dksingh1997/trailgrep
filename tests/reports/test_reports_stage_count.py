@@ -229,14 +229,14 @@ def test_a_result_the_limit_does_not_cut_is_not_counted_again(query, count, valu
 
 
 def test_a_query_that_returns_as_many_events_as_the_limit_keeps_is_not_cut():
-    """`head 100` under a limit of 100: the query says that more match its filter, its
-    count says that it returns 100, and 100 are kept. Nothing is left out."""
+    """`head 100` under a limit of 100: 100 events are kept, and the query says no more
+    than it has. Nothing is left out, and nothing is asked a second time."""
     _, service, _, run, _, asked = ran("* | sort -n | head 100", kind="table")
     assert run["cut"] == [] and run["complete"] is True and run["status"] == "delivered"
     assert only_block(service, run)["cut"] is None
     _, service, _, run, _, asked = ran("* | head 100", kind="table")
     assert run["cut"] == [] and run["complete"] is True
-    assert asked == ["* | head 100", "* | head 100 | count"]
+    assert asked == ["* | head 100"]
 
 
 def test_a_filter_without_a_stage_keeps_the_engines_count_and_is_asked_once():
