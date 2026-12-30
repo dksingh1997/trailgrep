@@ -37,6 +37,7 @@ Run in the server code over a six-hour range that held five events, it returned:
   ],
   "span_seconds": 3600,
   "stacked": false,
+  "additive": true,
   "truncated": false
 }
 ```
@@ -177,6 +178,19 @@ minima the largest and the smallest is kept. Any other aggregate has no value fo
 rows together: the result is shown as a table and `note` says why. The same holds for
 `line`, `area` and `heatmap`.
 
+`additive` says whether the values of the series add up to something. It is `true` for
+counts and sums. It stays `true` when a later stage renames one, multiplies or divides
+it by a number, as in `eval gb = round(bytes / 1073741824, 1)`, or adds two of them, as
+in `eval all = sent + received`. It is `false` for every other value: the averages of
+two hosts do not add up to the average of both, and a sum divided by a count is an
+average. A column that `eval` writes over in some other way, or that the `output` of a
+`lookup` writes over, is no longer the count or the sum it was.
+
+`stacked` is `true` only when `additive` is, because the height of a stack is a sum. A
+panel that sets `stacked` for several series that cannot be stacked gets a `note` that
+says why. A total of the series, and some of them added into one, are sums too: they
+mean something only when `additive` is `true`. The same holds for `line` and `area`.
+
 ```query
 _type=okta:system outcome.result=FAILURE | stats count() as failures by actor.alternateId | sort -failures | head 10
 ```
@@ -188,6 +202,7 @@ _type=okta:system outcome.result=FAILURE | stats count() as failures by actor.al
   "x_label": "actor.alternateId",
   "series": [{"name": "failures", "values": [2, 1, 1]}],
   "stacked": false,
+  "additive": true,
   "truncated": false
 }
 ```
@@ -199,21 +214,23 @@ _type=okta:system outcome.result=FAILURE | stats count() as failures by actor.al
 | `y` | The numeric column or columns to draw |
 | `limit` | How many bars: 20 when not set, at most 200 |
 | `series_limit` | How many series: 10 when not set, at most 50 |
-| `stacked` | `true` to stack the series. On by default when a second column splits the bars |
+| `stacked` | `true` to stack the series. On by default when a second column splits the bars. Only counts and sums are stacked |
 
 Bars come in the order of the query's result. Sort in the query.
 
 ### line and area
 
-A value over time. An `area` chart is the same data, filled and stacked by default.
-`span_seconds` is the width of a bucket.
+A value over time. An `area` chart is the same data, filled, and stacked by default
+when its values are counts or sums. `span_seconds` is the width of a bucket.
 
 A `by` field gives one series for each value. The 10 largest are kept. The rest are
 added up into a series named `Other` when the aggregate is a count or a sum; for other
 aggregates they are left out and `truncated` is `true`.
 
 A bucket without events holds 0 for `count`, `sum` and `dc`, and null for other
-aggregates, because an average of nothing is not 0.
+aggregates, because an average of nothing is not 0. A column that a later stage
+computes holds 0 there only when it adds up as counts and sums do (`additive`, under
+`bar`). For any other expression nothing made a value for that bucket, and it is null.
 
 A row whose `_time` cannot be read as a time has no place on the axis. This happens
 when a later stage writes something else into `_time`, such as
@@ -227,12 +244,21 @@ of the span are all drawn: the axis is then made of the times the result has.
 | `y` | The numeric column or columns to draw |
 | `series` | The column that splits the lines |
 | `limit` | How many series: 10 when not set, at most 50 |
-| `stacked` | `true` to stack. On by default for `area` |
+| `stacked` | `true` to stack. On by default for `area`. Only counts and sums are stacked |
 
 ### pie
 
-Shares of a whole. Slices are sorted from largest to smallest. Values of zero and below
-are left out.
+Shares of a whole. Slices are sorted from largest to smallest, and a value of zero is
+a slice like any other.
+
+A pie shows parts that add up to a whole, so its value must be a count or a sum. The
+averages, maxima or distinct counts of the groups add up to nothing, and a share of
+their total would be a number about nothing. Such a result is shown as a table, and
+`note` says why. So is a result with a value below zero, which is no part of a whole.
+Use a `bar` chart to compare values like these.
+
+`total` and the slices are made from every row of the result. A row without a number
+has no slice: `truncated` is then `true` and `note` says how many rows are not shown.
 
 ```query
 _type=okta:system | stats count() by _type
@@ -245,14 +271,16 @@ _type=okta:system | stats count() by _type
 
 | Option | Meaning |
 |---|---|
-| `limit` | How many slices: 10 when not set, at most 50. With more values, the smallest are added up into `Other` for counts and sums |
+| `limit` | How many slices: 10 when not set, at most 50. With more values, the smallest are added up into one slice, `Other` |
 
 Use a pie chart for up to about six values. Beyond that a bar chart is easier to read.
 
 ### heatmap
 
 A grid of colored cells: two grouping fields, or time and one grouping field. Each cell
-is `[x index, y index, value]`. Cells without a value are absent.
+is `[x index, y index, value]`. Cells without a value are absent, and `fill` says what
+an absent cell holds: 0 for `count`, `sum` and `dc`, where no events means none, and
+null for other aggregates, where it means that there is no value.
 
 ```query
 _type=okta:system | stats count() by actor.alternateId, outcome.result
@@ -264,6 +292,7 @@ _type=okta:system | stats count() by actor.alternateId, outcome.result
   "x": ["alice@example.com", "bob@example.com", "carol@example.com"],
   "y": ["FAILURE", "SUCCESS"],
   "cells": [[0, 0, 2], [0, 1, 1], [1, 0, 1], [2, 0, 1]],
+  "fill": 0,
   "label": "count",
   "min": 1,
   "max": 2,
@@ -307,6 +336,11 @@ illustration and not the output of a run.
 Events whose country field is empty or null count too. They are one row,
 `{"code": null, "name": "Unknown", ...}`, ranked with the others, and `total` and every
 `share` are made with it. Rows of one country, such as `de` and `DE`, are one row.
+
+A share is a part of a total, so the value must be a count or a sum, as for a `pie`.
+Any other value, and a result with a value below zero, is shown as a table with a
+`note`. `total` and every `share` are made from every row of the result. A row without
+a number is not listed: `truncated` is then `true` and `note` says how many.
 
 | Option | Meaning |
 |---|---|
@@ -358,10 +392,12 @@ The grid has 12 columns.
   read. Aggregate in the query; a chart of more than a few dozen series or bars is
   unreadable anyway.
 - A chart draws at most 5,000 rows of a table the query returns (`stats ... by`). With
-  more, `truncated` is `true`. A number and `total_rows` are made from every row.
+  more, `truncated` is `true`. A number and `total_rows` are made from every row, and
+  so are the slices and the total of a `pie` and the rows of a `map-table`.
 - Both numbers are settings of the server. The section "Limits" of
   [Building a dashboard](building.md) has their variables and ranges.
-- The console draws every row, slice, bar and series that the data of a panel holds.
+- The console draws every row, slice and line that the data of a panel holds, and every
+  bar of a chart with one series.
 - A time chart has at most 2,000 buckets. With more, only the buckets that hold events
   are returned.
 - There is no scatter plot, gauge or geographic map. `map-table` is a table.
