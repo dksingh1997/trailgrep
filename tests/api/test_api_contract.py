@@ -142,3 +142,17 @@ def test_decorator_form():
         return {"pong": True}
 
     assert dispatch(_App(), router, Request.build("GET", "/v1/ping")).json_body() == {"pong": True}
+
+
+@pytest.mark.parametrize("value", [-1, 0, True, "5", 1.5, None])
+def test_only_a_positive_whole_number_of_seconds_becomes_a_retry_after_header(value):
+    """A client waits for as long as `Retry-After` says. A value that is not a
+    positive whole number says nothing it could wait for, so no header is sent."""
+    response = Response.error(ApiError(429, "busy", "Retry later.", retry_after=value))
+    assert response.status == 429
+    assert not [item for item in response.headers if item[0].lower() == "retry-after"]
+
+
+def test_a_positive_retry_after_becomes_a_header():
+    response = Response.error(ApiError(429, "busy", "Retry later.", retry_after=3))
+    assert ("Retry-After", "3") in response.headers

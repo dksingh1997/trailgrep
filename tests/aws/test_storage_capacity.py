@@ -1,4 +1,6 @@
 import io
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -305,3 +307,52 @@ def test_cancelling_the_head_wakes_its_successor_without_a_local_release(monkeyp
         release = second.result(timeout=2)
         release()
     assert not queue.waiters
+
+
+def _waits_of_a_starved_head(monkeypatch, held, seconds=0.5):
+    """The waits of the head of the queue when it never gets a permit, on a clock
+    that only those waits move. `held`: the permits this process holds itself."""
+    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_READS", "64")
+    capacity.limits.cache_clear()
+    queue = capacity._Queue()
+    queue.held.update(held)
+    monkeypatch.setitem(capacity._queues, "reads", queue)
+    monkeypatch.setattr(queue, "attempt", lambda pool: None)
+    clock, waits = [100.0], []
+
+    class Recording(threading.Condition):
+        def wait(self, timeout=None):
+            waits.append(round(timeout, 6))
+            clock[0] += timeout
+            return False
+
+    monkeypatch.setattr(capacity, "threading", SimpleNamespace(Condition=Recording))
+    monkeypatch.setattr(capacity, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    with pytest.raises(TransportError, match="admission"):
+        capacity._take("reads", clock[0] + seconds)
+    return waits
+
+
+@pytest.mark.skipif(capacity.fcntl is None, reason="permits of other processes need fcntl")
+def test_a_starved_head_probes_quickly_a_bounded_number_of_times_and_then_backs_off(
+        bound, monkeypatch):
+    """Another process holds the permits and cannot wake this one. The head looks
+    again every millisecond, eight times for 64 permits, and then backs off to 20
+    milliseconds: a slow store must not be probed a thousand times a second."""
+    waits = _waits_of_a_starved_head(monkeypatch, ())
+    assert waits[:12] == [0.001] * 8 + [0.006, 0.012, 0.02, 0.02]
+    assert waits.count(0.001) == 8 and max(waits) <= 0.02
+
+
+@pytest.mark.skipif(capacity.fcntl is None, reason="permits of other processes need fcntl")
+def test_with_a_holder_in_this_process_the_head_backs_off_without_quick_probes(
+        bound, monkeypatch):
+    """A permit held here is given back here, and that wakes the head at once."""
+    waits = _waits_of_a_starved_head(monkeypatch, {0})
+    assert waits[:4] == [0.006, 0.012, 0.02, 0.02]
+
+
+@pytest.mark.skipif(capacity.fcntl is None, reason="permits of other processes need fcntl")
+def test_the_head_does_not_probe_while_this_process_holds_every_permit(bound, monkeypatch):
+    """No other process can free one: the head sleeps until its time is up."""
+    assert _waits_of_a_starved_head(monkeypatch, set(range(64))) == [0.5]

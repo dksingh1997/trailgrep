@@ -467,7 +467,8 @@ NO_TOTAL = [
     {"hits": {"total": {"value": 0.0}}}, {"hits": {"total": {"value": False}}},
     {"hits": {"total": {"value": -1}}}, {"hits": {"total": -1}},
     total(0, "gte"), total(0, None),
-    total(0, timed_out=True),
+    total(0, timed_out=True), total(0, approximate=True), total(0, partial=True),
+    total(0, unacknowledged=True),
     total(0, _shards={"total": 2, "successful": 1, "skipped": 0, "failed": 1}),
 ]
 

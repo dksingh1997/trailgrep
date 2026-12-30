@@ -93,7 +93,8 @@ def test_incomplete_zero_cannot_end_a_pending_deletion(app, api, life, monkeypat
     assert life.deletions.tick()["applied"] == 1
 
 
-@pytest.mark.parametrize("rows", [None, [], [[]], [[0], [0]], [[0, 1]]])
+@pytest.mark.parametrize("rows", [None, [], [[]], [[0], [0]], [[0, 1]], [5], ["7"],
+                                  [{"n": 1}]])
 @pytest.mark.parametrize("position", [1, 2])
 def test_missing_or_ambiguous_count_never_authorizes_deletion(app, api, monkeypatch, rows, position):
     calls = []
