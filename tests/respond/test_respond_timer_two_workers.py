@@ -257,3 +257,60 @@ def test_a_save_while_a_step_is_on_its_way_lets_the_run_of_the_earlier_version_d
     finally:
         second_app.store.close()
         first_app.store.close()
+
+
+class Stopped(BaseException):
+    """The worker process ends here."""
+
+
+def test_a_run_handed_on_from_a_worker_that_stopped_is_carried_on_by_one_worker(tmp_path):
+    """The run changes hands. The first worker takes the first step and stops before it
+    is carried out. The second worker's timer picks the run up when nobody has touched
+    it for three minutes and ends it. The first worker, back with what it knew, then
+    starts nothing: no step is done by both."""
+    clock, ((first_app, first), (second_app, second)) = two_workers(tmp_path)
+    try:
+        found, run_id, _dana, _record = in_progress(first_app, first, clock)
+        system = Principal.system()
+        knew = first_app.store.get("playbook_runs", run_id)
+        real = first.engine.attempt
+
+        def stop_here(step, scope, key, dry, *args, **kwargs):
+            if not dry:
+                raise Stopped()
+            return real(step, scope, key, dry, *args, **kwargs)
+
+        first.engine.attempt = stop_here
+        with pytest.raises(Stopped):
+            first.engine.advance(run_id, system)
+        first.engine.attempt = real
+        left = first_app.store.get("playbook_runs", run_id).body
+        assert left["status"] == "running" and left["results"][0]["status"] == "running"
+
+        clock.now = NOW + 120 + 181
+        counts = second.tick(clock.now)
+        assert counts["recovered"] == 1 and counts["started"] == 0, counts
+        handed = second_app.store.get("playbook_runs", run_id)
+        notes = notes_of(first_app, found.id)
+        # A note is not repeated: the step is written off, the run ends there and
+        # nothing was done.
+        assert handed.body["status"] == "failed" and notes == []
+
+        # The worker that stopped comes back and goes by the run as it read it.
+        real_get = first_app.store.get
+
+        def what_it_knew(kind, ident, *args, **kwargs):
+            if kind == "playbook_runs" and ident == run_id:
+                first_app.store.get = real_get       # once
+                return knew
+            return real_get(kind, ident, *args, **kwargs)
+
+        first_app.store.get = what_it_knew
+        again = first.engine.advance(run_id, system)
+        first_app.store.get = real_get
+        assert again.version == handed.version and again.body == handed.body
+        assert notes_of(first_app, found.id) == notes
+        assert len(runs_of(first, found.id)) == 1
+    finally:
+        second_app.store.close()
+        first_app.store.close()
