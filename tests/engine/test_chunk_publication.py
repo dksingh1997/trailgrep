@@ -513,13 +513,11 @@ def test_a_look_across_a_commit_is_taken_again(tmp_path, monkeypatch):
     assert result.meta["exact"] and not result.meta["partial"]
 
 
-def test_a_segment_published_during_the_listing_is_looked_at_again(tmp_path, monkeypatch):
+def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, monkeypatch):
     """A writer reserves the receipt and then writes the segment. A reader whose
-    listing is past the receipt's place by then sees the segment alone. Its receipt
-    is stored and says published: nothing tells that listing from one that left the
-    receipt of an older segment out, so the look is taken again and the answer holds
-    what is published. (While the receipt is still a reservation the segment is not
-    part of the look, and the folder is not listed again.)"""
+    listing is past the receipt's place by then sees the segment alone. It has a
+    receipt: the segment is not part of this look, no gap, and no reason to list the
+    folder again, which under many writers would never end."""
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
     listing, torn, later = os.listdir, [], []
 
@@ -539,8 +537,8 @@ def test_a_segment_published_during_the_listing_is_looked_at_again(tmp_path, mon
 
     monkeypatch.setattr(store.os, "listdir", during)
     found = search(chunk)
-    assert torn and len(later) == 1              # one listing, and one second look
-    assert found["hits"]["total"] == {"value": 2, "relation": "eq"}
+    assert torn and not later                    # one listing, and no second look
+    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
     assert not found.get("partial") and not found.get("unacknowledged")
     assert ids(chunk) == ["1", "2"]
 
@@ -549,7 +547,6 @@ def test_a_segment_without_a_receipt_is_asked_of_the_files(tmp_path, monkeypatch
     """What `_gaps` asks, one question at a time: the receipt, the record after the
     one the look went by, that record, the segment."""
     from trailgrep.engine.chunk.commit import name_of
-    from trailgrep.engine.chunk.receipt import PENDING, VOID
 
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
     aside = str(tmp_path / "aside")
@@ -568,12 +565,8 @@ def test_a_segment_without_a_receipt_is_asked_of_the_files(tmp_path, monkeypatch
     following = os.path.join(folder.path, name_of(found.record.number + 1, found.uid))
     assert folder._gaps(found) == [segment] and not found.doubted
 
-    back(receipt)                                # published after all: look again
-    assert folder._gaps(found) is None
-    for content in (PENDING, VOID, b""):         # a reservation, a cancellation: no gap
-        with open(os.path.join(folder.path, receipt), "wb") as handle:
-            handle.write(content)
-        assert content == b"" or folder._gaps(found) == []
+    back(receipt)                                # it has a receipt after all: no gap
+    assert folder._gaps(found) == []
     away(receipt)
     with open(following, "wb"):                  # a commit wrote the next record
         pass

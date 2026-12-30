@@ -1142,13 +1142,9 @@ class IndexFolder(object):
         leaves its events out, and nothing that is stored afterwards tells the two
         apart.
 
-        So the files are asked (`_receipt_said`). A segment whose receipt is a
-        reservation now is being written: it is not part of this look, and no gap. One
-        whose receipt is void was cancelled. One whose receipt is empty is published,
-        and the listing did not have that receipt: it was written since, or the
-        folder left its name out, and a search that went by this look would answer
-        without stored events and call its answer whole. The look is taken again. For
-        the others: the record after the one the look went by is not stored, and that one
+        So the files are asked. A segment that has a receipt now was being written
+        while the folder was listed: it is not part of this look, and no gap. For the
+        others: the record after the one the look went by is not stored, and that one
         still is, so it is the newest, because the records that are stored have no
         gap (`_drop_records`). Then no record spoke for these segments up to that
         question, and no commit had removed their receipts before the first: they
@@ -1161,12 +1157,11 @@ class IndexFolder(object):
         gaps = []
         for segment in found.unacked:
             try:
-                said = self._receipt_said(segment)
-            except (OSError, EngineError):
-                return None               # it cannot be asked: this look does not say
-            if said == 0:
-                return None               # published, and the listing had no receipt
-            if said is None:
+                name = receipt_name(segment.id, segment.size, segment.index_uid)
+            except ValueError:
+                gaps.append(segment)      # an id no receipt can be named for
+                continue
+            if not os.path.exists(os.path.join(self.path, name)):
                 gaps.append(segment)
         if not gaps:
             return gaps
@@ -1178,55 +1173,6 @@ class IndexFolder(object):
                    if number == record.number and (parts_of(name) or (0, None))[1] in own):
             return None
         return [segment for segment in gaps if os.path.exists(segment.path)]
-
-    def _receipt_said(self, segment: Segment) -> Optional[int]:
-        """The length of the receipt that is stored for a segment, asked for by the
-        name such a receipt has; None when none is stored, or none can be named. An
-        empty one says the segment is published, one as long as `PENDING` is a
-        reservation its writer has not settled, any other is a cancellation.
-
-        No decision that removes a segment or leaves it out of a search is taken
-        from a listing alone: the name is asked for, here. A segment of new events
-        is part of the index by its receipt until a commit record names it, and a
-        folder that is shared into a virtual machine or mounted over a network can
-        leave the name of a file that is there out of a listing. A look that went by
-        such a listing has a published segment as one nobody published: a search
-        answered without its events and called the answer whole, and the sweep of a
-        merge round removed it, and its receipt with it, once it was an hour old.
-        `_gaps` asks before a look leaves a segment out, and `_stands` before a
-        sweep removes one."""
-        try:
-            name = receipt_name(segment.id, segment.size, segment.index_uid)
-        except ValueError:
-            return None                   # an id no receipt can be named for
-        try:
-            return os.stat(os.path.join(self.path, name)).st_size
-        except FileNotFoundError:
-            return None
-
-    def _left_out(self, segments: Sequence[Segment]) -> bool:
-        """Whether the listing of a look left out the receipt of one of the segments
-        it has none for: asked for by its name (`_receipt_said`), the receipt is
-        stored and says published. So it is taken when the question fails."""
-        for segment in segments:
-            try:
-                if self._receipt_said(segment) == 0:
-                    return True
-            except (OSError, EngineError):
-                return True
-        return False
-
-    def _stands(self, segment: Segment) -> bool:
-        """Whether a segment that no commit record names, and that the look has no
-        receipt for, is kept by a receipt all the same (`_receipt_said`): one that
-        says published, which the listing left out, or a reservation, whose writer
-        has to be fenced before its segment goes. A question that fails keeps it too.
-        A cancellation does not: its segment is what the sweep is there to remove."""
-        try:
-            said = self._receipt_said(segment)
-        except (OSError, EngineError):
-            return True
-        return said is not None and said in (0, len(PENDING))
 
     def _stored(self) -> Tuple[List[Segment], Dict[str, int], List[Tuple[int, str]],
                                Dict[str, Tuple[str, int, str, int]]]:
@@ -2123,10 +2069,7 @@ class IndexFolder(object):
     def _abandoned(self, looked: Survey) -> List[Segment]:
         # Pending markers can become real receipts after listing. A sweep must
         # fence the writer first, then remove data on a later, fresh look.
-        old = self._stale([item for item in looked.loose if item.id not in looked.publishing])
-        # And a listing can leave a receipt out: each is asked for by its name
-        # before its segment goes, and one that stands is left in place.
-        return [segment for segment in old if not self._stands(segment)]
+        return self._stale([item for item in looked.loose if item.id not in looked.publishing])
 
     def _void_age(self) -> float:
         """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
