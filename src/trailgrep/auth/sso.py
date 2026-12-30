@@ -257,10 +257,14 @@ class SingleSignOn:
             if domain not in domains:
                 raise SsoError("accounts from this email domain may not sign in here",
                                "domain_not_allowed", 403)
-        roles = self._mapped_roles(settings, identity.groups, identity.claims)
         link = {"connection_id": connection.id, "issuer": identity.issuer,
                 "subject": identity.subject}
         with self.store.transaction():
+            # Which of the mapped names are roles is asked in the transaction that
+            # writes them on the user. The deletion of a role counts who holds it in
+            # a transaction of its own, so no sign-in writes the name of a role that
+            # was deleted a moment ago.
+            roles = self._mapped_roles(settings, identity.groups, identity.claims)
             matches = self.store.list("users", {"sso.subject": identity.subject,
                                                 "sso.issuer": identity.issuer}, limit=2)
             user = matches.items[0] if matches.items else None

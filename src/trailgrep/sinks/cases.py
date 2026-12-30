@@ -22,11 +22,22 @@ severity, `exclude_rule_ids: ["trailgrep.case"]` keeps them out of a sink, and
 Every message of one case has the same `dedup_key`, so a paging destination keeps them
 in one incident. Each has its own `detection_id`, so one event is sent once.
 
+A merge is one event, of the case that was merged in: its status change to resolved,
+with "Merged into <title> (<id>)" as the resolution (or "Case merged" when it was
+resolved before, so that its closing is told once). The history the kept case takes
+over is marked `from_case` and is no event of the kept case: it was told when it
+happened.
+
+A text of an event is at most `MAX_TEXT` characters; a longer one is cut and ends with
+"…". `outbox_body` cuts further when the whole event would be larger than its store
+takes, so an event is written shortened and never left out.
+
 Nothing here reads the store or the network. What is told is what the case record
 holds: its title, description, severity, status, owner, tags and the number of linked
 alerts. Notes, tasks and pinned events are never part of a message.
 """
 
+import json
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from .kinds import CASE, CASE_ASSIGNED, CASE_CREATED, CASE_EVENTS, CASE_STATUS_CHANGED
@@ -40,9 +51,14 @@ TEXT_KEY = "case_message"
 #: The outbox topic case events wait under (`trailgrep.store.outbox`).
 TOPIC = "case_event"
 MAX_TEXT = 4000
+#: The fewest characters a text is cut to when an event has to fit a number of bytes.
+MIN_TEXT = 16
+MAX_TAGS = 50
+#: The activity entry a case gets when it is merged into another (`CaseManager.merge`).
+_MERGED_INTO = "merged_into"
 #: The activity kinds of a case (`trailgrep.cases.manager`) that are events here.
 _ACTIVITY = {"created": CASE_CREATED, "status_changed": CASE_STATUS_CHANGED,
-             "owner_changed": CASE_ASSIGNED}
+             "owner_changed": CASE_ASSIGNED, _MERGED_INTO: CASE_STATUS_CHANGED}
 _STATUS_WORDS = {"open": "reopened", "in_progress": "in progress", "resolved": "resolved"}
 
 
@@ -59,7 +75,9 @@ def events_of(before: Optional[Mapping[str, Any]],
               after: Optional[Mapping[str, Any]]) -> List[Tuple[str, Dict[str, Any]]]:
     """The events in one change of a case record: `[(event, activity entry)]`, in the
     order they happened. `before` is None for a new case. A deleted case (`after` None)
-    and a change that touched only notes, tasks, pins or links give none."""
+    and a change that touched only notes, tasks, pins or links give none. Of a merge,
+    the case that was merged in has one event (its closing) and the case that was kept
+    has none: the history it takes over (`from_case`) was told when it happened."""
     if not isinstance(after, Mapping):
         return []
     seen = set()
@@ -70,6 +88,8 @@ def events_of(before: Optional[Mapping[str, Any]],
     for entry in after.get("activity") or []:
         if not isinstance(entry, Mapping) or entry.get("id") in seen:
             continue
+        if entry.get("from_case"):
+            continue                       # the past of a case that was merged into this one
         event = _ACTIVITY.get(str(entry.get("kind")))
         if event is None:
             continue
@@ -107,12 +127,19 @@ def _words(event: str, case: Mapping[str, Any], entry: Mapping[str, Any]
             text += " It was assigned to %s." % detail["from"]
         return "Case assigned to %s: %s" % (_clip(owner, 120), name), text
     status = str(detail.get("to") or case.get("status") or "open")
-    text = "Status changed from %s to %s by %s." % (
-        _status(detail.get("from")), _status(status), actor)
+    # A case that was resolved before it was merged: its closing was told then.
+    merged = entry.get("kind") == _MERGED_INTO and detail.get("from") == status
+    if merged:
+        text = "Merged by %s. It was %s before." % (actor, _status(status))
+    else:
+        text = "Status changed from %s to %s by %s." % (
+            _status(detail.get("from")), _status(status), actor)
     resolution = detail.get("resolution") or (case.get("resolution")
                                               if status == "resolved" else None)
     if resolution:
         text += "\n\nResolution: " + _clip(resolution)
+    if merged:
+        return "Case merged: %s" % name, text
     return "Case %s: %s" % (_STATUS_WORDS.get(status, _status(status)), name), text
 
 
@@ -186,18 +213,54 @@ def case_rule(message: Mapping[str, Any]) -> Dict[str, Any]:
             "alert": {"body": "{{ detection.%s }}" % TEXT_KEY}}
 
 
+def _short(value: Any, limit: int) -> Any:
+    """A text cut to `limit` characters, with the mark; a list of texts, each cut; a
+    number, a flag or None as it is."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_clip(item, limit) for item in value[:MAX_TAGS] if isinstance(item, str)]
+    return _clip(value, limit)
+
+
+def _body(event: str, case_id: str, case: Mapping[str, Any], entry: Mapping[str, Any],
+          limit: int) -> Dict[str, Any]:
+    # Every text a person wrote is cut: the outbox counts the bytes of its JSON, up to
+    # twelve for one character, and an event it refuses is an event nobody is told.
+    kept = {key: _short(case.get(key), limit) for key in (
+        "title", "description", "owner", "tags", "resolution", "opened_by")
+        if case.get(key) is not None}
+    for key in ("severity", "status", "opened_at"):           # words and stamps: whole
+        if case.get(key) is not None:
+            kept[key] = case.get(key)
+    kept["alert_count"] = len(case.get("alerts") or [])       # the count is what is told
+    told = {key: entry.get(key) for key in ("id", "time", "kind")}
+    told["actor"] = _short(entry.get("actor"), limit)
+    detail = entry.get("detail")
+    # The detail of a status change carries the resolution again: cut as the case's is.
+    told["detail"] = {key: _short(value, limit) for key, value in detail.items()
+                      if not isinstance(value, Mapping)} \
+        if isinstance(detail, Mapping) else detail
+    return {"event": event, "case_id": case_id, "case": kept, "entry": told}
+
+
 def outbox_body(event: str, case_id: str, case: Mapping[str, Any],
-                entry: Mapping[str, Any]) -> Dict[str, Any]:
+                entry: Mapping[str, Any], max_bytes: Optional[int] = None) -> Dict[str, Any]:
     """What waits in the outbox between the change and the delivery: the event, and the
     few fields of the case a message is made of. Notes, tasks, pins and the activity
-    log stay in the case."""
-    kept = {key: case.get(key) for key in (
-        "title", "description", "severity", "status", "owner", "tags", "resolution",
-        "opened_at", "opened_by") if case.get(key) is not None}
-    if kept.get("description"):
-        kept["description"] = _clip(kept["description"])
-    if kept.get("resolution"):
-        kept["resolution"] = _clip(kept["resolution"])
-    kept["alert_count"] = len(case.get("alerts") or [])       # the count is what is told
-    return {"event": event, "case_id": case_id, "case": kept,
-            "entry": {key: entry.get(key) for key in ("id", "time", "kind", "actor", "detail")}}
+    log stay in the case.
+
+    Every text is cut to `MAX_TEXT` characters and ends with "…" when it was cut.
+    max_bytes: what the outbox takes for one message, counted as it counts (the bytes
+    of the JSON). While the body is larger, every text is cut to half as many
+    characters, down to `MIN_TEXT`: the event is written shortened, not left out.
+    """
+    limit = MAX_TEXT
+    while True:
+        body = _body(event, case_id, case, entry, limit)
+        if max_bytes is None or limit <= MIN_TEXT:
+            return body
+        size = len(json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        if size <= max_bytes:
+            return body
+        limit = max(MIN_TEXT, limit // 2)

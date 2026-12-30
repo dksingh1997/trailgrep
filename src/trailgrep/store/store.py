@@ -40,7 +40,7 @@ from .records import (Page, Record, actor_dict, decode_cursor, encode_cursor,
 from .schema import body_expr, create_kind_table, current_version, json_path, migrate
 from .secrets import (SecretBox, SecretPolicy, decode_plain, del_path, encode_plain,
                       find_paths, get_path, is_encrypted, is_marker, is_reference, marker,
-                      path_text, set_path)
+                      old_keys, path_text, set_path)
 from .usage import UsageMixin
 
 MAX_LIMIT = 1000
@@ -75,9 +75,7 @@ class Store(AuditMixin, UsageMixin):
         self.clock = clock or time.time
         self.busy_timeout = busy_timeout
         if secret_key is not None:
-            old = [part.strip() for part in
-                   (self.env.get("TRAILGREP_SECRET_KEY_OLD") or "").split(",") if part.strip()]
-            self.box = SecretBox(secret_key, old)
+            self.box = SecretBox(secret_key, old_keys(self.env.get("TRAILGREP_SECRET_KEY_OLD")))
         else:
             self.box = SecretBox.from_env(self.env)
         self.policy = secret_policy or SecretPolicy.from_env(self.env)
@@ -277,11 +275,20 @@ class Store(AuditMixin, UsageMixin):
             yield self._conn()
 
     def _ensure_tables(self, conn: sqlite3.Connection) -> None:
-        """Give kinds registered by other packages their table."""
+        """Give kinds registered by other packages their table, and a table that is older
+        than an index its kind declares that index. Both are made under the write lock
+        and only if they are not there, so two processes that start together do it once;
+        a database written before the index was declared gets it at its next start."""
         have = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
+        indexed = {}  # type: Dict[str, str]
+        for table, sql in conn.execute(
+                "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
+            indexed[table] = indexed.get(table, "") + sql + "\n"
         for spec in list(KINDS.values()):
-            if spec.table not in have:
+            if spec.table not in have or any(
+                    "(%s)" % body_expr(field) not in indexed.get(spec.table, "")
+                    for field in spec.indexed):
                 with self.transaction() as tx:
                     create_kind_table(tx, spec.table, spec.indexed)
                 have.add(spec.table)
@@ -889,14 +896,24 @@ class Store(AuditMixin, UsageMixin):
         record = self.find("settings", name)
         return default if record is None else record.body.get("value", default)
 
+    def setting_version(self, name: str) -> int:
+        """The version of a setting, for whoever shows it and writes it back: 0 while
+        nothing is stored under that name.
+
+        Read it before the value. A change that lands between the two reads then
+        shows as a conflict when the value is written back, never as a lost change.
+        """
+        record = self.find("settings", name)
+        return 0 if record is None else record.version
+
     def set_setting(self, name: str, value: Any, actor: Any = None,
                     version: Optional[int] = None) -> Record:
         """Store the value of a setting, whether or not the setting exists yet.
 
-        version: the version you read. If the setting changed since, or is no longer
-        there, nothing is written and VersionConflictError is raised. None skips the
-        check (last writer wins). A setting that was never stored has no version, so
-        its first value is written without one.
+        version: the version you read (`setting_version`). If the setting changed
+        since, or is no longer there, nothing is written and VersionConflictError is
+        raised. 0 says that you read that nothing was stored: the value is written
+        only while that is still so. None skips the check (last writer wins).
         """
         with self.transaction():
             if self.exists("settings", name):
@@ -905,10 +922,11 @@ class Store(AuditMixin, UsageMixin):
             if version is not None:
                 if isinstance(version, bool) or not isinstance(version, int):
                     raise ValidationError("version must be an integer", field="version")
-                raise VersionConflictError(
-                    "setting %s is not there: you sent version %d, so it was deleted by "
-                    "someone else since you read it; read it again and retry"
-                    % (name, version), expected=version)
+                if version != 0:
+                    raise VersionConflictError(
+                        "setting %s is not there: you sent version %d, so it was deleted "
+                        "by someone else since you read it; read it again and retry"
+                        % (name, version), expected=version)
             return self.create("settings", {"name": name, "value": value}, actor=actor)
 
     def secret_status(self, limit: int = 500) -> Dict[str, Any]:

@@ -105,19 +105,48 @@ class _Key:
         return hmac.new(self.mac, message, hashlib.sha256).digest()
 
 
+MIN_KEY_BYTES = 16
+
+
 def _key_bytes(key: Any) -> bytes:
     raw = key.encode("utf-8") if isinstance(key, str) else bytes(key)
-    if len(raw) < 16:
+    if len(raw) < MIN_KEY_BYTES:
         raise SecretError("TRAILGREP_SECRET_KEY must be at least 16 characters long")
     return raw
+
+
+def old_keys(text: Any) -> List[str]:
+    """The earlier keys that `TRAILGREP_SECRET_KEY_OLD` may stand for.
+
+    The current key is used exactly as it is given, so a key that holds a comma, or
+    white space at an end, is a key the server ran with and stored secrets under. Moved
+    to the old variable it must still be that key. The value is therefore read every
+    way it can be meant, and each reading is tried: as a list (the pieces between
+    commas, without their outer white space, then as they stand), and as one key (the
+    whole value as it stands, then without its outer white space). A reading shorter
+    than 16 characters was never a key, since the server does not run with one, and is
+    left out; when nothing is left of a value that is not blank, that is an error which
+    names the variable. The same reading is given once."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    pieces = text.split(",")
+    readings = [piece.strip() for piece in pieces] + pieces + [text, text.strip()]
+    found = []  # type: List[str]
+    for reading in readings:
+        if len(reading.encode("utf-8")) >= MIN_KEY_BYTES and reading not in found:
+            found.append(reading)
+    if not found:
+        raise SecretError("TRAILGREP_SECRET_KEY_OLD holds no key of at least 16 characters; "
+                          "it takes the earlier key, or several separated by commas")
+    return found
 
 
 class SecretBox:
     """Encrypts and decrypts inline secrets.
 
     key: the value of TRAILGREP_SECRET_KEY. old_keys: earlier keys that may still decrypt
-    stored values (TRAILGREP_SECRET_KEY_OLD, comma-separated), so a key can be rotated with
-    `Store.rotate_secrets()`. Keys are derived lazily, on first use.
+    stored values (TRAILGREP_SECRET_KEY_OLD, read by `old_keys`), so a key can be rotated
+    with `Store.rotate_secrets()`. Keys are derived lazily, on first use.
     """
 
     def __init__(self, key: Any = None, old_keys: Sequence[Any] = ()):
@@ -129,8 +158,8 @@ class SecretBox:
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "SecretBox":
         env = os.environ if env is None else env
-        old = [part.strip() for part in (env.get("TRAILGREP_SECRET_KEY_OLD") or "").split(",")]
-        return cls(env.get("TRAILGREP_SECRET_KEY") or None, [part for part in old if part])
+        return cls(env.get("TRAILGREP_SECRET_KEY") or None,
+                   old_keys(env.get("TRAILGREP_SECRET_KEY_OLD")))
 
     @property
     def configured(self) -> bool:

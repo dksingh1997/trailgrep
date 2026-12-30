@@ -549,7 +549,8 @@ def test_tcp_stops_reading_while_the_buffer_is_full_and_loses_nothing(
     live = running(intake, listener["id"])
     live.buffer = LineBuffer(max_lines=2)
     waits = []
-    monkeypatch.setattr(live.buffer, "wait_room", lambda timeout: waits.append(timeout))
+    monkeypatch.setattr(live.buffer, "wait_room",
+                        lambda timeout, size=1: waits.append(timeout))
     conn = FakeSocket(b"".join(b"line %d\n" % number for number in range(5)),
                       b"line 5\nline 6\n", b"")
     session = accept(layer, live, conn)

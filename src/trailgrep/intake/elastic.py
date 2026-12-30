@@ -42,6 +42,7 @@ import uuid
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
+from trailgrep.core import jsondepth, jsonnumber
 
 from . import door
 from .errors import DoorRejected
@@ -91,6 +92,26 @@ class Bulk(object):
         self.items: List[Dict[str, Any]] = []
         self.errors = 0
 
+    def created(self) -> List[Tuple[int, Dict[str, Any]]]:
+        """`(number of the action from 1, its answer)` for each action whose document
+        is in `events`, in the order of `events`."""
+        return [(number, answer) for number, item in enumerate(self.items, 1)
+                for answer in item.values() if answer.get("status") == 201]
+
+    def refuse(self, positions: List[int], reason: str) -> None:
+        """The documents at these positions of `events` were not stored after all:
+        their actions answer 400 with the reason, and the others stay created."""
+        created = self.created()
+        for position in positions:
+            if position >= len(created):
+                continue
+            answer = created[position][1]
+            for name in ("_version", "result", "_shards", "_seq_no", "_primary_term"):
+                answer.pop(name, None)
+            self.errors += 1
+            answer["status"] = 400
+            answer["error"] = {"type": "mapper_parsing_exception", "reason": reason}
+
     def response(self, took: int = 0) -> bytes:
         """The bulk answer: compact, keys in the order clients look for."""
         return json.dumps({"took": int(took), "errors": bool(self.errors),
@@ -125,7 +146,7 @@ def parse_bulk(data: bytes, default_index: Optional[str] = None,
             continue
         number = position
         try:
-            action = json.loads(line)
+            action = jsondepth.loads(line)
         except (ValueError, RecursionError):
             raise BulkError("Malformed action/metadata line [%d]: it is not valid JSON. A "
                             "bulk body is one action line such as {\"index\":{}} followed "
@@ -189,7 +210,7 @@ def _document(bulk: Bulk, verb: str, index: Optional[str], ident: Optional[str],
                 "The document is larger than %d KB, the most one event may be."
                 % (max_event_bytes // 1024,))
     try:
-        event = json.loads(document)
+        event = jsondepth.loads(document, None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return ("mapper_parsing_exception",
                 "The document is not valid JSON, so it was not stored.")
@@ -320,7 +341,11 @@ def receive(app: Any, method: str, headers: Mapping[str, str], body: bytes,
                 raise BulkError("The bulk request is empty. Send one action line such as "
                                 "{\"index\":{}} and one document line per event.")
             if bulk.events:
-                door.keep(service, connection, collect, bulk.events, len(data))
+                unwritable: List[int] = []
+                door.keep(service, connection, collect, bulk.events, len(data), "elastic",
+                          unwritable, [number for number, _ in bulk.created()])
+                bulk.refuse(unwritable, "The document holds %s, so it was not stored. "
+                                        "The other documents were." % (door.NOT_WRITABLE,))
             took = int((time.monotonic() - started) * 1000)
             return 200, bulk.response(took), [PRODUCT_HEADER]
     except BulkError as err:
