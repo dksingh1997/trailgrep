@@ -761,13 +761,20 @@ class ChunkEngine(object):
                 # are written only when there are none: a request of an earlier
                 # creation that arrives late does not replace them.
                 uid = os.urandom(8).hex()
-                folder.start(uid)
-                folder.write_meta({"v": META_VERSION, "profile": caps.profile,
-                                   "retention_days": retention_days,
-                                   "commit_timeout_secs": commit_timeout_secs,
-                                   "created": int(time.time()), "delete_tasks": [],
-                                   "opstamp": 0, "uid": uid, "commits": COMMITS()},
-                                  new=True)
+                record, older = folder.start(uid)
+                made = folder.write_meta({"v": META_VERSION, "profile": caps.profile,
+                                          "retention_days": retention_days,
+                                          "commit_timeout_secs": commit_timeout_secs,
+                                          "created": int(time.time()), "delete_tasks": [],
+                                          "opstamp": 0, "uid": uid, "commits": COMMITS()},
+                                         new=True)
+                # Two creators at the same moment: the one whose settings were not
+                # written takes back its record and has the index of the other one.
+                # It lost nothing and is told of no error. What was stored before
+                # goes only for the one that made the index (`IndexFolder.started`).
+                folder.started(record, older, made)
+                if not made and not exist_ok:
+                    raise EngineError("index %r already exists" % (name,), status=400)
             elif not exist_ok:
                 raise EngineError("index %r already exists" % (name,), status=400)
 
