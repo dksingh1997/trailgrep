@@ -181,8 +181,10 @@ class Api(threading.Thread):
                     size = int(re.search(br"(?i)content-length: *(\d+)", head).group(1))
                     while len(sent) < size:
                         sent += connection.recv(65536) or b" " * size
-                    connection.sendall(self.reply)
+                    # Counted before the answer is sent: whoever has read the answer
+                    # finds the question counted, on a slow machine as well.
                     self.asked += 1
+                    connection.sendall(self.reply)
                 except OSError:
                     pass
 
