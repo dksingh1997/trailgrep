@@ -114,6 +114,9 @@ class Listeners(object):
         #: By listener: times its thread had ended and was started again, and times a
         #: try to start the listener failed. Kept as long as the listener is stored.
         self._restarts: Dict[str, int] = {}
+        #: How often this was stopped. A `reconcile` that began before a stop starts
+        #: nothing after it, also when the service was started again in between.
+        self._stops = 0
         self._start_failures: Dict[str, int] = {}
 
     # -- settings --------------------------------------------------------------------
@@ -378,22 +381,30 @@ class Listeners(object):
 
     def start(self) -> None:
         """Start every enabled listener. A failure is recorded on the listener."""
-        self.started = True
+        with self._lock:
+            self.started = True
         self.reconcile()
 
     def stop(self) -> None:
-        """Close every socket, then store what the listeners had taken in."""
-        self.started = False
+        """Close every socket, then store what the listeners had taken in. From here on
+        nothing starts: a `reconcile` that was under way (a tick, the end of a request)
+        finds the stop when it gets the lock, and ends without starting anything."""
         with self._lock:
+            self.started = False
+            self._stops += 1
             for ident in list(self._running):
                 self._stop_one(ident)
-        self._write_state({})
+            self._write_state({})
 
     def reconcile(self, now: Optional[float] = None) -> None:
         """Make what runs match what is stored. Does nothing in a process that has not
-        been started: that one does not bind sockets. Never raises."""
-        if not self.started:
-            return
+        been started: that one does not bind sockets. Nor in one that was stopped
+        while this read the stored listeners: whether it runs is decided again under
+        the lock that `stop` closes the sockets under. Never raises."""
+        with self._lock:
+            if not self.started:
+                return
+            stops = self._stops
         moment = self.app.now() if now is None else now
         try:
             wanted = {str(record.get("id")): record for record in self.records()
@@ -403,6 +414,8 @@ class Listeners(object):
                          % (type(err).__name__, err))
             return
         with self._lock:
+            if not self.started or self._stops != stops:
+                return      # stopped since this began: what it read is of before
             for ident in [ident for ident in self._running if ident not in wanted
                           or self._bound.get(ident) != self._signature(wanted[ident])]:
                 self._stop_one(ident)
@@ -546,10 +559,12 @@ class Listeners(object):
     def publish(self, flusher: Optional[Mapping[str, Any]] = None) -> None:
         """Write the state of the running listeners where other processes of this
         install read it, and with it what the service says of its flusher. Never
-        raises."""
-        if self.started:
-            self._write_state({listener.id: self._live(listener)
-                               for listener in self.running()}, flusher)
+        raises. A stopped process writes nothing: `stop` wrote that none runs, and a
+        tick that was under way must not write over that."""
+        with self._lock:
+            if self.started:
+                self._write_state({listener.id: self._live(listener)
+                                   for listener in self.running()}, flusher)
 
     def _write_state(self, listeners: Dict[str, Any],
                      flusher: Optional[Mapping[str, Any]] = None) -> None:
