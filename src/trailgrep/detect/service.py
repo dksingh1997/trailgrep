@@ -1109,15 +1109,34 @@ class DetectService(object):
         This is the one place where an alert is closed (the routes for one alert and
         for several, a playbook step, and the server itself in `clear_system` all come
         here), so it is where the sinks are told: a change that closes an alert that
-        was not closed hands it to the delivery queue as a resolve (`_resolved`), after
-        the change is written. Closing a closed alert changes no status and tells
-        nobody."""
-        closing = isinstance(changes, dict) and changes.get("status") == "closed"
-        before = self.detections.get_alert(alert_id) if closing else None
-        alert = self._change_alert(alert_id, changes, actor)
-        if alert is not None and before is not None and before.get("status") != "closed" \
-                and alert.get("status") == "closed":
-            self._resolved(alert)
+        was not closed hands it to the delivery queue as a resolve. Closing a closed
+        alert changes no status and tells nobody.
+
+        The close and the row of its resolve in the delivery journal are one write
+        transaction of the store, the way an alert is opened (`delivery.raise_alert`):
+        a process that is killed at any moment leaves the alert closed with its resolve
+        waiting, or the alert as it was and nothing waiting. It cannot leave an alert
+        that is closed and that no sink will be told about. The status the alert had
+        is read inside that transaction, so of two closes at the same moment (two
+        requests, two processes) one finds the alert open and queues the resolve; the
+        other waits for it, finds the alert closed and queues nothing."""
+        if not isinstance(changes, dict) or changes.get("status") != "closed":
+            return self._change_alert(alert_id, changes, actor)
+        handed = None
+        with self.deliverer.transaction():
+            before = self.detections.get_alert(alert_id)
+            alert = self._change_alert(alert_id, changes, actor)
+            if alert is not None and before is not None \
+                    and before.get("status") != "closed" and alert.get("status") == "closed":
+                handed = self._closed(alert)
+        if handed is not None:
+            detection, rule, ticket = handed
+            try:
+                self.deliverer.submit(detection, rule, alert.get("id"), ticket=ticket,
+                                      action="resolve")
+            except Exception as err:  # noqa: BLE001 - the close stands; say what was not told
+                self._say("the delivery worker was not told that alert %s was closed: "
+                          "%s: %s" % (alert.get("id"), type(err).__name__, err))
         return alert
 
     def _change_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
@@ -1147,23 +1166,32 @@ class DetectService(object):
                 return self.detections.update_alert(alert_id, rest, actor, self.now())
             return self.detections.get_alert(alert_id)
 
-    def _resolved(self, alert: Dict[str, Any]) -> None:
-        """An alert was closed: hand its detection to the delivery queue once more, with
-        the action `resolve`, the way it was handed over when the alert was opened. The
-        worker sends it to the sinks that have such a notion, with their retries, and
-        writes a delivery record for each sink; nothing is sent on the caller's thread.
-        The change of the alert stands whatever happens here."""
+    def _closed(self, alert: Dict[str, Any]
+                ) -> Optional[Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[int]]]:
+        """An alert is being closed, inside the transaction of `update_alert`: write its
+        detection down for delivery once more, with the action `resolve`, the way it
+        was written down when the alert was opened. Returns the detection, its rule
+        and the number of the row (`Deliverer.accept`), for `submit` to hand to the
+        worker once the transaction is committed. The worker sends it to the sinks that
+        have such a notion, with their retries, and writes a delivery record for each
+        sink; nothing is sent on the caller's thread.
+
+        None when there is nothing to tell (the alert has no detection: nothing was
+        sent for it when it was opened either), and when the detection or its rule
+        cannot be read: that is logged, and the close stands."""
         try:
             detection = self.detections.get_detection(str(alert.get("detection_id") or ""))
             if not detection:
-                return                  # nothing was sent for it when it was opened either
-            rule = self.evaluator.rules.get(str(detection.get("rule_id") or ""))
-            self.deliverer.submit(dict(detection, alert_id=alert.get("id")),
-                                  rule.to_dict() if rule is not None else None,
-                                  alert.get("id"), action="resolve")
+                return None
+            found = self.evaluator.rules.get(str(detection.get("rule_id") or ""))
+            rule = found.to_dict() if found is not None else None
+            detection = dict(detection, alert_id=alert.get("id"))
         except Exception as err:  # noqa: BLE001 - the alert is closed; say what was not told
             self._say("the sinks were not told that alert %s was closed: %s: %s"
                       % (alert.get("id"), type(err).__name__, err))
+            return None
+        return detection, rule, self.deliverer.accept(detection, rule, alert.get("id"),
+                                                      "resolve")
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
         """Write the case of an alert on the alert, or none with None. The cases service

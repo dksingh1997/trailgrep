@@ -466,7 +466,13 @@ record per sink with `action` set to `resolve`. A sink whose routing does not ta
 alert skips the notification with the same reason as the alert. A notification that
 waited when the server stopped or was killed is sent after the next start.
 
+The close and its notification are written to the metadata store together. A server that
+is killed while an alert is being closed leaves the alert closed with its notification
+waiting, or leaves the alert as it was. It never leaves a closed alert that no sink will
+be told about.
+
 A destination is told once for one alert. Closing an alert that is closed sends nothing.
+When two requests close the same alert at the same moment, one notification is queued.
 When an alert is reopened and closed again, a sink that was told the first time is not
 told again, and a sink whose notification failed the first time is tried again. Reopening
 an alert sends nothing.
