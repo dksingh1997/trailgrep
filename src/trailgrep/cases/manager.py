@@ -19,7 +19,8 @@ Rules:
 - The alert's `case_id` and the case's list of alerts are one fact, written in one
   store transaction whichever side a request names: the case (`link_alerts`,
   `unlink_alert`, `merge`, `delete`) or the alert (`move_alert`, which the detect
-  service calls for a change of `case_id` on an alert).
+  service calls for a change of `case_id` on an alert). What an earlier release left
+  otherwise is put right by the check in `links.py`, which `tick` runs.
 - Resolving a case needs a `resolution` in words. Reopening keeps the old resolution in
   the activity list and clears it on the case.
 - A note keeps every earlier text in its `history`.
@@ -42,6 +43,7 @@ from trailgrep.store.records import new_id, timestamp
 from trailgrep.store.validators import CASE_STATUSES, SEVERITIES
 
 from .evidence import event_sha256
+from .links import LinkCheck
 from .pins import HIDDEN_NOTE, hidden_pin
 from .timeline import build_timeline
 
@@ -230,13 +232,25 @@ def one_owner(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class CaseManager(object):
-    """Creates and changes cases. Takes a store, a clock and the service registry."""
+    """Creates and changes cases. Takes a store, a clock and the service registry;
+    `log` is where the check of the alerts in cases says what it put right."""
 
     def __init__(self, store: Any, now: Callable[[], float],
-                 services: Optional[Dict[str, Any]] = None):
+                 services: Optional[Dict[str, Any]] = None,
+                 log: Optional[Callable[[str], Any]] = None):
         self.store = store
         self.now = now
         self.services = services if services is not None else {}
+        #: The walk through the cases and the alerts that name one (`links.py`).
+        self.links = LinkCheck(self, log)
+
+    def tick(self, now: Optional[float] = None) -> Dict[str, Any]:
+        """What the scheduler calls every `service.TICK_SECONDS`: a few pages of the
+        check that every alert is in the case it names and in no other. Once the check
+        has been through the cases and the alerts, a while after the start, this does
+        nothing. Returns how far the check is (`LinkCheck.status`)."""
+        self.links.work()
+        return self.links.status()
 
     # -- small helpers ----------------------------------------------------------------
 

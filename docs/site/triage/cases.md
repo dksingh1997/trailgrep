@@ -92,6 +92,38 @@ Setting `case_id` on an alert (`PATCH /v1/alerts/{id}`) is the same as adding th
 alert here: the case lists it, and the same 409 is given for an alert that is in
 another case. See "Alerts and cases" in [Alerts](alerts.md).
 
+#### Alerts and cases from an earlier release
+
+An earlier release wrote a change of `case_id` on the alert and nothing on the case.
+A database it worked on can hold an alert that names a case which does not list it, a
+case that lists an alert which names no case or another one, and an alert that two
+cases list. After every start the server reads through the cases and the alerts that
+name a case, once, in the background, some thousand a minute, and puts each such
+alert in one case:
+
+| What is stored | What the server makes of it |
+|---|---|
+| No case lists the alert, and it names a case | That case lists it: the link that the change of `case_id` asked for |
+| No case lists the alert, and the case it names does not exist or already holds 2,000 alerts | The alert names no case |
+| One case lists the alert, and the alert names none, or another that does not list it | The alert names the case that lists it |
+| The case the alert names lists it, and so do others | The others no longer list it |
+| Several cases list the alert, and it names none of them | It stays in the case that linked it last, and the others no longer list it |
+| The case that holds the alert by the rows above was merged into another | The case it was merged into lists the alert, and the alert names that one. This also moves an alert that was linked to a merged case, which an earlier release allowed. Where the other case does not exist or is full, an alert that the merged case lists stays there |
+
+No link that either side recorded is dropped as long as the alert ends in one case. So
+an alert whose `case_id` you had set to `null`, and which its case went on listing, is
+in that case again: unlink it now, and both sides follow.
+
+A case that gains or loses an alert this way shows it in its timeline as `alert_linked`
+or `alert_unlinked` by `system`, with the reason in `detail.reason`. Every change is in
+the audit log in the name of `system`, and the server log has a line for each alert:
+
+```text
+cases: alert alr_01ma9n5v4rfy7vfszshrazy6jk named case case_01ma9n7nqry0e0q83ywjdd6agt, which did not list it; case case_01ma9n7nqry0e0q83ywjdd6agt lists it now
+```
+
+A database without such alerts is read and not written, and nothing is logged.
+
 `GET /v1/cases/{id}/suggestions` proposes alerts that share an entity with the alerts
 already in the case. `window` sets how far around the case to look, `24h` by default.
 For the case above it proposed the two alerts for the same address:

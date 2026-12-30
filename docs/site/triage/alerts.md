@@ -183,6 +183,10 @@ not written either. In `PATCH /v1/alerts`, an alert that is in another case is l
 in `failed` and the others are linked; for a case that was merged into another, every
 alert is listed in `failed`.
 
+An earlier release wrote `case_id` on the alert and left the case as it was. What it
+stored that way is put right after a start of the server; "Alerts and cases from an
+earlier release" in [Cases](cases.md) says how.
+
 ## What does not open an alert
 
 - A detection of a rule in `staging`. It is recorded and searchable, and alerts nobody.
