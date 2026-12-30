@@ -2615,6 +2615,8 @@ class IndexBucket(IndexFolder):
                 # A store that cannot write only when nothing is there: the plain
                 # write, and no void one when it fails.
                 self.bucket.put(key, b"")
+            if done is False and reservation:
+                done = self._publish_again(key, reservation)
         except EngineError as err:
             try:
                 void = self.bucket.put_if_match(key, VOID, reservation) if reservation \
@@ -2647,6 +2649,38 @@ class IndexBucket(IndexFolder):
         if done is False:
             self._check_prior_receipt(segment_id, size, uid)
         self._forget()
+
+    def _publish_again(self, key: str, reservation: str) -> bool:
+        """The store said no to the replacement of this writer's reservation by the
+        receipt: another object is under the key, or none. A store, or what stands
+        between it and this process, can say that of a reservation that is there and
+        unchanged: an answer from a copy that had not caught up, a folder that hides
+        a file for a moment, or a conflict with a request that was under way, which
+        `objstore.put_if_match` gives up on after a few tries. Taken at its word, the
+        writer asked next what had become of its publication (`acknowledged`), and
+        that question cancels a reservation that is still pending: its own.
+
+        So the reservation is read. While it is the one this writer made (pending,
+        under the tag it was made with) the replacement is asked for again, and while
+        it is not there it is looked for again, with the pauses and for the time of
+        `IndexFolder._receipt_looks` (`store.RECEIPT_WAIT_SECONDS`). The first read
+        that shows anything else ends it: someone settled the publication, one way
+        or the other, and what became of it is asked as before. True when the
+        receipt was published here. A request that fails is the caller's to settle,
+        like the first one."""
+        looks = self._receipt_looks()
+        while True:
+            try:
+                data, tag = self.bucket.get_tagged(key)
+                there = True
+            except FileNotFoundError:
+                there = False
+            if there and (data != PENDING or tag != reservation):
+                return False
+            if not next(looks, False):
+                return False
+            if there and self.bucket.put_if_match(key, b"", reservation):
+                return True
 
     def _committed(self, segment_id: str, uid: Optional[str], size: int,
                    check_receipt: bool = False) -> Optional[bool]:
