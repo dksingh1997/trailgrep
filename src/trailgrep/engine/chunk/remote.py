@@ -2892,10 +2892,24 @@ class IndexBucket(IndexFolder):
         reservation = self._reserve_receipt(segment_id, len(data), uid) if acked else None
         try:
             self.bucket.put(key, data)
-        except EngineError:
+        except EngineError as err:
             if acked:
                 self._refuse(segment_id, len(data), uid)
-            raise
+                raise
+            # No receipt keeps this segment out of the index: one of new events counts
+            # from the moment it is stored, and a request can be carried out and
+            # answered with an error. So the object is asked for. It is there: the
+            # segment is written. It cannot be asked: it cannot be told, and the
+            # error says so of a segment that counts by being stored.
+            try:
+                stored = self.bucket.exists(key)
+            except EngineError:
+                if not replaces:
+                    err.unknown = True
+                    err.pending = {"kind": "index", "segments": [segment_id]}
+                raise err
+            if not stored:
+                raise
         self._forget()
         self._wrote(segment_id, replaces)
         if acked:

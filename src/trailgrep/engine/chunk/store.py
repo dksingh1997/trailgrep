@@ -1178,7 +1178,8 @@ class IndexFolder(object):
 
         path = write_segment(self.path, segment_id, chunks, token_index, kinds, replaces,
                              opstamp, created, self.formats.index_end(token_index), uid,
-                             reserve if acked and fcntl is not None else None)
+                             reserve if acked and fcntl is not None else None,
+                             stands=not acked and not replaces)
         self._wrote(segment_id, replaces)
         if acked:
             try:
