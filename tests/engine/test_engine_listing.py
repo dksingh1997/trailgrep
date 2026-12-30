@@ -225,6 +225,132 @@ def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatc
     assert ids(open_at(tmp_path, kind, "reader")) == []
 
 
+# -- a listing that does not show yet what its reader wrote --------------------------
+
+
+def test_a_merge_keeps_every_event_whichever_listing_lacks_its_new_segment(
+        tmp_path, monkeypatch, kind):
+    """The listing that leaves the new segment out is the first of the merge, then the
+    second, and so on to the last one the merge takes: one step before the commit
+    record is written, the step it is written from, and the steps after it."""
+    step, hits = 1, 0
+    while True:
+        root = tmp_path / ("step%d" % step)
+        writer = open_at(root, kind, "writer")
+        writer.create_index("t")
+        fill(writer, 4)
+        before = set(names_of(writer))
+        hidden = []
+
+        def late(names, number):
+            new = new_segments(names, before)
+            if number != step or not new:
+                return names
+            hidden.extend(new)
+            return [name for name in names if name not in new]
+
+        with monkeypatch.context() as patch:
+            asked = lists(patch, writer, late)
+            assert writer.compact("t") == 1
+        if len(asked) < step:
+            break
+        hits += bool(hidden)
+        whole(root, kind, 12)
+        step += 1
+    assert hits > 1
+
+
+def test_a_merge_whose_new_segment_is_never_listed_loses_nothing(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    lists(monkeypatch, writer,
+          lambda names, number: [name for name in names
+                                 if name not in new_segments(names, before)])
+    # The record names the merged segment, and a later look of the same call, which
+    # still does not list it, says so and ends the call.
+    with pytest.raises(EngineError):
+        writer.compact("t")
+    monkeypatch.undo()
+    assert len(segments_of(writer)) >= 1
+    whole(tmp_path, kind, 12)
+
+
+def test_an_ingest_whose_merge_is_listed_late_keeps_every_event(tmp_path, monkeypatch, kind):
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    stored = fill(writer, 7)                     # the eighth batch sets off a merge
+    before = set(names_of(writer))
+    first, hidden = [], []
+
+    def late(names, number):
+        new = new_segments(names, before)
+        if len(new) == 1 and not first:
+            first.extend(new)                    # the segment of the new events
+        merged = [name for name in new if name not in first]
+        if merged and not hidden:
+            hidden.extend(merged)                # and the one the merge wrote
+            return [name for name in names if name not in merged]
+        return names
+
+    lists(monkeypatch, writer, late)
+    assert writer.ingest("t", [event(stored + number) for number in range(3)]) == {
+        "ingested": 3, "rejected": 0}
+    assert first and hidden
+    monkeypatch.undo()
+    whole(tmp_path, kind, 24)
+
+
+def test_a_deletion_that_is_listed_late_removes_what_it_was_asked_to(tmp_path, monkeypatch, kind):
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    hidden = []
+
+    def late(names, number):
+        new = new_segments(names, before)
+        if new and not hidden:
+            hidden.extend(new)
+            return [name for name in names if name not in new]
+        return names
+
+    lists(monkeypatch, writer, late)
+    assert isinstance(writer.delete_matching("t", '_id:"e1"'), dict)
+    assert hidden
+    monkeypatch.undo()
+    reader = open_at(tmp_path, kind, "reader")
+    assert ids(reader) == [number for number in range(12) if number != 1]
+    assert count(reader) == (11, True)
+
+
+def test_a_batch_stored_while_a_merge_is_listed_late_is_kept(tmp_path, monkeypatch, kind):
+    """Two writers: the second stores a batch while the first is at the listing its
+    commit record is written from, which does not show the merged segment."""
+    writer = open_at(tmp_path, kind, "writer")
+    other = open_at(tmp_path, kind, "other")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    hidden = []
+
+    def late(names, number):
+        new = new_segments(names, before)
+        if not new or hidden:
+            return names
+        hidden.extend(new)
+        fill(other, 1, start=12)
+        return [name for name in names if name not in new]
+
+    lists(monkeypatch, writer, late)
+    assert writer.compact("t") >= 1
+    assert hidden
+    monkeypatch.undo()
+    whole(tmp_path, kind, 15)
+
+
 # -- a receipt that is given as it was before ----------------------------------------
 
 
@@ -391,3 +517,150 @@ def test_a_sweep_keeps_a_published_segment_whose_receipt_is_not_listed(
     monkeypatch.undo()
     assert os.path.exists(path)
     whole(tmp_path, kind, 3)
+
+
+def test_a_commit_whose_listing_leaves_out_a_segment_it_takes_away_looks_again(
+        tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer", grace_seconds=0)
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    segment = segments_of(writer)[1]
+    left_out = [segment] + [name for name in receipts_of(writer)
+                            if name.startswith(RECEIPT + segment[:-len(SUFFIX)] + ".")]
+    assert len(left_out) == 2
+    hidden = []
+
+    def without(names, number):
+        if hidden or not new_segments(names, before):
+            return names
+        hidden.append(number)                    # the listing the record is written from
+        return [name for name in names if name not in left_out]
+
+    lists(monkeypatch, writer, without)
+    started = time.monotonic()
+    assert writer.compact("t") == 1
+    assert time.monotonic() - started < NO_WAIT
+    assert hidden
+    monkeypatch.undo()
+    assert not receipts_of(writer) and len(segments_of(writer)) == 1
+    whole(tmp_path, kind, 12)
+    fill(writer, 1, start=12)
+    whole(tmp_path, kind, 15)
+
+
+# -- a commit record that is not listed -------------------------------------------------
+
+
+def test_a_rewrite_read_from_a_listing_of_the_index_as_it_was_is_not_committed(
+        tmp_path, monkeypatch, kind):
+    """One step earlier than the commit: the listing a second round of a forced merge
+    reads its segments from is the one from before the first round. It shows the
+    segments the first round merged, and neither the merged segment nor its record."""
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = names_of(writer)
+    stale = []
+
+    def as_it_was(names, number):
+        if stale or not new_records(names, before):
+            return names
+        stale.append(number)
+        return list(before)
+
+    # The record before could not be removed: the stale listing still finds it.
+    monkeypatch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
+    lists(monkeypatch, writer, as_it_was)
+    with pytest.raises(EngineError, match="not part of it any more") as failed:
+        writer.compact("t")
+    assert stale and failed.value.status == 409
+    monkeypatch.undo()
+    whole(tmp_path, kind, 12)
+    writer.compact("t")                          # run again, it goes through
+    whole(tmp_path, kind, 12)
+
+
+@pytest.mark.parametrize("looks", [1, 4])
+def test_a_look_behind_the_record_its_holder_wrote_is_taken_again(
+        tmp_path, monkeypatch, kind, looks):
+    """One step later than the commit: the looks after it do not show its record."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    hidden = []
+
+    def behind(names, number):
+        new = new_records(names, before)
+        if not new or len(hidden) >= looks:
+            return names
+        hidden.append(number)
+        return [name for name in names if name not in new]
+
+    monkeypatch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
+    lists(monkeypatch, writer, behind)
+    started = time.monotonic()
+    assert writer.compact("t") == 1
+    assert time.monotonic() - started < NO_WAIT
+    assert len(hidden) == looks
+    monkeypatch.undo()
+    whole(tmp_path, kind, 12)
+
+
+def test_a_look_that_stays_behind_ends_the_rewrite_and_changes_nothing(
+        tmp_path, monkeypatch, kind):
+    """The limit: with no time to wait, the look is taken once and the call ends."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    hidden = []
+
+    def behind(names, number):
+        new = new_records(names, before)
+        hidden.extend(new[:1])
+        return [name for name in names if name not in new]
+
+    monkeypatch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
+    lists(monkeypatch, writer, behind)
+    with pytest.raises(EngineError, match="does not show what this rewrite knows") as failed:
+        writer.compact("t")
+    assert failed.value.status == 503
+    assert store.RECEIPT_WAIT_VARIABLE in str(failed.value)
+    assert 0 < len(hidden) <= 4                  # and not looked at for ever
+    monkeypatch.undo()
+    assert len(records_of(writer)) == 2          # the merge's, and the one before it
+    whole(tmp_path, kind, 12)
+
+
+def test_a_segment_that_is_taken_away_again_is_not_a_look_that_is_behind(
+        tmp_path, monkeypatch, kind):
+    """What a commit does not ask of its look: a segment that is taken away a second
+    time, with nothing written in its place, is out of the index by the record, and
+    after that it is not stored and no record speaks of it. Nothing is waited for and
+    nothing fails, as before."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    writer = open_at(tmp_path, kind, "writer", grace_seconds=0)
+    writer.create_index("t")
+    fill(writer, 2)
+    folder = writer._folder("t")
+    started = time.monotonic()
+    with folder.locked():
+        first = folder.live()
+        assert len(first) == 2
+        folder.remove(first[:1])
+        assert first[0].id in folder.survey().removed
+        folder.remove(first[:1])                 # the record says that it is removed
+        assert first[0].id not in folder.survey().removed
+        folder.remove(first[:1])                 # and now nothing speaks of it
+    assert time.monotonic() - started < NO_WAIT
+    assert len(segments_of(writer)) == 1
+    reader = open_at(tmp_path, kind, "reader")
+    assert len(ids(reader)) == 3 and count(reader) == (3, True)

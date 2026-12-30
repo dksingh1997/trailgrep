@@ -2345,7 +2345,7 @@ class IndexBucket(IndexFolder):
         suspect: Any = None
         for _ in range(8):
             seen = self._listing(reuse=True)
-            sizes = seen[1]
+            sizes = self._with_written_sizes(seen[1])
             if seen[2] is None:
                 raise self._missing()
             self._both(seen)
@@ -2402,6 +2402,22 @@ class IndexBucket(IndexFolder):
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
+
+    def _with_written_sizes(self, sizes: Dict[str, int]) -> Dict[str, int]:
+        """The segment objects a listing gave, with those this holder of the lease
+        wrote in the place of others and has not committed where the listing does
+        not show them (`IndexFolder._with_written`): a store can list an object
+        late. Their sizes are those they were written with (`write`)."""
+        if not self._pending or not self._mine():
+            return sizes
+        late = [key for key in list(self._pending)
+                if key + SUFFIX not in sizes and key in self._written]
+        if not late:
+            return sizes
+        whole = dict(sizes)
+        for key in late:
+            whole[key + SUFFIX] = self._written[key]
+        return whole
 
     def _receipt_at(self, name: str) -> Optional[int]:
         """`IndexFolder._receipt_at`: the receipt is asked for by its key."""
@@ -2948,6 +2964,11 @@ class IndexBucket(IndexFolder):
             raise
         self._forget()
         self._wrote(segment_id, replaces)
+        if segment_id in self._pending:
+            # What its writer knows of it without a listing (`_with_written_sizes`).
+            self._written = dict((key, size) for key, size in self._written.items()
+                                 if key in self._pending)
+            self._written[segment_id] = len(data)
         if acked:
             if before_receipt is not None:
                 try:
