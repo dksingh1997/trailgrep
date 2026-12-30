@@ -474,6 +474,13 @@ fewer rows than its query returned, and no section was left out. A run that is
 `succeeded` or `delivered` with `complete: false` holds less than the report asks for,
 and `cut` or `skipped` says what.
 
+The app says the same beside the status of a run, in the list of runs, as the last run
+of the report and after "Run now": **Incomplete result** with the parts of `incomplete`
+and their reasons, **Rows left out** with the numbers of `cut` ("10 of 250 rows"),
+**Section left out** for `skipped`, and **Not complete** for a run that says
+`complete: false` and names no part. A preview says it in its notice. A run without
+any of these marks holds everything the report asks for.
+
 To get a complete run, narrow the period or the filter of the query, or count in the
 query (`| count`, `| stats count() by ...`) where you listed events.
 
