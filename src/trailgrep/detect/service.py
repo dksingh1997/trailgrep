@@ -1008,11 +1008,44 @@ class DetectService(object):
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
                      ) -> Optional[Dict[str, Any]]:
-        return self.detections.update_alert(alert_id, changes, actor, self.now())
+        """Apply a triage change to an alert. None when there is no such alert.
+
+        `case_id` is not a field of the alert alone: the alert's case and the case's
+        list of alerts are one fact. A change of it goes through the cases service
+        (`CaseManager.move_alert`), in one store transaction with the rest of the
+        change: the alert names a case that exists, that case lists the alert, and a
+        case it leaves no longer lists it. What the cases refuse comes back as an
+        `AlertError` on `case_id`: 400 for a case that does not exist, 409 for an alert
+        that is in another case. Nothing of the change is kept then."""
+        cases = getattr(self.app, "services", None) or {}
+        move = getattr(cases.get("cases"), "move_alert", None)
+        if not isinstance(changes, dict) or "case_id" not in changes or not callable(move):
+            return self.detections.update_alert(alert_id, changes, actor, self.now())
+        from trailgrep.store.errors import StoreError
+        from .store import AlertError
+        case_id = changes["case_id"]
+        if case_id is not None and (not isinstance(case_id, str) or not case_id.strip()):
+            raise AlertError("`case_id` must be a case id, or null to unlink.", "case_id")
+        rest = {key: value for key, value in changes.items() if key != "case_id"}
+        with self.store.transaction():
+            if self.detections.get_alert(alert_id) is None:
+                return None
+            try:
+                move(alert_id, case_id, actor=actor)
+            except StoreError as err:
+                if err.status not in (400, 409):
+                    raise
+                raise AlertError(err.message, "case_id", err.status)
+            if rest:
+                return self.detections.update_alert(alert_id, rest, actor, self.now())
+            return self.detections.get_alert(alert_id)
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
-        """Link an alert to a case, or unlink it with None. Used by the cases service."""
-        if self.update_alert(alert_id, {"case_id": case_id}, actor) is None:
+        """Write the case of an alert on the alert, or none with None. The cases service
+        calls this inside the transaction in which it changes the case; nothing else
+        should, because it changes the alert alone (`update_alert` changes both)."""
+        if self.detections.update_alert(alert_id, {"case_id": case_id}, actor,
+                                        self.now()) is None:
             from trailgrep.store import NotFoundError
             raise NotFoundError("no alert with id %r" % alert_id)
 

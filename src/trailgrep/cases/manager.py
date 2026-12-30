@@ -16,6 +16,10 @@ Rules:
   detect service (`set_alert_case(alert_id, case_id, actor=)`) when that service offers
   it, and on the alert record otherwise. Linking an alert that is in another case is
   refused; merge the cases instead.
+- The alert's `case_id` and the case's list of alerts are one fact, written in one
+  store transaction whichever side a request names: the case (`link_alerts`,
+  `unlink_alert`, `merge`, `delete`) or the alert (`move_alert`, which the detect
+  service calls for a change of `case_id` on an alert).
 - Resolving a case needs a `resolution` in words. Reopening keeps the old resolution in
   the activity list and clears it on the case.
 - A note keeps every earlier text in its `history`.
@@ -395,6 +399,47 @@ class CaseManager(object):
 
     # -- alerts -------------------------------------------------------------------------
 
+    def _case_of(self, alert: Any) -> Optional[str]:
+        """The id of the case that holds this alert (a store record), or None.
+
+        The alert names its case, and that case lists the alert. A name that is not
+        borne out, a case that is gone or does not list the alert, is left from the
+        time when `case_id` could be set on the alert alone: then the cases are asked
+        which of them lists it."""
+        named = alert.body.get("case_id")
+        if not named:
+            return None
+        found = self.store.find("cases", named) if isinstance(named, str) else None
+        if found is not None and alert.id in (found.body.get("alerts") or []):
+            return found.id
+        listing = self.store.list("cases", {"alerts": {"contains": alert.id}}, 1).items
+        return listing[0].id if listing else None
+
+    def move_alert(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
+        """Put an alert in the case `case_id`, or with None in no case: what a change of
+        `case_id` on an alert means. One transaction: the alert names the case, the case
+        lists the alert, and with None the case that held it no longer lists it.
+
+        A case that does not exist is refused (`ValidationError`, field `case_id`), and
+        so is an alert that is in another case (`CaseConflict`): unlink it first, or
+        merge the two cases."""
+        with self.store.transaction():
+            alert = self.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
+            if alert is None:
+                raise NotFoundError("no alert with id %r" % (alert_id,), kind="alerts",
+                                    id=str(alert_id))
+            if case_id is not None:
+                if not isinstance(case_id, str) or not self.store.exists("cases", case_id):
+                    raise ValidationError("there is no case with id %s" % (case_id,),
+                                          field="case_id")
+                self.link_alerts(case_id, [alert_id], actor=actor)
+                return
+            holder = self._case_of(alert)
+            if holder is not None:
+                self.unlink_alert(holder, alert_id, actor=actor)
+            elif alert.body.get("case_id"):         # it named a case that does not hold it
+                self._set_alert_case(alert_id, None, actor)
+
     def link_alerts(self, case_id: str, alert_ids: Any, actor: Any = None) -> Any:
         """Link alerts to the case. Alerts already linked here are left as they are."""
         ids = _ids(alert_ids, "alerts")
@@ -409,9 +454,11 @@ class CaseManager(object):
                     raise ValidationError("there is no alert with id %s" % alert_id,
                                           field="alerts")
                 if alert_id in linked:
+                    if alert.body.get("case_id") != case_id:    # the alert says so as well
+                        self._set_alert_case(alert_id, case_id, actor)
                     continue
-                other = alert.body.get("case_id")
-                if other and other != case_id and self.store.exists("cases", other):
+                other = self._case_of(alert)
+                if other and other != case_id:
                     raise CaseConflict(
                         "alert %s is already in case %s; merge the two cases, or unlink "
                         "the alert there first" % (alert_id, other),
