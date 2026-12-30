@@ -198,7 +198,9 @@ the alerts you see:
 
 - You see an alert only when you may read every index its events came from and every
   sample event passes your role's filter. Any other alert answers 404 and is left out of
-  lists and counts.
+  lists and counts. The alert names every index its events came from, not only those
+  of the five sample events it keeps; where that is not known, it names every index
+  its rule names.
 - Masked fields are removed from the sample events. Text the rule built from a masked
   field (a title, a summary field, a group value, the runbook link) is withheld, and
   `redacted` on the alert lists what was withheld.

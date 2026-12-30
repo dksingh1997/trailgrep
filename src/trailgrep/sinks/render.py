@@ -31,6 +31,7 @@ TRUSTED = ("rule", "count", "window", "severity", "status", "detection_id", "tim
 DEFAULT_TITLE = "{{ title | default(rule.name) | default(rule.id) | default(\"Trailgrep alert\") }}"
 DEFAULT_BODY = (
     "{% if rule.description %}{{ rule.description | trim }}\n\n{% endif %}"
+    "{% if detection.partial %}At least {% endif %}"
     "{{ count | default(1) }} matching {% if count == 1 %}event{% else %}events{% endif %}"
     "{% if window %} in {{ window }}{% endif %}"
     "{% if group %} for {% for key, value in group %}`{{ key }}` = `{{ value }}`"

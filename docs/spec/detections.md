@@ -259,6 +259,33 @@ report names the windows that were left out, with the error. A failed window is 
 dropped without one of the two. Until 26 Dec 2026 a window whose evaluation failed
 while the server ran was not evaluated again.
 
+**A count of a part.** A detection that is raised from a window that was not read whole
+carries `partial: true`, and so does its alert: `count` is the number of matching events
+in the part that was read. When a later evaluation of the window raises the same group
+again, the store writes what that one counted into the record and its alert
+(`recount_detection`): the count, the title, the summary fields, the sample events and
+the time of the newest event. `partial` goes when the window was read whole and stays
+when a larger part was read. A record made from a whole window is never changed. The
+copy in the `trailgrep-detections` index is written once and keeps what it was written
+with. Until 30 Dec 2026 the record kept the count of the part and nothing said so.
+
+**Where the events came from.** A detection names every index its events came from
+(`provenance.indexes`), and an alert is shown only to a reader of all of them. The names
+are written in one place, where an outcome becomes a detection (`build_detection`), from
+what the evaluation read and never from the samples: the indexes the search went over
+(`meta["indexes"]`) with those the queries inside the rule's query name; the index of
+every event a stream bucket counted (`Bucket.indexes`, merged up the roll-up tree and
+stored with the bucket); the index of every held event of a replayed group (of the whole
+window, where the rule is more than filters and one `stats`: `groups_alone`); the indexes
+of the member detections of a correlation rule. `provenance.indexes_from` is then
+`read`. An outcome that says nothing gets every index its rule names
+(`alerting.named_indexes`, resolved against the engine's indexes where it can be asked,
+`*` for a query that names none) and `indexes_from: "rule"`. A stream bucket that was
+stored without its indexes, or counted an event that came without one, does not know
+them, and neither does a row that no bucket stands for. Until 30 Dec 2026 a detection
+that was counted at ingest or replayed by a backtest named the indexes of its samples
+alone; those records have no `indexes_from` and are not changed.
+
 ## 3. Detection and alert records
 
 A detection is written to the `trailgrep-detections` index and to the metadata store:
@@ -281,6 +308,14 @@ feeds benchmark B6.
 
 Dedup key: `(rule_id, group value)`. A detection inside the `dedup` period of an earlier
 one with the same key is recorded with `suppressed: true` and not delivered.
+
+`partial: true` is on a detection that was made from a part of its window (section 2,
+"A count of a part"). The field is absent otherwise.
+
+`provenance` is on a detection in the metadata store and on its alert: `indexes` and
+`indexes_from` (section 2, "Where the events came from"), the event fields the title,
+the summary fields, the group values and the runbook link were made from, and how the
+samples relate to the stored events (`samples`).
 
 Alert state in the metadata store: `open`, `acknowledged`, `closed`, with assignee and notes.
 

@@ -204,7 +204,8 @@ export function render(context) {
     // severity without a target, or an alert that was answered in time.
     { key: "sla", label: "Response", width: 132, optional: 3, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
     { key: "assignee", label: "Assignee", width: 110, optional: 2, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
-    { key: "count", label: "Events", width: 64, align: "right", render: (row) => formatNumber(row.count || 0) },
+    // An alert that was raised from a part of its window counted a lower bound, shown with the sign for "at least".
+    { key: "count", label: "Events", width: 64, align: "right", render: (row) => (row.partial ? h("span", { title: "At least this many. The alert was raised from a part of its window." }, "\u2265\u00a0" + formatNumber(row.count || 0)) : formatNumber(row.count || 0)) },
     { key: "created_at", label: "Raised", width: 120, render: (row) => timeAgo(row.created_at) },
   ].filter(Boolean);
 

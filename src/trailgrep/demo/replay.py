@@ -33,6 +33,7 @@ import bisect
 import contextlib
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from trailgrep.detect.alerting import INDEXES_READ
 from trailgrep.detect.backtesting import backtest
 from trailgrep.detect.evaluator import Evaluator
 from trailgrep.detect.plan import index_keys, plan_rule
@@ -170,6 +171,16 @@ class _Recorder(object):
             self._fired(detection)
             self._opened(alert, detection, raised)
         return alert
+
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """The count of a detection that is recorded already, written as the store
+        behind writes it and dated as the detection is. Nothing while this does not
+        record."""
+        recount = getattr(self.inner, "recount_detection", None)
+        if not self.recording or not callable(recount):
+            return False
+        with self._at(self._stamp(detection)):
+            return bool(recount(detection))
 
     def _opened(self, alert: Dict[str, Any], detection: Dict[str, Any],
                 raised: Optional[float]) -> None:
@@ -445,18 +456,24 @@ class Replay(object):
             failed = {int(_epoch(window["window_end"]) or 0): str(window["error"])
                       for window in report.get("failed_windows") or ()}
             self.errors[rule.id] = _failures(failed, int(report.get("evaluations") or 0))
-        # The indexes the rule's events were read from, for a result that is a table and
-        # so has no sample events to say it (the live evaluator gets this from the search).
-        read = sorted({event["_index"] for event in events
-                       if isinstance(event.get("_index"), str)})
+        # The indexes the rule's events were read from, when every one of them says its
+        # own: for a detection whose window does not say it (it held none of them).
+        named = [event.get("_index") for event in events]
+        read = sorted(set(named)) \
+            if all(isinstance(name, str) and name for name in named) else []
         return report, read
 
     def _record(self, rule: Any, report: Dict[str, Any], read: List[str]) -> None:
         """Write what `_evaluate` found: the detections, and alerts for an active rule."""
         for detection in report["detections"]:
             origin = detection.get("provenance")
-            if read and isinstance(origin, dict) and not origin.get("indexes"):
-                origin["indexes"] = read
+            if read and isinstance(origin, dict) and origin.get("indexes_from") != INDEXES_READ:
+                # Its window did not say where its events came from: every index the
+                # rule's events were read from does, with the ones its samples name.
+                kept = {sample["_index"] for sample in detection.get("samples") or ()
+                        if isinstance(sample, dict) and isinstance(sample.get("_index"), str)}
+                origin["indexes"] = sorted(kept.union(read))
+                origin["indexes_from"] = INDEXES_READ
             if not self.recorder.add_detection(detection):
                 continue
             if rule.status == "active":

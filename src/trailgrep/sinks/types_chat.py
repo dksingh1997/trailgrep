@@ -33,7 +33,9 @@ def context_line(detection: Dict[str, Any], rendered: Any) -> List[str]:
         if detection.get("rule_id"):
             parts.append("Rule: %s" % detection["rule_id"])
         if detection.get("count") is not None:
-            parts.append("Events: %s" % detection["count"])
+            # A detection made from a part of its window counted a lower bound.
+            parts.append("Events: %s%s" % ("at least " if detection.get("partial") is True
+                                           else "", detection["count"]))
     if detection.get("_time"):
         parts.append(f_date(detection["_time"], "%Y-%m-%d %H:%M UTC"))
     return parts

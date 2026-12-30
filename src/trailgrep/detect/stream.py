@@ -294,8 +294,11 @@ class StreamMatcher(object):
         many rules it matched. Never raises: this runs inside the ingest path.
 
         `index` is the index the event is being written to. It is kept on the events that
-        become samples of a detection (`_index`), which is how a reader's data scope is
-        applied to the alert later."""
+        become samples of a detection (`_index`) and, for every event that is counted, in
+        its bucket (`Bucket.indexes`): an alert names every index its events came from,
+        which is how a reader's data scope is applied to it later. An event that is
+        handed over without one leaves its bucket not knowing, and an alert made from
+        that bucket names every index of its rule."""
         try:
             return self._observe(event, index)
         except Exception as err:  # noqa: BLE001
@@ -448,6 +451,13 @@ class StreamMatcher(object):
                         bucket.shown = shown
                         bucket.shown_micros = micros
                 bucket.add_sample(micros, event, target)
+                # The index of every event that is counted, not of the samples alone:
+                # an alert names every index its events came from.
+                held = bucket.indexes
+                if not target:
+                    bucket.indexes = None           # not known for this one
+                elif held is not None and target not in held:
+                    bucket.indexes = held + (target,)
             # `RuleTree.touch`, written out: this runs for every match.
             tree.dirty.add(minute)
             if minute < tree.built:

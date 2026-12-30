@@ -151,7 +151,9 @@ def _alert_row(alert: Dict[str, Any]) -> Dict[str, Any]:
         "count": alert.get("count"),
         "created_at": alert.get("created_at"),
     }
-    for name in ("assignee", "case_id", "resolution"):
+    # `partial`: the alert was made from a part of its window, so `count` is a lower
+    # bound. It is there only then.
+    for name in ("assignee", "case_id", "resolution", "partial"):
         if alert.get(name):
             out[name] = alert[name]
     return {key: value for key, value in out.items() if value is not None}
