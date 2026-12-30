@@ -17,15 +17,22 @@ Now `repair` looks twice as well, and asks for the segment by its name before it
 goes on without it. The tests place the steps of the writer around the listing of
 the repair: the writer waits for the listing before it puts its segment in place,
 and the listing is handed over when the writer has answered.
+
+The same writer beside a repair of a copy that keeps what the index removed
+(`test_chunk_repair_replaced.py`): two merges later the first segment is stored
+again, with its receipt where it had one. The repair must neither take the old
+segment in nor give the new one up, with the commit record and without it.
 """
 
 import contextlib
 import os
 import threading
+import time
 
 import pytest
 
 from trailgrep.engine.chunk import store
+from trailgrep.engine.chunk.commit import number_of
 from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.engine.chunk.segment import SUFFIX
 
@@ -58,6 +65,7 @@ class Beside(object):
         self.writer, self.repairer = opened(1), opened(2)
         self.writer.create_index("main")
         self.writer.ingest("main", events("a", 7))
+        self.batch = events("b", 5)           # what the writer sends beside the repair
         self.reserved = threading.Event()     # the writer is about to place its segment
         self.listed = threading.Event()       # the repair has listed the index
         self.answered = threading.Event()     # the writer has its answer
@@ -82,7 +90,7 @@ class Beside(object):
 
     def _ingest(self):
         try:
-            self.said["answer"] = self.writer.ingest("main", events("b", 5))
+            self.said["answer"] = self.writer.ingest("main", self.batch)
         except BaseException as err:  # noqa: BLE001 - shown by the test
             self.said["error"] = err
         finally:
@@ -151,11 +159,11 @@ def in_a_folder(tmp_path, monkeypatch):
     return beside
 
 
-def in_a_bucket(tmp_path, monkeypatch):
+def in_a_bucket(tmp_path, monkeypatch, **options):
     def opened(number):
         return ChunkEngine(str(tmp_path / "chunks"), as_bucket=True, scan_workers=0,
                            lease_settle=0, list_seconds=0,
-                           cache_dir=str(tmp_path / ("cache-%d" % number)))
+                           cache_dir=str(tmp_path / ("cache-%d" % number)), **options)
 
     beside = Beside(monkeypatch, opened)
     prefix = beside.repairer._folder("main").prefix
@@ -225,3 +233,106 @@ def test_repair_of_an_index_nobody_writes_to_changes_nothing(tmp_path):
     assert done["lost_segments"] == [] and not done["record_rewritten"]
     assert before == dict((name, os.stat(os.path.join(folder, name)).st_mtime_ns)
                           for name in os.listdir(folder) if name != "lock")
+
+
+
+# ------------------------------------------- beside the repair of a copy that keeps old segments
+
+
+def rows(engine):
+    """Every event a search of the index returns, as `(tag, n)`: an event that is
+    returned twice is in the list twice. The answer has to be a whole one."""
+    answer = engine.search(["main"], {"size": 1000, "track_total_hits": True,
+                                      "query": {"match_all": {}}})
+    assert answer["hits"]["total"]["relation"] == "eq" and not answer.get("partial")
+    return sorted((hit["_source"]["tag"], hit["_source"]["n"])
+                  for hit in answer["hits"]["hits"])
+
+
+TWENTY = sorted([(tag, place) for tag, number in (("a", 7), ("b", 5), ("c", 3), ("d", 5))
+                 for place in range(number)])
+
+
+def files_of(engine):
+    """The folder the files of the index are in, whichever kind of store it is."""
+    folder = engine._folder("main")
+    if engine.bucket is None:
+        return folder.path
+    return os.path.join(engine.bucket.folder, folder.group)
+
+
+@pytest.fixture(params=sorted(PLACES))
+def beside_a_copy(request, tmp_path, monkeypatch):
+    """`beside`, on an index that removes at once what a merge replaced, in a bucket
+    too: the copy is of an index that has removed its old segments."""
+    if request.param == "bucket":
+        return in_a_bucket(tmp_path, monkeypatch, grace_seconds=0)
+    return in_a_folder(tmp_path, monkeypatch)
+
+
+def restored(beside, record=True):
+    """Make the index of `beside` a copy that keeps what the index removed: 15
+    events in one segment after two merges, and the first segment of 7 stored again
+    with an old time, as a copy that keeps times leaves it, and with its receipt
+    where it had one. Without `record` the copy came without the commit record.
+    The writer then sends 5 more events beside the repair."""
+    path = files_of(beside.writer)
+    (first,) = [name for name in os.listdir(path) if name.endswith(SUFFIX)]
+    kept = {}
+    for name in os.listdir(path):
+        if name == first or name.startswith("added." + first[:-len(SUFFIX)] + "."):
+            with open(os.path.join(path, name), "rb") as handle:
+                kept[name] = handle.read()
+    for tag, number in (("b", 5), ("c", 3)):
+        beside.writer.ingest("main", events(tag, number))
+        assert beside.writer.compact("main") == 1
+    assert not set(kept) & set(os.listdir(path)), "the index removed them"
+    old = time.time() - 3600
+    for name, data in kept.items():
+        with open(os.path.join(path, name), "wb") as out:
+            out.write(data)
+        os.utime(os.path.join(path, name), (old, old))
+    if not record:
+        for name in os.listdir(path):
+            if number_of(name) is not None:
+                os.unlink(os.path.join(path, name))
+    beside.batch = events("d", 5)
+    return first[:-len(SUFFIX)]
+
+
+def check_restored(beside, done, first):
+    assert beside.said.get("answer") == {"ingested": 5, "rejected": 0}, beside.said
+    assert done["lost_segments"] == [], "the segment that was being published is kept"
+    assert first not in [item["segment"] for item in done["unacknowledged"]], \
+        "the old segment is not offered, taken in or removed as one of new events"
+    assert first not in [item["segment"] for item in done.get("assumed") or []]
+    for engine in (beside.writer, beside.repairer, beside.opened(3)):
+        assert rows(engine) == TWENTY, "each of the 20 once"
+    verified = beside.opened(4).verify_index("main", deep=True)
+    assert (verified["events"], verified["unresolved"]) == (20, 0)
+    # And the index goes on as before: a merge, a repair, and each event once.
+    beside.writer.compact("main")
+    assert beside.repairer.repair("main")["lost_segments"] == []
+    assert rows(beside.opened(5)) == TWENTY
+
+
+@pytest.mark.parametrize("options", [{}, {"unacknowledged": "adopt"}, {"unacknowledged": "drop"}],
+                         ids=["plain", "adopt", "drop"])
+def test_repair_of_a_copy_with_old_segments_keeps_what_a_writer_is_publishing(
+        beside_a_copy, monkeypatch, options):
+    monkeypatch.setattr(store, "UNACKED_AFTER", 0.0)
+    first = restored(beside_a_copy)
+    done = beside_a_copy.run(**options)
+    assert not done["record_rewritten"], done
+    check_restored(beside_a_copy, done, first)
+
+
+def test_repair_without_the_record_of_a_copy_with_old_segments_beside_a_writer(
+        beside_a_copy, monkeypatch):
+    monkeypatch.setattr(store, "UNACKED_AFTER", 0.0)
+    # The record is gone: no long wait for a folder to list it.
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
+    first = restored(beside_a_copy, record=False)
+    done = beside_a_copy.run(without_record=True)
+    assert done["record_rewritten"], done
+    check_restored(beside_a_copy, done, first)
