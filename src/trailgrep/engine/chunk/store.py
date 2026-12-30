@@ -1502,6 +1502,210 @@ class IndexFolder(object):
                 merged.add(key)
         return frozenset(merged)
 
+    @staticmethod
+    def _twice(live: Sequence[Segment]) -> List[Tuple[Segment, Segment]]:
+        """Pairs of the segments a look reads that hold events first written in one
+        and the same segment (`Segment.origin_numbers`), the older one in front.
+
+        A merge and a deletion write all the events of a segment into one other
+        segment. So the segments an index is read by never share a segment of
+        origin, and two that do hold the same events: one of them is from before a
+        rewrite the other has in it, and is stored again (a copy that keeps what the
+        index removed). `_merged` and the commit record tell most of them apart.
+        They cannot where the record is lost and the old one was itself written in
+        the place of others, two rewrites back, so that nothing stored names it in
+        `replaces`; nor where a record was written of both. `repair` without the
+        record took both: a search returned 22 events for 15 and called the count
+        exact, and a deep verification passed."""
+        seen: set = set()
+        pairs: List[Tuple[Segment, Segment]] = []
+        for place, segment in enumerate(live):
+            numbers = segment.origin_numbers()
+            if not seen.isdisjoint(numbers):
+                pairs.append((next(other for other in live[:place]
+                                   if not numbers.isdisjoint(other.origin_numbers())),
+                              segment))
+            seen.update(numbers)
+        return pairs
+
+    @staticmethod
+    def _time_of(segment: Segment) -> float:
+        """When a segment was written, in seconds, as its id has it
+        (`new_segment_id`): one a deletion wrote keeps the `created` of the segment
+        it took the place of."""
+        try:
+            return int(segment.id[:13], 16) / 1000.0
+        except ValueError:
+            return segment.created
+
+    def written_before(self, segment: Segment, moment: float) -> Any:
+        """Which events of a segment were first written more than `UNACKED_AFTER`
+        before a moment (in seconds): a writer of new events does not take that long
+        from its segment to its receipt. None when none were; True when all were;
+        else the numbers of the chunks they were first written in, as a set.
+
+        A chunk says in which segment its events were first written
+        (`identify_chunks`), through every merge and deletion since, and the id of
+        that segment says when. A chunk from before chunks said so counts by the id
+        of the segment it is in now."""
+        own = self._time_of(segment)
+
+        def written(number: Any) -> float:
+            origin = original_segment_id(number)
+            try:
+                return int(origin[:13], 16) / 1000.0 if origin else own
+            except ValueError:
+                return own
+
+        def numbers() -> Iterator[Any]:
+            for chunk in segment.chunks:
+                if chunk.rows:
+                    for number in chunk.origins if chunk.origins is not None else (chunk.uid,):
+                        yield number
+
+        span = getattr(segment, "_written_span", None)
+        if span is None:
+            times = [written(number) for number in numbers()] or [own]
+            span = segment._written_span = (min(times), max(times))
+        limit = moment - UNACKED_AFTER
+        if span[0] >= limit:
+            return None
+        if span[1] < limit:
+            return True
+        return set(number for number in numbers() if written(number) < limit)
+
+    def _ahead(self, found: Survey) -> List[Segment]:
+        """The segments that say the commit record a look went by is not the last one
+        the index had. Such a segment was written in the place of others, no record
+        that is stored names it (`Survey.loose`), and:
+
+        - a segment it replaced is not stored, and the record does not say that it
+          was removed; and
+        - it was written from a segment the record or a receipt names that is not
+          stored; or it holds events of a segment that the index does not hold by
+          this record and that is neither stored nor removed by the record, and it
+          was written after the record, or that segment is one the record or a
+          receipt names.
+
+        What a rewrite replaced is removed only after a commit record names the
+        rewrite. So a rewrite whose sources are gone was named by a record; or
+        another rewrite took its sources in, and then the index holds their events;
+        or it is an old one that a copy stored again, with events that were deleted
+        since, and then it is older than the record. What is left is a record that
+        is behind: a copy with an older record and not the newest one. Read by that
+        record, an index of 15 events was 7; `verify` passed it; `repair` gave up
+        the segment the record named, where that was not stored, and left an index
+        of no events; and a sweep removed the newer segment an hour later, as one
+        nobody had committed.
+
+        The time a record was written is compared with the time in the id of a
+        segment, and two machines may have set them by two clocks. It decides only
+        whether `repair` and `verify` stop and a sweep leaves the segment, never
+        what is removed."""
+        record = found.record
+        rewrites = [segment for segment in found.loose if segment.replaces]
+        if record is None or not rewrites:
+            return []
+        known = set(segment.id for segment in found.found) \
+            | set(segment.id for segment in found.loose) | set(found.removed)
+        lost = set(found.lost)
+        held: Optional[set] = None
+        ahead = []
+        for segment in rewrites:
+            if all(name in known for name in segment.replaces):
+                continue
+            if lost.isdisjoint(segment.replaces):
+                if held is None:
+                    held = set()
+                    for live in found.live():
+                        held.update(live.origin_numbers())
+                more = set(original_segment_id(number | 1 << 112)
+                           for number in segment.origin_numbers() if number not in held)
+                more.difference_update(known)
+                if not more or (lost.isdisjoint(more)
+                                and not 0 < record.written < self._time_of(segment)):
+                    continue
+            ahead.append(segment)
+        return ahead
+
+    def undecided(self, found: Survey) -> List[str]:
+        """What a look found stored in a way that can be read as two different
+        indexes (`_twice`, `_ahead`): a sentence for each, with what there is to
+        choose. None when the index can be read in one way only. While there is
+        one, `repair` changes nothing and `verify` does not pass the index: which
+        reading is the index, nothing that is stored says, and going on by the
+        wrong one stores events twice or gives up events that are stored.
+
+        A look that has a segment which says its record is behind, and that was not
+        read by the newest record that is stored (`_behind`), says nothing of what
+        is stored: its one sentence says that, and to run the command again."""
+        said = []
+        for first, second in self._twice(found.live()):
+            said.append(
+                "The segments %s and %s hold events that were first written in one and "
+                "the same segment: one of them is from before a merge or a deletion "
+                "that the other has in it, and a search of both returns those events "
+                "twice. %s Move the one that is not part of the index out of where the "
+                "index is stored, and run the command again. The one that was written "
+                "last is the index as it was last rewritten, unless that rewrite was "
+                "never completed." % (
+                    self._shown(first), self._shown(second),
+                    "The commit record is lost, and the segments do not say which of the "
+                    "two is part of the index." if found.record is None else
+                    "By the commit record and the receipts both are part of the index."))
+        ahead = self._ahead(found)
+        if ahead and self._behind(found):
+            ahead = []
+            said.append(
+                "The index was not read by its newest commit record: a newer one is "
+                "stored, and the listing of the index did not show it or it was written "
+                "meanwhile. Run the command again. A folder that is shared into a "
+                "virtual machine or mounted over a network can list its files late.")
+        if ahead:
+            own = ("", tag_of(found.uid))
+            records = ", ".join(name for _, name in found.records
+                                if (parts_of(name) or (0, None))[1] in own)
+        for segment in ahead:
+            said.append(
+                "The segment %s was written in the place of others that are no longer "
+                "stored, and no commit record that is stored (%s) names it. A segment is "
+                "removed only after a commit record names the one that took its place: "
+                "a newer record named this segment and is not stored, or what it "
+                "replaced was lost. By the record that is stored, the index is without "
+                "events this segment holds, and may hold events that were deleted "
+                "since. Put the newest commit record back from a copy. Or go on by what "
+                "the segments say: move the commit records out of where the index is "
+                "stored, and run trailgrep engine repair --index %s --without-record. "
+                "Or keep the index as the record has it: move this segment out, and "
+                "run the command again." % (self._shown(segment), records, self.name))
+        return said
+
+    def _shown(self, segment: Segment) -> str:
+        """A segment as a message names it: its id, its events and when it was
+        written."""
+        try:
+            when = time.strftime(", written %Y-%m-%d %H:%M:%SZ",
+                                 time.gmtime(self._time_of(segment)))
+        except (OverflowError, OSError, ValueError):
+            when = ""
+        return "%s (%d events%s)" % (segment.id, segment.rows, when)
+
+    def _behind(self, found: Survey) -> bool:
+        """Whether a look that has a segment which says its record is behind
+        (`_ahead`) was not read by the newest record that is stored: it was read
+        across a commit, or from a listing that left the newest record out. The
+        records are asked for by their names (`_crossed`)."""
+        return bool(self._ahead(found)) and (found.doubted or self._crossed(found))
+
+    def _undecided(self, said: Sequence[str]) -> EngineError:
+        """Why `repair` does not go on where `undecided` found something."""
+        return EngineError(
+            "chunk engine: what is stored of the index %s can be read in more than one "
+            "way, so it was not repaired. Nothing was changed. %s%s" % (
+                self.name, " ".join(said[:UNLISTED_NAMED]),
+                " And %d more of the kind." % (len(said) - UNLISTED_NAMED)
+                if len(said) > UNLISTED_NAMED else ""), status=409)
+
     def _void_proves(self, pending: bool = False) -> bool:
         """Whether a receipt that is not empty proves by itself, without a commit
         record, that its segment is no part of the index. A reservation (`pending`)
@@ -1710,7 +1914,8 @@ class IndexFolder(object):
         name of the receipt out (`_unlisted`), every look is without the segment,
         and a count of the index is short by its events. So the look is taken again
         for as long as a writer looks for its reservation, and what is left then is
-        handed back, to be counted as not verified."""
+        handed back, to be counted as not verified. A look that was not read by the
+        newest commit record (`_behind`) is taken again as well."""
         found = self.read_view()
         patience: Optional[Iterator[bool]] = None
         while True:
@@ -1725,7 +1930,7 @@ class IndexFolder(object):
                         late.append(segment)
                 except (OSError, ValueError):
                     pass          # no receipt, or an id no receipt can be named for
-            if not late:
+            if not late and not self._behind(found):
                 return found, late
             if patience is None:
                 patience = self._receipt_looks()
@@ -2606,6 +2811,12 @@ class IndexFolder(object):
         new events by their receipts, where the index has them), and a new record is
         written of that.
 
+        It refuses as well, whatever it was told, where what is stored can be read as
+        two different indexes (`undecided`): two segments that hold the same events
+        and that nothing tells apart, or a segment that says the record is not the
+        newest the index had. Nothing is changed, and the error says what was found
+        and what there is to choose.
+
         `unacknowledged`: what to do with the segments of new events that have no
         receipt of any kind and are not being written just now (`Survey.unacked`,
         `UNACKED_AFTER`). They are not part of the index. For `ADOPT`, `prepare`
@@ -2637,6 +2848,9 @@ class IndexFolder(object):
                 "folder lists what it holds" % (self.name,))
         if found.unread and not without_record:
             raise self._recordless(found)
+        undecided = self.undecided(found)
+        if undecided:
+            raise self._undecided(undecided)
         wrote = False
         if found.lost or found.resized or found.unread:
             wrote = self.commit(found=found)
@@ -2717,7 +2931,10 @@ class IndexFolder(object):
         # look removes none. The records are asked for by their names (`_crossed`).
         if old and (looked.doubted or self._crossed(looked)):
             return []
-        return old
+        # Nor is a rewrite nobody's that says the record is behind (`_ahead`): the
+        # record that named it is not stored, and it may hold the only copy of events.
+        kept = set(segment.id for segment in self._ahead(looked)) if old else ()
+        return [segment for segment in old if segment.id not in kept]
 
     def _void_age(self) -> float:
         """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
