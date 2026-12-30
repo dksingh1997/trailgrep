@@ -188,7 +188,11 @@ It refuses, and changes nothing, when:
   knows. The version is read from the database in the file, not only from the
   manifest;
 - the backup was made under another index prefix than `TRAILGREP_ENGINE_INDEX_PREFIX`
-  says where you run the command, and `--force` was not given.
+  says where you run the command, and `--force` was not given;
+- another restore is at work in the same data directory;
+- with `--force`: a file or a folder in the data directory cannot be read, or a link in
+  it leads nowhere (it may be or hold a database of the state to replace), or a
+  database to move aside is on another file system, behind a link.
 
 A data directory that is in use answers:
 
@@ -196,9 +200,18 @@ A data directory that is in use answers:
 trailgrep: The data directory /srv/data is not empty (it holds lookup-assets.csv, trailgrep.db, trailgrep.db-shm and more). Restoring would replace a server's state. Restore into an empty folder, or stop the server and pass --force; what is replaced is then kept in a replaced-<time> folder inside the data directory.
 ```
 
-With `--force`, the databases that are replaced are moved, with their `-wal` and
-`-shm` files, into a `replaced-` folder inside the data directory. Other files are
-left where they are:
+With `--force`, every database of the data directory is moved, with its `-wal` and
+`-shm` files, into a `replaced-` folder inside the data directory: the databases the
+backup replaces, and those it does not hold. A database that was first written after
+the backup was made would otherwise stay in use beside the restored ones, and the
+server would start in a state that never existed. The command names each database it
+moved that is not in the backup. A damaged database and a link to one are moved the
+same way. Other files are left where they are.
+
+The folder is a new one every time: `replaced-<time>`, and `replaced-<time>-2` and so
+on when that name is taken, as for a second restore in the same second or a restore
+that is run again after one that failed part way. What an earlier restore set aside is
+never written over:
 
 ```text
 Restored 1 database into /srv/data from a backup written 2026-12-24T07:14:21Z.
@@ -282,8 +295,8 @@ backup is the only copy.
 
 1. Stop the server.
 2. Run `trailgrep restore <file>` for the data directory. On a new machine the folder is
-   empty. Where an old state is still there, add `--force`; the old databases and
-   their `-wal` and `-shm` files are moved aside.
+   empty. Where an old state is still there, add `--force`; every old database, also
+   one the backup does not hold, is moved aside with its `-wal` and `-shm` files.
 3. Start the server with the **same** secret key as when the backup was made.
 4. Check `GET /v1/status`: `store.schema_version` is the version you expect and
    `services.missing` is empty.

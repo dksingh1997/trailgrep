@@ -38,9 +38,10 @@ def register(commands: Any, common: Any) -> None:
                        "--force is given.")
     load.add_argument("file", help="a file `trailgrep backup` wrote")
     load.add_argument("--force", action="store_true",
-                      help="restore into a data directory that is not empty (what is "
-                           "replaced is kept in a replaced-<time> folder inside it), and "
-                           "restore a backup that was made under another index prefix")
+                      help="restore into a data directory that is not empty (every "
+                           "database that is there is kept in a new replaced-<time> "
+                           "folder inside it), and restore a backup that was made under "
+                           "another index prefix")
     load.add_argument("--check", action="store_true",
                       help="only check the backup file; write nothing")
 
@@ -167,6 +168,13 @@ def restore_run(ctx: Context) -> int:
     if found.get("replaced_into"):
         lines.append("What was there before is in %s. Delete it when the restore is "
                      "confirmed." % found["replaced_into"])
+        absent = found.get("not_in_backup") or []
+        if absent:
+            # Said, because the server now starts without a state it had.
+            lines.append("%s %s not in the backup and %s moved there too: left in place, "
+                         "the restored server would open a database of the state that was "
+                         "replaced." % (", ".join(absent), "is" if len(absent) == 1 else "are",
+                                        "was" if len(absent) == 1 else "were"))
     lines.extend(_differs_line(found.get("index_prefix_differs")))
     lines.append("Start the server with the same TRAILGREP_SECRET_KEY as the server the "
                  "backup came from.")

@@ -99,6 +99,13 @@ _SIDE_FILES = ("-wal", "-shm", "-journal")
 _WORK_PREFIX = ".trailgrep-backup-"
 _VERIFY_PREFIX = ".trailgrep-verify-"
 _RESTORE_PREFIX = ".trailgrep-restore-"
+#: The folder in the data directory that holds what a forced restore replaced:
+#: `replaced-<time>`, to the second.
+_ASIDE_PREFIX = "replaced-"
+#: How many names a forced restore tries for that folder within one second:
+#: `replaced-<time>`, then `replaced-<time>-2` and so on. It never takes a folder that
+#: is there: that one holds what an earlier restore replaced.
+_ASIDE_NAMES = 1000
 #: Seconds after which the work folder of a backup that was killed part way (it is
 #: beside the backup file, and holds copies of the databases) is removed by the next
 #: backup into that folder. A backup that is still running touches its folder much more
@@ -126,7 +133,7 @@ LEFTOVER_SECONDS = _leftover_seconds()  # type: float
 #: Folders whose databases are no state of the server: what a restore replaced, and the
 #: work folders of this module. A backup may be written into the data directory itself,
 #: and the copies it has made there are not databases to copy again.
-_SKIP_FOLDERS = ("replaced-", _WORK_PREFIX, _VERIFY_PREFIX, _RESTORE_PREFIX)
+_SKIP_FOLDERS = (_ASIDE_PREFIX, _WORK_PREFIX, _VERIFY_PREFIX, _RESTORE_PREFIX)
 #: The folder a file system keeps for itself at the top of a volume. Only root reads it,
 #: and a data directory that is a volume has one.
 _SYSTEM_FOLDERS = ("lost+found",)
@@ -860,14 +867,24 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
             index_prefix: Optional[str] = None) -> Dict[str, Any]:
     """Put the databases of the backup `target` into `data_dir`; returns the manifest
     with `restored` (the paths written), `replaced_into` (where what was there went, or
-    None) and `index_prefix_differs` (`prefix_difference`, or None).
+    None), `set_aside` (the paths that went there), `not_in_backup` (those of them the
+    backup holds no database for) and `index_prefix_differs` (`prefix_difference`, or
+    None).
+
+    With `force`, every database of the data directory is moved into a new
+    `replaced-<time>` folder inside it, with its `-wal`, `-shm` and `-journal` files:
+    the ones the backup replaces, and the ones it does not hold, which the restored
+    server would otherwise open beside the restored ones. The folder is always a new
+    one, so what an earlier restore set aside stays as it is.
 
     Raises `BackupError`, with the data directory untouched, when the backup is damaged
     or does not agree with itself (`_disagreements`), when its store schema is newer
-    than this build knows, and, unless `force` is given,
-    when the data directory holds anything or the backup is from a deployment with
-    another index prefix than this process has (`index_prefix`, default its own). Stop
-    the server before restoring.
+    than this build knows, when another restore is at work in the data directory, and,
+    unless `force` is given, when the data directory holds anything or the backup is
+    from a deployment with another index prefix than this process has (`index_prefix`,
+    default its own). With `force` it is also raised, and nothing is touched, when
+    something in the data directory cannot be looked at or is on another file system
+    (`_plan_aside`). Stop the server before restoring.
     """
     data_dir = os.path.abspath(data_dir)
     moment = time.time() if now is None else float(now)
@@ -898,55 +915,111 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
         if os.path.exists(data_dir) and not os.path.isdir(data_dir):
             raise BackupError("%s is a file, not a folder. Name the data directory to "
                               "restore into." % data_dir)
-        existing = sorted(os.listdir(data_dir)) if os.path.isdir(data_dir) else []
-        if existing and not force:
-            raise BackupError(
-                "The data directory %s is not empty (it holds %s%s). Restoring would "
-                "replace a server's state. Restore into an empty folder, or stop the "
-                "server and pass --force; what is replaced is then kept in a replaced-"
-                "<time> folder inside the data directory."
-                % (data_dir, ", ".join(existing[:3]), " and more" if len(existing) > 3 else ""))
+        _occupied(data_dir, force)
+        names = [str(entry["path"]) for entry in manifest["databases"]]
         try:
             os.makedirs(data_dir, exist_ok=True)
-            work = tempfile.mkdtemp(prefix=_RESTORE_PREFIX, dir=data_dir)
         except OSError as err:
             raise BackupError("The data directory %s cannot be written: %s."
                               % (data_dir, err.strerror or err))
-        staged = []  # type: List[Tuple[str, str]]
+        held = _hold(data_dir)
         try:
-            for position, entry in enumerate(manifest["databases"]):
-                copy = os.path.join(work, "db-%d" % position)
-                _extract(archive, entry, copy, target)
-                try:
-                    schema, _, integrity = _schema_versions(copy)
-                except sqlite3.Error as err:
-                    raise BackupError("%s is damaged: %s cannot be opened as a database "
-                                      "(%s). Nothing was restored." % (target, entry["path"], err))
-                if integrity != "ok":
-                    raise BackupError("%s is damaged: %s fails SQLite's integrity check. "
-                                      "Nothing was restored." % (target, entry["path"]))
-                if entry["path"] == STORE_FILE and isinstance(schema, int) and schema > known:
-                    raise _newer(target, schema, known)
-                staged.append((entry["path"], copy))
-            replaced_into = None
-            if existing:
-                replaced_into = _set_aside(data_dir, [name for name, _ in staged], moment)
-            for name, copy in staged:
-                final = os.path.join(data_dir, *name.split("/"))
-                os.makedirs(os.path.dirname(final), exist_ok=True)
-                os.chmod(copy, 0o600)
-                os.replace(copy, final)
-        except OSError as err:
-            raise BackupError("The restore into %s failed part way: %s. The backup file "
-                              "is unchanged; fix the cause and restore again with --force."
-                              % (data_dir, err.strerror or err))
+            # Looked at again, now that no other restore can be at work in it.
+            aside = _plan_aside(data_dir, names) if _occupied(data_dir, force) else []
+            try:
+                work = tempfile.mkdtemp(prefix=_RESTORE_PREFIX, dir=data_dir)
+            except OSError as err:
+                raise BackupError("The data directory %s cannot be written: %s."
+                                  % (data_dir, err.strerror or err))
+            staged = []  # type: List[Tuple[str, str]]
+            try:
+                for position, entry in enumerate(manifest["databases"]):
+                    copy = os.path.join(work, "db-%d" % position)
+                    _extract(archive, entry, copy, target)
+                    try:
+                        schema, _, integrity = _schema_versions(copy)
+                    except sqlite3.Error as err:
+                        raise BackupError("%s is damaged: %s cannot be opened as a database "
+                                          "(%s). Nothing was restored."
+                                          % (target, entry["path"], err))
+                    if integrity != "ok":
+                        raise BackupError("%s is damaged: %s fails SQLite's integrity check. "
+                                          "Nothing was restored." % (target, entry["path"]))
+                    if entry["path"] == STORE_FILE and isinstance(schema, int) \
+                            and schema > known:
+                        raise _newer(target, schema, known)
+                    staged.append((entry["path"], copy))
+                replaced_into, moved = _set_aside(data_dir, aside, moment)
+                for name, copy in staged:
+                    final = os.path.join(data_dir, *name.split("/"))
+                    os.makedirs(os.path.dirname(final), exist_ok=True)
+                    os.chmod(copy, 0o600)
+                    os.replace(copy, final)
+            except OSError as err:
+                raise BackupError("The restore into %s failed part way: %s. The backup file "
+                                  "is unchanged; fix the cause and restore again with --force."
+                                  % (data_dir, err.strerror or err))
+            finally:
+                _discard(work)
         finally:
-            _discard(work)
+            _release(held)
     found = dict(manifest)
     found["restored"] = [name for name, _ in staged]
     found["replaced_into"] = replaced_into
+    found["set_aside"] = moved
+    found["not_in_backup"] = [name for name in moved if name not in names and not [
+        end for end in _SIDE_FILES
+        if name.endswith(end) and (name[:-len(end)] in names or name[:-len(end)] in moved)]]
     found["index_prefix_differs"] = differs
     return found
+
+
+def _occupied(data_dir: str, force: bool) -> List[str]:
+    """What the data directory holds, by name. Raises `BackupError` when it holds
+    anything and `force` was not given."""
+    existing = sorted(os.listdir(data_dir)) if os.path.isdir(data_dir) else []
+    if existing and not force:
+        raise BackupError(
+            "The data directory %s is not empty (it holds %s%s). Restoring would "
+            "replace a server's state. Restore into an empty folder, or stop the "
+            "server and pass --force; what is replaced is then kept in a replaced-"
+            "<time> folder inside the data directory."
+            % (data_dir, ", ".join(existing[:3]), " and more" if len(existing) > 3 else ""))
+    return existing
+
+
+def _hold(data_dir: str) -> Optional[int]:
+    """Take the data directory for one restore, until `_release`. Two restores at once
+    would each move aside what the other one put there and mix the databases of two
+    backups. Raises `BackupError` when another restore has it. None where the system or
+    the file system has no such lock: the restore then goes on without one."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    try:
+        handle = os.open(data_dir, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(handle)
+        raise BackupError("Another restore is at work in %s. This one restored nothing. "
+                          "Wait for the other one to end and look at what it restored "
+                          "before you run this again." % data_dir)
+    except OSError:
+        os.close(handle)
+        return None
+    return handle
+
+
+def _release(held: Optional[int]) -> None:
+    if held is not None:
+        try:
+            os.close(held)
+        except OSError:
+            pass
 
 
 def _newer(target: str, stated: int, known: int) -> BackupError:
@@ -956,20 +1029,123 @@ def _newer(target: str, stated: int, known: int) -> BackupError:
                        % (target, stated, known))
 
 
-def _set_aside(data_dir: str, names: List[str], now: float) -> Optional[str]:
-    """Move the databases a restore is about to replace, with their `-wal`, `-shm` and
-    `-journal` files, into `replaced-<time>/`. A write-ahead log left beside a restored
-    database would be replayed into it and corrupt it."""
-    folder = os.path.join(data_dir, "replaced-%s" % time.strftime(
-        "%Y%m%dT%H%M%SZ", time.gmtime(now)))
-    moved = False
-    for name in names:
+def _plan_aside(data_dir: str, names: List[str]) -> List[str]:
+    """What a forced restore moves out of the way before it puts the databases of the
+    backup (`names`) in place: paths relative to the data directory, in the order they
+    are moved.
+
+    Those are every database that is there (`_look`), whatever is at the place of a
+    database of the backup, whatever is a database by its name or by what is left of its
+    header and cannot be read as one, and the `-wal`, `-shm` and `-journal` files of
+    each. A database of the replaced state that stayed would be opened by the restored
+    server beside the restored ones: a state that never existed. A write-ahead log left
+    beside a restored database would be replayed into it and corrupt it.
+
+    Raises `BackupError`, before anything is touched, when a file or a folder of the
+    data directory cannot be looked at and has no database's name (it may be or hold
+    a database of the state to replace), when something to move, or the place of a
+    database of the backup, is on another file system than the data directory (it
+    cannot be moved in one step), and when a file is where the backup has a folder.
+    """
+    seen = _look(data_dir)
+    unknown = ["%s (%s)" % (relative, why) for relative, why in seen.unreadable
+               if relative.endswith("/") or not _named_like_a_database(relative)]
+    if unknown:
+        one = len(unknown) == 1
+        raise BackupError(
+            "%s in the data directory %s cannot be read: %s. A restore cannot tell "
+            "whether %s a database of the state it replaces, which the restored server "
+            "would open. Nothing was restored. Make %s readable to the user that runs "
+            "the restore, or move %s out of the data directory, then restore again."
+            % ("This" if one else "These", data_dir, ", ".join(unknown),
+               "it is or holds" if one else "they are or hold",
+               "it" if one else "them", "it" if one else "them"))
+    chosen = []  # type: List[str]
+    taken = set()  # type: set
+    for relative in (list(names) + seen.databases + [each for each, _ in seen.broken]
+                     + [each for each, _ in seen.unreadable]):
         for suffix in ("",) + _SIDE_FILES:
-            path = os.path.join(data_dir, *name.split("/")) + suffix
-            if not os.path.lexists(path):
-                continue
-            to = os.path.join(folder, *name.split("/")) + suffix
-            os.makedirs(os.path.dirname(to), exist_ok=True)
-            os.replace(path, to)
-            moved = True
-    return folder if moved else None
+            each = relative + suffix
+            if each not in taken and os.path.lexists(_inside(data_dir, each)):
+                taken.add(each)
+                chosen.append(each)
+    home = os.stat(data_dir).st_dev
+    far = [each for each in chosen if os.lstat(_inside(data_dir, each)).st_dev != home]
+    for name in names:
+        folder = os.path.dirname(_inside(data_dir, name))
+        while not os.path.lexists(folder):
+            folder = os.path.dirname(folder)
+        if not os.path.isdir(folder):
+            raise BackupError(
+                "%s in the data directory %s is a file, and the backup has a folder of "
+                "that name, for %s. Nothing was restored. Move it out of the data "
+                "directory, then restore again."
+                % (os.path.relpath(folder, data_dir).replace(os.sep, "/"), data_dir, name))
+        if os.stat(folder).st_dev != home and name not in far:
+            far.append(name)
+    if far:
+        one = len(far) == 1
+        raise BackupError(
+            "%s of the data directory %s %s on another file system, behind a link: %s. A "
+            "forced restore moves what it replaces in one step, and cannot do that from "
+            "one file system to another. Nothing was restored. Restore into an empty "
+            "folder and put the databases in place yourself, or bring %s back into the "
+            "data directory first."
+            % ("This" if one else "These", data_dir, "is" if one else "are",
+               ", ".join(far), "it" if one else "them"))
+    return chosen
+
+
+def _inside(data_dir: str, relative: str) -> str:
+    return os.path.join(data_dir, *relative.split("/"))
+
+
+def _aside_folder(data_dir: str, now: float) -> str:
+    """Make the folder that takes what a forced restore replaces, and return it. It is
+    a new one every time: a second restore in the same second, or a restore run again
+    after one that failed part way, must not put its databases over the ones an earlier
+    restore set aside, which are the only copy of the state before it."""
+    base = os.path.join(data_dir, _ASIDE_PREFIX + time.strftime(
+        "%Y%m%dT%H%M%SZ", time.gmtime(now)))
+    for number in range(1, _ASIDE_NAMES + 1):
+        folder = base if number == 1 else "%s-%d" % (base, number)
+        try:
+            os.mkdir(folder)
+            return folder
+        except FileExistsError:
+            continue
+    raise BackupError("The data directory %s holds %d folders of replaced states from "
+                      "this second (%s and on). Nothing was replaced. Remove the ones "
+                      "that are not needed, then restore again."
+                      % (data_dir, _ASIDE_NAMES, os.path.basename(base)))
+
+
+def _set_aside(data_dir: str, chosen: List[str], now: float
+               ) -> Tuple[Optional[str], List[str]]:
+    """Move the paths `_plan_aside` chose into a new `replaced-<time>` folder:
+    `(the folder, or None when nothing was there to move; the paths moved)`."""
+    folder = None  # type: Optional[str]
+    moved = []  # type: List[str]
+    for relative in chosen:
+        source = _inside(data_dir, relative)
+        if not os.path.lexists(source):
+            continue
+        if folder is None:
+            folder = _aside_folder(data_dir, now)
+        to = _inside(folder, relative)
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        try:
+            if os.path.islink(source):
+                # Made again where it goes, pointing at the same place: moved as it is,
+                # a link with a relative target would point somewhere else.
+                aim = os.readlink(source)
+                if not os.path.isabs(aim):
+                    aim = os.path.join(os.path.dirname(source), aim)
+                os.symlink(aim, to)
+                os.unlink(source)
+            else:
+                os.replace(source, to)
+        except FileNotFoundError:
+            continue
+        moved.append(relative)
+    return folder, moved
