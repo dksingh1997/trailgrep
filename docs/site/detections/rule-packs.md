@@ -443,6 +443,23 @@ To replace your edits with the shipped rules, send `force`:
 A rule that already exists under a pack rule's id, and that the pack did not install,
 is treated as edited: it is kept and listed under `changed`.
 
+An upgrade reads the rules of the pack once and then goes through them, which takes a
+moment for a few hundred rules. A rule that someone edits, promotes, pauses or deletes
+in that moment is looked at again before the upgrade writes it:
+
+- An edit that was saved while the upgrade ran is an edit. Without `force` the rule is
+  kept and listed under `changed`, or under `kept_modified` when the pack dropped it.
+- The status that a rule keeps is the one it has when the upgrade writes it. A rule that
+  was paused while the upgrade ran stays paused.
+- A rule that was promoted while a caller without `rules:promote` upgrades the pack is
+  treated like any active rule: it goes back to `staging` and is listed under `demoted`
+  when the upgrade rewrites it, and it is left alone and listed under `needs_promote`
+  when the pack dropped it.
+
+`POST /v1/rule-packs/{id}/status` works the same way. When a caller without
+`rules:promote` pauses a pack and one of its rules is promoted at that moment, that rule
+stays active and is named under `errors`.
+
 ## Request and permissions
 
 The body of `POST /v1/rule-packs/{id}/install` is optional and has three fields.
