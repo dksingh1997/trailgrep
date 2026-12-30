@@ -298,8 +298,12 @@ class Splitter(object):
             return True
         if not self.active or info.size < 2 * self.size:
             return False
-        if seen is not None and int(seen.events or 0):
-            return False      # partly read as a whole: continue as a whole
+        if seen is not None and (int(seen.events or 0) or seen.pending is not None):
+            # Partly read as a whole: continue as a whole. A row with a receipt the
+            # engine has not been asked about counts no event yet, and its events may
+            # be stored all the same: cut into pieces, the object would be read from
+            # its first line, and the row that says so would be written over.
+            return False
         slot = (info.key, info.etag)
         if slot not in self._wanted:
             self._wanted[slot] = stored_plain(self.store, info.key)
@@ -378,7 +382,7 @@ class Splitter(object):
         if not mine or entry is None:
             return None
         row = dataclasses.replace(mine[-1], key=piece_key(key, start, end))
-        self.state.put(row)
+        self.state.put(row)     # in place of what was written down while it was read
         if not _settled(row, self.max_attempts):
             return None
         entry["rows"][start] = row
@@ -403,6 +407,13 @@ def as_tuple(piece: Piece) -> Tuple[str, str, int, int]:
     return (piece.key, piece.etag, piece.start, piece.end)
 
 
-__all__ = ["MARK", "PIECE_BYTES", "Lines", "Piece", "PieceStore", "Splitter", "as_tuple",
-           "cut", "line_wise", "open_at", "openable", "piece_bytes", "piece_key",
-           "result_piece", "stored_plain", "unfinished"]
+def as_piece_row(piece: Piece, record: FileRecord) -> FileRecord:
+    """A record of the piece's reading as the record of finished files keeps it: under
+    the key of the piece. A worker reads a piece as if it were the object, so what it
+    records carries the object's key, and under that key is the object's own row."""
+    return dataclasses.replace(record, key=piece_key(piece.key, piece.start, piece.end))
+
+
+__all__ = ["MARK", "PIECE_BYTES", "Lines", "Piece", "PieceStore", "Splitter",
+           "as_piece_row", "as_tuple", "cut", "line_wise", "open_at", "openable",
+           "piece_bytes", "piece_key", "result_piece", "stored_plain", "unfinished"]
