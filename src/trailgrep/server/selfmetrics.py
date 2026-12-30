@@ -128,7 +128,43 @@ def register_collectors(app: Any) -> None:
             Sample("trailgrep_scheduler_job_skipped_total", "counter",
                    "Times a job came due while its last run was still going.",
                    [({"job": job.name}, job.skipped) for job in jobs]),
+            Sample("trailgrep_scheduler_loop_errors_total", "counter",
+                   "Passes of the scheduler's loop that raised, jobs a pass could not "
+                   "look at, and times the loop ended and was started again.",
+                   [({}, getattr(found, "loop_errors", 0))]),
         ]
+
+    def query_jobs() -> List[Sample]:
+        # Counted by the manager of the query jobs (`trailgrep.queryapi.jobs`); a
+        # server that has run no query has none, and the page then leaves these out.
+        health = getattr(getattr(app.services.get("queryapi"), "jobs", None), "health", None)
+        if not callable(health):
+            return []
+        found = health()
+        return [
+            Sample("trailgrep_query_job_workers", "gauge",
+                   "Worker threads of the query jobs that are alive.",
+                   [({}, found["workers"])]),
+            Sample("trailgrep_query_job_workers_missing", "gauge",
+                   "Worker threads of the query jobs that should run and do not. Above "
+                   "0 for longer than a beat: threads cannot be started.",
+                   [({}, found["workers_missing"])]),
+            Sample("trailgrep_query_job_worker_restarts_total", "counter",
+                   "Worker threads of the query jobs that had ended and were replaced.",
+                   [({}, found["workers_replaced"])]),
+            Sample("trailgrep_query_job_worker_errors_total", "counter",
+                   "Query jobs whose worker met an error nobody foresaw, and worker "
+                   "threads that ended.", [({}, found["worker_errors"])]),
+            Sample("trailgrep_query_job_store_errors_total", "counter",
+                   "Reads and writes of a query job's record that failed.",
+                   [({}, found["store_errors"])]),
+            Sample("trailgrep_query_jobs_unsettled", "gauge",
+                   "Query jobs that ended while the store took no write. They are "
+                   "written at the next beat that reaches the store.",
+                   [({}, found["unsettled"])]),
+        ]
+
+    metrics.add_collector(query_jobs, "query_jobs")
 
     engine_state = _Cached(app, lambda: _engine_up(app))
 
