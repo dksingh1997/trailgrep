@@ -36,6 +36,7 @@ export function render(ctx) {
     columns: fromUrl.columns || DEFAULT_COLUMNS.slice(),
     eventId: fromUrl.eventId,
     result: null,
+    resultText: null, // the query that gave `result` (the editor's text may have changed since)
     limit: EVENT_LIMIT, // how many events the last run asked for ("Load more" raises it)
     fields: [],
     known: [], // field statistics for autocomplete: the index's, then the result's
@@ -234,9 +235,10 @@ export function render(ctx) {
   }
 
   // Above the result: how much, how long, how exact. How it was reached is one click away.
-  function showFacts(result) {
-    clear(facts).append(...factsHeadline(result).map((text, i) => h("span", { class: "search-fact" + (i === 0 ? " search-fact-lead" : "") }, text)));
-    const more = factsDetails(result);
+  // `text` is the query that gave this result, not what the editor holds by now.
+  function showFacts(result, text) {
+    clear(facts).append(...factsHeadline(result, text).map((line, i) => h("span", { class: "search-fact" + (i === 0 ? " search-fact-lead" : "") }, line)));
+    const more = factsDetails(result, text);
     if (more.length) facts.appendChild(h("details", { class: "search-facts-more" }, h("summary", null, "Details"), h("ul", { class: "search-facts-detail" }, more.map((text) => h("li", null, text)))));
   }
 
@@ -370,10 +372,11 @@ export function render(ctx) {
       const result = await current.api.runQuery(Object.assign({ limit: state.limit }, body), { cancelKey: "search-run" });
       if (mine !== runSeq || destroyed) return;
       state.result = result;
+      state.resultText = queryText(text); // the query this result answers; the editor may move on
       state.keepPlace = more;
       editor.setError(null);
       if (!more) results.resetPaging();
-      showFacts(result);
+      showFacts(result, state.resultText);
       if (resultKind(result) === "events") {
         state.fields = fieldStats(result.events, { top: 8 });
         sidebar.update({ fields: state.fields, total: result.events.length });
