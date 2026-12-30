@@ -651,7 +651,8 @@ def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any]
                  verify: Optional[Callable[[Dict[str, Any]], bool]], want: Optional[int],
                  start_after: Any = None) -> _Scan:
     """Page through the hits of a query, newest first. Stops at `want` accepted events
-    (None for all), which sets `limited`, or after `max_scan` hits, which sets `partial`.
+    (None for all), which sets `limited`, or after `max_scan` hits, which sets `partial`
+    unless they were every hit the engine counted.
     With `start_after`, the `cursor` of an earlier read of the same query, the read goes
     on after that hit; the engine's count of all hits is then not asked for."""
     scan = _Scan()
@@ -669,6 +670,10 @@ def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any]
     while True:
         budget = context.max_scan - scan.scanned
         if budget <= 0:
+            if scan.total is not None and scan.scanned >= scan.total:
+                # The limit was reached with the last hit the engine counted: every hit was
+                # read, and the read is as whole as one the limit played no part in.
+                return scan
             scan.partial = True
             scan.capped = True
             scan.cursor = _cursor(after)  # every hit up to this one was read
