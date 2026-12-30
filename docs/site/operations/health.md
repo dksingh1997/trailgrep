@@ -368,6 +368,19 @@ watchdog:
 `platform.checking_since` is the time a check that is still under way began, and null
 between checks.
 
+The watchdog's own thread is started when the process takes the worker lease. When the
+system has no thread for it at that moment, the process does not stay without a
+watchdog until a restart: at every renewal of the lease it asks for the thread again,
+no sooner than `TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS` (5 seconds; from 0.1 to 3600)
+after the last refusal, and the watchdog runs from the first thread it is given. A
+watchdog thread that ended is started again the same way. Until it runs, the health
+job of the scheduler still checks the four conditions once a minute, but nothing
+reports a scheduler that stopped. The log says so at every refused start,
+`GET /v1/status` answers `degraded` with the reason under `reasons.watchdog`, and the
+metrics `trailgrep_platform_watchdog_expected`, `trailgrep_platform_watchdog_running`
+and `trailgrep_platform_watchdog_start_failures_total` say the same. Giving up the
+lease and stopping the server end the asking.
+
 `GET /v1/health` reports the four conditions under `platform`. A real answer from the
 server code, with a disk that had 2 GB of 100 GB free; three conditions that were not
 active are left out, and the folder is replaced:
@@ -445,6 +458,7 @@ nothing. Add `?refresh=true` to run the checks now.
 | `services.impaired` | Services that run without something they need, each with the reason. The detect service is listed when it could not open `detect.db`: rules are evaluated, the state is kept in memory only, and a change to overrides or maintenance windows is refused with 503 `detect_state_unavailable` because it would be lost at the next restart |
 | `routes.skipped` | Route modules that did not load |
 | `scheduler.jobs` | Each background job: its interval, runs, failures, skipped runs and last error |
+| `watchdog` | The platform watchdog of this process: `expected` (the process holds the worker lease, so the watchdog is meant to run), `running`, and `start_failures`, the starts of its thread that the system refused. Null without the health service |
 | `process` | The role of the process that answered, and which process holds the worker lease and does the background work. See [Running more than one process](running-more-than-one.md) |
 
 A job with a rising `failures` count or a `last_error` is the first thing to read when
@@ -452,9 +466,10 @@ ingestion or detection stops without an error in the web app.
 
 `status` at the top is `ok` only when none of this is wrong. It is `down` when the
 engine does not answer, and `degraded` when a route module was skipped, a job failed,
-`services.failed` or `services.impaired` names a service, or `store.secrets_unreadable`
-is not 0. `reasons` says which in words, under `services.<name>` and `store.secrets`,
-and `trailgrep status` prints them and exits with status 1.
+the scheduler or the platform watchdog is meant to run and does not, `services.failed`
+or `services.impaired` names a service, or `store.secrets_unreadable` is not 0.
+`reasons` says which in words, under `scheduler`, `watchdog`, `services.<name>` and
+`store.secrets`, and `trailgrep status` prints them and exits with status 1.
 
 ## Watch Trailgrep with Trailgrep
 

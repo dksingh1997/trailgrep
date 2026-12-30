@@ -631,13 +631,32 @@ def _stored_secrets(app: Any, reasons: Dict[str, str]) -> Optional[int]:
     return unreadable
 
 
+def _watchdog(app: Any, reasons: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """The platform watchdog of the health service (`trailgrep.health.platform`):
+    whether it is meant to run in this process, whether it runs, and how many starts
+    of its thread the system refused. None without the health service. Meant to run
+    and not running is a reason of the status."""
+    monitor = getattr(app.services.get("health"), "platform", None)
+    if monitor is None:
+        return None
+    expected = bool(getattr(monitor, "wanted", False))
+    running = bool(getattr(monitor, "watching", False))
+    if expected and not running:
+        reasons["watchdog"] = ("The platform watchdog is meant to run in this process and "
+                               "does not: a scheduler that stops is not reported. The "
+                               "server keeps trying to start it.")
+    return {"expected": expected, "running": running,
+            "start_failures": int(getattr(monitor, "start_failures", 0) or 0)}
+
+
 def status(app: Any, request: Any) -> Dict[str, Any]:
     """`GET /v1/status`: the engine, sources, rules, sinks and the server's own parts.
 
     `status` is `ok` only when nothing here is known to be wrong: `down` without the
-    engine; `degraded` when a route module was skipped, a job failed, a service that
-    was to start did not (`services.failed`) or runs without something it needs
-    (`services.impaired`), or stored secrets cannot be read with the key the server has
+    engine; `degraded` when a route module was skipped, a job failed, the scheduler or
+    the platform watchdog is meant to run and does not, a service that was to start did
+    not (`services.failed`) or runs without something it needs (`services.impaired`),
+    or stored secrets cannot be read with the key the server has
     (`store.secrets_unreadable`). `reasons` says which, in words."""
     from .app import VERSION
     from .main import secret_key_set
@@ -672,9 +691,11 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
         reasons["scheduler"] = ("The scheduler is meant to run in this process and does "
                                 "not: no scheduled job runs. The server keeps trying to "
                                 "start it.")
+    watchdog = _watchdog(app, reasons)
     overall = "down" if engine["status"] != "ok" else \
         "degraded" if skipped or stalled or any(job["last_error"] for job in jobs) \
-        or failed or impaired or unreadable or "store.secrets" in reasons else "ok"
+        or failed or impaired or unreadable or "store.secrets" in reasons \
+        or "watchdog" in reasons else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),
@@ -689,6 +710,7 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
         "routes": {"loaded": sorted(name for name, state in app.route_report.items()
                                     if state == "ok"), "skipped": skipped},
         "scheduler": {"running": app.scheduler.running, "jobs": jobs},
+        "watchdog": watchdog,
         "process": process_state(app),
         "reasons": reasons,
     }

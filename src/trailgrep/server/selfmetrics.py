@@ -176,6 +176,26 @@ def register_collectors(app: Any) -> None:
                    [({}, getattr(found, "start_failures", 0))]),
         ]
 
+    def watchdog() -> List[Sample]:
+        # The platform watchdog of the health service (`trailgrep.health.platform`); a
+        # server without that service has none, and the page then leaves these out.
+        found = getattr(app.services.get("health"), "platform", None)
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_platform_watchdog_running", "gauge",
+                   "1 when the thread of the platform watchdog is alive, 0 when it is not.",
+                   [({}, 1 if getattr(found, "watching", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_expected", "gauge",
+                   "1 when this process is meant to run the platform watchdog: it holds "
+                   "the worker lease.",
+                   [({}, 1 if getattr(found, "wanted", False) else 0)]),
+            Sample("trailgrep_platform_watchdog_start_failures_total", "counter",
+                   "Starts of the watchdog's thread that the system refused. It is asked "
+                   "for again until it runs.",
+                   [({}, getattr(found, "start_failures", 0))]),
+        ]
+
     def query_jobs() -> List[Sample]:
         # Counted by the manager of the query jobs (`trailgrep.queryapi.jobs`); a
         # server that has run no query has none, and the page then leaves these out.
@@ -320,6 +340,7 @@ def register_collectors(app: Any) -> None:
                    "Size of the disk that holds the data directory.", [({}, found[1])]),
         ]
 
-    for collect in (build, scheduler, engine, store, process, disk, integrity, readers):
+    for collect in (build, scheduler, watchdog, engine, store, process, disk, integrity,
+                    readers):
         metrics.add_collector(collect, collect.__name__)
     metrics.add_collector(lambda: sysindex_samples(app), "sysindex")

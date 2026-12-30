@@ -967,10 +967,15 @@ class App(object):
 
     def keep_background(self) -> None:
         """Ask again for what `start_background` could not get: a scheduler whose
-        thread the system refused is started once it gives one. The coordinator calls
-        this at every renewal of the worker lease. Never raises."""
+        thread the system refused is started once it gives one, and so is the platform
+        watchdog of the health service. The coordinator calls this at every renewal of
+        the worker lease. Never raises."""
         if self._background and self.config["scheduler"]:
             self.scheduler.retry()
+        if self._background:
+            keep = getattr(self.services.get("health"), "keep", None)
+            if callable(keep):
+                keep()
 
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.

@@ -34,19 +34,31 @@ The disk and the audit outbox are waited for no longer than
 was, says so (`checked` is false) and does not hold up the others. `status()` never
 waits for a check: it answers from what the last one found, and `checking_since` says
 when a check that is still under way began.
+
+The watchdog's own thread can be refused ("can't start new thread"). `start` then
+raises, and the watchdog is `wanted` and not `watching`: nothing but the scheduler's
+health job checks the four conditions, and that job cannot report a scheduler that
+stopped. `retry` asks for the thread again, no sooner than
+`TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS` after the refused start; the app calls it at
+every renewal of the worker lease, so the watchdog runs as soon as the system gives a
+thread, without a restart. A thread that ended is started again the same way. Each
+refused start is counted (`start_failures`) and logged.
 """
 
+import os
 import shutil
 import threading
+from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
+from trailgrep.core.diagnostics import failure_trace
 from trailgrep.store import timestamp
 
 from . import probe
 from .checks import (FREE_FAIL_BYTES, FREE_FAIL_FRACTION, human_bytes, human_duration)
 
 __all__ = ["PlatformMonitor", "SYSTEM_RULES", "ENGINE", "SCHEDULER", "DISK", "AUDIT",
-           "detection", "WATCH_SECONDS"]
+           "detection", "WATCH_SECONDS", "START_RETRY_SECONDS", "START_RETRY_VARIABLE"]
 
 ENGINE = "system.platform.engine-unreachable"
 SCHEDULER = "system.platform.scheduler-stalled"
@@ -70,6 +82,30 @@ FREE_CLEAR_FRACTION = 0.05
 FREE_CLEAR_BYTES = 2 * 1000 ** 3
 AUDIT_FAILURES = 3                  # lost audit events in a row before the alert
 AUDIT_WAIT_SECONDS = 900.0          # the oldest event waiting to be indexed
+
+#: How soon the watchdog's thread is asked for again after a start that the system
+#: refused. Long enough that a system out of threads is not asked for one at every
+#: renewal of the lease. `TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS`, from a tenth of a
+#: second to an hour.
+START_RETRY_VARIABLE = "TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS"
+DEFAULT_START_RETRY_SECONDS = 5.0
+START_RETRY_LEAST, START_RETRY_MOST = 0.1, 3600.0
+
+
+def _start_retry_seconds() -> float:
+    """`TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS`, read once when the program starts: the
+    default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(START_RETRY_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_START_RETRY_SECONDS
+    except ValueError:
+        found = DEFAULT_START_RETRY_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_START_RETRY_SECONDS
+    return max(START_RETRY_LEAST, min(found, START_RETRY_MOST))
+
+
+START_RETRY_SECONDS = _start_retry_seconds()  # type: float
 
 
 def _stamp(now: float) -> str:
@@ -124,6 +160,19 @@ class PlatformMonitor(object):
         self._checking = threading.Lock()
         self._lock = threading.Lock()
         self._probes = {DISK: probe.Probe("platform-disk"), AUDIT: probe.Probe("platform-audit")}
+        #: True between `start` and `stop`: the watchdog is meant to run in this process.
+        self.wanted = False
+        #: Starts of the watchdog's thread that the system refused, since the process
+        #: began; and the same in a row: 0 once it runs, and after `stop`.
+        self.start_failures = 0
+        self.start_refused = 0
+        #: Held while the thread is started or told to stop, so that a `retry` on one
+        #: thread and a `stop` on another never leave a watchdog running after the stop.
+        self._starting = threading.Lock()
+        #: `monotonic()` before which `retry` does not ask for the thread again.
+        self._retry_at = None  # type: Optional[float]
+        #: Set to end the thread that runs now. Each thread has its own, so one that is
+        #: still in a check when it is told to stop ends after it, whatever starts next.
         self._stop = threading.Event()
         self._thread = None  # type: Optional[threading.Thread]
 
@@ -387,8 +436,8 @@ class PlatformMonitor(object):
 
     # -- the watchdog --------------------------------------------------------------------
 
-    def _watch(self) -> None:
-        while not self._stop.wait(self.watch_seconds):
+    def _watch(self, stop: threading.Event) -> None:
+        while not stop.wait(self.watch_seconds):
             try:
                 self.check()
             except Exception as err:  # noqa: BLE001 - the watchdog itself must not die
@@ -399,16 +448,67 @@ class PlatformMonitor(object):
         return self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
-        if self.watching:
-            return
-        self._stop.clear()
-        thread = threading.Thread(target=self._watch, name="trailgrep-platform-watch",
-                                  daemon=True)
-        thread.start()          # kept once it runs: `stop` waits for the one it finds
-        self._thread = thread
+        """Run the watchdog on a thread of its own, from now until `stop`. Asking again
+        while it runs changes nothing. When the system gives no thread, what it raised
+        is raised here; the watchdog is then `wanted` and not `watching`, and `retry`
+        asks again."""
+        with self._starting:
+            self.wanted = True
+            if not self.watching:
+                self._begin()
+
+    def retry(self) -> bool:
+        """Start the watchdog when it is meant to run and does not: after a start the
+        system refused, once `START_RETRY_SECONDS` have passed since, and at once for a
+        thread that ended. True when the watchdog runs. Never raises, and never starts
+        anything before `start` or after `stop`."""
+        with self._starting:
+            if not self.wanted:
+                return False
+            if self.watching:
+                return True
+            if self._retry_at is not None and monotonic() < self._retry_at:
+                return False
+            try:
+                self._begin()
+            except Exception:  # noqa: BLE001 - counted and logged where it was raised
+                return False
+            return True
+
+    def _begin(self) -> None:
+        """Start the watchdog's thread; the caller holds `_starting`. A refused start
+        is counted, logged and raised."""
+        ended, self._thread = self._thread is not None, None
+        stop = threading.Event()
+        thread = threading.Thread(target=self._watch, args=(stop,),
+                                  name="trailgrep-platform-watch", daemon=True)
+        try:
+            thread.start()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            self.start_failures += 1
+            self.start_refused += 1
+            self._retry_at = monotonic() + START_RETRY_SECONDS
+            self._log("the watchdog's thread could not be started (%d in a row); until it "
+                      "runs, a scheduler that stops is not reported; asked for again in "
+                      "%g seconds: %s"
+                      % (self.start_refused, START_RETRY_SECONDS, failure_trace(err)))
+            raise
+        # Kept once it runs: `stop` waits for the one it finds.
+        self._stop, self._thread = stop, thread
+        self._retry_at = None
+        if self.start_refused:
+            self._log("the watchdog runs, after %d refused starts" % self.start_refused)
+            self.start_refused = 0
+        elif ended:
+            self._log("the watchdog's thread had ended and was started again")
 
     def stop(self, timeout: float = 2.0) -> None:
-        self._stop.set()
-        thread, self._thread = self._thread, None
+        """End the watchdog and wait up to `timeout` seconds for its thread. Nothing
+        asks for it again until the next `start`."""
+        with self._starting:
+            self.wanted = False
+            self._stop.set()
+            thread, self._thread = self._thread, None
+            self._retry_at, self.start_refused = None, 0
         if thread is not None:
             thread.join(timeout)
