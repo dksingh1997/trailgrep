@@ -261,6 +261,10 @@ works.
   `TRAILGREP_CHUNK_CACHE_DIR`. Put it on a local SSD.
 - It is trimmed, least recently used first, when it passes `TRAILGREP_CHUNK_CACHE_BYTES`
   (8 GiB when not set; `0` turns the cache off).
+- It leaves `TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES` of its disk free (256 MiB when not
+  set). On a disk that is smaller than the cache may be, the parts used longest ago
+  make room for new ones, and an ingest node that is short of room for its next batch
+  takes it from the cache.
 - Size it to hold what you search often. With room for the index of the time range
   you search, about 10% of the raw logs of that range, a repeated search reads nothing
   from the bucket but two listings.
@@ -670,6 +674,7 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_REFERENCE` | not set | `1` writes new chunks in a simple format (JSON lines and zlib) that is larger and slower to search. For checking a doubt about the compact format; both are always readable |
 | none | `TRAILGREP_CHUNK_CACHE_DIR` | A folder of this user under the system's temporary files | Bucket only. Where the engine keeps what it has read from the bucket. Each bucket address gets a folder of its own inside it |
 | none | `TRAILGREP_CHUNK_CACHE_BYTES` | `8GiB` | Bucket only. The most the cache may hold, as bytes or with a unit (`512MiB`, `20GB`; a unit counts in powers of 1024). `0` turns the cache off |
+| none | `TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES` | `256MiB` | Bucket only. The room the cache leaves free on the disk it is on, written like the size above. A part that would take the disk under it is kept only after the parts used longest ago have made room for it; when something else has filled the disk, nothing is removed and the part is read from the bucket again next time. `0` lets the cache fill the disk |
 | none | `TRAILGREP_CHUNK_SEAL_SECONDS` | not set | How old a segment of new events is before the commit record of its index names it, from 0 to 86,400 seconds. When it is not set, that is 0 seconds for an index in a folder and 60 seconds for one in a bucket. Until a record names such a segment, its receipt says that it has to be stored. The next ingest call that finds the lock of the index free writes the record |
 | none | `TRAILGREP_CHUNK_RECEIPTS` | on | `0` creates new indexes without receipts, skipping the reservation and publication requests. In such an index a segment of new events that is lost before a record names it is not noticed, and an upload that arrives after its call failed is read. An index keeps what it was created with. Read when a process starts |
 | none | `TRAILGREP_CHUNK_UNACKED_SECONDS` | `604800` | How long a segment of new events that has neither a receipt nor a void one is kept before the engine removes it, from 3,600 seconds to ten years. `trailgrep engine repair` counts such segments and takes them in or removes them. Read when a process starts |

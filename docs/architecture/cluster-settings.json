@@ -57,6 +57,7 @@
       "TRAILGREP_CHUNK_GROUP_VALUES": {"default": 2048, "range": [0, 1000000], "meaning": "a filter is checked once for every different value a chunk holds in the fields it reads; a chunk with more different values than this is answered through the words of the filter, row by row. Set on every process that searches (the server and the search nodes). It changes no answer"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
       "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES": {"default": "256MiB", "meaning": "the room the cache leaves free on the disk it is on. A part that would take the disk under it is kept only after the parts used longest ago have made room, so a cache that may be larger than its disk turns over; nothing is removed, and the part is not kept, when something else has filled the disk. An ingest node that is short of room for its next batch takes it from the cache. 0: the cache may fill the disk"},
       "TRAILGREP_CHUNK_LIST_SECONDS": {"default_seconds": 0, "meaning": "how long a listing of the index is used again. Each search then asks, with two small requests, whether the commit record of that listing is still the newest: a deletion or a merge on another machine, and an index that was deleted and created again, are seen at once, and only new events are seen later"},
       "TRAILGREP_CHUNK_GRACE_SECONDS": {"default_seconds": 300, "meaning": "how long a segment that a merge replaced stays readable"}
     },
@@ -87,6 +88,7 @@
       "--workers": {"default": "TRAILGREP_CHUNK_SCAN_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [0, 64], "meaning": "processes of this node that read chunks; the server gives a node work in proportion to this number"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
       "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES": {"default": "256MiB", "meaning": "the room the cache leaves free on the disk it is on; see the server"},
       "TRAILGREP_READER_MAX_INFLIGHT": {"default": 8, "range": [1, 256], "meaning": "Maximum active scan or page RPCs on one reader"},
       "TRAILGREP_READER_QUEUE_SIZE": {"default": 32, "range": [0, 1024], "meaning": "Maximum additional RPCs waiting, zero rejects immediately"},
       "TRAILGREP_READER_QUEUE_TIMEOUT_MS": {"default": 1000, "range": [1, 60000], "meaning": "Maximum queue wait in milliseconds"},
@@ -132,6 +134,7 @@
       "TRAILGREP_INGEST_STALL_SECONDS": {"default": 600, "range": [3, 86400], "meaning": "Maximum gap between worker progress updates in seconds."},
       "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": {"default": 60, "range": [0, 3600], "meaning": "Maximum pressure wait for a one-shot writer in seconds."},
       "TRAILGREP_MERGE_FORCE_SEGMENTS": {"default": 256, "range": [2, 1000000], "meaning": "Segment count at which pressure alone no longer defers automatic compaction."},
+      "TRAILGREP_MERGE_MEMORY_FACTOR": {"default": 6, "range": [0, 1024], "meaning": "How many times the bytes it reads an automatic merge is taken to need in memory. A merge reads no more segments than fit, by this factor, in what the node may still use before TRAILGREP_PRESSURE_MEMORY_PERCENT of its memory limit; where more have gathered, several smaller merges are made. The segment count above does not override it. Zero sizes no merge by memory."},
       "TRAILGREP_INGEST_WORKER_RESTARTS": {"default": 5, "range": [0, 1000], "meaning": "how often a node with several worker processes starts one again that ended without being told to (killed for its memory, a crash in the native library), counted over the life of the node. The node says each start on its standard error and counts them in its report (restarted). 0: a worker that ended is not started again; the node goes on with the others and ends with status 1, as every node did before 28 December 2026. Read when the node starts"},
       "fixed_in_code": {
         "seconds_between_two_starts": 5

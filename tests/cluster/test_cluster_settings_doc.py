@@ -92,6 +92,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert "at most %d" % fanout.MAX_WORKERS in settings["TRAILGREP_CHUNK_SCAN_WORKERS"]["default"]
     assert settings["TRAILGREP_CHUNK_CACHE_BYTES"]["default"] == \
         "%dGiB" % (remote.DEFAULT_CACHE_BYTES >> 30)
+    for role in (settings, DOC["readers"]["settings"]):
+        assert role[remote.CACHE_FREE_VARIABLE]["default"] == \
+            "%dMiB" % (remote.DEFAULT_CACHE_FREE >> 20)
+    assert remote.CACHE_FREE_VARIABLE == "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES"
     assert settings["TRAILGREP_CHUNK_GRACE_SECONDS"]["default_seconds"] == \
         remote.DEFAULT_GRACE_SECONDS
     fixed = server["fixed_in_code"]
@@ -707,6 +711,7 @@ def test_pressure_storage_and_writer_controls_match_documented_limits(monkeypatc
         writerlimits.MIN_FREE: writerlimits.reserve,
         writerlimits.STALL: writerlimits.stall_seconds,
         "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": writerlimits.pressure_wait,
+        writerlimits.MERGE_MEMORY: writerlimits.merge_factor,
     }
     for name in readers:
         monkeypatch.delenv(name, raising=False)
