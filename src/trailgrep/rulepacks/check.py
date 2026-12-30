@@ -4,7 +4,8 @@
 
 Exit status 0 when every rule is valid and every inline test passes. This checker follows
 docs/spec/detections.md, section 1. It evaluates a rule's query in memory (filter, then
-stages) over the test's events inside `[now - window, now)`, so it needs no engine. Rules
+stages) over the test's events inside `[now - window, now)`, newest first by their
+instant, so it needs no engine. Rules
 whose query uses `let` or a subquery, and correlation rules, are validated but their tests
 are reported as skipped here; the detection engine's own test runner covers them.
 """
@@ -14,14 +15,17 @@ from __future__ import annotations
 import os
 import re
 import sys
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
 from trailgrep.core.flatten import iter_leaves
-from trailgrep.core.timeutil import epoch_seconds, parse_duration, parse_rfc3339
+from trailgrep.core.timeutil import (UTC, epoch_seconds, parse_duration, parse_rfc3339,
+                                     to_rfc3339)
 from trailgrep.query import compile_predicate, parse, run_stages
 from trailgrep.query.errors import QueryError
+from trailgrep.query.stages import newest_first_key
 
 __all__ = ["check_rule", "check_paths", "rule_files", "Problem", "SEVERITIES", "STATUSES"]
 
@@ -75,6 +79,19 @@ def _seconds(rule: Dict[str, Any], key: str, default: float, problems: List[str]
     return parse_duration(value)
 
 
+def _plain(value: Any) -> Any:
+    """YAML reads a timestamp written without quotes as a datetime; rules and events
+    carry text. The same text the detection engine makes of it when it loads a rule
+    (`trailgrep.detect.rules.parse_rule_text`, which this package may not import)."""
+    if isinstance(value, datetime):
+        return to_rfc3339(value if value.tzinfo else value.replace(tzinfo=UTC))
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
 def _fires(rule: Dict[str, Any], query: Any, test: Dict[str, Any], window: float) -> Tuple[int, List[str]]:
     """How many alerts the rule raises for one inline test, and for which groups."""
     now = float(epoch_seconds(parse_rfc3339(str(test["now"]))))
@@ -87,7 +104,9 @@ def _fires(rule: Dict[str, Any], query: Any, test: Dict[str, Any], window: float
         stamp = parse_rfc3339(str(when)).timestamp()
         if now - window <= stamp < now and predicate(event):
             kept.append(event)
-    kept.sort(key=lambda e: str(e.get("_time")), reverse=True)
+    # Newest first by the instant, not by the text of `_time`: the order the detection
+    # engine's own test runner gives the stages (`trailgrep.detect.testing`).
+    kept.sort(key=newest_first_key, reverse=True)
     records = run_stages(kept, query.stages, None, now).records()
     if not records:
         return 0, []
@@ -171,6 +190,9 @@ def check_rule(path: str, seen_ids: Optional[Dict[str, str]] = None) -> List[Pro
         tests = []
     if not isinstance(tests, list):
         return out + [bad("`tests` must be a list")]
+    # A test's events are the same events here and in the detection engine's runner,
+    # whatever field holds a time and however it is written.
+    tests = _plain(tests)
     first_seen = not correlation and (rule.get("type") == "new_value" or rule.get("fields") is not None)
     if not correlation and query is not None:
         expectations = [t.get("expect", {}).get("alerts") for t in tests if isinstance(t, dict)]

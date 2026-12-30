@@ -6,6 +6,8 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatAge } from "../../lib/format.js";
+import { MAX_PAGES, PAGE_ROWS } from "../../lib/limits.js";
+import { everyPage } from "../../lib/listing.js";
 import { formatDateTime } from "../../lib/time.js";
 import { badge, button, checkbox, confirmDialog, emptyState, errorPanel, form, input, menuButton, modal, table, toast } from "../../components/index.js";
 import { loader, settingsPage, withField } from "./layout.js";
@@ -15,9 +17,9 @@ const METHODS = { totp: "an authenticator app" };
 const isSso = (user) => user.auth === "sso" || user.auth === "oidc";
 const isService = (user) => user.type === "service";
 // The server gives at most this many users a page.
-const USER_PAGE = 500;
+const USER_PAGE = PAGE_ROWS;
 // The most pages the list reads: 20,000 users. A longer list says that it is not all.
-export const USER_PAGES = 40;
+export const USER_PAGES = MAX_PAGES;
 
 // Every user, a page after another. What the page says of two-step sign-in ("everyone
 // has it on") is said of the whole workspace, so the first page alone will not do.
@@ -25,17 +27,8 @@ export const USER_PAGES = 40;
 // list, and `total` is the server's count of all users. A page that fails rejects: a
 // figure for the users read so far would pass for one of everyone.
 export async function everyUser(api) {
-  const items = [];
-  let total = null;
-  let cursor = null;
-  for (let page = 0; page < USER_PAGES; page += 1) {
-    const found = (await api.listUsers(cursor ? { limit: USER_PAGE, cursor } : { limit: USER_PAGE })) || {};
-    for (const user of found.items || []) items.push(user);
-    if (typeof found.total === "number") total = found.total;
-    cursor = found.next || null;
-    if (!cursor) break;
-  }
-  return { items, total: cursor && total !== null ? Math.max(total, items.length) : items.length, complete: !cursor };
+  const read = await everyPage((query) => api.listUsers(query), { limit: USER_PAGE, pages: USER_PAGES });
+  return { items: read.items, total: read.total === null ? read.items.length : read.total, complete: read.complete };
 }
 
 // Two-step sign-in of one user, from the `mfa` the server adds for users:manage.

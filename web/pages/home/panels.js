@@ -3,6 +3,7 @@
 // the spec table; every one says what to do next.
 
 import { clear, h } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { activitySentence, unnamedPeople, withoutEchoes } from "./activity.js";
 import { formatAge, formatCompact, formatDuration, formatMoney, formatNumber, formatSize, formatVolume, plural, titleCase } from "../../lib/format.js";
 import { formatDateTime } from "../../lib/time.js";
@@ -173,7 +174,8 @@ export function alerts(data, ctx) {
     // The server's `total_14d` is that sum too: it counts what its rows count.
     statTile({ label: "Alerts in 14 days", value: formatNumber(total) + (data.truncated ? "+" : ""), hint: data.truncated ? "Only the newest are counted" : "By UTC day, as charted below" }),
     medianTile(data, ctx),
-    h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Open now"), openList.firstChild ? openList : h("div", { class: "stat-hint" }, "None open")),
+    // `open_truncated`: the count of open alerts stopped early, so each number is a lower bound.
+    h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Open now"), openList.firstChild ? openList : h("div", { class: "stat-hint" }, data.open_truncated ? "None among the newest" : "None open"), data.open_truncated ? h("div", { class: "stat-hint", dataset: { cut: "true" } }, "At least: only the newest open alerts were counted") : null),
   );
   return card("alerts", "Alerts", h("div", null, tiles, frame), { action: more("All alerts", ctx.href("/alerts")) });
 }
@@ -377,7 +379,7 @@ export function recentActivity(data, ctx) {
   draw();
   // A record can name a person by id alone. Someone who may list users sees the name.
   if (unnamedPeople(items, names).length && ctx.can("users:read")) {
-    ctx.api.listUsers({ limit: 500 }, { cancelKey: "home-people" }).then(
+    everyPage((query) => ctx.api.listUsers(query, { cancelKey: "home-people" }), { limit: 500 }).then(
       (found) => {
         for (const user of (found && found.items) || []) if (user.id) names[user.id] = user.name || user.display_name || user.username;
         draw();

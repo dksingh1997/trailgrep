@@ -199,7 +199,10 @@ The JSON answer:
 
 Each item carries `id`, `title`, `type`, `why`, the `query` or `source` it came from, a
 `status`, a `note`, `columns`, `rows` and `truncated`. For a query item, `meta` says
-whether the result was `partial` or `approximate`.
+whether the result was `partial` or `approximate`. `truncated` says that the table does
+not hold every row: it was cut at its limit or, for the tables of rule changes and of
+access changes, some changes still wait to be indexed or the search of the audit index
+stopped early. The `note` says which.
 
 A query item also says whether the logs it reads are there at all. See "No events or
 no logs" in [Compliance evidence](index.md) for what the values mean:

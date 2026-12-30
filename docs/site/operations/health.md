@@ -318,7 +318,7 @@ the fault ends.
 | Rule | Severity | Raised when | Cleared when |
 |---|---|---|---|
 | `system.platform.engine-unreachable` | critical | The search engine failed two checks in a row | It answers again |
-| `system.platform.scheduler-stalled` | high | The scheduler thread stopped, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
+| `system.platform.scheduler-stalled` | high | The scheduler thread stopped or could not be started, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
 | `system.platform.disk-nearly-full` | high | The disk of the data directory has less than 3% or 1 GB free | At least 5% and 2 GB are free |
 | `system.platform.audit-writer-failing` | high | Three audit events in a row could not be saved, or the oldest saved event has waited 15 minutes to reach the `_audit` index | Audit events are written again |
 
@@ -368,7 +368,7 @@ with the tag `system.platform`.
 | Probe | Call | Use it for |
 |---|---|---|
 | Liveness | `GET /healthz` | Load balancers and container probes. No sign-in. It touches neither the engine nor the database, so it answers while they are slow |
-| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds. Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. An engine that hangs holds the answer for those two seconds and no longer |
+| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds (`TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`, from 0.05 to 30, read when the server starts; keep their sum below the timeout of the probe, which is 5 seconds in the Helm chart). Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. An engine that hangs holds the answer for its bound and no longer. A process of every role answers it, a `worker` process too, so one probe fits every process |
 | Health | `GET /v1/health` | Paging. Alert when `level` is `fail`, and open a ticket when it is `warn` for longer than you accept |
 | Status | `GET /v1/status` | A dashboard: the version, uptime, counts of sources, rules and sinks, the schema version, and every scheduler job with its runs and failures |
 

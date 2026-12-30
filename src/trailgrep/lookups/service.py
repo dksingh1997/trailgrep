@@ -20,12 +20,32 @@ Replacing a table is atomic: the new file is written beside the old one, checked
 swapped in with one rename. The version before stays on disk, so `rollback` can bring it
 back. Tables shipped with Trailgrep (`trailgrep.lookups.builtin`) are read-only and are found
 after uploaded tables of the same name.
+
+Every change of a table reads something and writes it back: rows are added to the file
+that was read, options are changed in the record that was read, a refresh notes its
+outcome in it. So every change is made with the gate of that table held (`_gate`), and
+reads the record and the file again once it has the gate. The gate is a lock in this
+process and, where there is a data directory, a lock on a file in it (`GATE_FOLDER`),
+so that it also holds between the server processes that share the directory: a standby
+that answers the API and the worker that refreshes the tables, or two API processes.
+Without it two appends through two processes each read the file, each wrote it with
+its own rows added, each answered `appended`, and the rows of one were gone.
+
+The file lock is the system's (`fcntl.lockf`): it goes when its process ends, however
+it ends. Where the system has none (Windows) the gate is this process's alone. Whoever
+cannot get the gate within `GATE_WAIT_SECONDS` gives up with 503 `lookup_table_busy`
+and has changed nothing. And the record is written with the version that was read with
+the gate held: should it have changed all the same (something that does not take the
+gate wrote it), the write is refused with 409 `lookup_table_changed` and not made over
+the other change.
 """
 
+import errno
 import hashlib
 import json
 import os
 import threading
+import time
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
@@ -33,6 +53,7 @@ from trailgrep.core import UTC, to_rfc3339
 from trailgrep.enrich.mmdb import MmdbError, MmdbReader
 from trailgrep.enrich.tables import (LookupTableError, LookupTableStore, MmdbTable, RowTable,
                                   read_csv, read_jsonl)
+from trailgrep.store import NotFoundError, VersionConflictError
 from trailgrep.store.records import actor_dict
 
 from . import cloud_ranges, formats, refs
@@ -41,12 +62,137 @@ from .builtin import BuiltinTables
 from .errors import LookupsError
 from .table import DEFAULT_CACHE_BYTES, LookupTable, TableCache, estimate_memory
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - a system without POSIX file locks
+    fcntl = None  # type: ignore
+
 NAME = "lookups"
 TICK_SECONDS = 60
 KIND = "lookup_tables"
 FOLDER = "lookups"
 MAX_ROWS_PAGE = 1000
 _KEEP = object()   # "leave this option as it is"
+
+#: How long a change of a lookup table waits for the gate of that table before it gives
+#: up with 503 `lookup_table_busy`: another change of the same table is being made, in
+#: this process or in another one that shares the data directory. Writing a large table
+#: keeps the gate for as long as the file takes to check and write.
+GATE_WAIT_VARIABLE = "TRAILGREP_LOOKUP_GATE_WAIT_SECONDS"
+DEFAULT_GATE_WAIT_SECONDS = 30.0
+GATE_WAIT_MOST = 3600.0
+#: How often a waiting request asks for the file lock again.
+GATE_POLL_SECONDS = 0.02
+#: The folder inside `<data_dir>/lookups/` that holds one lock file for each table. Its
+#: name is not a table name, so it is never listed as one. The files are empty and are
+#: never removed, not even with their table: a lock file that is replaced while someone
+#: holds it would let two processes in.
+GATE_FOLDER = ".gates"
+
+
+def _gate_wait_seconds() -> float:
+    """`TRAILGREP_LOOKUP_GATE_WAIT_SECONDS`, read once when the program starts: from 0
+    (do not wait) to an hour; the default when it is not set or is no number."""
+    text = os.environ.get(GATE_WAIT_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_GATE_WAIT_SECONDS
+    except ValueError:
+        found = DEFAULT_GATE_WAIT_SECONDS
+    if found != found:
+        found = DEFAULT_GATE_WAIT_SECONDS
+    return max(0.0, min(found, GATE_WAIT_MOST))
+
+
+GATE_WAIT_SECONDS = _gate_wait_seconds()  # type: float
+_GATES = {}  # type: Dict[Tuple[str, str], Any]
+_GATES_LOCK = threading.Lock()
+
+
+def busy(name: str, why: str = "") -> LookupsError:
+    """503 `lookup_table_busy`: the gate of the table was not free in time. Nothing was
+    changed."""
+    return LookupsError(
+        503, "lookup_table_busy",
+        "Another request is changing the lookup table %s right now, and it did not finish "
+        "in time%s. Nothing was changed. Try again." % (name, why), table=name)
+
+
+def changed(name: str) -> LookupsError:
+    """409 `lookup_table_changed`: the record is not the one this change was made from."""
+    return LookupsError(
+        409, "lookup_table_changed",
+        "The lookup table %s was changed by another request at the same moment. Read it "
+        "again and repeat the request if it is still wanted." % name, table=name)
+
+
+class _Gate(object):
+    """The gate of one lookup table of one data directory (see the module text). One
+    object for each lock file in a process, so that the threads of the process share
+    its lock and only one of them at a time has the file open: a POSIX lock belongs to
+    the process, and closing any handle of the file gives it up. The same thread may
+    take it again inside."""
+
+    def __init__(self, name: str, path: Optional[str]):
+        self.name = name
+        self.path = path
+        self._lock = threading.RLock()
+        self._depth = 0
+        self._handle = None  # type: Any
+
+    def __enter__(self) -> "_Gate":
+        wait = GATE_WAIT_SECONDS
+        deadline = time.monotonic() + wait
+        if not (self._lock.acquire(timeout=wait) if wait > 0
+                else self._lock.acquire(blocking=False)):
+            raise busy(self.name)
+        try:
+            if self._depth == 0 and self.path is not None:
+                self._handle = self._locked(deadline)
+            self._depth += 1
+        except BaseException:
+            self._lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc: Any) -> bool:
+        try:
+            self._depth -= 1
+            if self._depth == 0 and self._handle is not None:
+                handle, self._handle = self._handle, None
+                try:
+                    fcntl.lockf(handle, fcntl.LOCK_UN)
+                finally:
+                    handle.close()
+        finally:
+            self._lock.release()
+        return False
+
+    def _locked(self, deadline: float) -> Any:
+        """The lock file, opened and locked for this process."""
+        try:
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) \
+                | getattr(os, "O_CLOEXEC", 0)
+            handle = os.fdopen(os.open(self.path, flags, 0o600), "r+b")
+        except OSError as err:
+            # A change whose gate cannot be had must not be made.
+            raise busy(self.name, ": its lock file could not be opened (%s)"
+                       % (err.strerror or type(err).__name__))
+        try:
+            while True:
+                try:
+                    fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return handle
+                except OSError as err:
+                    if err.errno not in (errno.EACCES, errno.EAGAIN):
+                        raise busy(self.name, ": its lock file could not be locked (%s)"
+                                   % (err.strerror or type(err).__name__))
+                    if time.monotonic() >= deadline:
+                        raise busy(self.name)
+                    time.sleep(GATE_POLL_SECONDS)
+        except BaseException:
+            handle.close()
+            raise
 
 
 def create(app: Any) -> "LookupService":
@@ -91,8 +237,30 @@ class LookupService(object):
     # -- small helpers ---------------------------------------------------------------
 
     def _lock(self, name: str) -> threading.Lock:
+        """A lock of this process only: it keeps two threads from loading one table
+        into the cache twice. Changes take `_gate`."""
         with self._guard:
             return self._locks.setdefault(name, threading.Lock())
+
+    def _gate(self, name: str) -> Any:
+        """The gate of one table: `with self._gate(name): ...` around everything that
+        reads the table or its record and writes it back (see the module text). One
+        for each table, so that a large upload keeps no other table waiting; nothing
+        takes two of them at once."""
+        # A name that cannot be a table's has no table to change: all of them share one
+        # gate without a file, so that made-up names leave nothing behind.
+        named = name if isinstance(name, str) and formats.NAME.match(name) else ""
+        path = None
+        if named and self.root is not None and fcntl is not None:
+            path = os.path.join(os.path.realpath(os.path.abspath(self.root)), GATE_FOLDER,
+                                "%s.lock" % named)
+        # Without a file, the gate is of this service alone: nothing else shares it.
+        key = (path or "service-%d" % id(self), named)
+        with _GATES_LOCK:
+            found = _GATES.get(key)
+            if found is None:
+                found = _GATES[key] = _Gate(named or str(name), path)
+            return found
 
     def _files(self) -> LookupTableStore:
         if self.files is None:
@@ -277,11 +445,20 @@ class LookupService(object):
             body["refresh"] = refresh
         return body
 
+    def _replace(self, name: str, record: Any, body: Dict[str, Any], actor: Any) -> Any:
+        """Write the whole record over the one that was read with the gate held, and
+        only over that one (see the module text)."""
+        try:
+            return self.store.update(KIND, record.id, body, version=record.version,
+                                     actor=actor)
+        except (VersionConflictError, NotFoundError):
+            raise changed(name)
+
     def _save(self, name: str, record: Any, body: Dict[str, Any], actor: Any) -> Dict[str, Any]:
         if record is None:
             saved = self.store.create(KIND, body, actor=actor)
         else:
-            saved = self.store.update(KIND, record.id, body, actor=actor)
+            saved = self._replace(name, record, body, actor)
         self.cache.discard(name, keep=body.get("content_version"))
         return self._public(saved)
 
@@ -318,7 +495,7 @@ class LookupService(object):
         kind, payload = formats.prepare(bytes(data), formats.detect_format(
             bytes(data[:1024]), content_type, format), self.max_bytes)
         checksum = hashlib.sha256(payload).hexdigest()
-        with self._lock(name):
+        with self._gate(name):
             record = self._record(name)
             if record is not None and create_only:
                 raise LookupsError(409, "duplicate", "A lookup table named %s already exists. "
@@ -361,7 +538,8 @@ class LookupService(object):
         os.replace(temp, path)
 
     def _update(self, name: str, record: Any, changes: Mapping, actor: Any) -> Dict[str, Any]:
-        """Change options without touching the content. The table lock is held."""
+        """Change options without touching the content. The gate of the table is held,
+        and `record` was read with it held."""
         body = dict(record.body)
         columns = body.get("columns") or []
         before = dict(body)
@@ -391,7 +569,7 @@ class LookupService(object):
         body["updated_by"] = actor_dict(actor)["id"]
         body["updated_at"] = self._stamp()
         self._sync_file_meta(name, body)
-        return self._public(self.store.update(KIND, record.id, body, actor=actor))
+        return self._public(self._replace(name, record, body, actor))
 
     def _need(self, name: Any) -> Any:
         """The record of an uploaded table, or the right refusal."""
@@ -419,7 +597,8 @@ class LookupService(object):
         changes = dict(changes)
         if "refresh" in changes:
             changes["refresh"] = refreshing.check_config(changes["refresh"])
-        with self._lock(name):
+        self._need(name)   # no table, no gate: a made-up name leaves no lock file
+        with self._gate(name):
             return self._update(name, self._need(name), changes, actor)
 
     def append(self, name: str, data: bytes, format: Optional[str] = None,
@@ -431,7 +610,8 @@ class LookupService(object):
         if not isinstance(data, (bytes, bytearray)):
             raise LookupsError.invalid("The rows must be sent as bytes.", field="body")
         data = bytes(data)
-        with self._lock(name):
+        self._need(name)
+        with self._gate(name):
             record = self._need(name)
             old = record.body
             if old.get("format") not in ("csv", "jsonl"):
@@ -465,7 +645,8 @@ class LookupService(object):
         """Bring back the version before the current one. The version rolled back from
         becomes the previous one, so a second rollback undoes the first."""
         files = self._files()
-        with self._lock(name):
+        self._need(name)
+        with self._gate(name):
             record = self._need(name)
             previous = record.body.get("previous")
             if not previous:
@@ -496,7 +677,8 @@ class LookupService(object):
         """Delete an uploaded table. Refused (409) while a rule or an enrichment step
         refers to it, unless `force` is true. Returns the deleted metadata with the
         references that were found."""
-        with self._lock(name):
+        self._need(name)
+        with self._gate(name):
             record = self._need(name)
             used = self.references(name)
             if used and not force:
@@ -517,7 +699,11 @@ class LookupService(object):
                     raise LookupsError(500, "lookup_table_not_deleted",
                                        "The files of %s could not be removed: %s." % (name, err))
             detail = {"forced": True, "references": len(used)} if used else None
-            self.store.delete(KIND, record.id, actor=actor, detail=detail)
+            try:
+                self.store.delete(KIND, record.id, version=record.version, actor=actor,
+                                  detail=detail)
+            except (VersionConflictError, NotFoundError):
+                raise changed(name)
             self.cache.discard(name)
             return dict(self._public(record), deleted=True, references=used)
 
@@ -558,14 +744,15 @@ class LookupService(object):
 
     def _refresh_state(self, name: str, status: str, error: Optional[str],
                        etag: Optional[str]) -> None:
-        """Write the outcome of a refresh run into the table's metadata."""
-        with self._lock(name):
-            record = self._record(name)
-            if record is None or not record.body.get("refresh"):
-                return
-            body = dict(record.body)
+        """Write the outcome of a refresh run into the table's metadata: only that, and
+        into the record as it is stored at the moment of the write, so that nothing a
+        request changed while the table was being fetched is written back as it was."""
+        now = self.now()
+
+        def note(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            if not body.get("refresh"):
+                return body      # the refresh was taken off the table meanwhile
             config = dict(body["refresh"])
-            now = self.now()
             config["last_run_at"] = to_rfc3339(datetime.fromtimestamp(now, UTC))
             config["last_status"] = status
             config["last_error"] = error
@@ -575,7 +762,18 @@ class LookupService(object):
             if etag:
                 config["etag"] = etag
             body["refresh"] = config
-            self.store.update(KIND, record.id, body)
+            return None
+
+        if self._record(name) is None:
+            return
+        with self._gate(name):
+            record = self._record(name)
+            if record is None or not record.body.get("refresh"):
+                return
+            try:
+                self.store.mutate(KIND, record.id, note)
+            except NotFoundError:
+                return           # deleted meanwhile: there is nothing to note it on
 
     def refresh_now(self, name: str, actor: Any = None) -> Dict[str, Any]:
         """Fetch a table's refresh URL now and replace the table when the content changed.
@@ -634,25 +832,33 @@ class LookupService(object):
         rules read the new rows at once and not after the next tick."""
         if self.files is None:
             return 0
-        changed = 0
+        done = 0
         for listed in self.files.list():
             if only is not None and listed.name != only:
                 continue
             if not formats.NAME.match(listed.name):
                 continue
-            with self._lock(listed.name):
-                try:
-                    info = self.files.info(listed.name)
-                except LookupTableError:
-                    continue
-                record = self._record(info.name)
-                if record is not None and record.body.get("content_version") == info.version:
-                    continue
-                old = record.body if record is not None else None
-                self._save(info.name, record, self._body(info.name, info, info.checksum, old,
-                                                         None, None, _KEEP), None)
-                changed += 1
-        return changed
+            try:
+                with self._gate(listed.name):
+                    try:
+                        info = self.files.info(listed.name)
+                    except LookupTableError:
+                        continue
+                    record = self._record(info.name)
+                    if record is not None \
+                            and record.body.get("content_version") == info.version:
+                        continue
+                    old = record.body if record is not None else None
+                    self._save(info.name, record, self._body(
+                        info.name, info, info.checksum, old, None, None, _KEEP), None)
+                    done += 1
+            except LookupsError as err:
+                # The table is being changed at this moment, by a request that writes
+                # its record itself. It is looked at again the next time; the tables
+                # after it are not kept waiting for it.
+                if err.code not in ("lookup_table_busy", "lookup_table_changed"):
+                    raise
+        return done
 
     def start(self) -> None:
         try:

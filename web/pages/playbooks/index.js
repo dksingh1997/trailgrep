@@ -4,7 +4,8 @@
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
-import { badge, button, emptyState, table } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, emptyState, listCut, table } from "../../components/index.js";
 import { loadFailure, noAccess, pageHead, section, stateSlot, timeAgo } from "../alerts/kit.js";
 import { alertsNav } from "../alerts/list.js";
 import { triggerText } from "./model.js";
@@ -80,13 +81,15 @@ export function render(context) {
     }
   }
 
-  async function loadRuns() {
+  // The runs that wait for approval are work to do: all of them are read. The latest
+  // runs are the newest page; "Load more" below the notice reads the page after.
+  async function loadRuns(from) {
     if (!canRuns) return;
     const status = ctx.query.status === "pending_approval" ? "pending_approval" : null;
-    runsSlot.loading();
+    if (!from) runsSlot.loading();
     try {
-      const page = await ctx.api.listAllPlaybookRuns(status ? { limit: 50, status } : { limit: 20 }, { cancelKey: "playbook-runs" });
-      const runs = (page && page.items) || [];
+      const read = await everyPage((query) => ctx.api.listAllPlaybookRuns(query, { cancelKey: "playbook-runs" }), status ? { query: { status }, limit: 50, from } : { limit: 20, pages: 1, from });
+      const runs = read.items;
       if (!runs.length) {
         runsSlot.show(
           status
@@ -95,17 +98,22 @@ export function render(context) {
         );
         return;
       }
-      runsSlot.show(status ? h("p", { class: "muted" }, "Only runs that wait for approval. ", h("a", { href: ctx.href("/alerts/playbooks") }, "Show the latest runs")) : null, runsTable(ctx, runs, { playbook: true, label: status ? "Runs waiting for approval" : "Latest playbook runs" }));
+      runsSlot.show(
+        status ? h("p", { class: "muted" }, "Only runs that wait for approval. ", h("a", { href: ctx.href("/alerts/playbooks") }, "Show the latest runs")) : null,
+        listCut(read, "run", "runs", { onMore: () => loadRuns(read) }),
+        runsTable(ctx, runs, { playbook: true, label: status ? "Runs waiting for approval" : "Latest playbook runs" }),
+      );
     } catch (err) {
       if (err.cancelled) return;
-      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see playbook runs", needs: "alerts:read", onRetry: loadRuns }));
+      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see playbook runs", needs: "alerts:read", onRetry: () => loadRuns() }));
     }
   }
 
-  async function load() {
+  // `from`: what Load more goes on from (lib/listing.js).
+  async function load(from) {
     slot.loading();
     try {
-      const page = await ctx.api.listPlaybooks({ limit: 200 }, { cancelKey: "playbooks" });
+      const page = await everyPage((query) => ctx.api.listPlaybooks(query, { cancelKey: "playbooks" }), { limit: 200, from: from && from.cursor ? from : null });
       const rows = (page && page.items) || [];
       if (!rows.length) {
         slot.show(
@@ -119,10 +127,10 @@ export function render(context) {
         );
         return;
       }
-      slot.show(table({ columns, rows, rowKey: "id", label: "Playbooks", onRowClick: (row) => ctx.navigate("/alerts/playbooks/" + encodeURIComponent(row.id)) }));
+      slot.show(listCut(page, "playbook", "playbooks", { onMore: () => load(page) }), table({ columns, rows, rowKey: "id", label: "Playbooks", onRowClick: (row) => ctx.navigate("/alerts/playbooks/" + encodeURIComponent(row.id)) }));
     } catch (err) {
       if (err.cancelled) return;
-      slot.fail(loadFailure(ctx, { error: err, what: "Could not load playbooks", forbidden: "see playbooks", needs: ["settings:read", "alerts:write"], onRetry: load }));
+      slot.fail(loadFailure(ctx, { error: err, what: "Could not load playbooks", forbidden: "see playbooks", needs: ["settings:read", "alerts:write"], onRetry: () => load() }));
     }
   }
 

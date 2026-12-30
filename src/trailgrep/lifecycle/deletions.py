@@ -66,12 +66,34 @@ about the index that is gone (the opstamp) is not carried over to the new one. O
 deletion is `applied` it is over: events that are ingested again later are new events.
 
 Stored in the setting `lifecycle.deletions`: `{"items": [deletion, ...]}`, newest first.
+
+The list is one stored value, and several server processes can share the data directory
+it is in: the one that takes the requests and the one that checks the deletions in the
+background, or two that take requests. So no change is made to a copy of the list. A
+change (`_edit`) reads the list and writes it inside one transaction of the store,
+which lets one writer work at a time among all those processes: a deletion another
+process added a moment ago is in the list that is written, and a deletion another
+process ended stays ended. What is decided on an older copy (`tick` reads the list
+once and then asks the engine about each deletion) is written to a deletion, and sent
+to the engine for it, only while the stored list still has it as pending.
+
+The audit event `events.delete` says who asked for a deletion, what it covers and why.
+The request writes it when the engine has the delete request. A deletion owes that
+event from the moment it is stored (`audit_owed`), because from then on it goes on
+without its request: a request that is cut short after that, or that cannot write the
+audit log at that moment, still leaves a deletion that hides and removes events. `tick`
+writes the event such a deletion owes, from what the deletion keeps about who asked
+(`asked_by`), with `recovered` in its detail. The event and the note that it is written
+are one transaction of the store, so it is written once, whoever writes it. A deletion
+that failed before anything was hidden or sent owes nothing: its request is answered
+with the error.
 """
 
+import contextlib
 import dataclasses
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from ..engine import EngineError
 from ..engine.contract import exact_total
@@ -111,6 +133,12 @@ _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined 
           "or and not, for example user.email=\"alice@example.com\".")
 
 
+#: What a deletion keeps of the actor who asked for it, for an audit event that is
+#: written late. The address and the session of the request are left out: the late event
+#: is not written from there.
+ASKER_KEYS = ("id", "type", "name", "user_id", "key_id", "via", "key_created_by")
+
+
 class _Held(Exception):
     """A delete request was not sent: the index is under legal hold. `body` is the
     record of the index."""
@@ -118,6 +146,54 @@ class _Held(Exception):
     def __init__(self, body: Dict[str, Any]):
         Exception.__init__(self, "the index is under legal hold")
         self.body = body
+
+
+class _Over(Exception):
+    """A delete request was not sent: the deletion is no longer pending."""
+
+
+class _NotWritten(Exception):
+    """The audit log did not take an event."""
+
+
+class _Asker(object):
+    """Who asked for a deletion, as the deletion keeps it: the actor of an audit event
+    that is written after the request is gone."""
+
+    def __init__(self, actor: Dict[str, Any]):
+        self.actor = dict(actor)
+
+    def audit_actor(self) -> Dict[str, Any]:
+        return dict(self.actor)
+
+
+def _lost(app: Any) -> Optional[int]:
+    """How many audit events the server could not write so far, where it counts them.
+    The server's `audit` does not raise for an event it lost: it logs it and counts
+    it."""
+    state = getattr(app, "audit_state", None)
+    failed = state.get("failed") if isinstance(state, dict) else None
+    return failed if isinstance(failed, int) and not isinstance(failed, bool) else None
+
+
+def _mark_audited(request: Any) -> None:
+    """Tell whoever serves `request` that its audit event is taken care of: it is
+    written, or it is owed and `tick` writes it. Otherwise the route's own event would
+    be written as a second one."""
+    try:
+        if hasattr(request, "principal"):
+            request.audited = True
+    except Exception:  # noqa: BLE001 - at worst the request leaves a second event
+        pass
+
+
+def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
+    """What the audit event `events.delete` says about a deletion."""
+    copies = item.get("copies") if isinstance(item.get("copies"), dict) else {}
+    return {"deletion_id": item.get("id"), "query": item.get("query"),
+            "start": item.get("start"), "end": item.get("end"), "count": item.get("count"),
+            "reason": item.get("reason"), "opstamp": item.get("opstamp"),
+            "copies": {kind: copies.get(kind) for kind in COPY_KINDS}}
 
 
 def _system() -> Any:
@@ -219,7 +295,7 @@ def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
     shown = dict(item)
     for private in ("exclusion", "start_epoch", "end_epoch", "engine_index", "index_uid",
-                    "attempt_epoch"):
+                    "attempt_epoch", "audit_owed", "asked_by"):
         shown.pop(private, None)
     return shown
 
@@ -231,37 +307,86 @@ class Deletions(object):
         self._held = None  # type: Optional[Tuple[float, List[Dict[str, Any]]]]
         self._harmless = {}  # type: Dict[Tuple[str, Tuple[str, ...]], Tuple[float, bool]]
         self._nodes = {}  # type: Dict[str, Any]
+        #: Ids of the deletions whose request is at work in this process.
+        self._making = set()  # type: Set[str]
 
     # -- the stored list ---------------------------------------------------------
+
+    def _read(self) -> List[Dict[str, Any]]:
+        """The list as the store holds it at this moment."""
+        value = self.app.store.get_setting(SETTING, None)
+        found = value.get("items") if isinstance(value, dict) else None
+        return [dict(item) for item in found or [] if isinstance(item, dict)]
 
     def items(self, fresh: bool = False) -> List[Dict[str, Any]]:
         with self._lock:
             held = self._held
             if held is not None and not fresh and held[0] > time.monotonic():
                 return held[1]
-            value = self.app.store.get_setting(SETTING, None)
-            found = value.get("items") if isinstance(value, dict) else None
-            items = [dict(item) for item in found or [] if isinstance(item, dict)]
+            items = self._read()
             self._held = (time.monotonic() + CACHE_SECONDS, items)
             return items
 
-    def _save(self, items: List[Dict[str, Any]], actor: Any = None) -> None:
+    def _writing(self) -> Any:
+        """One change of the stored list: a transaction of the store. The store lets
+        one writer work at a time, among the threads of this process and among the
+        processes that share its file, so whoever is in here reads the list as the
+        last writer left it and no other writer comes between that read and the
+        write. A store that has no transactions (a stand-in) has one user."""
+        begin = getattr(self.app.store, "transaction", None)
+        return begin() if callable(begin) else contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def _changing(self) -> Iterator[None]:
+        """One change of the stored list, and of what belongs to it (an audit event):
+        the lock of this service, then the transaction of the store. Whatever leaves
+        it with an error has changed nothing in the store, so the copy this process
+        keeps is dropped as well: it may hold what was not stored."""
         with self._lock:
+            try:
+                with self._writing():
+                    yield
+            except BaseException:
+                self._held = None
+                raise
+
+    def _edit(self, edit: Callable[[List[Dict[str, Any]]], Any], actor: Any = None) -> Any:
+        """Change the stored list, and return what `edit` returns. `edit` gets the list
+        as the store holds it now and changes it in place; what it raises leaves the
+        list as it was.
+
+        The list is read here, inside the transaction that writes it, and never taken
+        from a copy this process read earlier: a copy lacks what another process on
+        the same data directory wrote since, and writing it back would drop a deletion
+        that process had just taken, with its events shown again."""
+        with self._changing():
+            items = self._read()
+            before = [dict(item) for item in items]
+            out = edit(items)
             pending = [item for item in items if item.get("state") == "pending"]
             done = [item for item in items if item.get("state") != "pending"][:MAX_KEPT]
             kept = sorted(pending + done, key=lambda item: str(item.get("created_at")),
                           reverse=True)
-            self.app.store.set_setting(SETTING, {"items": kept}, actor=actor)
+            if kept != before:
+                self.app.store.set_setting(SETTING, {"items": kept}, actor=actor)
             self._held = (time.monotonic() + CACHE_SECONDS, kept)
             self._harmless.clear()
+            return out
 
-    def _change(self, deletion_id: str, changes: Dict[str, Any], actor: Any = None) -> None:
-        with self._lock:
-            items = [dict(item) for item in self.items(fresh=True)]
+    def _change(self, deletion_id: str, changes: Dict[str, Any], actor: Any = None,
+                pending: bool = False) -> bool:
+        """Write `changes` to one deletion of the stored list. `pending`: only while it
+        is still pending, which is what a step decided on an older copy of the list
+        asks for. Returns whether a deletion was changed."""
+        def edit(items: List[Dict[str, Any]]) -> bool:
+            found = False
             for item in items:
-                if item.get("id") == deletion_id:
+                if item.get("id") == deletion_id \
+                        and (not pending or item.get("state") == "pending"):
                     item.update(changes)
-            self._save(items, actor=actor)
+                    found = True
+            return found
+        return self._edit(edit, actor=actor)
 
     def list(self, public: str) -> Dict[str, Any]:
         """`GET /v1/indexes/{name}/deletions`: newest first. Not paged."""
@@ -610,20 +735,38 @@ class Deletions(object):
                 "copies": preview["copies"], "created_at": rfc3339(now),
                 "created_by": str(actor.get("name") or actor.get("id")),
                 "applied_at": None, "note": None, "attempts": 0, "stuck": False,
-                "index_uid": _uid_of(app.engine, engine_name)}
-        with self._lock:
-            items = [dict(found) for found in self.items(fresh=True)]
+                "index_uid": _uid_of(app.engine, engine_name),
+                # Stored with the deletion: from here on it goes on without this
+                # request, and `tick` writes the audit event if the request does not.
+                "audit_owed": True,
+                "asked_by": {key: actor[key] for key in ASKER_KEYS
+                             if actor.get(key) is not None}}
+        self._making.add(item["id"])
+        try:
+            return self._make(request, engine_name, item, start, end, preview)
+        finally:
+            self._making.discard(item["id"])
+
+    def _make(self, request: Any, engine_name: str, item: Dict[str, Any],
+              start: Optional[int], end: int, preview: Dict[str, Any]) -> Dict[str, Any]:
+        """Store the deletion `item`, send its delete request and write its audit
+        event."""
+        app = self.app
+        public = item["index"]
+        now = app.now()
+
+        def add(items: List[Dict[str, Any]]) -> None:
+            # Counted in the list as it is stored now, with what other processes added.
             waiting = [found for found in items
                        if found.get("index") == public and found.get("state") == "pending"]
             if len(waiting) >= MAX_PENDING:
                 raise conflict("The index %s has %d deletions the search engine has not "
                                "applied yet. Wait for some to finish; each one is a clause of "
                                "every query." % (public, len(waiting)), "too_many_pending")
-            self._save([item] + items, actor=request.principal)   # hidden from here on
-        detail = {"deletion_id": item["id"], "query": item["query"], "start": item["start"],
-                  "end": item["end"], "count": item["count"], "reason": reason,
-                  "opstamp": None,
-                  "copies": {kind: item["copies"].get(kind) for kind in COPY_KINDS}}
+            items.insert(0, dict(item))
+
+        self._edit(add, actor=request.principal)   # hidden from here on
+        detail = _detail(item)
         try:
             task = self._send(engine_name, item, start, end)
             opstamp = task["opstamp"]
@@ -631,6 +774,7 @@ class Deletions(object):
             # The hold was written after this request came in and before its delete
             # request left. Nothing was sent, so nothing is hidden either.
             self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "audit_owed": False,
                                       "note": "The index was put under legal hold while "
                                               "this deletion was being made. No delete "
                                               "request was sent, and no event was hidden "
@@ -642,6 +786,7 @@ class Deletions(object):
             # The gate of the index was not free in time (`holds.busy`): the index is
             # being deleted, held or changed. Nothing was sent, so nothing is hidden.
             self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "audit_owed": False,
                                       "note": "Another request was deciding about the "
                                               "index while this deletion was being made, "
                                               "and it did not finish in time. No delete "
@@ -653,6 +798,7 @@ class Deletions(object):
             if _refused(err):
                 # The engine turned the request down before it did anything.
                 self._change(item["id"], {"state": "failed", "exclusion": None,
+                                          "audit_owed": False,
                                           "note": "The search engine did not take the delete "
                                                   "task: %s" % (err,)},
                              actor=request.principal)
@@ -660,12 +806,8 @@ class Deletions(object):
             # Anything else may have come after some of the events went. They stay
             # hidden, and `tick` finds out what the engine holds.
             self._attempted(item, now, 1, err, actor=request.principal)
-            try:
-                app.audit(request, "events.delete", target=public,
-                          detail=dict(detail, unconfirmed="%s: %s" % (type(err).__name__, err)))
-            except Exception as failed:  # noqa: BLE001 - the answer below matters more
-                app.log("lifecycle: the unconfirmed deletion %s could not be audited: %s: %s"
-                        % (item["id"], type(failed).__name__, failed))
+            self._audited(request, item,
+                          dict(detail, unconfirmed="%s: %s" % (type(err).__name__, err)))
             raise QueryApiError(
                 502, "deletion_unconfirmed",
                 "The search engine did not confirm the deletion (%s), so it is not known "
@@ -674,10 +816,67 @@ class Deletions(object):
                 "not make the deletion again: follow this one with GET "
                 "/v1/indexes/%s/deletions." % (err, public),
                 deletion_id=item["id"], index=public) from err
-        self._change(item["id"], {"opstamp": opstamp, "rounds": 1}, actor=request.principal)
+        # The engine has the delete request and the deletion is stored: from here on
+        # this is a deletion that was made, whatever else fails, and it is answered so.
+        try:
+            self._change(item["id"], {"opstamp": opstamp, "rounds": 1},
+                         actor=request.principal)
+        except Exception as err:  # noqa: BLE001 - `tick` counts what is left
+            app.log("lifecycle: the opstamp of the deletion %s could not be saved (%s: %s). "
+                    "The deletion goes on: the next check counts what is left."
+                    % (item["id"], type(err).__name__, err))
         item.update(opstamp=opstamp, rounds=1)
-        app.audit(request, "events.delete", target=public, detail=dict(detail, opstamp=opstamp))
+        self._audited(request, item, dict(detail, opstamp=opstamp))
         return dict(_view(item), samples=preview["samples"], dry_run=False)
+
+    # -- the audit event of a deletion -------------------------------------------------
+
+    def _audited(self, who: Any, item: Dict[str, Any], detail: Dict[str, Any]) -> bool:
+        """Write the audit event `events.delete` of a deletion, unless it is written.
+        `who` is the request, or for `tick` the one who asked.
+
+        The event and the note that the deletion no longer owes it are one transaction
+        of the store: both are there or neither is, and whoever comes second finds the
+        note. So the event is written once, by the request or by `tick`, in whichever
+        process. False when it was not written here: it is there already, or the audit
+        log did not take it. That never raises: the deletion is made either way, and
+        the event stays owed until `tick` can write it."""
+        app = self.app
+        try:
+            with self._changing():
+                if not any(found.get("id") == item["id"] and found.get("audit_owed") is True
+                           for found in self._read()):
+                    _mark_audited(who)      # `tick` wrote it, in another process
+                    return False
+                lost = _lost(app)
+                app.audit(who, "events.delete", target=item["index"], detail=detail)
+                if _lost(app) != lost:
+                    raise _NotWritten("the audit log did not take the event")
+                # Written as the one who asked when the request writes it, so that
+                # everything the request left in the audit log has its actor.
+                self._change(item["id"], {"audit_owed": False},
+                             actor=getattr(who, "principal", None))
+            return True
+        except Exception as err:  # noqa: BLE001 - the deletion is made; the event is owed
+            _mark_audited(who)
+            app.log("lifecycle: the audit event of the deletion %s could not be written "
+                    "(%s: %s). It is written when the deletions are next checked."
+                    % (item.get("id"), type(err).__name__, err))
+            return False
+
+    def _late(self, items: List[Dict[str, Any]]) -> None:
+        """Write the audit event of every deletion that still owes it: its request was
+        cut short after the deletion was stored, or could not write the audit log. The
+        request that is at work on a deletion in this process writes its own."""
+        for item in items:
+            if item.get("audit_owed") is not True or item.get("id") in self._making:
+                continue
+            asked = item.get("asked_by")
+            who = _Asker(asked) if isinstance(asked, dict) and asked.get("id") else _system()
+            detail = dict(_detail(item), recovered=True, asked_at=item.get("created_at"))
+            if self._audited(who, item, detail):
+                self.app.log("lifecycle: the audit event of the deletion %s was written "
+                             "late: its request did not write it" % item.get("id"))
 
     # -- catching up with the engine ---------------------------------------------------
 
@@ -688,21 +887,30 @@ class Deletions(object):
         says why."""
         out = {"applied": 0, "requeued": 0, "pending": 0}
         moment = self.app.now() if now is None else now
-        for item in self.items(fresh=True):
+        items = self.items(fresh=True)
+        self._late(items)
+        for item in items:
             if item.get("state") != "pending":
                 continue
             try:
-                out[self._advance(item, moment)] += 1
+                step = self._advance(item, moment)
+                if step is not None:
+                    out[step] += 1
             except Exception as err:  # noqa: BLE001 - one deletion must not stop the others
                 out["pending"] += 1
                 self.app.log("lifecycle: the deletion %s could not be checked: %s: %s"
                              % (item.get("id"), type(err).__name__, err))
         return out
 
-    def _advance(self, item: Dict[str, Any], now: float) -> str:
+    def _advance(self, item: Dict[str, Any], now: float) -> Optional[str]:
         """One step for a pending deletion. It ends here (`applied`) only on what the
         engine says for sure: the index is gone, or a complete count of the matching
-        events is zero. Whatever raises on the way leaves it as it is (`tick`)."""
+        events is zero. Whatever raises on the way leaves it as it is (`tick`).
+
+        `item` is the deletion as `tick` read it. Another process on the same data
+        directory may have ended it since (two processes can check the deletions at
+        the same moment, around a change of the one that works in the background).
+        None says so: nothing was changed and nothing was sent for it here."""
         engine = self.app.engine
         name = item.get("engine_index") or item["index"]
         start, end = item.get("start_epoch"), item.get("end_epoch")
@@ -713,8 +921,8 @@ class Deletions(object):
             if name in engine.list_indexes():
                 raise EngineError("the engine lists the index %s and says that it does not "
                                   "exist" % name)
-            self._finish(item, now, "The index was deleted, and its events with it.")
-            return "applied"
+            done = self._finish(item, now, "The index was deleted, and its events with it.")
+            return "applied" if done else None
         uid = _uid_of(engine, name)
         sent = item.get("opstamp") is not None
         # The index was deleted and made again: the opstamp is of the one that is gone
@@ -733,7 +941,7 @@ class Deletions(object):
                 if _stopped(item) and holds.held(self.app, name) is None:
                     changes["note"] = None      # the hold that kept it back is released
                 if changes:
-                    self._change(item["id"], changes)
+                    self._change(item["id"], changes, pending=True)
                 return "pending"
         left = _whole(engine.count_delete_query(name, item["engine_query"], start, end))
         if left == 0:
@@ -744,23 +952,28 @@ class Deletions(object):
             elif not sent:
                 note = ("The search engine did not confirm a delete request for this "
                         "deletion, and a count found none of the matching events left.")
-            self._finish(item, now, note, progress)
-            return "applied"
+            return "applied" if self._finish(item, now, note, progress) else None
         rounds = int(item.get("rounds") or (1 if sent else 0))
         if rounds >= MAX_ROUNDS:
             note = ("%d matching events are still in the index after %d delete tasks. They "
                     "stay hidden. Look at the search engine, then make the deletion again."
                     % (left, rounds))
             if item.get("note") != note or not item.get("stuck"):
-                self._change(item["id"], {"note": note, "progress": progress, "stuck": True})
+                self._change(item["id"], {"note": note, "progress": progress, "stuck": True},
+                             pending=True)
             return "pending"
         attempts = int(item.get("attempts") or 0)
         if attempts >= MAX_ATTEMPTS \
                 and now - float(item.get("attempt_epoch") or 0.0) < RETRY_SECONDS:
             return "pending"    # left for a person; sent again once in a while
         try:
-            task = self._send(name, item, start, end)
+            task = self._send(name, item, start, end, pending=True)
             opstamp = task["opstamp"]
+        except _Over:
+            # It was pending when this check began and is over now: another process
+            # ended it, or its request gave up and said that nothing was sent. Events
+            # that match and came after it ended are new events.
+            return None
         except _Held as stopped:
             self._kept_back(item, stopped.body)
             return "pending"
@@ -786,19 +999,26 @@ class Deletions(object):
         elif attempts:
             changes["note"] = ("The search engine did not confirm the delete request at "
                                "first; it was sent again and the engine took it.")
-        self._change(item["id"], changes)
+        self._change(item["id"], changes, pending=True)
         return "requeued"
 
     def _send(self, name: str, item: Dict[str, Any], start: Optional[int],
-              end: Optional[int]) -> Dict[str, Any]:
+              end: Optional[int], pending: bool = False) -> Dict[str, Any]:
         """Send the delete request of a deletion: the one place a request that removes
         events leaves from. The hold is looked at here, with the gate held, whatever
         was checked when the deletion was asked for: `_Held` when the index is under
-        legal hold now, and then nothing was sent."""
+        legal hold now, and then nothing was sent.
+
+        `pending`: the caller decided on a copy of the list it read a while ago
+        (`tick`). The deletion is looked at again here, with the gate held and so
+        after any wait for it: `_Over` when the stored list no longer has it as
+        pending, and then nothing was sent."""
         with holds.gate(self.app, name):
             body = holds.held(self.app, name)
             if body is not None:
                 raise _Held(body)
+            if pending and not self._is_pending(item["id"]):
+                raise _Over()
             return self.app.engine.delete_matching(name, item["engine_query"], start, end)
 
     def _kept_back(self, item: Dict[str, Any], body: Dict[str, Any]) -> None:
@@ -808,7 +1028,7 @@ class Deletions(object):
                 "the index still holds stay there, hidden from queries. The deletion goes "
                 "on when the hold is released." % (HELD, " since %s" % since if since else ""))
         if item.get("note") != note:
-            self._change(item["id"], {"note": note})
+            self._change(item["id"], {"note": note}, pending=True)
             self.app.log("lifecycle: the deletion %s sends no delete request: the index %s "
                          "is under legal hold" % (item.get("id"), item.get("index")))
 
@@ -820,24 +1040,36 @@ class Deletions(object):
                    "note": _unconfirmed(err, attempts)}  # type: Dict[str, Any]
         if attempts >= MAX_ATTEMPTS:
             changes["stuck"] = True
-        self._change(item["id"], changes, actor=actor)
+        self._change(item["id"], changes, actor=actor, pending=True)
         self.app.log("lifecycle: the search engine did not confirm the delete request of the "
                      "deletion %s (%d in a row), its events stay hidden: %s: %s"
                      % (item.get("id"), attempts, type(err).__name__, err))
 
+    def _is_pending(self, deletion_id: str) -> bool:
+        """Whether the stored list holds the deletion as pending at this moment."""
+        return any(item.get("id") == deletion_id and item.get("state") == "pending"
+                   for item in self._read())
+
     def _finish(self, item: Dict[str, Any], now: float, note: Optional[str],
-                progress: Optional[Dict[str, int]] = None) -> None:
+                progress: Optional[Dict[str, int]] = None) -> bool:
+        """End a pending deletion. False when it was over already: another process
+        ended it, and wrote the audit event."""
         changes = {"state": "applied", "applied_at": rfc3339(now), "exclusion": None,
                    "note": note, "stuck": False}  # type: Dict[str, Any]
         if progress is not None:
             changes["progress"] = progress
-        self._change(item["id"], changes)
-        try:
-            self.app.audit(_system(), "events.delete_applied", target=item["index"],
-                           detail={"deletion_id": item["id"], "query": item.get("query"),
-                                   "count": item.get("count"), "rounds": item.get("rounds")})
-        except Exception:  # noqa: BLE001 - the deletion is done either way
-            pass
+        # One transaction of the store for the change and its audit event: a process
+        # that dies in between has done neither, and the next check does both.
+        with self._changing():
+            if not self._change(item["id"], changes, pending=True):
+                return False
+            try:
+                self.app.audit(_system(), "events.delete_applied", target=item["index"],
+                               detail={"deletion_id": item["id"], "query": item.get("query"),
+                                       "count": item.get("count"), "rounds": item.get("rounds")})
+            except Exception:  # noqa: BLE001 - the deletion is done either way
+                pass
+        return True
 
 
 def _stopped(item: Dict[str, Any]) -> bool:

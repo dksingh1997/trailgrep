@@ -3,9 +3,12 @@
 // Without keys:read the server lists only the caller's own keys. A key may expire and
 // may be tied to network ranges; the list says when and from where each was last used,
 // and `?unused_days=N` keeps the keys nobody has used for N days.
+// The server gives at most 500 keys a page: the list is read to its end (lib/listing.js),
+// and one too long to read at once says how much of it is shown and loads more.
 
 import { h, replace } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
+import { PAGE_ROWS, everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, confirmDialog, emptyState, form, input, modal, notice, select, table, toast } from "../../components/index.js";
 import { loader, settingsPage, withField } from "./layout.js";
 import { KEY_FIELD_NAMES, expiresCell, keyFields, keyShownOnce, lastUsed, rangesWords } from "./keykit.js";
@@ -114,9 +117,11 @@ export function render(ctx) {
     list = loader({
       what: "Could not load API keys",
       noun: "API keys",
-      load: () => ctx.api.listApiKeys(unused ? { limit: 500, unused_days: Number(unused) } : { limit: 500 }),
+      rows: ["API key", "API keys"],
+      load: (from) => everyPage((query) => ctx.api.listApiKeys(query), { query: unused ? { limit: PAGE_ROWS, unused_days: Number(unused) } : { limit: PAGE_ROWS }, from }),
       draw: (data) => {
         const items = (data && data.items) || [];
+        const whole = !data || data.complete !== false;
         const scopeNote = all ? null : notice("You see the keys you own. Seeing everyone's keys needs the permission keys:read.", { tone: "info" });
         if (!items.length && unused) return h("div", { class: "stack" }, scopeNote, emptyState({ icon: "key", title: "Every key was used in the last " + plural(Number(unused), "day"), body: "No key has gone unused for that long, so there is nothing to tidy up.", action: { label: "Show all keys", onClick: clear } }));
         if (!items.length) return h("div", { class: "stack" }, scopeNote, emptyState({ icon: "key", title: "No API keys", body: "A key lets a script, a pipeline or an assistant call the API as you, with your roles or fewer.", action: { label: "Create API key", onClick: () => createDialog(ctx, () => list.reload()) } }));
@@ -124,7 +129,7 @@ export function render(ctx) {
         replace(
           body,
           scopeNote,
-          unused ? h("p", { class: "muted small", role: "status" }, plural(items.length, "key was", "keys were") + " not used in the last " + plural(Number(unused), "day") + ", or never. A key nobody uses is best revoked.") : null,
+          unused ? h("p", { class: "muted small", role: "status" }, (whole ? "" : "Of these, ") + plural(items.length, "key was", "keys were") + " not used in the last " + plural(Number(unused), "day") + ", or never. A key nobody uses is best revoked.") : null,
           table({
             label: "API keys",
             rows: items,

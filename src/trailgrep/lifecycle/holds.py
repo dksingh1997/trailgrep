@@ -31,7 +31,10 @@ the gate of that index held (`gate`), and reads the record again once it has the
 - whatever sends a request that removes events (`deletions`, the expiry of old events
   in `service`) looks at the hold and sends;
 - a change of the record (`IndexManager.update`, `IndexManager.create`,
-  `retention.apply`) reads it, tells the engine and writes it.
+  `retention.apply`) reads it, tells the engine and writes it;
+- the removal of the demo (`demo.content.remove`) deletes the demo's own indexes: it
+  takes the gates of all of them (`gates`) before it removes anything, and looks at
+  their holds with the gates held.
 
 Two of them cannot pass each other. A hold that is asked for while the index is being
 deleted waits and is then refused, because there is no index any more; a deletion that
@@ -49,13 +52,14 @@ right before the request leaves. Whoever cannot get the gate in `GATE_WAIT_SECON
 gives up with 503 `index_busy` and has changed nothing.
 """
 
+import contextlib
 import errno
 import hashlib
 import os
 import re
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
 
 from ..queryapi.errors import QueryApiError, bad_request, conflict, not_found
 from ..queryapi.timerange import resolve_time, rfc3339
@@ -67,7 +71,8 @@ try:
 except ImportError:  # pragma: no cover - a system without POSIX file locks
     fcntl = None  # type: ignore
 
-__all__ = ["view", "place", "release", "require_none", "held", "gate", "busy", "exists", "OFF",
+__all__ = ["view", "place", "release", "require_none", "held", "gate", "gates", "busy",
+           "exists", "OFF",
            "GATE_WAIT_VARIABLE", "DEFAULT_GATE_WAIT_SECONDS", "GATE_WAIT_SECONDS",
            "GATE_FOLDER"]
 
@@ -223,7 +228,8 @@ def gate(app: Any, engine_name: str) -> Any:
     and written back, while it is deleted, and while a request that removes its events
     is decided and sent (see the module text): `with gate(app, name): ...`. The same
     thread may take it again inside. One for each index, so that a slow engine call for
-    one index keeps no other index waiting; nothing takes two of them at once."""
+    one index keeps no other index waiting. What needs the gates of several indexes at
+    once takes them with `gates`; everything else takes one at a time."""
     path = _lock_file(app, engine_name)
     key = (path or "", engine_name)
     with _GATES_LOCK:
@@ -231,6 +237,20 @@ def gate(app: Any, engine_name: str) -> Any:
         if found is None:
             found = _GATES[key] = _Gate(engine_name, path)
         return found
+
+
+@contextlib.contextmanager
+def gates(app: Any, engine_names: Iterable[str]) -> Iterator[None]:
+    """The gates of several indexes at once, for what decides about all of them
+    together: `with gates(app, names): ...`. They are taken in the order of the names,
+    whatever order the caller has them in, so that two such requests never each hold
+    what the other waits for; whatever takes one gate at a time never waits for a
+    second one. Each is waited for like a single gate, and when one cannot be had
+    (503 `index_busy`) the ones already taken are given back and nothing was done."""
+    with contextlib.ExitStack() as taken:
+        for name in sorted(set(engine_names)):
+            taken.enter_context(gate(app, name))
+        yield
 
 
 def exists(app: Any, engine_name: str) -> bool:
@@ -303,6 +323,7 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
                               "be reviewed.", "until")
         until = rfc3339(moment)
     store = app.store
+    who = _who(request)
     # With the gate: a request that removes events and is on its way has come back by
     # the time the hold is written, and the next one finds the hold. So has the
     # deletion of the index, and then there is nothing left to hold.
@@ -318,7 +339,7 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
             if known and days is not None:
                 stored["retention_days"] = days
             stored["retention_managed"] = True
-        hold = {"reason": reason, "reference": reference, "by": _who(request),
+        hold = {"reason": reason, "reference": reference, "by": who,
                 "at": rfc3339(now), "until": until}
         stored["legal_hold"] = True
         stored["hold"] = hold
@@ -386,19 +407,22 @@ def release(app: Any, request: Any, engine_name: str, public: str, body: Any) ->
     body = _fields(body if body is not None else {}, _RELEASE)
     reason = _text(body, "reason", MAX_REASON, True)
     store = app.store
+    # Who releases and when are found before the record is read: between the read and
+    # the write there is nothing but the engine and the store.
+    who, now = _who(request), app.now()
     # With the gate, and the record read with it held: a change of the record that is
     # being written is waited for, so the release does not write over it and it does
-    # not put the hold back.
+    # not put the hold back. A retention period saved while the hold was on is in the
+    # record that is read here, and is the one the engine gets.
     with gate(app, engine_name):
         record = store.find(KIND, engine_name)
         stored = dict(record.body) if record is not None else {}
         if not stored.get("legal_hold"):
             raise conflict("The index %s is not under legal hold." % public, "no_legal_hold",
                            index=public)
-        now = app.now()
         held = stored.pop("hold", None) or {}
         stored["legal_hold"] = False
-        stored["last_hold"] = dict(held, released_by=_who(request),
+        stored["last_hold"] = dict(held, released_by=who,
                                    released_at=rfc3339(now), release_reason=reason)
         applied = retention.apply(app, engine_name, actor=request.principal, now=now,
                                   body=stored,

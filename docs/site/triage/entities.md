@@ -422,6 +422,7 @@ entity again with one exact query, for up to 25 entities of a page.
 | `alerts_7d` | The week holds more than 2,000 alerts; only the newest 2,000 were counted |
 | `risk` | The risk window holds more than 2,000 alerts; the scores were made from the newest 2,000 and may be too low |
 | `min_risk` | More than 1,000 entities pass `min_risk` in an order other than `risk`; the 1,000 with the highest scores are listed |
+| `stored` | More than 20,000 entities have a note, a tag or the watch flag (`TRAILGREP_ENTITIES_STORED_SCAN`, from 1,000 to 1,000,000). The newest 20,000 of those records were read, and every watched one. An entity whose record is older is listed without its tags and notes, or not at all when it has no event in the range; its page shows them. The watch flag and the risk scores are complete |
 | `sample` | See the warning below |
 
 > **Warning** A role that masks fields gets the list another way. What such a role may
@@ -653,6 +654,8 @@ The next person who opens the page sees the notes and tags, whichever alert brou
 them there.
 
 The watchlist is a list for people: the entities your team wants to keep an eye on.
+`GET /v1/entities?watched=true` answers all of it in one answer, every watched entity,
+however many other entities have notes or tags.
 
 ## Limits
 

@@ -236,18 +236,43 @@ class SinkAdmin(object):
         return self._view(self.store.create("sinks", body, actor=actor))
 
     def update(self, sink_id: str, raw: Any, actor: Any = None) -> Optional[Dict[str, Any]]:
-        record = self.store.find("sinks", sink_id)
-        if record is None:
+        """Replace a sink with what is sent, keeping the routing it does not name
+        (`_routing`). None when there is no such sink.
+
+        What is kept is taken from the sink as it is stored at the moment it is
+        written, inside the store's write (`Store.mutate`), and the result is checked
+        there too. Read before the write, the stored routing could be a moment old: a
+        restriction another administrator saved in between, in this process or in
+        another one on the same data directory, was then written over by a request
+        that never named it, and the destination got alerts it had just been told to
+        leave out."""
+        from trailgrep.store import NotFoundError
+
+        if not self.store.exists("sinks", sink_id):
             return None
-        body = self._body(raw)
-        self._routing(body, raw, dict(record.body))
-        self._check(body, self._reveal(sink_id))
-        return self._view(self.store.update("sinks", sink_id, body, actor=actor))
+        sent = self._body(raw)
+
+        def change(stored: Dict[str, Any]) -> Dict[str, Any]:
+            body = dict(sent)
+            self._routing(body, raw, stored)
+            self._check(body, self._reveal(sink_id))
+            return body
+
+        try:
+            saved = self.store.mutate("sinks", sink_id, change, actor=actor)
+        except NotFoundError:      # deleted since the look above
+            return None
+        return self._view(saved)
 
     def delete(self, sink_id: str, actor: Any = None) -> bool:
+        from trailgrep.store import NotFoundError
+
         if not self.store.exists("sinks", sink_id):
             return False
-        self.store.delete("sinks", sink_id, actor=actor)
+        try:
+            self.store.delete("sinks", sink_id, actor=actor)
+        except NotFoundError:      # deleted by someone else since the look above
+            return False
         if self.state is not None:
             try:
                 self.state.reset(sink_id)

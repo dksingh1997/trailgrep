@@ -4,6 +4,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatNumber, plural } from "../../lib/format.js";
+import { REFRESH_MS } from "../../lib/limits.js";
 import { apiRange } from "../../lib/time.js";
 import { button, checkbox, chip, emptyState, input, select, segmented, severityPill, table } from "../../components/index.js";
 import { alertStatus, areaNav, entityHref, loadFailure, moreButton, noAccess, pageHead, patchedQuery, stateSlot, timeAgo, words } from "./kit.js";
@@ -25,8 +26,8 @@ export function alertsNav(ctx, current) {
 }
 
 // A queue left open goes stale while other people work it and the rules raise more. It
-// is read again this often while its tab is looked at, and when the tab is shown again.
-const REFRESH_MS = 60000;
+// is read again every REFRESH_MS (lib/limits.js) while its tab is looked at, and when the
+// tab is shown again.
 
 export function render(context) {
   let ctx = context;
