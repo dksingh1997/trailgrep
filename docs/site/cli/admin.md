@@ -10,8 +10,9 @@ These commands cover the administration you most often script: keeping a lookup 
 in step with a file, creating the first users of an installation, and issuing API keys
 for CI jobs and agents. The page also covers threat feeds, which fill lookup tables
 (`trailgrep feeds`), passwords, sessions and two-step sign-in (`trailgrep auth`), the ingest
-budget and cost quotes (`trailgrep usage`), and rotating the secret key
-(`trailgrep admin rotate-secrets`).
+budget and cost quotes (`trailgrep usage`), rotating the secret key
+(`trailgrep admin rotate-secrets`), and acknowledging the keys and users a restore gave
+back (`trailgrep admin acknowledge-restore`).
 
 ```bash
 trailgrep keys create --name ci-sync --role detection_engineer --expires-in-days 90
@@ -743,3 +744,24 @@ holds among the built-in roles. The rotation is in the audit log as `secrets.rot
   [usage and cost](../operations/usage-and-cost.md).
 - [Data lifecycle](../admin/data-lifecycle.md) explains the ingest budget in full.
 - [Command reference](reference.md) lists every option.
+
+## trailgrep admin acknowledge-restore
+
+After `trailgrep restore` into a data directory that did not hold the store of the
+workspace, or with `--credentials-as-of-backup`, API keys, users and roles are as of
+the backup: what was revoked or removed since then is valid again. The status of the
+server is `degraded` with the reason `restore.access` until an administrator has
+looked through them. Look (`trailgrep keys list`, `trailgrep users list`), take away
+what should not be there, then say so:
+
+```bash
+trailgrep admin acknowledge-restore
+```
+
+```text
+Acknowledged: the keys, users and roles of the backup made 2026-12-24T07:14:21Z, restored 2026-12-24T11:00:00.000000Z, were looked at.
+```
+
+The audit log records it as `workspace.restore_acknowledged`. Running the command
+again changes nothing and says that nothing waits. See
+"Keys, users and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).

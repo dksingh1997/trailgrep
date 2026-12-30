@@ -50,6 +50,9 @@ _index=_audit action=access.denied | stats count() by actor.name, detail.permiss
 | An API key is made for another person | `api_key.create_for_other`, next to the `api_key.create` event | `success` |
 | A caller goes over the rate limit, once per caller and minute | `rate_limit.exceeded` | `denied` |
 | The secret encryption key is rotated | `secrets.rotate` | `success` |
+| The data directory is restored from a backup | `workspace.restored`, once per restore. `detail` holds the name of the backup and when it was made (`backup`, `backup_made_at`), who ran the command (`by`), what was done with keys, users and roles (`mode`, `credentials_as_of_backup`, `carried_over` or `brought_back`, `counts`) and `sessions_ended`. The actor is `restore`, of the type `system` | `success` |
+| A restore takes away what was taken away since the backup | The event of the change itself (`api_key.delete`, `user.delete`, `user.update`, `role.update`, `session.delete` and so on) with the actor `restore` and the reason in `detail`; `mfa.kept` when an authenticator that was set up since the backup stays | `success` |
+| An administrator acknowledges the keys, users and roles a restore gave back | `workspace.restore_acknowledged` | `success` |
 
 Other parts of Trailgrep add their own events, such as queries that were run. Those are
 described with the built-in indexes. An event for a request that the server answered

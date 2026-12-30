@@ -26,6 +26,9 @@ SRC = os.path.join(REPO, "src")
 SECRET_KEY = "test-only-secret-key-0123456789abcdef"
 ADMIN_KEY = "tgk_" + "0123456789abcdef" * 2
 ENV = {"TRAILGREP_SECRET_KEY": SECRET_KEY, "TRAILGREP_ADMIN_API_KEY": ADMIN_KEY}
+#: Who runs the commands of these tests: the account the environment of the command
+#: names. No test asks the system who is at the terminal.
+OPERATOR = "operator@example.com"
 PASSWORD = "walnut-tram-Signal-88"
 OTHER_PASSWORD = "harbor-Quill-moss-41"
 
@@ -93,8 +96,8 @@ def cli(*argv: str, env: Optional[Dict[str, str]] = None, now: Optional[float] =
     """Run the `trailgrep` command in this process: `(exit code, stdout, stderr)`."""
     out, err = io.StringIO(), io.StringIO()
     deps = Deps() if now is None else Deps(clock=lambda: float(now))
-    code = cli_main(list(argv), env=dict(ENV if env is None else env), stdout=out,
-                    stderr=err, stdin=io.StringIO(""), deps=deps)
+    code = cli_main(list(argv), env=dict(ENV, USER=OPERATOR) if env is None else dict(env),
+                    stdout=out, stderr=err, stdin=io.StringIO(""), deps=deps)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -168,8 +171,9 @@ def python_script(text: str, *argv: str, env: Optional[Dict[str, str]] = None,
     settings["PYTHONPATH"] = source
     settings["PYTHONDONTWRITEBYTECODE"] = "1"
     process = subprocess.Popen([sys.executable, "-B", "-c", text] + list(argv),
-                               env=settings, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, universal_newlines=True)
+                               env=settings, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True)
     if not wait:
         return process
     out, err = process.communicate(timeout=180)

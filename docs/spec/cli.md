@@ -87,7 +87,7 @@ Two more commands, added with the `trailgrep.server.backup` module:
 
 ```text
 trailgrep backup <file> [--force]
-trailgrep restore <file> [--force] [--check]
+trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
 ```
 
 - `backup` writes one tar file (gzip unless the name ends in `.tar`) with a manifest and a
@@ -99,6 +99,10 @@ trailgrep restore <file> [--force] [--check]
   a backup written by a newer Trailgrep, and refuses a data directory that is not empty.
   With `--force` it restores anyway and moves what it replaces into a `replaced-<time>`
   folder inside the data directory. `--check` only checks the file and writes nothing.
+- `restore` over the store of the workspace keeps what took access away since the backup
+  (a key revoked, a user deleted) taken away and lists it; `--credentials-as-of-backup`
+  leaves keys, users and roles as the backup has them. Every session of the backup is
+  ended, and the restore is one audit event, `workspace.restored`.
 
 ## 4. Times and exit codes
 

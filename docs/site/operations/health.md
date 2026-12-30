@@ -503,9 +503,13 @@ ingestion or detection stops without an error in the web app.
 `status` at the top is `ok` only when none of this is wrong. It is `down` when the
 engine does not answer, and `degraded` when a route module was skipped, a job failed,
 the scheduler or the platform watchdog is meant to run and does not, `services.failed`
-or `services.impaired` names a service, or `store.secrets_unreadable` is not 0.
-`reasons` says which in words, under `scheduler`, `watchdog`, `services.<name>` and
-`store.secrets`, and `trailgrep status` prints them and exits with status 1.
+or `services.impaired` names a service, `store.secrets_unreadable` is not 0, or the
+keys, users and roles are as of a backup that was restored and no administrator has
+acknowledged it.
+`reasons` says which in words, under `scheduler`, `watchdog`, `services.<name>`,
+`store.secrets` and `restore.access`, and `trailgrep status` prints them and exits with
+status 1. For `restore.access` see
+"Keys, users and sessions after a restore" in [Backup and restore](backup-and-restore.md).
 
 ## Watch Trailgrep with Trailgrep
 
