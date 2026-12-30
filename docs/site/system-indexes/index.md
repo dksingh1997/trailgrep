@@ -97,7 +97,8 @@ The variables are read once, when the server starts. The server log says when a 
 is not answered, when a pass ran out of time, when a batch is held, and when writes work
 again. The
 [metrics page](../operations/metrics.md) shows it as `trailgrep_sysindex_request_seconds`,
-`trailgrep_sysindex_stalls_total` and `trailgrep_sysindex_held_events`.
+`trailgrep_sysindex_stalls_total`, `trailgrep_sysindex_timeouts_total` (a pass that ran
+out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
 
 ## Limits
 
@@ -109,17 +110,37 @@ again. The
   refuses them, Trailgrep writes an `_audit` event with the action `sysindex.drop` once the
   engine accepts writes again. It names the index and the number of events. See
   [`_audit`](audit.md).
-- **Buffered events survive a stop, not a kill.** Usage and detection events that are
-  still in memory when the server stops are sent on shutdown. If the engine is
-  unreachable at that moment, they are written to the metadata store, and the server
-  that runs next takes them into its buffer and writes them. A batch the engine could
-  not confirm is kept with what the engine needs to say later whether it stored it, so
-  it is not sent again on a guess. The count of events that were dropped and not
-  reported yet is kept too, and reaches `_audit` after the restart. A batch that is
-  with the engine at that very moment and gets no answer is not kept, and the server
-  log says how many events that is. A server that is killed loses what it had in
-  memory. The usage counters behind `GET /v1/usage/summary` are kept in the metadata
-  store and are not affected.
+- **Buffered events survive a stop.** Usage and detection events that are still in
+  memory when the server stops are sent on shutdown. If the engine is unreachable at
+  that moment, they are written to the metadata store, and the server that runs next
+  writes them to their index from there. A message leaves the store only when the
+  engine has its events. Before the built-in search engine makes them part of the
+  index, the request is written down in the store beside the message, as for the audit
+  events below, so a kill at any step, or a second server that takes the work over,
+  neither loses the events nor stores them twice. A batch the engine could not confirm
+  is kept with what the engine needs to say later whether it stored it, so it is not
+  sent again on a guess. The count of events that were dropped and not reported yet is
+  kept too, and reaches `_audit` after the restart. The usage counters behind
+  `GET /v1/usage/summary` are kept in the metadata store and are not affected by a
+  stop or a kill.
+- **A server without the writer keeps its usage events at a stop too.** If the part of
+  the server that writes these indexes did not load (the log says
+  `service trailgrep.sysindex.service was skipped`), usage events wait in memory, at
+  most 10,000 of them, and the oldest are dropped past that. When such a server stops
+  it writes them to the metadata store, and a server that runs with the writer writes
+  them to `_usage`. What it cannot write there is counted in
+  `trailgrep_usage_events_lost_total` and said in the log.
+- **A kill loses what is still in memory.** A server that is killed, or loses power,
+  has no moment to write its buffer to the store. While the engine answers, that is
+  the usage and detection events recorded since the last pass: a pass runs every 5
+  seconds, so at most 5 seconds of events plus the time the pass takes. While the
+  engine does not answer, it is everything buffered since then, up to the size of the
+  buffer. Audit events for record changes wait in the store and are not affected.
+- **A batch that is with the engine when the server stops and gets no answer is not
+  kept.** The last pass waits `TRAILGREP_SYSINDEX_STOP_SECONDS` for it. If the engine
+  has not answered by then, the server cannot tell whether the batch is stored and has
+  nothing to ask the engine with later, so it does not write it to the store: the
+  batch may be in the index or not. The server log says how many events that is.
 - **Audit events from the metadata store are stored once, also across a restart.**
   Before the built-in search engine makes a batch of them part of `_audit`, Trailgrep
   writes the request down in the metadata store. A server that starts after a stop or
@@ -129,11 +150,17 @@ again. The
   them. The record is removed in the same transaction as the events. With an engine
   that cannot name a request before it stores it (Quickwit, or the built-in engine
   with `TRAILGREP_CHUNK_RECEIPTS` turned off) this covers a batch the engine could not
-  tell of, but a kill between the engine's answer and the removal from the store can
-  still leave two copies with the same `_id`.
+  tell of, but a kill between the engine's answer and the removal from the store
+  stores the batch a second time after the restart: two copies with the same `_id`.
+  The same holds for what a stopped server left in the store.
 - **Buffered events are sent at least once.** If the search engine stores a batch of
   usage or detection events but its answer is lost, the batch is sent again. Trailgrep
   remembers the last 20,000 event IDs per index and skips those.
+- **A text that cannot be encoded is repaired, not dropped.** A JSON string may carry
+  half of a surrogate pair, for example a text that was cut in the middle of an emoji.
+  The event is stored with the replacement character U+FFFD in its place. An audit
+  event that cannot be put into the shape of the index for another reason is not sent
+  and stays in the metadata store, and the server log says so at every pass.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.

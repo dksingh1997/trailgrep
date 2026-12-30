@@ -44,7 +44,7 @@ from ..fake import parse_query_text, plan_search
 from . import fanout, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
-from .segment import KIND_BITS, ChunkInfo, Segment
+from .segment import KIND_BITS, SUFFIX, ChunkInfo, Segment
 from .store import (COMMITS, Formats, IndexFolder, META_FILE, asked, by_receipt,
                     settings_stored, uid_of)
 
@@ -543,6 +543,52 @@ class ChunkEngine(object):
                 found.append(name)
         return sorted(found)
 
+    def unlisted_indexes(self) -> List[str]:
+        """The names under which segments are stored and no settings. `list_indexes`
+        names none of them, so nothing reads their events and nothing else says that
+        they are there: an index that lost its `index.json` (a copy that came without
+        it), or what the deletion of an index could not remove. In a bucket the mark
+        of a deleted index says which of the two it is, and what such an index left
+        is not named here. Not part of the engine contract."""
+        prefix = engine_index_id("a")[:-1]
+        holds: Dict[str, bool] = {}       # per name: whether settings are stored
+        if self.bucket is not None:
+            for info in self.bucket.list(prefix):
+                folder, _, rest = info.key.partition("/")
+                name = folder[len(prefix):]
+                if not INDEX_NAME.match(name) or "/" in rest:
+                    continue
+                if rest == META_FILE:
+                    holds[name] = True     # settings, or the mark of a deleted index
+                elif rest.endswith(SUFFIX):
+                    holds.setdefault(name, False)
+            return sorted(name for name, settings in holds.items() if not settings)
+        try:
+            entries = os.listdir(self.root)
+        except FileNotFoundError:
+            return []
+        except OSError as err:
+            raise EngineError("chunk engine: cannot list %s: %s" % (self.root, err))
+        for entry in entries:
+            name = entry[len(prefix):]
+            if not entry.startswith(prefix) or not INDEX_NAME.match(name):
+                continue
+            try:
+                stored = os.listdir(os.path.join(self.root, entry))
+            except NotADirectoryError:
+                continue
+            except FileNotFoundError:
+                continue                   # deleted since the folder was listed
+            except OSError as err:
+                raise EngineError("chunk engine: cannot list %s: %s"
+                                  % (os.path.join(self.root, entry), err))
+            # The settings are asked for by their name: a folder can list its files
+            # late, and an index that is whole must not be called one without them.
+            if META_FILE not in stored and any(item.endswith(SUFFIX) for item in stored) \
+                    and not settings_stored(os.path.join(self.root, entry, META_FILE), name):
+                holds[name] = False
+        return sorted(holds)
+
     def health(self) -> bool:
         if self.bucket is not None and self.bucket.folder is None:
             try:
@@ -634,9 +680,11 @@ class ChunkEngine(object):
     def verify_index(self, name: str, deep: bool = False) -> Dict[str, int]:
         """Read-only inventory of one publication view. Deep verification reads all bytes."""
         folder = self._folder(name)
-        view = folder.read_view()
-        unresolved = sum(1 for part in view.unacked
-                         if view.doubted or folder.missing_receipt(part))
+        # Not counted, and not verified: a segment whose receipt says "published"
+        # and that the look is without (`IndexFolder.checked_view`).
+        view, late = folder.checked_view()
+        unresolved = len(late) + sum(1 for part in view.unacked
+                                     if view.doubted or folder.missing_receipt(part))
         sizes = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
                  "unresolved": unresolved}
         for segment in view.live():
@@ -713,13 +761,20 @@ class ChunkEngine(object):
                 # are written only when there are none: a request of an earlier
                 # creation that arrives late does not replace them.
                 uid = os.urandom(8).hex()
-                folder.start(uid)
-                folder.write_meta({"v": META_VERSION, "profile": caps.profile,
-                                   "retention_days": retention_days,
-                                   "commit_timeout_secs": commit_timeout_secs,
-                                   "created": int(time.time()), "delete_tasks": [],
-                                   "opstamp": 0, "uid": uid, "commits": COMMITS()},
-                                  new=True)
+                record, older = folder.start(uid)
+                made = folder.write_meta({"v": META_VERSION, "profile": caps.profile,
+                                          "retention_days": retention_days,
+                                          "commit_timeout_secs": commit_timeout_secs,
+                                          "created": int(time.time()), "delete_tasks": [],
+                                          "opstamp": 0, "uid": uid, "commits": COMMITS()},
+                                         new=True)
+                # Two creators at the same moment: the one whose settings were not
+                # written takes back its record and has the index of the other one.
+                # It lost nothing and is told of no error. What was stored before
+                # goes only for the one that made the index (`IndexFolder.started`).
+                folder.started(record, older, made)
+                if not made and not exist_ok:
+                    raise EngineError("index %r already exists" % (name,), status=400)
             elif not exist_ok:
                 raise EngineError("index %r already exists" % (name,), status=400)
 
@@ -1096,8 +1151,11 @@ class ChunkEngine(object):
         "bytes"}`: they are not part of the index, and nothing says whether their
         writer was stopped before it was done or their receipt was lost. With
         `unacknowledged="adopt"` they are taken in, with `"drop"` removed
-        (`IndexFolder.repair`); `"unacknowledged_action"` says which was done. Not
-        part of the engine contract."""
+        (`IndexFolder.repair`); `"unacknowledged_action"` says which was done.
+        `"assumed"`, when there are any, lists in the same form the segments of new
+        events that `without_record` took in although no receipt stands for them: the
+        lost record may have named them, and nothing that is stored says. Not part of
+        the engine contract."""
         folder = self._folder(name)
         uid = folder.uid()
         excluded = 0
@@ -1109,8 +1167,8 @@ class ChunkEngine(object):
 
         with folder.locked():
             self._held(folder, name, uid)
-            lost, wrote, bare = folder.repair(without_record=without_record,
-                                              unacknowledged=unacknowledged, prepare=prepare)
+            lost, wrote, bare, assumed = folder.repair(
+                without_record=without_record, unacknowledged=unacknowledged, prepare=prepare)
             folder.write_footers(force=True)
         result = {"index": name, "lost_segments": lost, "record_rewritten": wrote,
                   "unacknowledged": [{"segment": segment.id, "events": segment.rows,
@@ -1118,6 +1176,9 @@ class ChunkEngine(object):
                   "unacknowledged_action": unacknowledged if bare else None}
         if excluded:
             result["excluded_events"] = excluded
+        if assumed:
+            result["assumed"] = [{"segment": segment.id, "events": segment.rows,
+                                  "bytes": segment.size} for segment in assumed]
         return result
 
     def _prepare_adoption(self, name: str, folder: IndexFolder,
@@ -1146,12 +1207,14 @@ class ChunkEngine(object):
         def mask_of(segment: Segment) -> int:
             active.clear()
             for task, need, matcher in plans:
-                # New deletions remember the specific unpublished inputs. Older
-                # records have only their timestamp and the segment's creation time.
-                if "unacknowledged" in task:
-                    if segment.id not in task["unacknowledged"]:
-                        continue
-                elif int(task.get("opstamp", 0)) < int(segment.created * 1000):
+                # A deletion remembers the segments it found without a receipt, so
+                # that it reaches them whatever the clocks of two writers say. One
+                # it does not name is passed over only when it was written after
+                # the deletion. A segment that was part of the index when the
+                # deletion ran, and is stored again without a receipt, is not named
+                # either: the deletion took its events out once, and has to again.
+                if segment.id not in (task.get("unacknowledged") or ()) \
+                        and int(task.get("opstamp", 0)) < int(segment.created * 1000):
                     continue
                 active.append((need, matcher))
             return (1 << len(segment.chunks)) - 1 if active or cutoff is not None else 0

@@ -193,6 +193,10 @@ The built-in indexes can be held too, under their names `_audit`, `_usage` and
 `index.hold_release`, each with the person, the time and the reason; the release also
 names who placed the hold and since when.
 
+A request that is refused because of a hold is in the audit log as well: the event
+`access.denied` with the outcome `denied`, who sent it, the request, the index and the
+code `legal_hold`. So the log shows who tried to remove held data, and when.
+
 If the answer to placing a hold has `notes`, read them: the hold is recorded and
 deletions are refused, but the engine could not be told to stop its retention, so it
 still removes old events until the server's next attempt succeeds.
@@ -660,6 +664,12 @@ sensitive value, for example a leaked key, restrict who holds `audit:read`.
   an hour only, and a person has to look at the engine.
 - **Events cannot be deleted from the built-in indexes** `_audit`, `_usage` and
   `_detections` (409 `builtin_index`). They are the record of what happened here.
+- **The retention of the built-in indexes cannot be changed through the API.**
+  `PATCH /v1/indexes/_audit` with `retention_days` is refused with 409
+  `builtin_index`, and so it is for `_usage` and `_detections`: a period removes
+  events as surely as a deletion, a little later. How long they keep events is the
+  `sysindex` setting, which applies when an index is created. Their description can
+  still be changed.
 - **Source files are never touched.** Objects in your S3 buckets, messages in your
   queues and logs at a vendor are yours. A deletion removes events from the index
   only; a backfill of the same objects brings them back.
