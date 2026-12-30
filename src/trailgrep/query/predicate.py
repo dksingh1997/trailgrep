@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from ..core.flatten import ALL_FIELD, iter_leaves, leaf_to_str, searchable_leaves, stored_date
 from ..core.timeutil import TimeError, parse_rfc3339
-from ..core.tokenize import token_patterns, tokenize
+from ..core.tokenize import MAX_TOKEN_BYTES, token_patterns, tokenize
 from . import ast
 from .errors import QueryError
 
@@ -486,7 +486,8 @@ def field_leaves(field: str) -> Callable[[Dict[str, Any]], List[Any]]:
 
 # --------------------------------------------------------------------------- leaf tests
 
-_ASCII_LONG_TOKEN = re.compile(r"[a-z0-9]{256}")
+#: A run of ASCII letters and digits that `tokenize` drops for its length.
+_ASCII_LONG_TOKEN = re.compile(r"[a-z0-9]{%d}" % MAX_TOKEN_BYTES)
 
 
 def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
@@ -551,8 +552,8 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
             low = text.lower()
             if anchor not in low:
                 return False
-            # A token over 255 bytes is dropped by the tokenizer; leave that to it.
-            if len(low) <= 255 or _ASCII_LONG_TOKEN.search(low) is None:
+            # A token of 255 bytes or more is dropped by the tokenizer; leave that to it.
+            if len(low) < MAX_TOKEN_BYTES or _ASCII_LONG_TOKEN.search(low) is None:
                 return search(low) is not None
         return tokens_match(tokenize(text))
 

@@ -196,27 +196,29 @@ def test_docs_query_claim_lowercasing_does_no_accent_folding():
 
 
 def test_docs_query_claim_a_very_long_token_is_found_by_its_first_200_characters():
-    """search.md, the note on very long tokens: a search term over 255 bytes is refused;
-    the first 200 characters, or a shorter start and `*`, find the event without a field
-    name; `field:` does not find it; `field=` does."""
+    """search.md, the note on very long tokens: a search term of 255 bytes or more is
+    refused; the first 200 characters, or a shorter start and `*`, find the event without
+    a field name; `field:` does not find it; `field=` does. The same at 255 bytes, the
+    shortest token that is not indexed, as at 300."""
     from trailgrep.query import QueryError
-    token = ("abcdefghij" * 40)[:300]
-    for profile in (None, "lean", "compact"):
-        engine = small_engine([
-            {"_time": "2026-12-20T09:00:00.000Z", "_type": "note", "blob": token},
-            {"_time": "2026-12-20T09:01:00.000Z", "_type": "note", "blob": "short"},
-        ], profile)
-        with pytest.raises(QueryError):
-            data.run("_index=notes %s | count" % token, engine=engine)
-        with pytest.raises(QueryError):
-            data.run("_index=notes blob:%s | count" % token, engine=engine)
-        assert count("_index=notes %s | count" % token[:200], engine) == 1
-        assert count("_index=notes %s* | count" % token[:100], engine) == 1
-        assert count("_index=notes blob:%s | count" % token[:200], engine) == 0
-        assert count("_index=notes blob:%s* | count" % token[:100], engine) == 0
-        assert count("_index=notes blob=%s | count" % token, engine) == 1
-        assert count("_index=notes blob=%s* | count" % token[:100], engine) == 1
-        assert count("_index=notes blob:short | count", engine) == 1
+    for size in (255, 300):
+        token = ("abcdefghij" * 40)[:size]
+        for profile in (None, "lean", "compact"):
+            engine = small_engine([
+                {"_time": "2026-12-20T09:00:00.000Z", "_type": "note", "blob": token},
+                {"_time": "2026-12-20T09:01:00.000Z", "_type": "note", "blob": "short"},
+            ], profile)
+            with pytest.raises(QueryError):
+                data.run("_index=notes %s | count" % token, engine=engine)
+            with pytest.raises(QueryError):
+                data.run("_index=notes blob:%s | count" % token, engine=engine)
+            assert count("_index=notes %s | count" % token[:200], engine) == 1
+            assert count("_index=notes %s* | count" % token[:100], engine) == 1
+            assert count("_index=notes blob:%s | count" % token[:200], engine) == 0
+            assert count("_index=notes blob:%s* | count" % token[:100], engine) == 0
+            assert count("_index=notes blob=%s | count" % token, engine) == 1
+            assert count("_index=notes blob=%s* | count" % token[:100], engine) == 1
+            assert count("_index=notes blob:short | count", engine) == 1
 
 
 def test_docs_query_claim_a_let_table_used_twice_is_one_subquery():

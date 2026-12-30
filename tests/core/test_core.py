@@ -34,11 +34,17 @@ def test_tokenize_matches_engine_rules(text, expected):
     assert tokenize(text) == expected
 
 
-def test_tokenize_drops_tokens_over_255_bytes():
-    assert tokenize("a " + "Z" * 255 + " b") == ["a", "z" * 255, "b"]
+def test_tokenize_drops_tokens_of_255_bytes_or_more():
+    """As the engines do: they keep a token of 254 bytes and drop one of 255. A token
+    that only the row check kept would be one that no index holds."""
+    assert tokenize("a " + "Z" * 254 + " b") == ["a", "z" * 254, "b"]
+    assert tokenize("a " + "Z" * 255 + " b") == ["a", "b"]
     assert tokenize("a " + "Z" * 256 + " b") == ["a", "b"]
-    assert tokenize("é" * 128) == []  # 256 bytes
-    assert tokenize("é" * 127) == ["é" * 127]
+    # Bytes are counted, not characters.
+    assert tokenize("é" * 127) == ["é" * 127]                # 254 bytes
+    assert tokenize("é" * 126 + "zz") == ["é" * 126 + "zz"]  # 254 bytes
+    assert tokenize("é" * 127 + "z") == []                   # 255 bytes
+    assert tokenize("é" * 128) == []                         # 256 bytes
 
 
 def test_token_patterns_keep_wildcards():

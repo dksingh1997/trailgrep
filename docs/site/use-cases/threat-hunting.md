@@ -344,5 +344,5 @@ numbers. The list price is a proposal; see
 - **Endpoint data is what you export.** Trailgrep has no agent. The host steps work
   because the demo has osquery results. Without an endpoint source, a hunt stops at
   the address.
-- **Long tokens.** A token longer than 255 bytes cannot be found inside a named field.
+- **Long tokens.** A token of 255 bytes or more cannot be found inside a named field.
   That affects encoded command lines more than DNS names, which are shorter.

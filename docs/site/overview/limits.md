@@ -157,7 +157,7 @@ cannot run until the project has an AWS account.
 |---|---|
 | Matching is by token | `:` and bare terms match whole tokens. `userAgent:aws-cl` does not match `aws-cli`. Use a trailing wildcard |
 | Leading wildcards are slow | `f:*suffix` walks the term dictionary of every split in range |
-| Long tokens | A token over 255 bytes cannot be found inside a named field. A bare-term search for its first part works, because ingest also writes long tokens to `_all` in 200-byte pieces |
+| Long tokens | A token of 255 bytes or more cannot be found inside a named field. A bare-term search for its first part works, because ingest also writes long tokens to `_all` in 200-byte pieces |
 | Long values | A value of 255 bytes or more is in no value column. `f=*` still finds the event. A prefix or a comparison on that field is checked row by row when the time range holds such a value |
 | Timestamps in source fields | A string in full RFC 3339 form is stored as a date. A token search inside that field is checked row by row, and a group key shows the time in UTC |
 | CIDR | Only IPv4 `/8`, `/16` and `/24` narrow the engine query. Other prefix lengths and IPv6 fetch every event that has the field, and check each one. A quoted value such as `ip="10.0.0.0/8"` is the literal text, not a network |

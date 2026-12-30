@@ -51,7 +51,7 @@ Decisions that follow from the research:
    so an alert does not wait for the index commit. Rules too complex to stream fall back to
    scheduled queries.
 2. **Quickwit is a candidate generator; Trailgrep owns the semantics.** Quickwit has no
-   all-fields search, drops tokens over 255 bytes, has no CIDR, and 0.9.3 has an open bug
+   all-fields search, drops tokens of 255 bytes or more, has no CIDR, and 0.9.3 has an open bug
    (#7006) that silently drops matches on `(A OR B) AND (x OR y OR z)`. The compiler marks
    each query as exact or approximate. Approximate queries are re-checked row by row with
    the same matcher the detection engine uses.
