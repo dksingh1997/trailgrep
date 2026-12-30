@@ -707,11 +707,24 @@ class _Context:
         self.now = now
 
 
+def _columns_apart(groups: List[str], made: List[str]) -> None:
+    """A stage must not make a column named like a field it groups by: a row holds one
+    value for a name, and the group's value would be written over. The parser refuses
+    such a query with the way to write it (`parser._Parser._columns_apart`); this is the same
+    rule for a stage that was made in code."""
+    for name in made:
+        if name in groups:
+            raise QueryError(
+                "the column name `%s` is used twice: a stage makes a column of that name "
+                "and groups by a field of that name" % (name,))
+
+
 def _stats(stage: ast.Stats, records: List[Record], columns: Optional[List[str]],
            context: _Context) -> Tuple[List[Record], List[str]]:
     plan = _Plan(stage.aggs, context.now)
     by = list(stage.by or ())
     names = by + plan.aliases
+    _columns_apart(by, plan.aliases)
     if not by:
         # Exactly one row, even for no input: count 0, everything else null.
         accumulators = plan.new()
@@ -744,6 +757,7 @@ def _timechart(stage: ast.Timechart, records: List[Record], columns: Optional[Li
     if stage.by is not None:
         producers.append(field_leaves(stage.by))
         names.append(stage.by)
+    _columns_apart(names, plan.aliases)
     names = names + plan.aliases
     groups, shown = _aggregate(records, producers, plan)
     rows = []
