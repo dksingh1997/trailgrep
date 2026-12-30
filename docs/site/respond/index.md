@@ -368,11 +368,13 @@ was touched since the timer first read it is left alone.
 
 A process that was held up for longer than that (a machine that was suspended, a store
 that could not be written) can come back to a step that was taken over in the meantime.
-What it then finds out changes nothing in the run: the run shows what the process that
-took the step over recorded. The audit log keeps the late result as a
-`playbook_run.step` event with `step_status: late`, and `late_outcome` says whether
-that request `succeeded` or `failed`. Look for it when a run failed with "outcome
-unknown": it tells you what happened at the target after all.
+It ends the attempt it is in and starts nothing more: it does not try the step again,
+even after a failure that may pass, and it starts no step after it. What it then finds
+out changes nothing in the run: the run shows what the process that took the step over
+recorded. The audit log keeps the late result as a `playbook_run.step` event with
+`step_status: late`, and `late_outcome` says whether that request `succeeded` or
+`failed`. Look for it when a run failed with "outcome unknown": it tells you what
+happened at the target after all.
 
 Two environment variables set the two times. They are read when the server starts.
 

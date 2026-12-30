@@ -40,7 +40,8 @@ Rules the engine keeps:
   step was handed on while it was away (a process that was held up for longer than
   `STALE_SECONDS`) and that ends the step after all changes nothing in the run: the
   record is the outcome of whoever holds the step now. The audit trail keeps what the
-  late attempt did.
+  late attempt did. Such a caller ends the attempt it is in and starts nothing more:
+  no further attempt of that step (`holds`) and no step after it.
 - Every change of state is written to the run record and to the audit trail.
 
 The run record never holds a secret: requests are stored as `Mask.request` shows them.
@@ -568,6 +569,10 @@ class Engine(object):
                                              and attempts < MAX_ATTEMPTS):
                         break
                     self.sleep(BACKOFF_SECONDS[attempts - 1])
+                    if not self.holds(run_id, index, token):
+                        # Handed on while this caller was away. Whoever holds the step
+                        # now sends it again; this caller sends nothing more for it.
+                        break
                 if error is not None and error.retryable and not idempotent:
                     kept["error"] = "%s It was not tried again because this action is not " \
                                     "idempotent; check the target before running it again." \
@@ -620,6 +625,19 @@ class Engine(object):
             "late_outcome": "failed" if error is not None else "succeeded",
             "attempts": attempts, "error": kept.get("error")},
             "failure" if error is not None else "success")
+
+    def holds(self, run_id: str, index: int, token: str) -> bool:
+        """True while the step at `index` is with the holder that has `token`. A look,
+        not a write: it is asked before another attempt of the step. A store that
+        cannot be read counts as yes; the write of the outcome asks again, and that
+        one decides."""
+        try:
+            record = self.app.store.find("playbook_runs", run_id)
+        except StoreError:
+            return True
+        steps = (record.body.get("results") or []) if record is not None else []
+        return index < len(steps) and steps[index].get("status") == "running" \
+            and steps[index].get("holder") == token
 
     def beat(self, run_id: str, index: int, token: str, principal: Any = None) -> bool:
         """The holder of a step that is on its way says that it is alive: `touched_at` of
