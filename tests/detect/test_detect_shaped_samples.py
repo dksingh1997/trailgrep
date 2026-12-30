@@ -133,7 +133,7 @@ def test_a_plain_rule_shows_its_samples_without_the_masked_fields(app, admin, pe
     assert ned.post("/v1/query", {"query": "userIdentity.arn=*"}).status == 403
     shown = pages(ned)
     assert len(shown) == 1 and "alice" not in str(shown[0])
-    assert shown[0]["sample_events"][0]["userIdentity"] == {}
+    assert "userIdentity" not in shown[0]["sample_events"][0]
     assert shown[0]["sample_events"][0]["requestParameters"] == {"userName": "deploy-bot"}
     assert "sample_events" in shown[0]["redacted"]
     assert arn("alice") in str(pages(admin))             # it is there for the administrator
@@ -192,7 +192,7 @@ def test_a_column_made_from_fields_that_are_not_masked_stays(app, admin, person,
     evaluate(app, clock, [key_event(650, actor="alice", _id="k0", ip="198.51.100.4")])
     sample = pages(ned)[0]["sample_events"][0]
     assert sample["target"] == "DEPLOY-BOT" and sample["from_ip"] == "198.51.100.4"
-    assert sample["userIdentity"] == {} and "alice" not in str(sample)
+    assert "userIdentity" not in sample and "alice" not in str(sample)
 
 
 def test_the_normalised_copy_of_a_changed_event_is_not_shown(app, admin, person, clock):
@@ -262,7 +262,7 @@ def test_text_made_from_whole_events_of_a_subquery_is_withheld(app, admin, perso
     shown = pages(ned)
     assert len(shown) == 1 and "alice" not in str(shown[0]), shown[0]
     assert shown[0]["title"] == shown[0]["rule_name"] and "title" in shown[0]["redacted"]
-    assert shown[0]["sample_events"][0]["userIdentity"] == {}
+    assert "userIdentity" not in shown[0]["sample_events"][0]
     assert "alice" not in str(ned.get("/v1/alerts").json_body())
     assert "alice" in str(pages(admin)[0]["title"])
 

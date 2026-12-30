@@ -127,8 +127,19 @@ An event that lacks the field a filter names does not pass. A role restricted to
   one. A glob that starts with `*` is refused when the role masks a field that can sit
   at the top level, which every `**.name` mask can.
 - A bare word searches every field, masked ones included. For a caller with masks,
-  Trailgrep checks each hit again after the masked fields are gone and keeps only the
-  events that still match. The count it reports is the count of what was kept.
+  the search engine is therefore not asked the word at all. It answers on the stored
+  event, so what it returns, how much it reads and how often it is asked would follow
+  from the hidden values: `NOT s3cr3t` would leave out the one event that holds the
+  word in a masked field. Trailgrep asks the engine the rest of the query, removes the
+  masked fields from the events it gets and matches the word on what is left. The
+  count it reports is the count of what was kept. The same holds for an `ecs.*` field
+  and for `field=*` on a field that a masked field can lie below (`user=*` when
+  `user.email` is masked): `field=*` asks whether anything is there, and a hidden value
+  must not count.
+- An object or a list that holds nothing after the masked fields are removed is removed
+  with them. An event whose `user` held only `user.email` reads like an event without
+  `user`; an empty `{}` would say that something is hidden there. What was stored empty
+  stays as it was stored.
 - A mask is a path in the stored event, so it is applied before a query can move a
   value to another path. `rename` is the one stage that moves a whole object. A role
   that masks `user.email` may write `rename user as u`, because the query names only
@@ -277,7 +288,13 @@ matching events, masks them, and runs the pipeline stages itself:
 - the query reads indexes that the caller's roles restrict or mask in different ways;
 - the caller has masked fields and the query holds a bare word;
 - the caller has masked fields and the query names an `ecs.*` field, or a field glob
-  that could match one.
+  that could match one;
+- the caller has masked fields and the query asks `field=*` of a field that a masked
+  field can lie below. With a mask such as `**.email` that is every field.
+
+In the last three the engine is asked the query without those parts, so it reads every
+event that passes the rest. Add what narrows the search in the vendor's own fields
+(`eventName=ConsoleLogin`, `message:error`) and a time range.
 
 Such a query is bound by the scan limit: 200,000 events unless the request sets
 `max_scan`, and never more than the server's `query_max_scan_limit` (5,000,000 by
@@ -749,8 +766,16 @@ code and its tests; the calls were not made for this page.
 - A mask follows field paths and the normalized values computed from them. It does not
   cover custom sources' `ecs` values one by one, enrichment fields or free text. See
   "What masking does not cover" above.
-- For a caller with masks, a query that names an `ecs.*` field or holds a bare word is
-  answered in memory within the scan limit, and cannot use subqueries or `let`.
+- For a caller with masks, a query that names an `ecs.*` field, holds a bare word or
+  asks `field=*` above a masked field is answered in memory within the scan limit, and
+  cannot use subqueries or `let`. The engine does not narrow the search by those
+  parts, so such a query reads more than it does for other callers and is `partial`
+  sooner.
+- How long a search takes depends on everything the index holds, also on rows and
+  fields the caller cannot see: the size of a hidden field, the events a restriction
+  filter leaves out. Trailgrep does not hide that. An aggregate over an object that a
+  masked field lies below (`stats count(user)`) also makes the engine count the
+  values at and below it once, to learn their kind; the count is not shown.
 - A mask on a field that every event of a source carries makes every alert of that
   source `redacted` for the holder, and so hides every case that links one.
 - A case is all or nothing: one linked alert that the caller does not see in full hides
