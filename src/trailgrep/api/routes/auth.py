@@ -412,7 +412,11 @@ def scim(app: Any, request: Request) -> Any:
     """SCIM 2.0. `trailgrep.auth.scim` checks the SCIM bearer token and records changes."""
     from trailgrep.auth.scim import Scim
     request.audited = True  # type: ignore[attr-defined]
-    body = request.json(required=False) if request.body.strip() else None
+
+    def body() -> Any:
+        # Read once the token was accepted, and not before: a caller without one gets
+        # 401 whatever the body holds, and nothing of it is decoded for them.
+        return request.json(required=False) if request.body.strip() else None
     status, payload = Scim(app.auth).handle_scim(
         request.method, "/" + request.params.get("rest", ""), request.query, body,
         request.header("authorization"))

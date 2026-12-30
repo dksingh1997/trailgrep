@@ -97,7 +97,11 @@ class Scim:
 
     def handle_scim(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None,
                     body: Any = None, token: Any = None) -> Result:
-        """Serve one SCIM request. Never raises: every fault is a SCIM error body."""
+        """Serve one SCIM request. Every fault of SCIM's own is a SCIM error body.
+
+        `body` is the decoded body, or a function that decodes it. The function is
+        called once the token was accepted, so that nothing is decoded for a caller
+        without one; what it raises is raised here."""
         actor = None
         try:
             actor = self._actor(token)
@@ -106,6 +110,8 @@ class Scim:
                                         "auth.scim", outcome="failure",
                                         detail={"reason": "missing or invalid token"})
                 return 401, docs.error(401, "a valid SCIM bearer token is required")
+            if callable(body):
+                body = body()
             return self._route(str(method).upper(), path, query or {}, body, actor)
         except LastAdministrator as refused:
             return self._refused(actor, str(method).upper(), path, refused)

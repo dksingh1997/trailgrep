@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import yaml
 
+from ..core import yamlnumber
 from ..query import ast
 from ..query.parser import parse
 from . import build
@@ -141,7 +142,7 @@ def dump_rule(rule: Dict[str, Any]) -> str:
 def load_documents(text: str) -> List[Any]:
     """Every YAML document in `text`. Raises TranslateError when it is not YAML."""
     try:
-        return [doc for doc in yaml.safe_load_all(text) if doc is not None]
+        return [doc for doc in yamlnumber.safe_load_all(text) if doc is not None]
     except yaml.YAMLError as err:
         raise TranslateError("the text is not valid YAML: %s" % " ".join(str(err).split()))
     except RecursionError:

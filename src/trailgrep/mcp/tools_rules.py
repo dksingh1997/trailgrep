@@ -192,8 +192,10 @@ def _load_rule(text: str) -> Tuple[Any, Dict[str, Any]]:
 
 def _plain_rule(text: str) -> Dict[str, Any]:
     import yaml
+
+    from trailgrep.core import yamlnumber
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlnumber.safe_load(text)
     except yaml.YAMLError as err:
         raise ToolError("The rule is not valid YAML: %s" % " ".join(str(err).split()),
                         code="invalid_rule", hint="Send one YAML mapping.")
