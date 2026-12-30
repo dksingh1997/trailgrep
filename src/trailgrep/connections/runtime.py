@@ -249,26 +249,27 @@ def unpack_ids(text: Any) -> List[bytes]:
     return [raw[at:at + ID_BYTES] for at in range(0, len(raw), ID_BYTES)]
 
 
-class _Kept(object):
-    """Takes the one object a `PushBuffer` writes, in place of a store."""
+class Kept(object):
+    """Takes the objects a `PushBuffer` writes, in place of a store: `objects` is
+    `(key, bytes)` for each, in the order they were written. Nothing is stored."""
 
     def __init__(self) -> None:
-        self.data = b""
+        self.objects: List[Tuple[str, bytes]] = []
 
     def put(self, key: str, data: bytes) -> None:
-        self.data = data
+        self.objects.append((key, data))
 
 
 def buffer_payload(events: Iterable[Dict[str, Any]]) -> bytes:
     """The bytes of one buffer object that holds these events, exactly as the buffer
     of a poll writes them (`PushBuffer`)."""
-    kept = _Kept()
+    kept = Kept()
     buffer = PushBuffer(kept, "", "again", max_bytes=_NEVER_FULL,  # type: ignore[arg-type]
                         max_age=float("inf"))
     for event in events:
         buffer.add(event)
     buffer.flush()
-    return kept.data
+    return kept.objects[-1][1] if kept.objects else b""
 
 
 def buffer_ids(store: Any, key: str) -> Optional[List[bytes]]:
@@ -412,7 +413,7 @@ def explain(err: BaseException, method: str, source_type: str,
                    "connection_id) to see which step fails. Trailgrep keeps retrying."}
 
 
-__all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES",
+__all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES", "Kept",
            "PrefixedStreamState", "RecordingBuffer", "StoreAway", "buffer_ids", "buffer_payload",
            "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids"]
 

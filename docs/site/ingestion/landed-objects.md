@@ -239,7 +239,9 @@ file, and uses that when the answer comes:
 | Is lost, and a part of it was indexed | Writes the file again from the answer, under the same key, and goes on after the events the engine already has |
 
 A file that is cut short, is empty or holds something else than was written is treated
-as lost. A file that holds what was written and still fails 3 times, because a
+as lost. It stays in the store, and Trailgrep writes it down as a file that was given
+up, so that a [backfill](backfill.md) does not index what it holds now. A file that
+holds what was written and still fails 3 times, because a
 transform step fails on one of its events, is given up and counted as a failed file as
 before: the vendor's answer would end the same. An answer that holds only a part of a
 partly indexed file is not used; the vendor is asked again.

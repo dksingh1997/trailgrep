@@ -140,7 +140,8 @@ Each run of a pull connection does this:
 1. The collector asks the vendor for events since the saved position, one page at a
    time, at most 20 pages in one run. What is left waits for the next run.
 2. The events and the new position are saved together in Trailgrep's own storage as a
-   gzip file of JSON lines under `collect/<collect rule id>/`.
+   gzip file of JSON lines under `collect/<collect rule id>/`. The poll is written
+   down first, with the name the file will have, and the file is written after that.
 3. The file is indexed through the connection's [index rule](index-rules.md), like a
    file from a bucket. Transform steps and [timestamps](timestamps.md) work the same way.
 4. The vendor is not asked again until the saved events are indexed.
@@ -150,6 +151,13 @@ instead of losing events. When a saved file is lost before it is indexed, the ve
 asked again from the position before that poll, and the events of that poll that are
 already indexed are left out of its answer; see "A landed object that is lost before
 it is indexed" in [Landed objects](landed-objects.md).
+
+A run that stops while it writes the files of a poll (the server is killed, the store
+refuses a write) leaves no file behind that Trailgrep does not know of. The poll names
+its files before they are written, so the next run finds a poll of which files are
+missing. It indexes the files that are there, says that the poll was interrupted, and
+asks the vendor again for the rest. A [backfill](backfill.md) of the connection that
+runs later finds no file of that poll to read a second time.
 
 The saved files hold the vendor's records unchanged. For that reason a bucket
 connection of the same source type reads files of those records that someone else
