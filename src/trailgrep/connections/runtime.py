@@ -211,6 +211,9 @@ class PrefixedStreamState(object):
         for key, value in self.inner.items(self.prefix + prefix):
             yield key[cut:], value
 
+    def remove(self, keys: Iterable[str]) -> None:
+        self.inner.remove([self.prefix + key for key in keys])
+
 
 def _secret_values(values: Optional[Mapping[str, Any]]) -> List[str]:
     found: List[str] = []

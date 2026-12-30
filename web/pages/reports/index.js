@@ -6,7 +6,8 @@ import { everyPage } from "../../lib/listing.js";
 import { badge, button, emptyState, listCut, table } from "../../components/index.js";
 import { loadFailure, noAccess, pageHead, stateSlot, timeAgo } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { deliveryText, runTone, runWord } from "./model.js";
+import { deliveryText } from "./model.js";
+import { lastRun } from "./runs.js";
 
 export function render(ctx) {
   const canWrite = ctx.can("dashboards:write");
@@ -40,7 +41,7 @@ export function render(ctx) {
       key: "last_run_at",
       label: "Last run",
       width: 150,
-      render: (row) => (row.last_status ? h("span", { class: "reports-last" }, badge(runWord(row.last_status), { tone: runTone(row.last_status) }), timeAgo(row.last_run_at)) : h("span", { class: "muted" }, "Never run")),
+      render: (row) => lastRun(row) || h("span", { class: "muted" }, "Never run"),
     },
     { key: "next_run_at", label: "Next run", width: 110, render: (row) => (row.enabled === false ? h("span", { class: "muted" }, "Off") : timeAgo(row.next_run_at)) },
   ];

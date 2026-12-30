@@ -83,7 +83,7 @@ export async function exportResult(ctx, state, format) {
     working.dismiss();
     // The server said before the first row whether the file holds every match. A file
     // that is cut says so until the message is dismissed: it must not pass for the result.
-    const verdict = exportVerdict(header("X-Trailgrep-More"), header("X-Trailgrep-Note"), header("X-Trailgrep-Row-Cap"), exportRows(text, format));
+    const verdict = exportVerdict(header("X-Trailgrep-More"), header("X-Trailgrep-Note"), header("X-Trailgrep-Row-Cap"), exportRows(text, format), header("X-Trailgrep-Partial"));
     toast(verdict.message, verdict.cut ? { timeout: 0 } : undefined);
   } catch (err) {
     working.dismiss();

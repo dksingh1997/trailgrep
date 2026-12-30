@@ -34,7 +34,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 
 ## Summaries by source
 
-150 of the 338 handlers have a docstring of their own. The other 188 fall back to a line written elsewhere, and 48 of those have no written line at all, so their summary is worked out from the method and the path.
+151 of the 338 handlers have a docstring of their own. The other 187 fall back to a line written elsewhere, and 47 of those have no written line at all, so their summary is worked out from the method and the path.
 
 | Group | Endpoints | Handler docstring | Table in docgen | Module docstring | Worked out from the path |
 |---|---|---|---|---|---|
@@ -55,7 +55,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 | [Response playbooks](../api/reference/playbooks.md) | 18 | 10 | 0 | 8 | 0 |
 | [Health](../api/reference/health.md) | 8 | 0 | 0 | 8 | 0 |
 | [Usage](../api/reference/sysindex.md) | 3 | 3 | 0 | 0 | 0 |
-| [Administration](../api/reference/admin.md) | 40 | 14 | 13 | 0 | 13 |
+| [Administration](../api/reference/admin.md) | 40 | 15 | 13 | 0 | 12 |
 | [Sign-in and identity](../api/reference/auth.md) | 23 | 22 | 0 | 1 | 0 |
 | [AI analyst](../api/reference/agent.md) | 5 | 1 | 1 | 3 | 0 |
 | [MCP endpoint](../api/reference/mcp.md) | 3 | 3 | 0 | 0 | 0 |
@@ -63,11 +63,11 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 | [Demo data](../api/reference/demo.md) | 3 | 0 | 2 | 1 | 0 |
 | [intake](../api/reference/intake.md) | 18 | 18 | 0 | 0 | 0 |
 | [lifecycle](../api/reference/lifecycle.md) | 6 | 6 | 0 | 0 | 0 |
-| Total | 338 | 150 | 62 | 78 | 48 |
+| Total | 338 | 151 | 62 | 78 | 47 |
 
 ## Endpoints without a written summary
 
-These 48 endpoints have no docstring and no line in a table. The summary in the document is a guess from the method and the path. A docstring on the handler replaces it.
+These 47 endpoints have no docstring and no line in a table. The summary in the document is a guess from the method and the path. A docstring on the handler replaces it.
 
 | Method | Path | Route module | Summary in the document |
 |---|---|---|---|
@@ -115,7 +115,6 @@ These 48 endpoints have no docstring and no line in a table. The summary in the 
 | `POST` | `/v1/roles` | `admin` | Create a role. |
 | `GET` | `/v1/roles/{id}` | `admin` | Read one role. |
 | `PUT` | `/v1/roles/{id}` | `admin` | Replace a role. |
-| `DELETE` | `/v1/roles/{id}` | `admin` | Delete a role. |
 | `GET` | `/v1/settings` | `admin` | List settings. |
 | `GET` | `/v1/settings/{name}` | `admin` | Read one setting. |
 | `DELETE` | `/v1/settings/{name}` | `admin` | Delete a setting. |

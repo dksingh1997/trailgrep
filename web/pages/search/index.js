@@ -36,6 +36,7 @@ export function render(ctx) {
     columns: fromUrl.columns || DEFAULT_COLUMNS.slice(),
     eventId: fromUrl.eventId,
     result: null,
+    resultText: null, // the query that gave `result` (the editor's text may have changed since)
     limit: EVENT_LIMIT, // how many events the last run asked for ("Load more" raises it)
     fields: [],
     known: [], // field statistics for autocomplete: the index's, then the result's
@@ -219,6 +220,20 @@ export function render(ctx) {
     );
   }
 
+  // No event, in an answer that says it is not whole (its read stopped early): "nothing
+  // matches" is not known, and a wider time range would have the search read less of it.
+  function showEmptyCut(result) {
+    const notes = ((result.meta && result.meta.notes) || []).map((note) => String(note));
+    results.setBody(
+      emptyState({
+        icon: "search",
+        title: "No events found in the part that was read",
+        body: "The search stopped before it had read every event, so events that match may exist.",
+        note: notes.length ? notes.join(" ") : "Narrow the time range or add a filter, then run the search again.",
+      }),
+    );
+  }
+
   function showEmpty() {
     // "All time" is already the widest there is: nothing wider to offer.
     const wider = state.range.start !== "all" && (state.range.start !== "-7d" || state.range.end !== "now");
@@ -234,9 +249,10 @@ export function render(ctx) {
   }
 
   // Above the result: how much, how long, how exact. How it was reached is one click away.
-  function showFacts(result) {
-    clear(facts).append(...factsHeadline(result).map((text, i) => h("span", { class: "search-fact" + (i === 0 ? " search-fact-lead" : "") }, text)));
-    const more = factsDetails(result);
+  // `text` is the query that gave this result, not what the editor holds by now.
+  function showFacts(result, text) {
+    clear(facts).append(...factsHeadline(result, text).map((line, i) => h("span", { class: "search-fact" + (i === 0 ? " search-fact-lead" : "") }, line)));
+    const more = factsDetails(result, text);
     if (more.length) facts.appendChild(h("details", { class: "search-facts-more" }, h("summary", null, "Details"), h("ul", { class: "search-facts-detail" }, more.map((text) => h("li", null, text)))));
   }
 
@@ -370,14 +386,16 @@ export function render(ctx) {
       const result = await current.api.runQuery(Object.assign({ limit: state.limit }, body), { cancelKey: "search-run" });
       if (mine !== runSeq || destroyed) return;
       state.result = result;
+      state.resultText = queryText(text); // the query this result answers; the editor may move on
       state.keepPlace = more;
       editor.setError(null);
       if (!more) results.resetPaging();
-      showFacts(result);
+      showFacts(result, state.resultText);
       if (resultKind(result) === "events") {
         state.fields = fieldStats(result.events, { top: 8 });
         sidebar.update({ fields: state.fields, total: result.events.length });
-        if (result.events.length === 0) {
+        if (result.events.length === 0 && result.meta && result.meta.more === true) showEmptyCut(result);
+        else if (result.events.length === 0) {
           showEmpty();
           offerAllTime(mine, result, range);
         } else results.show(state);
