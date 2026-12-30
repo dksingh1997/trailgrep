@@ -271,6 +271,11 @@ SHA-256 of its files, an archived run can later be shown to be unchanged.
   the report with a data scope.
 - A period is at most 400 days. A query item keeps at most 200 rows unless the pack sets
   another limit (at most 1000); a cut table is marked `truncated`.
+- The tables of rule changes and of access changes read the audit index and keep at most
+  1000 rows; a cut table is marked `truncated`. A change whose audit event still waits to
+  be indexed is not in them yet. The note under the table then says how many such changes
+  there are, and the table is marked `truncated` as well. Build the report again once the
+  `sysindex` service has caught up (see [Audit log](../admin/audit.md)).
 - The event names in the queries follow each vendor's audit log as mapped by the sources
   that ship with Trailgrep. A source you mapped yourself is covered only when it fills the
   same `ecs.*` fields.
