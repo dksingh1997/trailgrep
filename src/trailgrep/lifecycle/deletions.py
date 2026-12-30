@@ -78,6 +78,17 @@ process ended stays ended. What is decided on an older copy (`tick` reads the li
 once and then asks the engine about each deletion) is written to a deletion, and sent
 to the engine for it, only while the stored list still has it as pending.
 
+A deletion goes on without its request from the moment it is stored, so a check can
+send its delete request while the request that made it is still on its way: waiting
+for the gate of the index, say. A check says so on the deletion (`taken_over`) in the
+change of the store that finds it still pending, with the gate held and right before
+the delete request leaves. A request that gives up ends its deletion as `failed`,
+with a note that no delete request was sent, in one change of the store as well, and
+only a deletion that is still pending and that no check took over (`_give_up`). So one
+of the two is first. Either the request ends the deletion, and the check finds it
+ended and sends nothing; or the check took it over, and the request does not end it:
+it writes the audit event and answers with the deletion as it stands.
+
 The audit event `events.delete` says who asked for a deletion, what it covers and why.
 The request writes it when the engine has the delete request. A deletion owes that
 event from the moment it is stored (`audit_owed`), because from then on it goes on
@@ -129,6 +140,11 @@ COPY_RECORDS = 5000     # records read of each kind
 COPY_KINDS = ("alerts", "detections", "cases")
 #: How the note of a pending deletion begins while a legal hold keeps its requests back.
 HELD = "The index is under legal hold"
+#: What a check leaves on a pending deletion right before it sends a delete request for
+#: it: from then on the deletion is not its request's to end as one that sent nothing.
+#: It stays on the deletion, also when the check was stopped before the request left:
+#: the next check sends it.
+TAKEN = "taken_over"
 _UNRESOLVED = (ast.Subquery, ast.InSet, ast.TableVar, ast.Var, ast.ToScalar)
 _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined with and, "
           "or and not, for example user.email=\"alice@example.com\".")
@@ -151,6 +167,16 @@ class _Held(Exception):
 
 class _Over(Exception):
     """A delete request was not sent: the deletion is no longer pending."""
+
+
+class _Unasked(Exception):
+    """A delete request was not sent: the deletion could not be looked at in the store
+    right before it. The engine was not asked."""
+
+    def __init__(self, err: BaseException):
+        Exception.__init__(self, "the deletion could not be read and noted in the store, "
+                                 "so no delete request was sent: %s: %s"
+                                 % (type(err).__name__, err))
 
 
 class _NotWritten(Exception):
@@ -311,7 +337,7 @@ def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
     shown = dict(item)
     for private in ("exclusion", "start_epoch", "end_epoch", "engine_index", "index_uid",
-                    "attempt_epoch", "audit_owed", "asked_by"):
+                    "attempt_epoch", "audit_owed", "asked_by", TAKEN):
         shown.pop(private, None)
     return shown
 
@@ -793,37 +819,37 @@ class Deletions(object):
         except _Held as stopped:
             # The hold was written after this request came in and before its delete
             # request left. Nothing was sent, so nothing is hidden either.
-            self._change(item["id"], {"state": "failed", "exclusion": None,
-                                      "audit_owed": False,
-                                      "note": "The index was put under legal hold while "
-                                              "this deletion was being made. No delete "
-                                              "request was sent, and no event was hidden "
-                                              "or deleted."},
-                         actor=request.principal)
-            holds.require_none(stopped.body, public, "no event in it can be deleted")
-            raise
+            taken = self._give_up(request, item,
+                                  "The index was put under legal hold while this deletion "
+                                  "was being made. No delete request was sent, and no "
+                                  "event was hidden or deleted.")
+            if taken is None:
+                holds.require_none(stopped.body, public, "no event in it can be deleted")
+                raise
+            # A check sent for it before the hold was written, which a hold cannot
+            # take back: the deletion stays, and the hold keeps its next requests back.
+            self._kept_back(taken, stopped.body)
+            return self._goes_on(request, item, preview)
         except QueryApiError:
             # The gate of the index was not free in time (`holds.busy`): the index is
             # being deleted, held or changed. Nothing was sent, so nothing is hidden.
-            self._change(item["id"], {"state": "failed", "exclusion": None,
-                                      "audit_owed": False,
-                                      "note": "Another request was deciding about the "
-                                              "index while this deletion was being made, "
-                                              "and it did not finish in time. No delete "
-                                              "request was sent, and no event was hidden "
-                                              "or deleted."},
-                         actor=request.principal)
-            raise
-        except Exception as err:  # noqa: BLE001 - told apart below
-            if _refused(err):
-                # The engine turned the request down before it did anything.
-                self._change(item["id"], {"state": "failed", "exclusion": None,
-                                          "audit_owed": False,
-                                          "note": "The search engine did not take the delete "
-                                                  "task: %s" % (err,)},
-                             actor=request.principal)
+            # Or a check has the gate, and is sending for this very deletion.
+            taken = self._give_up(request, item,
+                                  "Another request was deciding about the index while "
+                                  "this deletion was being made, and it did not finish in "
+                                  "time. No delete request was sent, and no event was "
+                                  "hidden or deleted.")
+            if taken is None:
                 raise
-            # Anything else may have come after some of the events went. They stay
+            return self._goes_on(request, item, preview)
+        except Exception as err:  # noqa: BLE001 - told apart below
+            if _refused(err) and self._give_up(
+                    request, item,
+                    "The search engine did not take the delete task: %s" % (err,)) is None:
+                # The engine turned the request down before it did anything.
+                raise
+            # Anything else may have come after some of the events went, and so may
+            # the request a check sent for a deletion it took over. They stay
             # hidden, and `tick` finds out what the engine holds.
             self._attempted(item, now, 1, err, actor=request.principal)
             self._audited(request, item,
@@ -848,6 +874,46 @@ class Deletions(object):
         item.update(opstamp=opstamp, rounds=1)
         self._audited(request, item, dict(detail, opstamp=opstamp))
         return dict(_view(item), samples=preview["samples"], dry_run=False)
+
+    def _give_up(self, request: Any, item: Dict[str, Any], note: str
+                 ) -> Optional[Dict[str, Any]]:
+        """End the deletion `item` as `failed` for its request, which sent nothing for
+        it: it hides nothing any more and owes no audit event. Only a deletion that
+        is still pending and that no check took over is ended so, in one change of
+        the store. A check takes a deletion over in one change of the store too
+        (`_take`), so of a request that gives up and a check that is about to send
+        for the same deletion one is first: the check finds the deletion ended and
+        sends nothing, or the request finds `TAKEN` and ends nothing.
+
+        None when the deletion is ended here, or was ended by a check that sent
+        nothing for it (the index is gone, or a count found nothing left): the
+        request is answered with its error. Else the deletion as it is stored: a
+        check took it over, a delete request has left for it or is about to, and it
+        is not this request's to end."""
+        changes = {"state": "failed", "exclusion": None, "audit_owed": False, "note": note}
+
+        def edit(items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+            for found in items:
+                if found.get("id") != item["id"]:
+                    continue
+                if found.get(TAKEN) is True:
+                    return dict(found)
+                if found.get("state") == "pending":
+                    found.update(changes)
+            return None
+
+        return self._edit(edit, actor=request.principal)
+
+    def _goes_on(self, request: Any, item: Dict[str, Any], preview: Dict[str, Any]
+                 ) -> Dict[str, Any]:
+        """Answer the request of a deletion that a check took over while the request
+        could not send for it. The deletion is made: its events are hidden and the
+        check carries it out. The request writes the audit event, as the one who
+        asked, and answers with the deletion as it is stored now."""
+        stored = next((found for found in self.items(fresh=True)
+                       if found.get("id") == item["id"]), item)
+        self._audited(request, stored, dict(_detail(stored), sent_by_check=True))
+        return dict(_view(stored), samples=preview["samples"], dry_run=False)
 
     # -- the audit event of a deletion -------------------------------------------------
 
@@ -997,6 +1063,12 @@ class Deletions(object):
         except _Held as stopped:
             self._kept_back(item, stopped.body)
             return "pending"
+        except (_Unasked, QueryApiError):
+            # The engine was not asked: the gate of the index was not free in time
+            # (`holds.busy`), or the store could not be written. That is no request
+            # the engine left unconfirmed. The deletion stays as it is, and the
+            # next check comes back to it (`tick` says so in the log).
+            raise
         except Exception as err:  # noqa: BLE001 - it may have removed some of them
             self._attempted(item, now, attempts + 1, err)
             return "pending"
@@ -1032,12 +1104,13 @@ class Deletions(object):
         `pending`: the caller decided on a copy of the list it read a while ago
         (`tick`). The deletion is looked at again here, with the gate held and so
         after any wait for it: `_Over` when the stored list no longer has it as
-        pending, and then nothing was sent."""
+        pending, and then nothing was sent. A deletion that is pending is taken
+        over in the same look (`_take`), before the request leaves."""
         with holds.gate(self.app, name):
             body = holds.held(self.app, name)
             if body is not None:
                 raise _Held(body)
-            if pending and not self._is_pending(item["id"]):
+            if pending and not self._take(item["id"]):
                 raise _Over()
             return self.app.engine.delete_matching(name, item["engine_query"], start, end)
 
@@ -1065,10 +1138,16 @@ class Deletions(object):
                      "deletion %s (%d in a row), its events stay hidden: %s: %s"
                      % (item.get("id"), attempts, type(err).__name__, err))
 
-    def _is_pending(self, deletion_id: str) -> bool:
-        """Whether the stored list holds the deletion as pending at this moment."""
-        return any(item.get("id") == deletion_id and item.get("state") == "pending"
-                   for item in self._read())
+    def _take(self, deletion_id: str) -> bool:
+        """Whether the stored list holds the deletion as pending at this moment, and
+        if so, say on it that a check sends a delete request for it (`TAKEN`): one
+        change of the store. The request that made the deletion may still be on its
+        way, and may be about to give up and say that nothing was sent (`_give_up`).
+        `_Unasked` when the store cannot be read or written: then nothing is sent."""
+        try:
+            return self._change(deletion_id, {TAKEN: True}, pending=True)
+        except Exception as err:  # noqa: BLE001 - whatever it is, the engine is not asked
+            raise _Unasked(err) from err
 
     def _finish(self, item: Dict[str, Any], now: float, note: Optional[str],
                 progress: Optional[Dict[str, int]] = None) -> bool:
