@@ -193,6 +193,10 @@ The built-in indexes can be held too, under their names `_audit`, `_usage` and
 `index.hold_release`, each with the person, the time and the reason; the release also
 names who placed the hold and since when.
 
+A request that is refused because of a hold is in the audit log as well: the event
+`access.denied` with the outcome `denied`, who sent it, the request, the index and the
+code `legal_hold`. So the log shows who tried to remove held data, and when.
+
 If the answer to placing a hold has `notes`, read them: the hold is recorded and
 deletions are refused, but the engine could not be told to stop its retention, so it
 still removes old events until the server's next attempt succeeds.
