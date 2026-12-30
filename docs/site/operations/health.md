@@ -279,9 +279,11 @@ has waited longer than 15 minutes, the check warns, and its summary ends like th
 ```
 
 `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from 30 to 86400 seconds. It is read
-when the server starts. Case messages are sent by the process that does the background
-work, in its job `housekeeping.cases`. See that this process runs, and read the last
-error of the job in `GET /v1/status` and in the server log.
+when the server starts. The check does not warn about messages that a server found
+waiting when it started, until its first run of the job has ended. Case messages are sent
+by the process that does the background work, in its job `housekeeping.cases`. See that
+this process runs, and read the last error of the job in `GET /v1/status` and in the
+server log.
 
 ### Storage
 

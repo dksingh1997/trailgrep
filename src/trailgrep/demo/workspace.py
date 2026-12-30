@@ -16,6 +16,7 @@ few things) and `demo_manifest` (the ids of rules, detections and alerts), so th
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
 import time
@@ -190,7 +191,13 @@ def _seed(app: Any, days: float, events: int, now: float, seed: Any,
             _save(store, "seeding", params, created, bulk)
 
         say({"stage": "workspace"})
-        with store.transaction():
+        # Nothing of the demo is sent to a destination. A server that tells the
+        # destinations when a case changes is asked to leave the demo's cases out: they
+        # were opened and resolved days ago, and a destination that got them would get
+        # them for good, whatever `unseed` removes here.
+        untold = getattr(app, "cases_untold", None)
+        with store.transaction(), \
+                (untold() if callable(untold) else contextlib.nullcontext()):
             users = content.add_users(app, created)
             stories = content.story_alerts(made["stories"], outcome["alerts"])
             cases = activity.open_cases(app, stories, users, created, now, clock)

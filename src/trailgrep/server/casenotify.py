@@ -2,11 +2,14 @@
 
     install(app)        # once, when the app is built: listen to changes of cases
     drain(app)          # the scheduler: send what waits
+    with untold(app):   # changes of cases that are not news: they write no event
 
 Nothing in `trailgrep.cases` calls this. The store tells it about every change of a case
 record (`Store.on_change`), inside the transaction of that change. An event (a case was
 opened, its status changed, it got an owner) is written to the outbox there, so it is
 committed with the change and undone with it. Any server process may make the change.
+A change whose event cannot be written is not made: it fails with the error of the
+write, so that no change of a case goes untold in silence.
 
 The process that does the background work drains the outbox every few seconds. Each
 event becomes a message (`trailgrep.sinks.cases`) and is sent as an alert is, with what
@@ -36,13 +39,34 @@ takes no event with it. What holds:
   not be written down.
 
 One run goes on for at most `RUN_SECONDS` (`TRAILGREP_CASE_EVENTS_RUN_SECONDS`) and
-`batch * rounds` events; what is left waits for the next run, a few seconds later. A
-run ends between two events when the process may no longer do the background work
-(another one took the worker lease), so that two processes do not send the same event.
+`batch * rounds` events; what is left waits for the next run, a few seconds later.
+
+**One process sends.** Several processes can share a data directory, and the one that
+holds the worker lease does the background work. A run ends between two events when the
+process may no longer do it. What a process knows of the lease is what it found when it
+last renewed it, though: one that was suspended for longer than the lease's timeout
+wakes up as the holder it was, and one that stops takes no part in the lease any more
+while a run of its job may still be inside a slow send. So a run that starts in a
+process that takes part in the lease asks the store. The note that a delivery begins
+and a look at the lease are one transaction (`_handle`): a process that the store does
+not name as the holder begins no event, and its run ends. No other process can take the
+lease between the look and the note.
+
+One event stays open at a hand-over: the one whose send was under way when the lease
+moved. The old holder cannot take its request back, and the new one cannot know whether
+it arrived, so it sends the event to the sinks that have no delivery record for it, as
+after a kill. That destination can get the message twice, with one idempotency key.
 
 Without the `detect` service the events wait (at most
 `trailgrep.store.outbox.MAX_ROWS`; what the outbox removes beyond that is logged), and
 with no sink configured they are acknowledged without a message.
+
+**What is told to nobody.** The loader of the demo data opens and resolves cases that
+are dated days ago, and nothing of the demo is sent to a destination: not its alerts,
+and not its cases. It makes them inside `untold(app)` (`app.cases_untold()`, because
+the demo imports nothing of the server): a change of a case that the thread makes in
+that block writes no event, so no event of it ever waits and no process sends one.
+What anyone does to those cases afterwards is told as always.
 
 **What is shown of it.** `figures(app)` says how the outbox stands and what this
 process did with it: how many events wait, on how many of them a delivery began and is
@@ -51,12 +75,21 @@ not acknowledged, how long the oldest has waited and whether that is too long
 failed, how many were removed beyond the limit. The status answer (`GET /v1/status`,
 `case_events`), the metrics page (`samples`) and the health check of the destinations
 (`app.case_events`) all show these figures, so that events that pile up are seen.
+
+An event is late when it has waited longer than `LATE_SECONDS` and whoever sends has had
+the chance to send it. The bound is never shorter than thirty seconds and the job runs
+every five, so what waits between two runs of a server that works is not late. A
+server that starts with events left from before it stopped has not had its chance
+until its first run has ended (`_Work.runs`); a process that never sends itself, because
+another one does the background work, allows for the period of the job and one whole
+run after its own start.
 """
 
+import contextlib
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from trailgrep.sinks import cases as messages
 from trailgrep.store import outbox as boxes
@@ -64,7 +97,7 @@ from trailgrep.store.outbox import Outbox
 
 from .metrics import Sample
 
-__all__ = ["install", "drain", "outbox", "figures", "samples", "BATCH", "ROUNDS",
+__all__ = ["install", "drain", "outbox", "figures", "samples", "untold", "BATCH", "ROUNDS",
            "RUN_SECONDS", "RUN_VARIABLE", "LATE_SECONDS", "LATE_VARIABLE"]
 
 BATCH = 100
@@ -122,7 +155,7 @@ _MAKE = threading.Lock()
 class _Work(object):
     """What one process remembers about its own delivery of case events."""
 
-    def __init__(self) -> None:
+    def __init__(self, since: float = 0.0) -> None:
         #: One run at a time: two would send the same event twice.
         self.lock = threading.Lock()
         #: The event this process sent and could not acknowledge (the store refused the
@@ -136,6 +169,14 @@ class _Work(object):
         #: no message that could be made of the event. Counted under `lock`.
         self.sent = 0
         self.failed = 0
+        #: `on` is set in a thread while its changes of cases are told to nobody
+        #: (`untold`).
+        self.quiet = threading.local()
+        #: Runs of `drain` in this process that came to an end, with or without an
+        #: error, and when this process began (the store's clock). `figures` calls an
+        #: event late only when whoever sends has had the chance to send it (`_chance`).
+        self.runs = 0
+        self.since = since
 
 
 def outbox(app: Any) -> Outbox:
@@ -151,8 +192,19 @@ def _work(app: Any) -> _Work:
         with _MAKE:
             found = getattr(app, "_case_work", None)
             if found is None:
-                found = app._case_work = _Work()
+                found = app._case_work = _Work(outbox(app).store.now())
     return found
+
+
+def _chance(work: _Work, now: float) -> bool:
+    """Whether whoever sends the case events has had the time to send what waited when
+    this process started: a run of this process came to an end, or the process has
+    been there for the period of the job and one whole run (the process that does the
+    background work, this one or another, has run by then)."""
+    if work.runs:
+        return True
+    from .scheduler import DRAIN_SECONDS
+    return now - work.since >= DRAIN_SECONDS + RUN_SECONDS
 
 
 def figures(app: Any) -> Dict[str, Any]:
@@ -163,7 +215,9 @@ def figures(app: Any) -> Dict[str, Any]:
     - `begun`: of those, the events whose delivery began and is not acknowledged: the
       one that is being sent, or one that a run which did not finish left behind;
     - `oldest_seconds`: how long the oldest of them has waited, 0 when none waits;
-    - `late`: whether that is longer than `LATE_SECONDS`;
+    - `late`: whether that is longer than `LATE_SECONDS`, and whoever sends has had
+      the chance to send it (`_chance`): a server that has just started with events
+      left from before is not late before its first run;
     - `removed`: events the outbox dropped unsent because more than
       `trailgrep.store.outbox.MAX_ROWS` waited, ever;
     - `sent`: events this process took through delivery since it started without a
@@ -180,11 +234,11 @@ def figures(app: Any) -> Dict[str, Any]:
     the store cannot be read."""
     box, work = outbox(app), _work(app)
     found = box.figures(messages.TOPIC)
-    waited = 0.0 if found["oldest"] is None else \
-        round(max(0.0, box.store.now() - found["oldest"]), 3)
+    now = box.store.now()
+    waited = 0.0 if found["oldest"] is None else round(max(0.0, now - found["oldest"]), 3)
     return {"waiting": found["waiting"], "begun": found["begun"], "oldest_seconds": waited,
-            "late": waited > LATE_SECONDS, "sent": work.sent, "failed": work.failed,
-            "removed": found["removed"]}
+            "late": waited > LATE_SECONDS and _chance(work, now),
+            "sent": work.sent, "failed": work.failed, "removed": found["removed"]}
 
 
 def samples(found: Dict[str, Any]) -> List[Sample]:
@@ -208,10 +262,27 @@ def samples(found: Dict[str, Any]) -> List[Sample]:
                  "it keeps."))]
 
 
+@contextlib.contextmanager
+def untold(app: Any) -> Iterator[None]:
+    """The changes of cases that this thread makes inside the block write no event: no
+    destination is told of them, now or later. For changes that are not news, as the
+    cases of the demo data are. What other threads change meanwhile, and what this
+    thread changes after the block, is told as always."""
+    quiet = _work(app).quiet
+    before = getattr(quiet, "on", False)
+    quiet.on = True
+    try:
+        yield
+    finally:
+        quiet.on = before
+
+
 def install(app: Any) -> bool:
     """Start listening to changes of cases. False when the store has no change hooks."""
     #: For the health check of the destinations, which imports nothing of the server.
     app.case_events = lambda: figures(app)
+    #: For the loader of the demo data, which imports nothing of the server either.
+    app.cases_untold = lambda: untold(app)
     register = getattr(app.store, "on_change", None)
     if not callable(register):
         return False
@@ -219,16 +290,19 @@ def install(app: Any) -> bool:
     work = _work(app)
 
     def changed(change: Dict[str, Any]) -> None:
+        if getattr(work.quiet, "on", False):
+            return                          # not news (`untold`): no event is written
         after = change.get("after")
         try:
             for event, entry in messages.events_of(change.get("before"), after):
                 box.add(messages.TOPIC, messages.outbox_body(
                     event, change["id"], after, entry, boxes.MAX_BODY_BYTES))
         except Exception as err:
-            # The store counts this and lets the change through. Say that the change
-            # will not be told, or nothing would.
-            app.log("a change of the case %s will not be told to the destinations: its "
-                    "event could not be written to the outbox: %s: %s"
+            # A change that cannot be told is not made: the store undoes it and gives
+            # this error to whoever asked for the change (`on_change(..., must=True)`).
+            # An event is never left out in silence.
+            app.log("a change of the case %s was refused: its event for the destinations "
+                    "could not be written to the outbox: %s: %s"
                     % (change.get("id"), type(err).__name__, err))
             raise
         if box.trimmed > work.trim_said:
@@ -237,7 +311,7 @@ def install(app: Any) -> bool:
             work.trim_said = box.trimmed
 
     try:
-        register("cases", changed)
+        register("cases", changed, must=True)
     except Exception as err:  # noqa: BLE001 - a store without the kind: nothing to tell
         app.log("case messages are off: %s: %s" % (type(err).__name__, err))
         return False
@@ -255,6 +329,31 @@ def _may_run(app: Any) -> bool:
     or takes no part in it). An app without a coordinator may."""
     may = getattr(getattr(app, "coordinator", None), "may_run", None)
     return bool(may()) if callable(may) else True
+
+
+class _Lost(Exception):
+    """The store does not name this process as the holder of the worker lease: its run
+    ends, and the event waits for the process that holds it."""
+
+
+def _leased(app: Any) -> Optional[Any]:
+    """The coordinator of a process that takes part in the worker lease now: it was
+    started and is not stopped. None for a process that takes no part, as a tool or a
+    test that works on a data directory without starting a server, and for an app
+    whose coordinator has no lease in the store to look at."""
+    coordinator = getattr(app, "coordinator", None)
+    if not getattr(coordinator, "active", False) \
+            or not callable(getattr(getattr(coordinator, "lease", None), "read", None)):
+        return None
+    return coordinator
+
+
+def _holds(coordinator: Any) -> bool:
+    """Whether the store says that this process holds the worker lease. What the
+    process believes (`_may_run`) is some seconds old; this is read now. Raises when
+    the store cannot say: an event is not sent on a guess."""
+    found = coordinator.lease.read()
+    return found is not None and found.get("holder") == coordinator.holder
 
 
 def _handled(store: Any, message: Dict[str, Any]) -> Tuple[Set[str], Set[str]]:
@@ -294,12 +393,16 @@ def _send(app: Any, deliverer: Any, message: Dict[str, Any], again: bool) -> boo
 
 
 def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, Any],
-            base: Optional[str]) -> bool:
+            base: Optional[str], leased: Any = None) -> bool:
     """Send one waiting event and acknowledge it. True when it was sent; False when
     there was nothing to send (it left the outbox since it was taken, or no message can
     be made of it). Raises when the store fails; the event then waits for the next
     run. An event is counted (`_Work.sent`, `_Work.failed`) once: when its send has
-    ended, or when it has left the outbox for one no message can be made of."""
+    ended, or when it has left the outbox for one no message can be made of.
+
+    leased: the coordinator of the process, when the run started while it took part
+    in the worker lease (`_leased`). The delivery then begins only when the store names
+    this process as the holder, and `_Lost` is raised when it does not."""
     seq = row["seq"]
     sent = work.unacked == seq              # by the run before this one
     unreadable = False
@@ -313,7 +416,13 @@ def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, A
             app.log("a case event was dropped: %s: %s" % (type(err).__name__, err))
             unreadable = True
         else:
-            if not box.begin(seq):
+            # One transaction, so one hold of the store's write lock: no process takes
+            # the lease between the look at it and the note that the delivery began.
+            with box.store.transaction():
+                if leased is not None and not _holds(leased):
+                    raise _Lost()
+                begun = box.begin(seq)
+            if not begun:
                 return False
             reached = _send(app, deliverer, message, row["started"] is not None)
             work.unacked, sent = seq, True
@@ -344,15 +453,22 @@ def drain(app: Any, batch: int = BATCH, rounds: int = ROUNDS) -> int:
         base = _base_url(app)
         until = _clock() + RUN_SECONDS
         moved = 0
+        # A run that starts under the worker lease stays under it, also when the
+        # process stops taking part in the lease while the run is inside a send.
+        leased = _leased(app)
         for _ in range(rounds):
             waiting = box.take(messages.TOPIC, batch)
             for row in waiting:
                 if not _may_run(app) or (moved and _clock() >= until):
                     return moved
-                if _handle(app, deliverer, box, work, row, base):
-                    moved += 1
+                try:
+                    if _handle(app, deliverer, box, work, row, base, leased):
+                        moved += 1
+                except _Lost:
+                    return moved
             if len(waiting) < max(1, int(batch)):
                 break
         return moved
     finally:
+        work.runs += 1                      # it ended: the events have had their chance
         work.lock.release()

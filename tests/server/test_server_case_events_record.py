@@ -424,7 +424,9 @@ def test_an_event_that_cannot_be_read_is_said_and_does_not_stop_the_ones_after_i
     assert len([line for line in said if "a case event was dropped" in line]) == 1
 
 
-def test_a_change_whose_event_cannot_be_written_is_said(running, said):
+def test_a_change_whose_event_cannot_be_written_is_not_made(running, said):
+    """The change and its event are written together or not at all: a case that
+    cannot be told about is not opened, and whoever asked gets the error."""
     app, sent = running
     box = casenotify.outbox(app)
     real = box.add
@@ -433,13 +435,18 @@ def test_a_change_whose_event_cannot_be_written_is_said(running, said):
         raise sqlite3.OperationalError(FULL)
 
     box.add = refused
-    case = open_cases(app, 1)[0]                          # the change itself goes through
-    box.add = real
-    assert app.services["cases"].get(case.id).body["title"] == "Case 0"
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            open_cases(app, 1)
+    finally:
+        box.add = real
+    assert app.store.count("cases") == 0                  # the change was not made
     assert app.store.change_hook_errors == 1 and backlog(app) == 0
-    lines = [line for line in said if "will not be told to the destinations" in line]
-    assert len(lines) == 1 and case.id in lines[0] and FULL in lines[0]
+    lines = [line for line in said if "was refused" in line]
+    assert len(lines) == 1 and "case_" in lines[0] and FULL in lines[0]
     assert flush(app) == 0 and sent.requests == []
+    open_cases(app, 1)                                    # the outbox takes writes again
+    assert flush(app) == 1 and names(sent) == ["Case 0"]
 
 
 def test_events_the_outbox_removes_because_too_many_wait_are_said(tmp_path, monkeypatch):

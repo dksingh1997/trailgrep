@@ -385,6 +385,9 @@ Trailgrep also tells the sinks when a case is opened, when its status changes an
 gets an owner. A case message is routed, retried, held for a digest and recorded like an
 alert. Its delivery records have the rule id `trailgrep.case`.
 
+The cases of the [demo data](../getting-started/demo-data.md) are the exception. Loading
+the demo sends no case message. A change you make to one of its cases afterwards does.
+
 A merge of two cases sends one message. It is about the case that was merged in:
 "Case resolved", with the resolution "Merged into" and the title and id of the case that
 was kept. If the merged case was resolved before, the message says "Case merged", so its
@@ -402,6 +405,11 @@ store in the same transaction as the change of the case, and it stays there unti
 delivery record is written for every sink. The process that does the background work
 looks every 5 seconds and sends what waits, oldest first. This means:
 
+- A change of a case whose message cannot be written is not made. If the store cannot
+  take the message, for example because the database has no room left, the request that
+  opens the case, changes its status or its owner, or merges it fails with an error. The
+  case stays as it was, and the server log names the case and the reason. No change of a
+  case goes untold without anyone noticing.
 - A full alert queue does not hold a case message back. A case message never gets a
   delivery record with the reason `queue_full`, and it is not counted as dropped.
 - A process that is killed loses no case message. The next process sends the message to
@@ -415,9 +423,18 @@ looks every 5 seconds and sends what waits, oldest first. This means:
   when the store takes writes again.
 - If a message went out and the store cannot take its delivery record, for example
   because the database has no room left, the server log names the message and the sink.
-  The message is not sent again while the process runs.
+  The message is not sent again while the process runs. If the store also refused to
+  take the message off the list of waiting messages, and the process is restarted before
+  the store takes writes again, nothing in the store says that the message went out. The
+  next process then sends it again, with the same idempotency key.
 - With several processes on one data directory, only the process that holds the worker
-  lease sends case messages.
+  lease sends case messages. A process looks in the metadata store whether it still
+  holds the lease each time it begins to send a message. A process that lost the lease
+  without noticing, for example because it was suspended, and a process that is being
+  stopped therefore begin no further message. One message can go out twice at a
+  hand-over of the lease: the message that the old holder was sending at that moment.
+  The new holder cannot know whether it arrived and sends it to the sinks that have no
+  delivery record for it. Both copies carry the same idempotency key.
 
 One run of the job sends for at most 60 seconds. Then it ends, and the next run goes on
 with the messages that are left. `TRAILGREP_CASE_EVENTS_RUN_SECONDS` sets that time, from
@@ -455,6 +472,12 @@ If the oldest message has waited longer than 15 minutes, `late` is `true` under
 `case_events`, and the health check of the alert destinations warns and says how many
 messages wait and for how long. `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from
 30 to 86400 seconds. See [Health and self-monitoring](../operations/health.md).
+
+A server that works does not warn. Messages are sent every 5 seconds, so a message that
+waits between two runs is far from late. A server that starts with messages left from
+before it stopped sends them in its first run, and they are not late before that run has
+ended. A process that sends nothing itself, because another process does the background
+work, allows about one minute after its own start before it calls an old message late.
 
 ## With more than one process
 

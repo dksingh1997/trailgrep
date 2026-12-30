@@ -459,6 +459,9 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   on hear nothing while the demo is loaded. After the load a demo alert is an alert like
   any other: when you close one yourself, a sink of yours that supports resolve
   notifications is told, although it was never sent that alert.
+- The two cases send no case message either, to any sink you have. They were opened and
+  resolved days ago. What you do to them after the load is told to your sinks like any
+  other change of a case.
 - Five rules that compare with a list they build in a subsearch, or with a
   threat-intelligence list, are not replayed: `okta.admin-console-first-access`,
   `google-workspace.oauth-app-first-seen`, `network.dns.newly-seen-domain`,
