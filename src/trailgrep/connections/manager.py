@@ -399,6 +399,12 @@ def create(svc: Any, body: Any, actor: Any = None) -> Dict[str, Any]:
                   "arrive from now on). To read older files, add \"backfill\": "
                   "{\"last\": \"7d\"}.", field="start")
     keep_rejects = rejected.read_option(body)
+    state = body.get("state")
+    if state not in (None, "active", "paused"):
+        raise bad("`state` must be \"active\" (the default) or \"paused\": a connection "
+                  "that is created paused collects nothing until POST "
+                  "/v1/connections/<id>/resume.", field="state")
+    paused = state == "paused"
     options = _backfill_options(body)
     if options is not None and draft.method != "s3":
         raise bad("Only an S3 connection can backfill: it reads the files already in the "
@@ -436,15 +442,17 @@ def create(svc: Any, body: Any, actor: Any = None) -> Dict[str, Any]:
             if draft.method != "s3":
                 collect: Dict[str, Any] = {
                     "name": draft.name, "source_type": draft.source_type,
-                    "mode": draft.method, "enabled": True, "interval": draft.interval,
+                    "mode": draft.method, "enabled": not paused, "interval": draft.interval,
                     "index": draft.index,
                     "config": split_config(draft.source_type, draft.method, draft.config)}
                 if draft.method == "push":
                     token = new_token()
                     collect.update(token_hash=token_digest(token), token_hint=token[-4:])
                 collect_id = store.create("collect_rules", collect, actor=actor).id
-            rule = store.create("index_rules", _rule_body(draft, collect_id, account_id),
-                                actor=actor)
+            # A connection that is created paused is never active, not for a moment:
+            # its rules are saved switched off, as pausing leaves them.
+            rule = store.create("index_rules", dict(_rule_body(draft, collect_id, account_id),
+                                                    enabled=not paused), actor=actor)
             if saved_index is None:
                 index_body: Dict[str, Any] = {"name": draft.index}
                 if draft.retention_days is not None:
@@ -452,8 +460,8 @@ def create(svc: Any, body: Any, actor: Any = None) -> Dict[str, Any]:
                 store.create("indexes", index_body, actor=actor)
             connection: Dict[str, Any] = {
                 "name": draft.name, "source_type": draft.source_type,
-                "method": draft.method, "status": "active", "index": draft.index,
-                "index_rule_id": rule.id, "config": {}}
+                "method": draft.method, "status": "paused" if paused else "active",
+                "index": draft.index, "index_rule_id": rule.id, "config": {}}
             if draft.method == "s3" and body.get("interval") is not None:
                 connection["config"]["interval"] = draft.interval
             if keep_rejects is False:   # never keep the text of a record it cannot use
@@ -480,6 +488,9 @@ def create(svc: Any, body: Any, actor: Any = None) -> Dict[str, Any]:
     out = view(svc, record, token=token)
     out["checks"] = checks
     out["first_event"] = _first_event(draft, record.id, options is not None, start)
+    if paused:
+        notes.append("The connection was created paused, so nothing is collected yet. "
+                     "POST /v1/connections/%s/resume starts it." % (record.id,))
     out["backfill"] = None
     if options is not None:
         try:

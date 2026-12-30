@@ -890,8 +890,20 @@ class App(object):
             request.session_token = cookie  # type: ignore[attr-defined]
         return None
 
+    @staticmethod
+    def _error_of(response: Response) -> Dict[str, Any]:
+        """The `error` object of an answer that carries one, else an empty one."""
+        read = getattr(response, "json_body", None)
+        try:
+            found = read().get("error") if callable(read) else None
+        except Exception:  # noqa: BLE001 - the answer is not a JSON object
+            found = None
+        return found if isinstance(found, dict) else {}
+
     def _audit_outcome(self, request: Request, route: Any, response: Response) -> None:
-        """Successful writes and refused attempts. Sign-ins are recorded by `trailgrep.auth`."""
+        """Successful writes and refused attempts: a request refused for a missing
+        permission (403), and one refused because the index is under legal hold (409
+        `legal_hold`). Sign-ins are recorded by `trailgrep.auth`."""
         if getattr(request, "audited", False) or route is None:
             return
         status = response.status
@@ -903,6 +915,20 @@ class App(object):
             detail["reason"] = "the caller's roles do not allow this"
             self._record_audit(request, "access.denied", target, detail, "denied")
             return
+        if status == 409:
+            refused = self._error_of(response)
+            if refused.get("code") == "legal_hold":
+                # Refused because the index is under legal hold. Who tried to remove
+                # held data, and when, belongs to the record as much as a request that
+                # was refused for a missing permission.
+                detail["code"] = "legal_hold"
+                detail["request"] = "%s %s" % (route.method, route.pattern)
+                detail["reason"] = "the index is under legal hold"
+                if refused.get("index"):
+                    detail["index"] = refused["index"]
+                    target = target or {"id": refused["index"]}
+                self._record_audit(request, "access.denied", target, detail, "denied")
+                return
         if request.method in SAFE_METHODS or status >= 400:
             return
         if route.audit is None:
@@ -983,6 +1009,9 @@ class App(object):
             keep = getattr(self.services.get("health"), "keep", None)
             if callable(keep):
                 keep()
+            # A service asks again for a thread of its own in the same way.
+            for entry in self.service_entries:
+                self._call(entry, "keep_running")
 
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.

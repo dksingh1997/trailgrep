@@ -223,6 +223,12 @@ def mask_event(index_scope: Any, event: Any, lists: Optional[Sequence[str]] = No
     return related.strip(derived.mask_event(index_scope, event), lists)
 
 
+def _masker(index_scope: Any) -> Callable[[Any], Any]:
+    """`mask_event` for one scope, as the executor takes it (`execute`'s `mask`)."""
+    lists = related.hidden(index_scope)
+    return lambda event: mask_event(index_scope, event, lists)
+
+
 def mask_result(result: Result, index_scope: Any) -> Result:
     """Remove masked fields from the events or the table of a result, in place."""
     if not index_scope.mask_sets:
@@ -443,6 +449,11 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
             options["asked_indexes"] = written
         if after is not None:
             options["after"] = after
+        if groups and groups[0][1].mask_sets:
+            # A mask is a path in the stored event. The executor applies it to the events
+            # it reads before a stage or a subquery can move a hidden value to another
+            # name (`rename user as u`); `mask_result` below then hides by name.
+            options["mask"] = _masker(groups[0][1])
         result = execute(query, engine, start, end, limit=limit, max_scan=max_scan,
                          lookups=lookups, now=now, restrict=restrict,
                          allowed_indexes=sorted(touched), **options)

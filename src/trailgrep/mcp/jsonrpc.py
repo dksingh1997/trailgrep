@@ -12,6 +12,8 @@ are refused.
 import json
 from typing import Any, Dict, Optional, Tuple
 
+from trailgrep.core import jsondepth
+
 __all__ = [
     "PARSE_ERROR", "INVALID_REQUEST", "METHOD_NOT_FOUND", "INVALID_PARAMS", "INTERNAL_ERROR",
     "HEADER_MISMATCH", "MISSING_CLIENT_CAPABILITY", "UNSUPPORTED_VERSION",
@@ -72,7 +74,7 @@ def parse(raw: Any) -> Any:
         raise JsonRpcError(PARSE_ERROR, "Parse error: the message is larger than %d bytes"
                            % MAX_MESSAGE_BYTES)
     try:
-        return json.loads(raw)
+        return jsondepth.loads(raw)
     except ValueError as err:
         raise JsonRpcError(PARSE_ERROR, "Parse error: %s" % (err,))
     except RecursionError:      # not a ValueError; without this it is a 500 and a trace

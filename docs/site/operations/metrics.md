@@ -122,6 +122,12 @@ Detections:
 | `trailgrep_alerts` | gauge | `status` | Alerts in the store, by status |
 | `trailgrep_sink_deliveries_total` | counter | `status` | Deliveries of alerts to destinations recorded in the store |
 | `trailgrep_sink_delivery_failures_total` | counter | | Deliveries that failed for good |
+| `trailgrep_case_events_waiting`, `trailgrep_case_events_begun` | gauge | | Case messages that wait in the store to be sent to the destinations, and how many of them have a delivery that began and is not finished |
+| `trailgrep_case_events_oldest_seconds` | gauge | | How long the oldest waiting case message has waited; 0 when none waits |
+| `trailgrep_case_events_sent_total`, `trailgrep_case_events_failed_total` | counter | | Case messages this process sent, and case messages a destination did not get |
+| `trailgrep_case_events_removed_total` | counter | | Case messages removed unsent because more than 10,000 waited. Read from the store, so it keeps its count across restarts |
+| `trailgrep_alert_delivery_worker_running`, `trailgrep_alert_delivery_worker_expected` | gauge | | 1 when the thread that sends alerts to the destinations is alive, and 1 when this process is meant to send them: it holds the worker lease. A standby has both at 0 |
+| `trailgrep_alert_delivery_worker_start_failures_total` | counter | | Starts of that thread that the system refused. The server asks again until it runs |
 
 The server itself:
 
@@ -142,6 +148,10 @@ The server itself:
 | `trailgrep_query_job_worker_restarts_total`, `trailgrep_query_job_worker_errors_total` | counter | | Worker threads that had ended and were replaced, and query jobs that ended as failed because their worker met an error nobody foresaw |
 | `trailgrep_query_job_store_errors_total` | counter | | Reads and writes of the state of a query job that failed |
 | `trailgrep_query_jobs_unsettled` | gauge | | Query jobs that ended while their state could not be saved. It is saved once the database answers again |
+| `trailgrep_intake_listener_listening` | gauge | `listener`, `protocol` | 1 while the port of a [syslog listener](../ingestion/forwarders/syslog.md) is open and a thread reads it, 0 while the listener is `failed` or its thread has ended. `listener` is the listener's id |
+| `trailgrep_intake_listener_start_failures_total`, `trailgrep_intake_listener_restarts_total` | counter | `listener`, `protocol` | Tries to start a syslog listener that failed (its port could not be opened, its thread could not be started, or its connection was deleted), and times its thread had ended and was started again |
+| `trailgrep_intake_flusher_running` | gauge | | 1 while the thread that stores the buffered syslog lines runs, 0 while it does not. The lines are then stored every five seconds and not every second |
+| `trailgrep_intake_flusher_start_failures_total`, `trailgrep_intake_flusher_restarts_total` | counter | | Tries to start that thread that failed, and times it had ended and another one was started |
 | `trailgrep_audit_events_total` | counter | `outcome` | Audit events recorded |
 | `trailgrep_audit_write_failures_total` | counter | | Audit events that could not be saved |
 | `trailgrep_audit_writer_consecutive_failures` | gauge | | Audit events lost in a row; 0 when the last one was saved |
@@ -163,6 +173,11 @@ The server itself:
 Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 s,
 2.5 s, 5 s, 10 s and 30 s.
 
+The `trailgrep_intake_` metrics are on the page of the server process that opens the
+syslog ports. A process that opens none leaves them out, and so does a server on which
+no listener is enabled, for the three that carry a `listener` label. They start at
+zero when the server starts; a listener that is deleted takes its series with it.
+
 ## What to alert on
 
 | Condition | Meaning |
@@ -177,7 +192,10 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 | `trailgrep_sysindex_held_events > 0` for long | The engine cannot say whether a batch of a built-in index is stored |
 | `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
 | `trailgrep_query_job_workers_missing > 0` or `trailgrep_query_jobs_unsettled > 0` for more than a minute | Query jobs do not run, or how they ended is not being saved |
+| `trailgrep_intake_listener_listening == 0` or `trailgrep_intake_flusher_running == 0` for more than a minute | A syslog listener takes nothing in, or syslog lines are stored late. The sources check of the [health answer](health.md) names the listener and says why |
 | `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
+| `trailgrep_case_events_oldest_seconds` above a few minutes, or `trailgrep_case_events_removed_total` rising | Case messages are not being sent to the destinations, or were removed unsent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
+| `trailgrep_alert_delivery_worker_running == 0` where `trailgrep_alert_delivery_worker_expected == 1` | Alerts are accepted and none is sent: the system gave no thread for the delivery work. The alerts wait in the metadata store and are sent when the thread runs |
 | A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
 | The scrape itself fails | The server is down or unreachable |
 

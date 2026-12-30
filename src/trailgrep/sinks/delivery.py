@@ -39,6 +39,8 @@ from .urlcheck import check_url, resolve_checked
 IDEMPOTENCY_TTL = 24 * 3600.0
 RATE_WINDOW = 60.0
 MAX_HELD = 200          # alerts remembered for a rate-limit summary (the count is exact)
+#: What `DeliveryState.keep` answers for an alert that the sink holds already.
+AGAIN = "again"
 NOT_SINK_FAULT = (400, 413, 422)  # the payload was refused; the sink itself is healthy
 
 
@@ -86,43 +88,85 @@ class DeliveryState(object):
     here, and a digest or summary that goes out carries the journal's name for its
     alerts (`DeliveryResult.batch`), so that a process that is killed loses none of
     them: `trailgrep.detect.held.Journal` is one, and `trailgrep.detect.Deliverer`
-    reads it back at a start. Without one, memory is all there is.
+    takes up what it holds. Without one, memory is all there is.
+
+    owner: who holds the journal's rows that are in this memory (the journal's
+    `claimant()`). Several processes can deliver from one journal for a while, at a
+    hand-over; each sends what the journal says is its own, so what is here is what
+    this state believes it holds and the journal is asked before anything goes out.
     """
 
-    def __init__(self, journal: Any = None) -> None:
+    def __init__(self, journal: Any = None, owner: Any = None) -> None:
         self.lock = threading.RLock()
         self.breakers = {}   # type: Dict[str, Dict[str, Any]]
         self.rates = {}      # type: Dict[str, Dict[str, Any]]
         self.digests = {}    # type: Dict[str, Dict[str, Any]]
         self.delivered = {}  # type: Dict[str, float]
         self.journal = journal
+        make = getattr(journal, "claimant", None)
+        self.owner = owner if owner is not None or not callable(make) else make()
         #: Per sink, what was being sent when the process that held it was killed, to
         #: be sent again as it was: a list of `(kind, batch, alerts, how many)`.
         self.interrupted = {}  # type: Dict[str, List[Tuple[Any, ...]]]
 
-    def keep(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any]) -> bool:
+    def keep(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any]) -> Any:
         """Have the journal write an alert that is about to be held. True when it is
-        written, and when there is no journal. False when the journal could not write
-        it: the alert would be in memory only, and the caller decides what that means."""
+        written, and when there is no journal. `AGAIN` when the journal holds this
+        alert for the sink already: it is held, and not a second time. False when the
+        journal could not write it: the alert would be in memory only, and the caller
+        decides what that means."""
         journal = self.journal
         if journal is None:
             return True
         try:
-            journal.hold(kind, sink_id, opened_at, body)
+            once = getattr(journal, "hold_once", None)
+            if callable(once):
+                # An alert the sink holds already is not held a second time: a process
+                # that was killed between the hold and its record left it there.
+                return True if once(kind, sink_id, opened_at, body,
+                                    owner=self.owner)[1] else AGAIN
+            journal.hold(kind, sink_id, opened_at, body, owner=self.owner)
             return True
         except Exception:  # a full disk, a busy database, a value that is no JSON
             return False
 
-    def closing(self, kind: str, sink_id: str) -> Optional[str]:
-        """The held alerts of a sink are taken to be sent: the journal's name for them,
-        or None (no journal, nothing written, or the journal cannot be reached)."""
+    def holds(self, kind: str, sink_id: str, body: Dict[str, Any]) -> bool:
+        """Whether the journal holds this alert for the sink already. False without a
+        journal, and when it cannot be asked: the alert then goes its normal way."""
+        ask = getattr(self.journal, "holds", None)
+        if not callable(ask):
+            return False
+        try:
+            return bool(ask(kind, sink_id, body))
+        except Exception:  # a busy database
+            return False
+
+    def closing(self, kind: str, sink_id: str, most: Optional[int] = None) -> Any:
+        """The held alerts of a sink are taken to be sent. None without a journal:
+        memory is all there is. False when the journal cannot be asked now: nothing is
+        sent, and the next flush asks again. Else what the journal says this state
+        holds for the sink, which is what goes out: `(batch, alerts, how many)`, the
+        journal's name for them, at most `most` of them oldest first, and their number.
+        `(None, [], 0)` says that another process has taken them over."""
         journal = self.journal
         if journal is None:
             return None
         try:
-            return journal.take(kind, sink_id)
-        except Exception:  # the send goes on; a restart may send these again
-            return None
+            return journal.take(kind, sink_id, self.owner, most)
+        except Exception:  # a busy database: they stay written, and held
+            return False
+
+    def resuming(self, batch: str, most: Optional[int] = None) -> Any:
+        """A batch that was being sent is sent again: `(alerts, how many)` as the
+        journal has them for this state, `([], 0)` when it is no longer its own (or its
+        outcome is recorded), False when the journal cannot be asked now."""
+        journal = self.journal
+        if journal is None:
+            return False
+        try:
+            return journal.batch(batch, self.owner, most)
+        except Exception:  # asked again at the next flush
+            return False
 
     def breaker_status(self, sink_id: str) -> str:
         """closed | open | half_open, for the status page."""
@@ -132,17 +176,27 @@ class DeliveryState(object):
         return "half_open" if breaker.get("half_open") else "open"
 
     def reset(self, sink_id: Optional[str] = None) -> None:
+        """Forget everything, or what is known of one sink (it was deleted).
+
+        What one sink holds, alerts for its digest or its summary, is not forgotten
+        here: nothing would say what became of them, and they would be "queued" for
+        ever. Whoever sends from this state settles them. `Deliverer._orphans` records
+        every alert that waited in a digest of a sink that is gone as a failed delivery
+        (`unknown_sink`) and takes it out of the journal, in this process or in the one
+        that holds it."""
         with self.lock:
+            if sink_id is not None:
+                self.breakers.pop(sink_id, None)
+                rate = self.rates.get(sink_id)
+                if rate is not None and not rate.get("held_count"):
+                    del self.rates[sink_id]
+                return
             for table in (self.breakers, self.rates, self.digests, self.interrupted):
-                if sink_id is None:
-                    table.clear()
-                else:
-                    table.pop(sink_id, None)
-            if sink_id is None:
-                self.delivered.clear()
+                table.clear()
+            self.delivered.clear()
             if self.journal is not None:
                 try:
-                    self.journal.forget(sink_id)
+                    self.journal.forget(None)
                 except Exception:  # what is left is seen at the next start
                     pass
 
@@ -597,10 +651,20 @@ def _flush_summary(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
             return None
         if not force and run.clock.now() - rate["start"] < RATE_WINDOW:
             return None
-        held, total = rate["held"], rate["held_count"]
-        run.state.rates[run.sink.id] = {"start": run.clock.now(), "sent": 1, "held": [],
-                                        "held_count": 0}
-        batch = run.state.closing("summary", run.sink.id)
+        taken = run.state.closing("summary", run.sink.id, MAX_HELD)
+        if taken is False:
+            return None                 # the journal cannot be asked now: at the next flush
+        held, total, batch = rate["held"], rate["held_count"], None
+        if taken is not None:
+            # What the journal says is held here, and what was counted while it could
+            # not be written. Nothing of either: another process has taken them over.
+            batch, written, count = taken
+            held = (list(written) + list(rate.get("loose") or []))[:MAX_HELD]
+            total = count + int(rate.get("loose_count") or 0)
+        run.state.rates[run.sink.id] = {"start": run.clock.now(), "sent": 1 if total else 0,
+                                        "held": [], "held_count": 0}
+        if not total:
+            return None
     return _send_summary(run, held, total, batch)
 
 
@@ -621,6 +685,11 @@ def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
     with run.state.lock:
         now = run.clock.now()
         rate = run.state.rates.get(run.sink.id)
+        if rate is None and run.state.holds("summary", run.sink.id, detection):
+            # Nothing is known here of this sink, and the journal has this alert as
+            # held back for its summary: a process that was killed held it back and
+            # did not get to say so. It stays where it is, and is counted there.
+            return True
         if rate is None or (now - rate["start"] >= RATE_WINDOW and not rate["held_count"]):
             rate = {"start": now, "sent": 0, "held": [], "held_count": 0}
             run.state.rates[run.sink.id] = rate
@@ -630,8 +699,15 @@ def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
         compact = _compact(detection, run.base_url)
         # Written before it is counted. When it cannot be written it is counted all the
         # same: sending it would break the limit, and the count is right while the
-        # process lives.
-        run.state.keep("summary", run.sink.id, rate["start"], compact)
+        # process lives. Such a one is remembered apart (`loose`), because the summary
+        # is made from what the journal holds.
+        kept = run.state.keep("summary", run.sink.id, rate["start"], compact)
+        if kept is AGAIN:
+            return True                 # it is held for this summary already
+        if not kept:
+            rate["loose_count"] = int(rate.get("loose_count") or 0) + 1
+            if len(rate.setdefault("loose", [])) < MAX_HELD:
+                rate["loose"].append(compact)
         rate["held_count"] += 1
         if len(rate["held"]) < MAX_HELD:
             rate["held"].append(compact)
@@ -646,9 +722,17 @@ def _flush_digest(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
             return None
         if not force and run.clock.now() - digest["opened_at"] < run.sink.digest_seconds:
             return None
-        items = digest["items"]
+        taken = run.state.closing("digest", run.sink.id)
+        if taken is False:
+            return None                 # the journal cannot be asked now: at the next flush
+        items, batch = digest["items"], None
         del run.state.digests[run.sink.id]
-        batch = run.state.closing("digest", run.sink.id)
+        if taken is not None:
+            # What the journal says is held here, in its order. Nothing: another
+            # process has taken these alerts over, and it sends them.
+            batch, items, _count = taken
+            if not items:
+                return None
     return _send_digest(run, items, batch)
 
 
@@ -686,7 +770,15 @@ def _resume(run: _Run) -> List[DeliveryResult]:
             if not waiting:
                 run.state.interrupted.pop(run.sink.id, None)
                 return results
-            kind, batch, items, total = waiting.pop(0)
+            kind, batch, items, total = waiting[0]
+            if run.state.journal is not None:
+                # As the journal has it now. Nothing: another process took it over,
+                # or its outcome is recorded, and it is not sent from here.
+                found = run.state.resuming(batch, MAX_HELD if kind == "summary" else None)
+                if found is False:
+                    return results      # the journal cannot be asked now
+                items, total = found
+            waiting.pop(0)
         if not items:
             continue
         if kind == "summary":
@@ -755,7 +847,8 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
                 # Written before it is held, and under the lock, so that what the
                 # journal has and what is here are the same alerts in the same order.
                 held = run.state.keep("digest", sink.id, digest["opened_at"], detection)
-                if held:
+                full = False
+                if held and held is not AGAIN:
                     run.state.digests[sink.id] = digest
                     digest["items"].append(detection)
                     full = len(digest["items"]) >= sink.digest_max

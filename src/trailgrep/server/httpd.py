@@ -514,6 +514,35 @@ def _reset(connection: Any) -> None:
         pass
 
 
+class _BodyFailed(Exception):
+    """The body of a response raised while its next piece was made. `cause` is what it
+    raised."""
+
+    def __init__(self, cause: BaseException) -> None:
+        Exception.__init__(self, str(cause))
+        self.cause = cause
+
+
+def _pieces(body: Iterable[bytes]) -> Iterator[bytes]:
+    """The pieces of a body, with an error of the body told apart from an error of the
+    connection.
+
+    A body that reads its next page can fail with an `OSError` (too many open files, an
+    input/output error, a refused connection to a bucket or a search node), and so can
+    the write to a caller that went away. Only the place tells them apart: what is
+    raised while the next piece is made is the body's, and comes out as `_BodyFailed`.
+    """
+    source = iter(body)
+    while True:
+        try:
+            piece = next(source)
+        except StopIteration:
+            return
+        except Exception as err:  # noqa: BLE001 - whatever the body raised
+            raise _BodyFailed(err)
+        yield piece
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     """One connection. All decisions are made by `Gateway.respond` and `wire`."""
 
@@ -551,22 +580,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if close:
                 self.close_connection = True
             self.wfile.write(head)
-            for piece in body:
+            for piece in _pieces(body):
                 self.wfile.write(piece)
                 sent += len(piece)
                 if response.streamed:
                     self.wfile.flush()
             self.wfile.flush()
+        except _BodyFailed as failed:  # a streamed body failed part way
+            self._failed_while_sending(peer, failed.cause)
         except (socket.timeout, ConnectionError, BrokenPipeError, OSError) as err:
             self.close_connection = True  # the caller went away or was too slow
             status = status or 499
             gateway.app.log("connection from %s ended early: %s" % (peer, type(err).__name__))
-        except Exception as err:  # noqa: BLE001 - a streamed body failed part way
-            self.close_connection = True
-            if self.request_version == "HTTP/1.0":
-                _reset(self.connection)  # no chunks to leave unfinished: see `_reset`
-            gateway.app.log("response to %s failed while sending: %s: %s"
-                            % (peer, type(err).__name__, err))
+        except Exception as err:  # noqa: BLE001 - the answer could not be made or framed
+            self._failed_while_sending(peer, err)
         if gateway.access_log:
             took = time.time() - began
             gateway.app.log(
@@ -574,6 +601,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             getattr(response, "log_user", None),
                             getattr(response, "log_id", None)),
                 **access_fields(peer, self.command, self.path, status, sent, took, response))
+
+    def _failed_while_sending(self, peer: Optional[str], err: BaseException) -> None:
+        """The answer failed after its headers may have gone out: the transfer must not
+        end as a whole one. See `_reset`."""
+        self.close_connection = True
+        if self.request_version == "HTTP/1.0":
+            _reset(self.connection)  # no chunks to leave unfinished: see `_reset`
+        self.gateway.app.log("response to %s failed while sending: %s: %s"
+                             % (peer, type(err).__name__, err))
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _serve
 

@@ -30,6 +30,20 @@ export function variableCutText(v) {
   return parts.length ? parts.join(" ") : null;
 }
 
+// What a variable says when it has no list to choose from although it is one: the
+// reason the server gives when its query failed (`error`), or that its query returned
+// nothing. Null for a text variable and for a list that has choices. The box under it
+// still takes a value that is typed.
+export function variableProblemText(v) {
+  if (!v) return null;
+  if (v.error) {
+    const err = v.error;
+    return "The choices could not be listed. " + String(err.message || "The query of this variable failed.") + (typeof err.position === "number" ? " At character " + err.position + " of its query." : "") + " Type a value, or fix the query of the variable.";
+  }
+  if (v.type === "query" && (v.options || []).length === 0) return "The query of this list returned no values in this time range. Type a value, or widen the time range.";
+  return null;
+}
+
 export function variablesFromQuery(query) {
   const out = {};
   for (const key of Object.keys(query || {})) if (key.startsWith(VAR) && query[key] !== "") out[key.slice(VAR.length)] = query[key];
@@ -96,7 +110,7 @@ export function render(context) {
   // The variables as the run reports them: options for lists, the value in use.
   function drawVars(list) {
     const shown = (list || []).filter((v) => v && v.name);
-    const key = JSON.stringify(shown.map((v) => [v.name, v.type, (v.options || []).length, variableCutText(v)]));
+    const key = JSON.stringify(shown.map((v) => [v.name, v.type, (v.options || []).length, variableCutText(v), variableProblemText(v)]));
     varBar.hidden = shown.length === 0;
     if (key === varsDrawn) return;
     varsDrawn = key;
@@ -111,7 +125,11 @@ export function render(context) {
           const cut = variableCutText(v);
           return cut ? h("div", { class: "dashboards-var" }, picker, h("p", { class: "muted small", role: "note", dataset: { cut: "true" } }, cut)) : picker;
         }
-        return input({ label, name: VAR + v.name, value: current, placeholder: v.all ? "All" : "", onInput: debounce((value) => setVar(v.name, value.trim()), 400) });
+        const typed = input({ label, name: VAR + v.name, value: current, placeholder: v.all ? "All" : "", onInput: debounce((value) => setVar(v.name, value.trim()), 400) });
+        // A list that could not be made is not drawn as if it were a text variable: the
+        // reason stands beside the box.
+        const problem = variableProblemText(v);
+        return problem ? h("div", { class: "dashboards-var" }, typed, h("p", { class: "dashboards-var-problem small" + (v.error ? "" : " muted"), role: v.error ? "alert" : "note", dataset: { problem: v.error ? "error" : "empty" } }, problem)) : typed;
       }),
     );
   }

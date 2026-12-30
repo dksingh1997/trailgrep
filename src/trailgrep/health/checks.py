@@ -221,6 +221,32 @@ def _source_item(row: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def check_sources(app: Any, now: float) -> Dict[str, Any]:
+    """The sources: every connection's status, and what the intake service says is
+    wrong with the syslog listeners that feed them (`IntakeService.trouble()`). A
+    listener that is `failed` takes nothing in and a flusher that is not there stores
+    late; no connection reports either, so they are said here and the check is at
+    least `warn` while they last."""
+    found = _connection_sources(app, now)
+    report = getattr(app.services.get("intake"), "trouble", None)
+    wrong = list(report()) if callable(report) else []
+    if not wrong:
+        return found
+    fixes = [entry["fix"] for entry in wrong]
+    headlines = [entry["headline"] for entry in wrong]
+    if found["level"] != "ok":      # what the sources say is wrong comes first
+        fixes.insert(0, found["fix"])
+        headlines.insert(0, found["headline"])
+    if _RANK[found["level"]] < _RANK["warn"]:
+        found["level"], found["status"] = "warn", STATUS_WORDS["warn"]
+    found["summary"] = "; ".join([str(found["summary"]).rstrip(".")]
+                                 + [entry["summary"] for entry in wrong])
+    found["detail"] = found["summary"]
+    found["fix"] = " ".join(text for text in fixes if text)
+    found["headline"] = ", ".join(text for text in headlines if text)
+    return found
+
+
+def _connection_sources(app: Any, now: float) -> Dict[str, Any]:
     """Every connection's status, from the connections service."""
     name, path = "Sources", "/connections"
     service = app.services.get("connections")
@@ -516,7 +542,38 @@ def _recent_deliveries(app: Any,
     return found, cursor is not None
 
 
+#: What to do when case messages have waited too long to be sent.
+CASE_EVENTS_FIX = ("Case messages are sent by the process that does the background work, in "
+                   "its job housekeeping.cases. See that this process runs, and read the "
+                   "last error of the job in GET /v1/status and in the server log.")
+
+
 def check_sinks(app: Any, now: float) -> Dict[str, Any]:
+    """The alert destinations (`_deliveries`), and the case messages that wait to be
+    sent to them: `case_events` is what the app says of its case events (the figures of
+    `trailgrep.server.casenotify`, read through `app.case_events` because this package
+    imports nothing of the server), None from an app that cannot say. When the oldest
+    of them has waited longer than the server allows (`late`), the part is `warn` at
+    least and says so."""
+    found = _deliveries(app, now)
+    read = getattr(app, "case_events", None)
+    waiting = found["case_events"] = read() if callable(read) else None
+    if not (isinstance(waiting, Mapping) and waiting.get("late")):
+        return found
+    text = "%s to be sent, the oldest for %s" % (
+        plural(int(waiting.get("waiting") or 0), "case message waits", "case messages wait"),
+        human_duration(waiting.get("oldest_seconds")))
+    level = worst([found["level"], "warn"])
+    found.update(level=level, status=STATUS_WORDS[level],
+                 summary="%s; %s" % (found["summary"].rstrip("."), text),
+                 headline=", ".join(part for part in (found.get("headline"), text) if part),
+                 fix=". ".join(part for part in ((found.get("fix") or "").rstrip("."),
+                                                 CASE_EVENTS_FIX) if part))
+    found["detail"] = found["summary"]
+    return found
+
+
+def _deliveries(app: Any, now: float) -> Dict[str, Any]:
     """How often each alert destination failed in the last 24 hours, from the stored
     delivery records."""
     name, path = "Alert destinations", "/settings/sinks"

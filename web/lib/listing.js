@@ -20,7 +20,8 @@ import { MAX_PAGES, PAGE_ROWS } from "./limits.js";
 // The most rows of a page and the most pages one list reads: see lib/limits.js.
 export { MAX_PAGES, PAGE_ROWS };
 
-// everyPage(ask, {query, limit, pages, from}) -> {items, total, complete, cursor, pages}
+// everyPage(ask, {query, limit, pages, from, enough, gaps, key})
+//   -> {items, total, complete, cursor, stuck, pages, last}
 //
 // `ask(query)` makes one request. `query` is sent with every request, with `limit`
 // (PAGE_ROWS when neither the options nor the query name one; `limit: null` sends none,
@@ -28,14 +29,28 @@ export { MAX_PAGES, PAGE_ROWS };
 // second page on, `cursor`: the `next` of the page before. A list of one page costs one
 // request and its query is exactly what the page sent before there was this function.
 //
-//   complete  false when `pages` pages did not end the list, and when the server sent a
+//   complete  false when `pages` pages did not end the list, when the server sent a
 //             page that leads nowhere (a cursor it had sent before, or no rows and a
-//             cursor): what was read is then not known to be everything
+//             cursor), and when its last answer said `truncated`: what was read is then
+//             not known to be everything
 //   total     the rows read when the list is complete; else the server's count, and
 //             never less than the rows read. null when the server gave no count
 //   cursor    where the list goes on; null when it is complete
 //   from      an earlier answer of this function for the same list: reading goes on at
 //             its cursor and its rows are kept in front ("Load more")
+//   last      the last answer of the server as it came, for what a route says beside
+//             its rows (the `note` of the audit log)
+//
+// For a list that is read a screen at a time, and for a server that says more than
+// `next` about where its answer ends (GET /v1/audit):
+//   enough    stop once this many rows were added by this call; the list is then not
+//             complete while the server says there is more, and `cursor` goes on
+//   gaps      true for a route whose page may hold no row and still have a `next` (a
+//             read that stopped at its scan limit): such a page is followed
+//   key       (row) => its id: a row that was read already is not added again
+// An answer that says `truncated: true` is never the end of a list. With a `next` it is
+// followed like any other; without one the list is not complete and cannot be
+// continued (`stuck`), and the page must say that rows are missing.
 //
 // A page that fails rejects. The rows read so far are not handed on: a figure or a list
 // made from them would pass for the whole.
@@ -51,29 +66,46 @@ export async function everyPage(ask, options) {
   const before = o.from && !o.from.complete && o.from.cursor ? o.from : null;
   const items = before ? before.items.slice() : [];
   const seen = new Set(before ? [before.cursor] : []);
+  const key = typeof o.key === "function" ? o.key : null;
+  const have = key ? new Set(items.map(key)) : null;
+  const enough = Number.isInteger(o.enough) && o.enough > 0 ? items.length + o.enough : Infinity;
   let total = before && typeof before.total === "number" ? before.total : null;
   let cursor = before ? before.cursor : null;
+  let last = before ? before.last || null : null;
   let pages = 0;
   let stuck = false;
+  let cut = false;
   while (pages < most) {
     const found = (await (cursor ? ask(Object.assign({}, base, { cursor })) : first ? ask(first) : ask())) || {};
     pages += 1;
+    last = found;
     const rows = Array.isArray(found) ? found : Array.isArray(found.items) ? found.items : [];
-    for (const row of rows) items.push(row);
+    for (const row of rows) {
+      if (have) {
+        const id = key(row);
+        if (have.has(id)) continue;
+        have.add(id);
+      }
+      items.push(row);
+    }
     if (typeof found.total === "number") total = found.total;
     const next = Array.isArray(found) ? null : found.next || null;
+    cut = !Array.isArray(found) && found.truncated === true;
     if (!next) {
       cursor = null;
       break;
     }
     cursor = String(next);
-    if (seen.has(cursor) || !rows.length) {
+    if (seen.has(cursor) || (!rows.length && !o.gaps)) {
       stuck = true;
       break;
     }
     seen.add(cursor);
+    if (items.length >= enough) break;
   }
-  const complete = !cursor;
+  // Rows are missing and the server named no place to read on from.
+  if (!cursor && cut) stuck = true;
+  const complete = !cursor && !cut;
   return {
     items,
     complete,
@@ -83,6 +115,7 @@ export async function everyPage(ask, options) {
     // for the same page again.
     stuck,
     pages,
+    last,
   };
 }
 
