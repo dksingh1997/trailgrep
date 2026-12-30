@@ -243,6 +243,46 @@ def test_fault_evidence_is_rechecked_even_if_harness_said_passed(tmp_path, case)
         with pytest.raises(gate.EvidenceError):
             gate._drills(auto)
 
+@pytest.mark.parametrize("field, value, accepted", [
+    ("writer_lease_notices", {"writer4.log": 1}, True),
+    ("writer_lease_notices", {"writer4.log": 2, "writer2.log": 1, "again3.out": 1}, True),
+    ("writer_lease_notices", {}, False),          # the judge leaves out what it did not count
+    ("writer_lease_notices", {"writer4.log": 0}, False),
+    ("writer_lease_notices", {"writer4.log": True}, False),
+    ("writer_lease_notices", {"writer4.log": "1"}, False),
+    ("writer_lease_notices", {"reader1.log": 1}, False),
+    ("writer_lease_notices", ["writer4.log"], False),
+    ("writer_lease_notices", None, False),
+    ("writer_store_full_notices", {"writer1.log": 1}, False),
+    ("writer_store_full_notices", {}, False),
+    ("writer_error_reports", {"writer4.log": 1}, False),
+    ("writer_error_reports", {"again1.out": 1}, False),
+    ("writer_error_reports", None, False),
+    ("writer_error_reports", "absent", False),
+])
+def test_a_lost_lease_is_a_notice_and_any_other_writer_error_fails_the_gate(
+        tmp_path, field, value, accepted):
+    def changed(path):
+        report = json.loads(path.read_text())
+        if value == "absent":
+            del report["summary"][field]
+        else:
+            report["summary"][field] = value
+        return report
+
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    for path in drills:
+        if accepted:
+            gate._drills(changed(path))
+        else:
+            with pytest.raises(gate.EvidenceError):
+                gate._drills(changed(path))
+    # The same through the whole comparison, with the standard report changed.
+    save(drills[0], changed(drills[0]))
+    outcome = gate.compare(base, candidate, drills)
+    assert outcome["passed"] is accepted and bool(outcome["hard_failures"]) is not accepted
+
+
 @pytest.mark.parametrize("defect", ["swapped", "zero", "relabelled", "mixed base", "fixture",
                                      "merge kills", "no readiness", "unmonitored", "skew", "dead"])
 def test_gate_binds_reports_to_captures_and_the_git_range(tmp_path, defect):

@@ -159,6 +159,17 @@ def _drills(report):
     summary = report["summary"]
     _require(report.get("monitor") is True and report.get("only") == ""
              and summary.get("writer_error_reports") == {}, "incomplete or unmonitored run")
+    # What a writer may say and stay ok, the judge counts by log: a lease that was lost,
+    # which the standard plan makes happen. Neither plan of the gate makes the store
+    # full, so a write that the store refused is no notice of theirs.
+    if "writer_lease_notices" in summary:
+        notices = summary["writer_lease_notices"]
+        _require(isinstance(notices, dict) and notices and all(
+            isinstance(name, str) and fleet_drills._REPORT_LOG.fullmatch(name)
+            and _integer(count) for name, count in notices.items()),
+            "malformed writer lease notices")
+    _require("writer_store_full_notices" not in summary,
+             "a refused write is no notice in a plan that leaves the store its room")
     _require(_positive(summary["ingest_seconds"]) and summary["drills_skipped"] == []
              and summary["tracebacks_in_logs"] == {}, "incomplete drills or logged tracebacks")
     audits = summary["audits"]

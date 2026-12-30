@@ -44,6 +44,15 @@ What is checked:
   search slow, and may not make it fail. Only a search before the first writer has
   made the index is allowed to say that there is none.
 
+- what every writer said of itself when it ended, in its log and, for the writers
+  that are started once more, in what they printed: each report has to be `ok`, and
+  may name nothing in `errors` but a lease it lost (the plan makes that happen: a
+  writer that is frozen or cut off for longer than its lease loses it, and another
+  goes on from what is written down) and, in a run whose plan makes the store full, a
+  write the store refused then. The report counts these notices by log
+  (`writer_lease_notices`, `writer_store_full_notices`); any other error, a report
+  that is not `ok` and a traceback in a log fail the run.
+
 Answers that took long are counted for every drill, so the report says what a failure
 costs in availability and not only that nothing was lost. `report` writes
 `report.json` again from what a run left in `--out`.
@@ -2638,6 +2647,81 @@ def _check_recovered(start, end, plan, events, hard):
                 hard.append("missing post-fault readiness for " + name)
 
 
+#: What a writer may say in the `errors` of its report and still have done its part: a
+#: lease that ended while its holder was held up (paused, cut off, behind a slow store).
+#: The part is another node's then, which goes on from what is written down, so the
+#: writer stays `ok`. These are the texts of `trailgrep.cluster.ingestnode`: the part
+#: that was lost, and what a batch says that was on its way when the lease ended.
+LEASE_NOTICE = re.compile(
+    r"the lease of part [0-9]+ was lost"
+    r"|(?:ingest stopped at \S+: )?_Halted: the lease ended "
+    r"(?:before|while saving) the publication checkpoint")
+#: And, only in a run whose plan makes the store full, the write the store refused
+#: then, as `trailgrep.aws.s3.S3Error` says it: the code and the status.
+STORE_FULL_NOTICE = "XMinioStorageFull (HTTP %d)" % (STORE_FULL_STATUS,)
+#: The logs that hold the reports of writers: of a writer of the fleet (`keep_log`),
+#: and of one that was started once more when nothing was left (`once`).
+_REPORT_LOG = re.compile(r"(?:writer|again)[0-9]+[.](?:log|out)")
+#: A list of errors that is not empty, as text: what is asked where no report can be
+#: read around it.
+_ERRORS_SAID = re.compile(r'"errors"\s*:\s*\[\s*(?![\s\]])')
+
+
+def _reports(text: str) -> List[Tuple[Dict[str, Any], int, int]]:
+    """The reports in what a writer printed, each with where it begins and ends: a JSON
+    object that has `errors`. A writer that was started again prints one more, and what
+    it said on the standard error stands between them."""
+    found, decoder = [], json.JSONDecoder()
+    at = text.find("{")
+    while at >= 0:
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            at = text.find("{", at + 1)
+            continue
+        if isinstance(value, dict) and "errors" in value:
+            found.append((value, at, end))
+        at = text.find("{", end)
+    return found
+
+
+def _writer_said(text: str, store_full: bool) -> Tuple[int, int, int]:
+    """What the reports in the log of a writer come to: how many of them fail the run,
+    and how many notices of a lost lease and of a full store they hold.
+
+    A report fails the run when it is not `ok`, or when it names an error that is no
+    such notice; a write the store refused is one only when `store_full`. So does a list
+    of errors that is in no report that can be read: one that was cut short, or that
+    stands inside something else."""
+    bad = lease = full = 0
+    last, apart = 0, []
+    for report, begin, end in _reports(text):
+        apart.append(text[last:begin])
+        last = end
+        errors = report["errors"]
+        fine = (report.get("ok") is True and isinstance(errors, list)
+                and len(_ERRORS_SAID.findall(text, begin, end)) == (1 if errors else 0))
+        for said in errors if isinstance(errors, list) else ():
+            if isinstance(said, str) and LEASE_NOTICE.fullmatch(said):
+                lease += 1
+            elif isinstance(said, str) and store_full and STORE_FULL_NOTICE in said:
+                full += 1
+            else:
+                fine = False
+        bad += not fine
+    apart.append(text[last:])
+    return bad + sum(len(_ERRORS_SAID.findall(piece)) for piece in apart), lease, full
+
+
+def _makes_store_full(plan: Dict[str, Any]) -> bool:
+    """Whether a drill that a run with this plan plays leaves the store without room."""
+    try:
+        return any(line[0] == "store_full" for line in
+                   _played(plan["ingest"], plan["search"], plan["phases"]))
+    except (KeyError, TypeError, IndexError):
+        return False
+
+
 def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     """Rejudge evidence, replacing a stale pass even after an interrupted run."""
     try:
@@ -2888,20 +2972,30 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if firsts and all(first is not None for first in firsts):
             converged = round(max(firsts) - complete, 1)
     traces: Dict[str, int] = {}
-    writer_errors = {}
+    writer_errors: Dict[str, int] = {}
+    lease_notices: Dict[str, int] = {}
+    store_full_notices: Dict[str, int] = {}
+    store_full = _makes_store_full(plan)
     for name in sorted(os.listdir(logs)):
+        reports = bool(_REPORT_LOG.fullmatch(name))
+        if not reports and not name.endswith((".log", ".err")):
+            continue
+        with open(os.path.join(logs, name), errors="replace") as stream:
+            text = stream.read()
         if name.endswith((".log", ".err")):
-            with open(os.path.join(logs, name), errors="replace") as stream:
-                text = stream.read()
-                count = text.count("Traceback (most recent call last)")
-                # Structured writer output may contain several reports after restarts.
-                # Never copy exception text or paths into the public summary.
-                if re.fullmatch(r"writer[0-9]+[.]log", name):
-                    errors = len(re.findall(r'"errors"\s*:\s*\[\s*(?![\s\]])', text))
-                    if errors:
-                        writer_errors[name] = errors
+            count = text.count("Traceback (most recent call last)")
             if count:
                 traces[name] = count
+        if reports:
+            # A writer prints one report each time it ends, and a fleet writer may have
+            # been started again. Every one is read: it has to be `ok`, and what it
+            # names in `errors` has to be a notice that is expected of this run.
+            # Never copy exception text or paths into the public summary: only counts.
+            bad, lease, full = _writer_said(text, store_full)
+            for counts, number in ((writer_errors, bad), (lease_notices, lease),
+                                   (store_full_notices, full)):
+                if number:
+                    counts[name] = number
     if writer_errors:
         hard.append("writer reported one or more errors")
     if traces:
@@ -2932,6 +3026,12 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         summary["limits"] = plan["limits"]
     if any(item["kind"] in SHORTAGE_KINDS for item in drills):
         summary["shortage"] = _shortages(drills)
+    # The notices in the reports of writers, by log: a lease that was lost, and in a run
+    # that made the store full, a write it refused. They fail nothing and are counted.
+    if lease_notices:
+        summary["writer_lease_notices"] = lease_notices
+    if store_full_notices:
+        summary["writer_store_full_notices"] = store_full_notices
     report = {"passed": not hard, "hard_failures": hard, "notes": notes, "summary": summary,
               "commit": plan.get("commit"), "plan": plan.get("plan"),
               "phases": plan.get("phases"), "only": plan.get("only"),
