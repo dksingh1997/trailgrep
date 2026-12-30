@@ -887,9 +887,11 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
                 failure.append(RuntimeError(result["stopped"]))
 
         def written_down(records: List[Any]) -> None:
-            """The positions a worker process would resume from, saved before its
-            engine publishes: with them the next backfill asks the engine what became
-            of the request, and does not send its events again."""
+            """The positions a worker would resume from, saved before its engine
+            publishes: with them the next backfill asks the engine what became of
+            the request, and does not send its events again. Every worker's go
+            through here, whether it is a process, a thread or this function itself
+            (`parallel.Crew.checkpoint`), so a thread calls it while another does."""
             # `checkpoint`, not `put`: the worker is still reading these objects, and
             # a `put` would let go of them for a live run to read at the same time.
             files.checkpoint(records)

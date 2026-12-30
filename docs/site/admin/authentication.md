@@ -197,6 +197,15 @@ policy".
 
 Setting a new password ends the user's other sessions.
 
+A sign-in that was still being checked against the old password at that moment gets no
+session and no half-finished sign-in either. The server reads the account again at the
+moment it starts the session. If the password was replaced in between, it checks what
+was typed against the new one: the old password is a wrong password by then, is
+answered `invalid user name or password`, and counts as a failed sign-in. The same holds
+for a password change that was started with the old password, and for an account that
+was disabled or deleted while its sign-in was checked. Raising the round count is not a
+new password: two sign-ins of one user at once both succeed while the hash is upgraded.
+
 A password can be backed by a second step: a code from an authenticator app. A user
 turns it on for their own account, and the setting `require_mfa` makes it mandatory for
 everyone who signs in with a password. See [Two-step sign-in](mfa.md).
@@ -235,6 +244,14 @@ even the right password is refused, with status 429 and a `Retry-After` header:
 
 A successful sign-in resets the count. An administrator can unlock an account at once
 with `auth.unlock_user(user_id)`.
+
+Sign-ins that are sent at the same time are answered in turn. Once the count reaches the
+threshold, every sign-in that follows is answered 429: also the ones that reached the
+server before the account locked, and also the one with the right password. Sending
+many guesses at once gives no more guesses than sending them one after the other. A
+late wrong password neither starts a new count nor makes the lockout longer. The second
+step, and the current password asked for when changing a password or setting up the
+second step, follow the same rule.
 
 The count is kept in the metadata database and not in the memory of the server process.
 Restarting the server does not give anyone a fresh set of guesses, and several server
