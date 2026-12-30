@@ -394,9 +394,14 @@ export function exportRows(text, format) {
 // header ("true", "false" or "unknown"), `note` X-Trailgrep-Note, `cap`
 // X-Trailgrep-Row-Cap, and `rows` is what the file holds. "unknown" means the file is
 // whole exactly when it holds fewer rows than the cap. A server that says nothing
-// (the header is missing) is taken at its file.
-export function exportVerdict(more, note, cap, rows) {
+// (the header is missing) is taken at its file. `partial` is X-Trailgrep-Partial:
+// "true" when the search stopped early and the rows are made from a part of the events
+// that match, which the server can say of a file it does not call cut.
+export function exportVerdict(more, note, cap, rows, partial) {
   const advice = note || "Narrow the time range or add a filter.";
+  if (partial === "true") {
+    return { cut: true, message: "Export downloaded, but the file is made from a part of the events that match, so a count in it is short. " + advice };
+  }
   if (more === "true") {
     return { cut: true, message: "Export downloaded, but the file does not hold every matching row. " + advice };
   }

@@ -238,6 +238,12 @@ To run every rule, or a selection of them, over a range in one call, see
 | `first_at`, `last_at` | Time of the first and the last event that would have raised an alert |
 | `warnings`, `notes` | What limited the backtest, in words |
 
+The rule page shows a `partial` backtest as a lower bound: "At least 7 alerts would have
+been raised", marked **Partial**, with the time from which the result is complete and
+the days that are not covered in full. **Approximate** marks a backtest whose
+evaluations were spread more thinly. The list of earlier checks under "Check past data"
+says "At least" before the number of a check in which a rule was partial.
+
 ### How a backtest reads events
 
 A first small read of the events that match the rule's filter settles most rules: it

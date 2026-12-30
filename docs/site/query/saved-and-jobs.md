@@ -576,7 +576,7 @@ The headers say whether the file is cut, before the first byte is sent:
 | `X-Trailgrep-More` | `false` when the file holds every row that matches. `true` when rows are missing: the row cap, the most events one query returns, or the scan limit was reached. `unknown` when the server cannot tell before it has read every page |
 | `X-Trailgrep-Note` | A sentence that says what was cut and what to do. Absent when `X-Trailgrep-More` is `false` |
 | `X-Trailgrep-Row-Cap` | The most rows any export holds |
-| `X-Trailgrep-Partial` | `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. Absent otherwise. The SDK raises `incomplete_result` for such a file |
+| `X-Trailgrep-Partial` | `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. Absent otherwise. The SDK raises `incomplete_result` for such a file, and the app says after the download that the file is made from a part of the events that match |
 
 What to know before you rely on an export:
 
