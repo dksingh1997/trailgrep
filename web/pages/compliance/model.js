@@ -41,6 +41,47 @@ export function summaryText(summary) {
   return parts.length ? parts.join(", ") : "No evidence items";
 }
 
+// What an evidence item does not hold, as the words printed beside its status, so that a
+// table with rows missing is never read as the whole answer. `truncated`: the table does
+// not hold every row (it was cut at its limit or, for the tables read from the audit
+// trail, changes still wait to be indexed or the search stopped early). `meta.partial`:
+// the query stopped at its scan limit. `meta.approximate`: the engine estimated a part of
+// the figures. The item's note says which, where the server wrote one.
+export function itemMarks(item) {
+  const it = item || {};
+  const meta = it.meta || {};
+  const out = [];
+  if (it.truncated) out.push({ tone: "warn", label: "Not every row" });
+  if (meta.partial) out.push({ tone: "warn", label: "Partial" });
+  if (meta.approximate) out.push({ tone: "info", label: "Approximate" });
+  return out;
+}
+
+// An item that lacks rows or events that match. An estimate is marked and not counted here.
+function isShort(item) {
+  return Boolean(item) && (item.truncated === true || Boolean(item.meta && item.meta.partial));
+}
+
+// An empty item whose search stopped early found nothing in the part it read. The server
+// writes that under a collected item only, so the page says it under this one.
+export function unseenNote(item) {
+  if (!item || item.status === "collected" || !(item.meta && item.meta.partial)) return "";
+  return "The search stopped at its scan limit before it had read every event, so matching events may exist that it did not find.";
+}
+
+// How many items of these controls lack something that matches.
+export function shortCount(controls) {
+  let count = 0;
+  for (const control of controls || []) count += (control.items || []).filter(isShort).length;
+  return count;
+}
+
+// "2 items do not hold everything that matches.", or nothing when every item is whole.
+export function shortText(count) {
+  if (!count) return "";
+  return count === 1 ? "1 item does not hold everything that matches." : count + " items do not hold everything that matches.";
+}
+
 // The body of POST /v1/compliance/packs/{id}/evidence.
 export function evidenceBody(period, control) {
   const body = { start: period || "-30d", end: "now" };

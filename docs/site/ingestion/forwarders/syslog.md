@@ -159,6 +159,13 @@ certificate; the snippets from the API include those lines.
 old socket and opens a new one; a new name, allow list or receiver takes effect without
 that. `DELETE` closes the port. Listeners are stored, so they are back after a restart.
 
+The allow list is a permission, also for a sender that is already connected. When the
+list changes, every open TCP or TLS connection from an address the new list does not
+include is closed, and nothing that connection delivers from then on is stored: not a
+line that was on its way, and not the lines the listener had read from it and was
+still holding. They are counted under `dropped.not_allowed`. Connections from addresses
+that are still allowed stay open.
+
 A port that another listener already has, or that another program on the machine
 holds, is refused with 409 and `"code": "port_in_use"`. UDP and TCP ports are counted
 separately, so one UDP and one TCP listener can share a number; TCP and TLS cannot.
@@ -183,6 +190,12 @@ connects again. Should the thread of a listener ever end by itself, the server s
 another one within five seconds and says so in `last_error`. The environment variable
 `TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS` (30, from 1 to 3600) changes how long a failed
 listener waits before it is tried again.
+
+A listener that is `failed` is not only in this answer. The sources check of the
+[health answer](../../operations/health.md) is `degraded` for as long as one is, names
+it and repeats its `status_reason`, and the [metrics page](../../operations/metrics.md)
+has `trailgrep_intake_listener_listening` at 0 for it, with how often a try to start
+it failed and how often its thread was started again.
 
 ## Framing
 
@@ -230,11 +243,11 @@ dropped.
 
 | Counter | Counts |
 |---|---|
-| `received` | Datagrams and framed messages seen, and connections refused by the allow list |
+| `received` | Datagrams and framed messages seen, and connections refused or closed by the allow list |
 | `accepted` | Lines taken into the listener's buffer |
 | `stored` | Lines written to object storage. From there they are indexed like any pushed event |
-| `dropped.too_large` | Messages over the size limit. The default is 64 KB for UDP and 256 KB for TCP and TLS |
-| `dropped.not_allowed` | Datagrams and connections from an address outside `allow` |
+| `dropped.too_large` | Messages over the size limit. The default is 64 KB for UDP and 256 KB for TCP and TLS. A line is measured without the CR, NUL and LF at its end, however the network cut it up: a line of exactly the limit that ends in CR LF is kept |
+| `dropped.not_allowed` | Datagrams and connections from an address outside `allow`. Also each open connection that was closed because `allow` changed, and the lines read from it that were not in the buffer yet |
 | `dropped.buffer_full` | UDP datagrams that arrived while the buffer was full |
 | `dropped.malformed` | Empty datagrams, broken framing, failed TLS handshakes |
 | `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
@@ -251,14 +264,18 @@ about once a second, by one thread for all listeners. When the server cannot sta
 that thread, or the thread has ended, the lines are written every five seconds instead
 and the server asks for the thread again: at once for one that ended, and every
 `TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS` (5, from 0.1 to 3600) for one it could not
-start. The server's log says when that happens. A line is written to storage once,
+start. The server's log says when that happens, the sources check of the health
+answer is `degraded` until the thread is there, and `trailgrep_intake_flusher_running`
+on the metrics page is 0. A line is written to storage once,
 also when storing it is asked for from two sides at the same moment. When storage is
 slow, or the connection is paused, the buffer fills and then:
 
 - a UDP listener drops what arrives and counts it under `buffer_full`, because UDP has
   no way to tell a sender to wait;
 - a TCP or TLS listener stops reading from its connections until there is room. The
-  sender's own queue fills and it slows down. Nothing is dropped.
+  sender's own queue fills and it slows down. Nothing is dropped. A connection waits
+  for room for the line it holds, whether the buffer is full by its number of lines or
+  by its bytes, and it uses no processor time while it waits.
 
 So use TCP or TLS where losing lines matters.
 

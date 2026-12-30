@@ -121,10 +121,15 @@ def _folders_to_come(url: str) -> List[str]:
 def _default_engine_probe(url: str, provider: Optional[str] = None) -> Any:
     """`(reachable, detail)` for the engine at `url`. An engine that keeps a folder is
     asked whether it can make and write it; a folder that was made to find that out is
-    taken away again, so that a check leaves nothing behind."""
+    taken away again, so that a check leaves nothing behind. The engine is waited for no
+    longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`: one that hangs is not reachable."""
+    from trailgrep.health import probe
     made = _folders_to_come(url)
     try:
-        alive = _default_engine(url, provider).health()
+        alive = probe.alone("cli-engine", lambda: _default_engine(url, provider).health(),
+                            probe.ENGINE_SECONDS, "its health check")
+    except probe.Unfinished as err:
+        return False, "no answer from %s: %s" % (url, err)
     except Exception as err:  # noqa: BLE001 - a probe reports, it never raises
         return False, "%s: %s" % (type(err).__name__, err)
     finally:

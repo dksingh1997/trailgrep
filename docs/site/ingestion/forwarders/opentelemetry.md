@@ -193,7 +193,8 @@ what to change.
 
 One record is rejected on its own, and the rest of the request stored, when it is
 larger than 1 MB as an event, when a value nests more than 32 levels deep, when it has
-nothing in it, or, in JSON, when a field has the wrong type.
+nothing in it, or, in JSON, when a field has the wrong type. A JSON request that nests
+more than 512 levels deep as a whole is refused with 400.
 
 The Collector retries 429 and 503 and drops a batch on the other errors, so a 400 or a
 401 shows up in its own log as a permanent error with the message from this table.

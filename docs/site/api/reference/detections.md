@@ -622,7 +622,7 @@ curl \
 
 ## GET /v1/alerts/sla
 
-The response targets in force, per severity, and the defaults.
+The response targets in force, per severity, and the defaults. `version` is the version of the stored setting (0: nothing is stored), for the `PUT` that follows.
 
 - Permission: `alerts:read`.
 
@@ -634,7 +634,7 @@ curl \
 
 ## PUT /v1/alerts/sla
 
-Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`. What is not named keeps its default; `null` for a severity or a target means none. The value is checked before it is stored (the setting `alert_sla`).
+Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`. What is not named keeps its default; `null` for a severity or a target means none. The value is checked before it is stored (the setting `alert_sla`). With `version` (the one `GET` gave) the targets are stored only while the setting is still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored. Without `version` they replace whatever is there.
 
 - Permission: `settings:write`.
 - Audit action: `alert_sla.update`.
@@ -642,6 +642,7 @@ Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`
 | Parameter | In | Type | Notes |
 |---|---|---|---|
 | `value` | body | JSON | Read by the handler |
+| `version` | body | JSON | Read by the handler |
 
 ```bash
 curl \

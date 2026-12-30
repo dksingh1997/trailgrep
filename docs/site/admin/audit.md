@@ -258,6 +258,18 @@ first page whether or not it is indexed yet.
 - A query of `_index=_audit` reads the index only. It shows an event once the background
   task has moved it.
 
+The Audit log page under Settings reads this route and follows it the same way:
+
+- It shows the newest 100 entries that match. While it has fewer, it follows `next` by
+  itself, also from a page that holds no entry, for at most 40 requests.
+- While the server says `truncated`, the page says that it shows a part, for example
+  "The 100 newest entries are shown", and **Show older entries** reads the 100 after
+  them. There is no upper limit to how far back this goes.
+- When no entry was found within those requests, the page says "No entry found so far"
+  and offers **Look further back**. It does not say that nothing was recorded.
+- When an answer says `truncated` and carries no `next`, the page says that older
+  entries are not shown and that the period or the filters must be narrowed.
+
 ## What is not recorded here
 
 - Reads of records. Listing rules or opening a dashboard leaves no event in the store.
