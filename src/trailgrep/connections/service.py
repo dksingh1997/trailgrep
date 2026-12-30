@@ -219,6 +219,34 @@ class ConnectionsService(object):
                           ) -> Dict[str, Any]:
         return lifecycle.delete(self, connection_id, body, actor)
 
+    def drop_gone(self, connection_id: str) -> bool:
+        """Remove the runtime state of a connection that is not in the store any more.
+        True when there was no such connection and its state was removed.
+
+        Deleting a connection takes its runtime state away with it. A run of it that
+        is under way then, in this process or in the one that holds the lease, goes
+        on to its end and writes what every run writes: where it is, its hour, the
+        files that still wait. That would stay for ever, and the files with it, which
+        the retention of landed objects spares for as long as they are listed. So a
+        run that was told to drop what it holds removes it at its end
+        (`Worker._done`), and the tick removes it for every connection the worker
+        kept something for and that the store does not hold any more.
+
+        An id is given out once. A connection that the worker ran and that is not in
+        the store was therefore deleted, and one that is in the store keeps its
+        state. Never raises: the run and the tick go on, and the log says what stays.
+        """
+        try:
+            if self.store.find("connections", connection_id) is not None:
+                return False
+            self.state.delete(connection_id)
+            return True
+        except Exception as err:  # noqa: BLE001 - tidying up must not stop a tick
+            self.app.log("connections: what the last run of the deleted connection %s "
+                         "wrote could not be removed and stays in the runtime state: "
+                         "%s: %s" % (connection_id, type(err).__name__, err))
+            return False
+
     def health(self, connection_id: str) -> Dict[str, Any]:
         return monitor.view(self, manager.get_record(self, connection_id))
 
@@ -320,7 +348,7 @@ class ConnectionsService(object):
         count = 0
         for backfill_id in pending:
             if not threaded:
-                if backfills.run(self, backfill_id) is not None:
+                if self._run_backfill(backfill_id) is not None:
                     count += 1
                 continue
             with self._lock:
@@ -331,7 +359,7 @@ class ConnectionsService(object):
                 self._backfill_threads = alive
                 if backfill_id in alive or len(alive) >= BACKFILL_THREADS:
                     continue
-                thread = threading.Thread(target=backfills.run, args=(self, backfill_id),
+                thread = threading.Thread(target=self._run_backfill, args=(backfill_id,),
                                           name="trailgrep-backfill-" + backfill_id, daemon=True)
                 try:
                     # Under the lock, and kept only once it runs: `stop` joins what it
@@ -351,6 +379,42 @@ class ConnectionsService(object):
                 break
             count += 1
         return count
+
+    def _run_backfill(self, backfill_id: str) -> Optional[str]:
+        """Run one backfill (`backfills.run`): its final status, or None when there
+        was nothing to do.
+
+        A backfill is deleted with its connection or its index rule, also while it
+        runs. It is told to stop, and when it has stopped it has no record to write
+        its end into: the worker fails on the record that is gone. That is how such
+        a backfill ends, and no error of the tick. What it wrote after the delete is
+        removed: its progress, and for a connection that is gone the hours and the
+        refused records it counted for it (`drop_gone`). The answer is `deleted`.
+        Any other failure is raised as before.
+        """
+        record = self.store.find("backfills", backfill_id)
+        connection_id = record.body.get("connection_id") if record is not None else None
+        try:
+            return backfills.run(self, backfill_id)
+        except Exception as err:  # noqa: BLE001 - raised again unless the record is gone
+            try:
+                gone = self.store.find("backfills", backfill_id) is None
+            except Exception:  # noqa: BLE001 - the store cannot say: the first error
+                gone = False
+            if not gone:
+                raise
+            self.app.log("connections: the backfill %s was deleted while it ran, with "
+                         "its connection or its index rule. It stopped (%s); the events "
+                         "it had indexed stay." % (backfill_id, type(err).__name__))
+            try:
+                self.state.delete_backfill(backfill_id)
+            except Exception as failed:  # noqa: BLE001 - tidying up; the tick goes on
+                self.app.log("connections: the progress of the deleted backfill %s could "
+                             "not be removed and stays in the runtime state: %s: %s"
+                             % (backfill_id, type(failed).__name__, failed))
+            if connection_id:
+                self.drop_gone(connection_id)
+            return "deleted"
 
     # -- the tick ------------------------------------------------------------------------
 
@@ -495,6 +559,9 @@ class ConnectionsService(object):
                 skipped += 1
         for gone in [key for key in list(self.worker._lives) if key not in seen]:
             self.worker.forget(gone)
+            # Deleted, by another process or while a run was queued: what its last
+            # run wrote after that. A run that still goes on does this at its end.
+            self.drop_gone(gone)
         ran_backfills = self._run_backfills(threaded)
         changes = 0
         if now >= self._next_monitor:

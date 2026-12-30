@@ -508,6 +508,15 @@ Deleting a connection keeps the events:
 }
 ```
 
+What Trailgrep kept for the runs of the connection goes with it: where it was, its
+hourly counts, its rejected records and the list of buffer files that still waited to be
+indexed. A run or a backfill that is under way at that moment still writes these as it
+ends, so they are removed a second time when it has ended. When another Trailgrep
+process was running the connection, that process removes them at its next tick, ten
+seconds later. A backfill that is deleted with its connection, or with its index rule,
+stops after the objects its workers are reading, and the server log says that it was
+deleted while it ran.
+
 Every list (`GET /v1/sources`, `GET /v1/connections`, `GET /v1/backfills`) answers
 `{"items": [...], "next": ..., "total": ...}`.
 

@@ -343,6 +343,10 @@ and the id of the active one.
 `DELETE /v1/backfills/{id}` cancels. A backfill that has not started is cancelled at
 once. A running one stops after the objects its workers are reading.
 
+Deleting a connection or an index rule deletes its backfills with it. One that is
+running then stops in the same way, and nothing of its progress is kept. The server log
+has one line for it: `the backfill bf_... was deleted while it ran`.
+
 A backfill fails as a whole when the search engine refuses events or the bucket cannot be
 listed. Fix the cause, then start a new backfill of the same rule. Files that are done
 are skipped, and a file that was partly indexed resumes after the last event the engine

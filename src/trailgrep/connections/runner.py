@@ -262,7 +262,8 @@ class Worker(object):
     def _done(self, connection_id: str, live: Live) -> None:
         """The end of a run: give the connection free, and first drop what `forget` had
         to leave to the run. Under the guard, so that a `forget` either finds the run
-        still there or finds the connection free."""
+        still there or finds the connection free. A connection that was deleted
+        during the run has its state removed again, with what the run wrote since."""
         with self._guard:
             if not live.stale:
                 live.lock.release()
@@ -275,6 +276,7 @@ class Worker(object):
                 if self._lives.get(connection_id) is live:
                     del self._lives[connection_id]
                 live.lock.release()
+        self.svc.drop_gone(connection_id)
 
     def close(self) -> None:
         for connection_id in list(self._lives):
