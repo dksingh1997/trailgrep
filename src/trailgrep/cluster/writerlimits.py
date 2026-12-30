@@ -41,12 +41,14 @@ def reserve() -> int:
     return _number(MIN_FREE, 128 << 20, 0, 1 << 50)
 
 
-def check_index() -> bool:
-    """Whether the holder of a part that the job has nothing written down about asks
+def check_index() -> int:
+    """When the holder of a part that the job has nothing written down about asks
     the index for events of its files before it reads them
-    (`ingestnode.Claimer._not_in_index`). 1, the default: it asks, and ingests
-    nothing of a part whose files the index already holds. 0: it does not ask."""
-    return _number(CHECK_INDEX, 1, 0, 1) == 1
+    (`ingestnode.Claimer._not_in_index`), and ingests nothing of a part whose files
+    the index already holds. 0: never. 1, the default: where the records the job
+    keeps with its index cannot tell (`Claimer._records_tell`). 2: always, which
+    also stops a second job over files the index holds."""
+    return _number(CHECK_INDEX, 1, 0, 2)
 
 
 def check_files() -> int:

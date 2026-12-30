@@ -370,6 +370,7 @@ def as_the_release_before(tmp_path):
     chunks = tmp_path / "chunks"
     root = chunks / "_ingest" / JOB
     job = json.loads((root / "job.json").read_text(encoding="utf-8"))
+    job.pop("records", None)        # it did not say that its parts keep records
     (root / "job.json").write_text(json.dumps(dict(job, v=2), sort_keys=True),
                                    encoding="utf-8")
     for path in sorted((root / "parts").iterdir()):
@@ -1283,15 +1284,11 @@ def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure
     assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
 
 
-def test_forget_clears_only_its_jobs_index_progress(tmp_path, monkeypatch):
+def test_forget_clears_only_its_jobs_index_progress(tmp_path):
     wanted = fill(tmp_path, objects=1, per_object=3)
     first, second = one_part(tmp_path), one_part(tmp_path, job=JOB + ".other")
     assert run(first)["ok"]
-    # A second job over files the index holds is refused unless it is told not to
-    # ask (tests/cluster/test_cluster_ingest_restore.py): here it is told.
-    monkeypatch.setenv("TRAILGREP_INGEST_CHECK_INDEX", "0")
     assert run(second)["ok"]
-    monkeypatch.delenv("TRAILGREP_INGEST_CHECK_INDEX")
     assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 2
     assert ingestnode.forget_job(first)["states"] == 1
     assert not list((tmp_path / "chunks" / "_ingest" / JOB).rglob("*.checkpoint.*"))

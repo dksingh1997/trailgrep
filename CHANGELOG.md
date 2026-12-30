@@ -59,10 +59,15 @@ First public version. Everything below is new.
   it, a job on an index without receipts, and a job on another engine. Such a job
   used to read every file again and store every event twice. The message names one
   of the files and the ways on: put the folder back, or start over with `--forget`.
-  A second job over files that another job has ingested into the same index is
-  refused in the same way. `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question
-  out, and `TRAILGREP_INGEST_CHECK_FILES` (1000, from 1 to 10000) is how many file
-  names one question holds. A value that cannot be read stops the node when it
+  The question searches every segment for each name, so it is asked only where
+  nothing else can tell: a job that this release started on an index with receipts
+  is refused by its records with the index and is not asked about. With
+  `TRAILGREP_INGEST_CHECK_INDEX=2` a node asks always, which also refuses a second
+  job over files that another job has ingested into the same index and sees the
+  one loss the default does not: the whole folder of a job of an earlier release
+  on an index with receipts. `0` leaves the question out, and
+  `TRAILGREP_INGEST_CHECK_FILES` (1000, from 1 to 10000) is how many file names
+  one question holds. A value that cannot be read stops the node when it
   starts.
 - A merge that fails no longer fails the request that set it off. The built-in engine
   tidies an index after a request has stored its events: it merges small segments,

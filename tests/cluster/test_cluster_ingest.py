@@ -797,7 +797,7 @@ def test_an_object_that_cannot_be_read_is_tried_three_times(tmp_path):
 # --------------------------------------------------------------------------- the job
 
 
-def test_every_node_of_a_job_has_to_have_its_settings(tmp_path, monkeypatch):
+def test_every_node_of_a_job_has_to_have_its_settings(tmp_path):
     fill(tmp_path, objects=2)
     assert Claimer(settings_of(tmp_path), threading.Event()).run()["ok"]
     for change, word in (({"partitions": 16}, "partitions"),
@@ -806,15 +806,9 @@ def test_every_node_of_a_job_has_to_have_its_settings(tmp_path, monkeypatch):
         report = Claimer(settings_of(tmp_path, **change), threading.Event()).run()
         assert report["ok"] is False and report["events"] == 0
         assert "another %s" % word in report["errors"][0] and "--job" in report["errors"][0]
-    # Under another name it is another job, with its own state. The index holds the
-    # events of its files, so it ingests them only when it is told not to ask (and
-    # the events are there twice): tests/cluster/test_cluster_ingest_restore.py.
-    second = settings_of(tmp_path, partitions=16, job="second")
-    report = Claimer(second, threading.Event()).run()
-    assert report["ok"] is False and report["objects"] == 0
-    assert "already holds" in report["errors"][0]
-    monkeypatch.setenv("TRAILGREP_INGEST_CHECK_INDEX", "0")
-    report = Claimer(second, threading.Event()).run()
+    # Under another name it is another job, with its own state (and the events twice).
+    report = Claimer(settings_of(tmp_path, partitions=16, job="second"),
+                     threading.Event()).run()
     assert report["ok"] is True and report["objects"] == 2
 
 

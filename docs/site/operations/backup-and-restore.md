@@ -367,7 +367,10 @@ the case for a job of an earlier release whose progress is lost before a writer
 of this release has started on it once, for a job on an index without receipts
 and for a job on another engine. A writer therefore asks the index before it
 reads the first file of a part it has nothing written down about, and stops with
-`StaleJob` when the index already holds events of the part's files.
+`StaleJob` when the index already holds events of the part's files. After the
+whole folder of a job of an earlier release was lost, start the nodes once with
+`TRAILGREP_INGEST_CHECK_INDEX=2`: nothing is left that says the job is an older
+one, and the default asks only where it can see that.
 [Several machines](several-machines.md) has the message and the ways on. The
 question does not see a part whose progress was put back from an older copy and
 still names some of its files. Keep the independent inventory and verify it

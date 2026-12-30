@@ -265,7 +265,7 @@ Set the following environment variables before starting the writer.
 | `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
 | `TRAILGREP_MERGE_MEMORY_FACTOR` | 6 | How many times the bytes it reads an automatic merge is taken to need in memory, from 0 to 1024. A merge reads no more segments than fit in what the writer may still use below `TRAILGREP_PRESSURE_MEMORY_PERCENT` of its memory limit, and several smaller merges are made where more have gathered. The segment count above does not override it. Zero sizes no merge by memory |
 | `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input, and take it from the engine's cache of the bucket when that holds enough. Zero disables the fixed reserve only |
-| `TRAILGREP_INGEST_CHECK_INDEX` | 1 | Whether a worker asks the index for events of the files of a part before it reads the first of them, when the job has nothing written down about that part. `1` asks, and the node ingests nothing more when the index already holds such events. `0` leaves the question out. Any other value stops the node when it starts. See "A part with nothing written down" below |
+| `TRAILGREP_INGEST_CHECK_INDEX` | 1 | When a worker asks the index for events of the files of a part before it reads the first of them, if the job has nothing written down about that part. The node ingests nothing more when the index already holds such events. `0` never asks. `1` asks where the records a job keeps with its index cannot tell: on another engine than the built-in one, on an index without receipts, and for a job that an earlier release started. `2` asks always. Any other value stops the node when it starts. See "A part with nothing written down" below |
 | `TRAILGREP_INGEST_CHECK_FILES` | 1000 | File names in one such question, from 1 to 10000 |
 | `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |
 | `TRAILGREP_METRICS_TOKEN` | Unset | A dedicated bearer token of at least 16 printable ASCII characters. When unset, the writer refuses metrics requests |
@@ -419,6 +419,19 @@ There are three ways on.
 - Start the nodes with `TRAILGREP_INGEST_CHECK_INDEX=0`. No worker asks, and a part
   with nothing written down is read from its start. This is for a second job that is
   meant to ingest files which another job has ingested into the same index.
+
+The question is asked only where nothing else can tell. A job that this release
+started on an index of the built-in engine with receipts keeps a record of every part
+with the index, and that record refuses a part whose state is gone: such a job is not
+asked about, and a second job of another name over the same files ingests them. The
+question is asked on another engine, on an index without receipts, and for a job that
+an earlier release started or whose `job.json` was lost. It searches every segment of
+the index for each name, about a third of a millisecond of processor time for one name
+and one segment, which is hours for a new source of 100,000 files on an index of
+several thousand segments. `TRAILGREP_INGEST_CHECK_INDEX=2` asks always, and then
+also stops a second job over files the index holds. Use it for the first start after
+the whole folder of a job of an earlier release was lost: nothing is left then that
+says the job is an older one, and the default does not ask.
 
 When the index holds nothing of the files, the worker writes the first checkpoint of
 the part before it sends its first request. From then on the part has something

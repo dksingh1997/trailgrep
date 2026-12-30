@@ -307,7 +307,14 @@ or none, fails the pass as any error does. `forget_job` writes
 next `job.json` keeps it as `forgotten`, and the question then counts only events
 whose `_ingest_time` is at least the first whole second that is more than the allowed
 difference of two clocks (5 s) after it: the earlier ones are ingested again on
-purpose. `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out; a name of 255
+purpose. `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out, and 2 asks
+always. With 1, the default, a part is not asked about when the records tell
+(`Claimer._records_tell`): the job was started by this release in a folder that held
+no state (`"records": true` in `job.json`) and its chunk index has gone by receipts
+since it was created. A question searches every segment for each name, so it is
+asked only there where nothing else can tell. The default does not see the whole
+folder of an older job that is lost before this release opened it, on an index with
+receipts: the next `job.json` is that of a new job. A name of 255
 bytes or more, which no engine holds as one word, is not asked about. A node that
 is told to stop while it asks writes nothing and leaves the part as it found it.
 Not covered: a part of an earlier release, of an index without receipts or of

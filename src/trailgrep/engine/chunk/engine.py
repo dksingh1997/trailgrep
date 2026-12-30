@@ -44,7 +44,7 @@ from . import fanout, maintain, remote, search
 from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
 from .rows import row_time
 from .segment import KIND_BITS, ChunkInfo, Segment
-from .store import COMMITS, Formats, IndexFolder, META_FILE, uid_of
+from .store import COMMITS, Formats, IndexFolder, META_FILE, by_receipt, uid_of
 
 __all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS",
            "MAINTENANCE_VARIABLE", "MAINTENANCE_FAILURES", "background_maintenance"]
@@ -585,6 +585,12 @@ class ChunkEngine(object):
             view = self.bucket.viewing()
             if view is not None:
                 view.names = None
+
+    def index_receipts(self, name: str) -> bool:
+        """Whether the index has gone by receipts since it was created (`"commits": 2`
+        in its settings): a segment of new events is part of it only from its receipt
+        on. A 404 `EngineError` when the index does not exist."""
+        return by_receipt(self._meta(name))
 
     def index_caps(self, name: str) -> IndexCaps:
         """Every index answers every query form by itself, whatever profile it was made

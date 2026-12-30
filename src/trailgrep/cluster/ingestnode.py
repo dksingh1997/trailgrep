@@ -1084,6 +1084,11 @@ class Claimer(object):
         #: `job.json`; None: never. The events the index held by then are ingested
         #: again on purpose (`_not_in_index`).
         self.forgotten: Optional[float] = None
+        #: Whether `job.json` says that the job was started by a release whose parts
+        #: keep a record with the index, in a folder that held nothing of a job
+        #: (`records`, written by `_agree`). False for a job of an earlier release
+        #: and for one whose `job.json` was lost: those are asked about.
+        self.recorded = False
 
     # -- opening ---------------------------------------------------------------------
 
@@ -1245,9 +1250,12 @@ class Claimer(object):
         question holds `TRAILGREP_INGEST_CHECK_FILES` names. After `forget_job` only
         events ingested after the forgetting count (`_second_after`). A name of 255
         bytes or more is in no engine's index as a whole, and is not asked about.
-        `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out. An engine without
-        `search` cannot be asked and is trusted, as one without `index_uid` is."""
-        if not writerlimits.check_index():
+        `TRAILGREP_INGEST_CHECK_INDEX=0` leaves the question out, 1 (the default)
+        asks only where the records cannot tell (`_records_tell`), and 2 asks always.
+        An engine without `search` cannot be asked and is trusted, as one without
+        `index_uid` is."""
+        mode = writerlimits.check_index()
+        if mode == 0 or (mode == 1 and self._records_tell()):
             return True
         search = getattr(self.engine, "search", None)
         if search is None:
@@ -1292,6 +1300,24 @@ class Claimer(object):
                    writerlimits.CHECK_INDEX))
         return True
 
+    def _records_tell(self) -> bool:
+        """Whether the records the job keeps with its index (`IndexProgress`) say all
+        there is to say of what it stored there, so that the index need not be asked.
+
+        They do for a job that this release started (`recorded`) on a chunk index
+        that has gone by receipts since it was created: every part of it that stored
+        an event has a record that names the publication, and a part whose state is
+        gone is refused by it (`_PartState.matches`, `open`). They do not for an
+        engine that keeps none, for an index without receipts, whose records never
+        name a publication, and for a job of a release before the records. One loss
+        is not seen: the whole folder of such an older job, gone before this release
+        opened it, leaves nothing that tells it from a new job
+        (`TRAILGREP_INGEST_CHECK_INDEX=2` asks all the same)."""
+        if self.index_progress is None or not self.recorded:
+            return False
+        receipts = getattr(self.engine, "index_receipts", None)
+        return bool(receipts is not None and receipts(self.rule.index))
+
     def _same(self, found: Dict[str, Any], name: str, value: Any) -> None:
         if found.get(name) != value:
             raise ValueError(
@@ -1332,6 +1358,10 @@ class Claimer(object):
             forgotten = _moment(self._read_forgotten())
             if forgotten is not None:
                 new["forgotten"] = forgotten
+            if not self._has_progress():
+                # Nothing of a job is in the folder: every part of this one that
+                # stores an event has its record with the index from the start.
+                new["records"] = True
             body = json.dumps(new, sort_keys=True).encode("utf-8")
             made = put_if_absent(self.state_store, key, body)
             if made is None and not self.state_store.exists(key):
@@ -1352,6 +1382,7 @@ class Claimer(object):
             raise StaleJob(self._stale("is not the one the job has ingested into"))
         self.epoch = str(found.get("epoch") or "")
         self.forgotten = _moment(found.get("forgotten"))
+        self.recorded = found.get("records") is True
         # What a job of version 1 did not know, and the index of a job that has
         # ingested nothing yet, are written down now.
         known = dict(found, v=STATE_VERSION)

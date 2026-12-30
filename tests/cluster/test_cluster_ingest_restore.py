@@ -81,12 +81,17 @@ def ingested_at(monkeypatch, when):
 
 
 @pytest.mark.parametrize("damage", ["whole_job_store", "parts", "job"])
-def test_a_job_of_the_release_before_that_lost_its_progress_is_not_a_new_job(tmp_path, damage):
+def test_a_job_of_the_release_before_that_lost_its_progress_is_not_a_new_job(
+        tmp_path, monkeypatch, damage):
     """Never: the events of a job that the release before ingested stored twice,
     because what it wrote down was lost before this release first opened it.
 
     Nothing with the index says that such a job wrote into it. The index itself
-    does: it holds events of the files."""
+    does: it holds events of the files. What is left of the job says that it is an
+    older one (`job.json`, or state without it), and the node asks. With the whole
+    folder gone nothing says so, and only a node that always asks (2) refuses."""
+    if damage == "whole_job_store":
+        monkeypatch.setenv(SWITCH, "2")
     wanted = fill(tmp_path, objects=4, per_object=BATCH)
     settings = settings_of(tmp_path, partitions=2)
     assert run(settings)["events"] == len(wanted)
@@ -168,9 +173,10 @@ def test_a_job_folder_from_before_some_parts_were_started_is_refused(tmp_path):
 # ------------------------------------------------------------------- the ways out
 
 
-def test_the_job_goes_on_when_what_it_wrote_down_is_put_back(tmp_path):
+def test_the_job_goes_on_when_what_it_wrote_down_is_put_back(tmp_path, monkeypatch):
     """The refusal changes nothing that the way back needs: with the folder of the
     job as it was, the nodes go on, every event once."""
+    monkeypatch.setenv(SWITCH, "2")     # the whole folder is lost: see above
     wanted = fill(tmp_path, objects=4, per_object=BATCH)
     settings = settings_of(tmp_path, partitions=2)
     assert run(settings)["events"] == len(wanted)
@@ -225,15 +231,25 @@ def test_forgetting_the_job_is_the_way_to_ingest_again_all_the_same(tmp_path, mo
     assert numbers(engine) == sorted(wanted * 2)
 
 
+@pytest.mark.parametrize("switch", ["0", "1"])
 @pytest.mark.parametrize("damage", ["whole_job_store", "parts", "job"])
-def test_a_job_of_this_release_that_lost_its_progress_can_be_forgotten(tmp_path, damage):
-    """The refusal of a job that keeps records with its index says how to start
-    over, and that way works whatever is left of the job."""
+def test_a_job_of_this_release_that_lost_its_progress_can_be_forgotten(
+        tmp_path, monkeypatch, damage, switch):
+    """A job of this release on an index with receipts is refused by the records it
+    keeps with the index, whatever it lost, without a question to the index (also
+    with the question switched off). The refusal says how to start over, and that
+    way works whatever is left of the job."""
+    monkeypatch.setenv(SWITCH, switch)
     wanted = fill(tmp_path, objects=4, per_object=BATCH)
     settings = settings_of(tmp_path, partitions=2)
     assert run(settings)["events"] == len(wanted)
     lose(tmp_path / "chunks" / "_ingest" / JOB, damage)
-    said = refused(run(settings), "StaleJob", "restore")
+    engine = Listening(engine_of(tmp_path))
+    try:
+        said = refused(run(settings, engine), "StaleJob", "restore")
+    finally:
+        engine.close()
+    assert engine.asked == [] and sequences(tmp_path) == wanted
     if damage != "parts":
         assert "--forget" in said and "stored a second time" in said
     ingestnode.forget_job(settings)
@@ -247,6 +263,7 @@ def test_a_job_of_another_name_over_the_same_files_has_to_be_told(tmp_path, monk
     """A second job over files the index holds is what a job with lost progress looks
     like. It ingests them when it is told to: forgotten once, or started without the
     question."""
+    monkeypatch.setenv(SWITCH, "2")     # under the default it ingests: see below
     wanted = fill(tmp_path, objects=2, per_object=BATCH)
     assert run(one_part(tmp_path))["ok"]
     second, third = one_part(tmp_path, job="second"), one_part(tmp_path, job="third")
@@ -258,16 +275,34 @@ def test_a_job_of_another_name_over_the_same_files_has_to_be_told(tmp_path, monk
     assert run(third)["events"] == len(wanted)
     assert sequences(tmp_path) == sorted(wanted * 3)
     # Asked or not, the part now has its checkpoint: it is not asked about again.
-    monkeypatch.setenv(SWITCH, "1")
+    monkeypatch.setenv(SWITCH, "2")
     assert run(third)["ok"] is True
+
+
+def test_by_default_a_job_on_an_index_with_receipts_asks_nothing(tmp_path):
+    """The records such a job keeps with its index tell what it stored: a new job
+    is not asked about, and neither is a second job of another name over files the
+    index holds, which ingests them as it always did."""
+    wanted = fill(tmp_path, objects=4, per_object=BATCH)
+    engine = Listening(engine_of(tmp_path))
+    try:
+        for job, partitions in ((JOB, 2), ("second", 4)):
+            report = run(settings_of(tmp_path, job=job, partitions=partitions), engine)
+            assert report["ok"] is True and report["events"] == len(wanted), report
+    finally:
+        engine.close()
+    assert engine.asked == [], "not one search"
+    assert sequences(tmp_path) == sorted(wanted * 2)
 
 
 # -------------------------------------------------------------- a job that is new
 
 
-def test_a_new_job_starts_on_an_index_that_holds_other_files(tmp_path):
+def test_a_new_job_starts_on_an_index_that_holds_other_files(tmp_path, monkeypatch):
     """Only the files of the part count: an index that other jobs fill does not stop
-    a job whose files it does not hold."""
+    a job whose files it does not hold. A node that always asks (2) asks on an
+    index with receipts too."""
+    monkeypatch.setenv(SWITCH, "2")
     wanted = fill(tmp_path, objects=10, per_object=BATCH)
     first = settings_of(tmp_path, job="first", rule=dict(RULE, prefix="trail/2026/12/00/"))
     assert run(first)["events"] == 2 * BATCH
@@ -475,7 +510,7 @@ def test_a_name_no_index_holds_as_a_whole_is_not_asked_about(tmp_path):
 # ----------------------------------------------------------------- the settings
 
 
-@pytest.mark.parametrize("name, value", [(SWITCH, "2"), (SWITCH, "-1"), (SWITCH, "yes"),
+@pytest.mark.parametrize("name, value", [(SWITCH, "3"), (SWITCH, "-1"), (SWITCH, "yes"),
                                          (NAMES, "0"), (NAMES, "10001"), (NAMES, "many")])
 def test_a_setting_that_cannot_be_read_stops_the_node_before_it_does_anything(
         tmp_path, monkeypatch, name, value):
