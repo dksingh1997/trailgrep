@@ -340,6 +340,16 @@ class RuleBook(object):
                 if was == "active" and rule.status == "paused":
                     raise ApiError.forbidden("Pausing an active rule needs the permission "
                                              "rules:promote.", needs=["rules:promote"])
+                if rule.status == "staging" and was != "staging":
+                    # A rule in staging may be deleted by this caller, an active or a
+                    # paused one may not. So taking a rule out of those is not a status
+                    # this caller can ask for. Only a change to what an active rule
+                    # detects brings it to staging, and that is said in the answer.
+                    if not (was == "active" and logic):
+                        raise ApiError.forbidden(
+                            "Sending a rule that is %s back to staging needs the "
+                            "permission rules:promote." % was, needs=["rules:promote"])
+                    notes.append(DEMOTED_NOTE)
                 if rule.status == "active" and (was != "active" or logic):
                     rule = validate_rule(dict(rule.to_dict(), status="staging"))
                     notes.append(DEMOTED_NOTE if was == "active" else STAGING_NOTE)

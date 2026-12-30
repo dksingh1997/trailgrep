@@ -74,6 +74,7 @@ These hold whoever makes the change: the web app, the API or a sync.
 | Change what an active rule detects or where it alerts | Goes back to `staging`, with a note | Keeps the status in the file |
 | Promote a rule | Refused with 403 | Allowed when the rule's inline tests pass |
 | Pause an active rule | Refused with 403 | Allowed |
+| Send an active or paused rule to `staging` without changing what it detects | Refused with 403 | Allowed |
 | Add an exception to an active rule | Refused with 403 | Allowed |
 | Add an exception to a rule in staging or paused | Allowed | Allowed |
 | Remove an exception | Allowed | Allowed |
@@ -87,6 +88,12 @@ These hold whoever makes the change: the web app, the API or a sync.
 ones that only describe it: `name`, `description`, `tags`, `references`, `author`,
 `license`, `tests`, `origin`, `false_positives`, `data_sources`, `investigation`,
 `response`, `pack` and `version`.
+
+A caller with `rules:write` only cannot send an active or a paused rule to `staging` by
+asking for that status: the request is refused with 403, as pausing is. Otherwise the
+rule would become one that the same caller may delete. An active rule goes to `staging`
+for such a caller only when the request changes what it detects, and the answer then
+carries the note.
 
 ### A change sends an active rule back
 
