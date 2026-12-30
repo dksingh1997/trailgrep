@@ -452,17 +452,28 @@ class Journal(object):
                 self._seen(conn, owner, now)
         return [body for body in (_body(text[0]) for text in texts) if body], total
 
-    def free(self, seqs: Sequence[int]) -> int:
-        """Give rows back by number: whoever claims next takes them."""
+    def alerts(self, batch: str) -> List[Dict[str, Any]]:
+        """Every alert of a batch, oldest first, whoever holds it: for the one that
+        records what became of the batch and so of each alert in it."""
+        with self._changing() as conn:
+            texts = conn.execute("SELECT body FROM detect_held WHERE batch = ? ORDER BY seq",
+                                 (str(batch),)).fetchall()
+        return [body for body in (_body(text[0]) for text in texts) if body]
+
+    def free(self, seqs: Sequence[int], owner: Optional[Claimant] = None) -> int:
+        """Give rows back by number: whoever claims next takes them. With `owner`, only
+        the ones that are still that claimant's: a row another one took over meanwhile
+        stays with it."""
         wanted = [int(seq) for seq in seqs]
         changed = 0
         if not wanted:
             return 0
+        who, names = (" AND owner = ?", [owner.name]) if owner is not None else ("", [])
         with self._changing() as conn:
             for part in _parts(wanted):
                 changed += conn.execute(
-                    "UPDATE detect_held SET owner = NULL WHERE seq IN (%s)"
-                    % ",".join("?" * len(part)), part).rowcount
+                    "UPDATE detect_held SET owner = NULL WHERE seq IN (%s)%s"
+                    % (",".join("?" * len(part)), who), part + names).rowcount
         return int(changed)
 
     def release(self, owner: Claimant, whole: bool = True, busy: Optional[int] = None) -> int:
@@ -518,6 +529,23 @@ class Journal(object):
                     "DELETE FROM detect_held WHERE kind IN (?, ?) AND sink_id = ?",
                     (DIGEST, SUMMARY, str(sink_id)))
             return int(found.rowcount)
+
+    def end(self, sink_id: str, owner: Optional[Claimant] = None) -> List[Dict[str, Any]]:
+        """A sink is gone: remove what is held for its digest and its summary, and
+        return the rows that were removed, oldest first, as `rows` gives them. With
+        `owner` only that claimant's rows: what another one holds is that one's to
+        account for. Called inside a transaction of the caller, the removal is kept or
+        undone together with what the caller writes there, which is a record for every
+        alert that will now not be sent."""
+        who, names = (" AND owner = ?", [owner.name]) if owner is not None else ("", [])
+        with self._changing() as conn:
+            found = conn.execute(
+                "SELECT %s FROM detect_held WHERE kind != ? AND sink_id = ?%s ORDER BY seq"
+                % (_COLUMNS, who), [QUEUED, str(sink_id)] + names).fetchall()
+            for part in _parts([int(row[0]) for row in found]):
+                conn.execute("DELETE FROM detect_held WHERE seq IN (%s)"
+                             % ",".join("?" * len(part)), part)
+        return [self._row(row) for row in found]
 
     # -- looking -------------------------------------------------------------------
 

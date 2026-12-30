@@ -14,6 +14,18 @@
 
 Every attempt, and every decision not to send, produces one log record. Records and
 results never contain a secret.
+
+A caller that stops gives `halt`, which says when its time is over. From then on no
+further attempt is made and no new message is begun: a delivery that was waiting for
+its next attempt ends as `failed` with the reason `shutdown` and the attempts it made,
+and the caller decides what that means (it may have written the alert down, to be sent
+by whoever delivers next).
+
+A caller whose thread must go on whatever happens (a worker's) gives `guard`. What a
+transport, a template or a sink type raises that is no `Exception` (a `SystemExit` from
+a plugin) is then a failed delivery like any other error of theirs, and is not raised.
+Without `guard` it is raised, as an interrupt of the caller is; a digest or a summary
+that was on its way then is kept as it was and goes out with the next flush.
 """
 
 import hashlib
@@ -42,6 +54,9 @@ MAX_HELD = 200          # alerts remembered for a rate-limit summary (the count 
 #: What `DeliveryState.keep` answers for an alert that the sink holds already.
 AGAIN = "again"
 NOT_SINK_FAULT = (400, 413, 422)  # the payload was refused; the sink itself is healthy
+#: What a delivery says that ended because its caller stopped (`halt`).
+STOPPED = "stopped before the next attempt"
+NOT_BEGUN = "stopped before it was sent"
 
 
 @dataclass
@@ -64,6 +79,19 @@ class DeliveryResult(object):
     #: (`DeliveryState.journal`): the journal's name for them. Whoever records this
     #: result settles the batch there, with the record. Not part of `to_dict`.
     batch: Optional[str] = None
+    #: For a digest or a rate-limit summary: which of the two it is (`digest` or
+    #: `summary`), and the alerts it stood for, as they were held. Not part of `to_dict`.
+    kind: Optional[str] = None
+    alerts: Optional[List[Dict[str, Any]]] = None
+    #: A digest or summary that was on its way when its holder gave it up
+    #: (`DeliveryState.give_up`): its alerts were accounted for then, so whoever
+    #: records this result records it only when it was delivered after all.
+    lost: bool = False
+    #: For an alert that filled a digest (`digest_max`): the result of that digest,
+    #: which went out with this alert in it. It is the last of `flushed` as well.
+    #: Whoever records the results records the alert's own first, then this one: what
+    #: became of the digest is said after the alert was said to be held for it.
+    filled: Optional["DeliveryResult"] = None
 
     @property
     def ok(self) -> bool:
@@ -108,6 +136,10 @@ class DeliveryState(object):
         #: Per sink, what was being sent when the process that held it was killed, to
         #: be sent again as it was: a list of `(kind, batch, alerts, how many)`.
         self.interrupted = {}  # type: Dict[str, List[Tuple[Any, ...]]]
+        #: Per sink, the digests and summaries that are on their way at this moment:
+        #: each a dict with `kind`, `batch`, `alerts`, `total` and `lost`. Their alerts
+        #: are in no other list while they are here.
+        self.sending = {}  # type: Dict[str, List[Dict[str, Any]]]
 
     def keep(self, kind: str, sink_id: str, opened_at: float, body: Dict[str, Any]) -> Any:
         """Have the journal write an alert that is about to be held. True when it is
@@ -168,6 +200,18 @@ class DeliveryState(object):
         except Exception:  # asked again at the next flush
             return False
 
+    def give_up(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """The holder stops and cannot wait for what is on its way: every digest and
+        summary that is being sent at this moment, as `(sink id, what is sent)`. Each is
+        marked `lost`, and so is its result when it comes: the caller accounts for its
+        alerts now, and the result is recorded only when it was delivered after all."""
+        with self.lock:
+            found = [(sink_id, flying) for sink_id, waiting in self.sending.items()
+                     for flying in waiting if not flying["lost"]]
+            for _sink_id, flying in found:
+                flying["lost"] = True
+        return found
+
     def breaker_status(self, sink_id: str) -> str:
         """closed | open | half_open, for the status page."""
         breaker = self.breakers.get(sink_id)
@@ -181,9 +225,9 @@ class DeliveryState(object):
         What one sink holds, alerts for its digest or its summary, is not forgotten
         here: nothing would say what became of them, and they would be "queued" for
         ever. Whoever sends from this state settles them. `Deliverer._orphans` records
-        every alert that waited in a digest of a sink that is gone as a failed delivery
-        (`unknown_sink`) and takes it out of the journal, in this process or in the one
-        that holds it."""
+        every alert that waited for the digest or for the summary of a sink that is
+        gone as a failed delivery (`unknown_sink`) and takes it out of the journal, in
+        this process or in the one that holds it."""
         with self.lock:
             if sink_id is not None:
                 self.breakers.pop(sink_id, None)
@@ -191,7 +235,8 @@ class DeliveryState(object):
                 if rate is not None and not rate.get("held_count"):
                     del self.rates[sink_id]
                 return
-            for table in (self.breakers, self.rates, self.digests, self.interrupted):
+            for table in (self.breakers, self.rates, self.digests, self.interrupted,
+                          self.sending):
                 table.clear()
             self.delivered.clear()
             if self.journal is not None:
@@ -408,7 +453,10 @@ class _Run(object):
     """Everything one `deliver` call needs, gathered once."""
 
     def __init__(self, sink: Any, transport: Any, sleep: Any, now: Any, state: Any, log: Any,
-                 rng: Any, resolver: Any, rule: Any, base_url: Optional[str]):
+                 rng: Any, resolver: Any, rule: Any, base_url: Optional[str],
+                 halt: Optional[Callable[[], Any]] = None, guard: bool = False):
+        self.halt = halt
+        self.guard = bool(guard)
         self.sink = sink if isinstance(sink, SinkView) else SinkView(sink)
         self.transport = transport
         self.clock = _Clock(now, sleep)
@@ -420,6 +468,20 @@ class _Run(object):
         self.base_url = base_url or self.sink.app_url
         self.sink_type = None  # type: Optional[SinkType]
         self.config = {}  # type: Dict[str, Any]
+
+    def halted(self) -> bool:
+        """Whether the caller's time is over: no further attempt, no new message."""
+        if not callable(self.halt):
+            return False
+        try:
+            return bool(self.halt())
+        except Exception:  # a broken answer stops nothing
+            return False
+
+    def held(self, err: BaseException) -> bool:
+        """Whether what was raised is dealt with here, as a failed delivery: every
+        `Exception`, and with `guard` anything else as well. What is not, is raised."""
+        return isinstance(err, Exception) or self.guard
 
     def result(self, status: str, detection: Dict[str, Any], action: str, **extra: Any) \
             -> DeliveryResult:
@@ -493,7 +555,9 @@ def _send(run: _Run, detection: Dict[str, Any], action: str, key: str,
     except UrlNotAllowed as err:
         return run.note("failed", detection, action, "url_not_allowed", redactor.text(str(err)),
                         idempotency_key=key)
-    except Exception as err:  # a template, a config value or odd event data
+    except BaseException as err:  # a template, a config value or odd event data
+        if not run.held(err):
+            raise
         message = redactor.text("%s: %s" % (type(err).__name__, err))
         return run.note("failed", detection, action, "build_error", message,
                         idempotency_key=key)
@@ -508,6 +572,7 @@ def _send(run: _Run, detection: Dict[str, Any], action: str, key: str,
     status_code = None  # type: Optional[int]
     retry_after = None  # type: Optional[float]
     reason = None  # type: Optional[str]
+    halted = False
 
     for attempt in range(1, attempts_allowed + 1):
         started = run.clock.now()
@@ -531,7 +596,9 @@ def _send(run: _Run, detection: Dict[str, Any], action: str, key: str,
                 ("timed out" if "timed out" in str(err).lower() or
                  type(err).__name__.lower().endswith("timeout") else type(err).__name__)
             outcome, reason = Outcome(False, True, text), "transport_error"
-        except Exception as err:  # a bug in a transport must not escape or loop
+        except BaseException as err:  # a bug in a transport must not escape or loop
+            if not run.held(err):
+                raise
             outcome, reason = Outcome(False, False, type(err).__name__), "internal_error"
         finished = run.clock.now()
         status_code = response.status if response is not None else None
@@ -573,9 +640,15 @@ def _send(run: _Run, detection: Dict[str, Any], action: str, key: str,
         if outcome.ok or delay is None:
             break
         run.clock.sleep(delay)
+        if run.halted():
+            # The caller stops. The attempts that were made stand; no other follows,
+            # and the sink is not held to account for a delivery that was cut short.
+            halted, reason = True, "shutdown"
+            outcome = Outcome(False, False, "%s: %s" % (STOPPED, outcome.error or "failed"))
+            break
 
-    counts = status_code not in NOT_SINK_FAULT and reason not in ("url_not_allowed",
-                                                                 "internal_error")
+    counts = not halted and status_code not in NOT_SINK_FAULT and reason not in (
+        "url_not_allowed", "internal_error")
     _breaker_record(run, outcome.ok, counts)
     if outcome.ok:
         with run.state.lock:
@@ -668,13 +741,62 @@ def _flush_summary(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
     return _send_summary(run, held, total, batch)
 
 
+def _on_its_way(run: _Run, kind: str, batch: Optional[str], alerts: List[Dict[str, Any]],
+                total: int, message: Dict[str, Any]) -> DeliveryResult:
+    """Send one digest or summary: `message` is what goes out, a bundle or the one
+    alert of a digest. Its alerts are in no list of the state while it is sent, so it
+    is listed there itself (`DeliveryState.sending`) until the send is over: a holder
+    that stops meanwhile finds it. The result names the alerts it stood for, their
+    batch in the journal, and whether the holder gave it up.
+
+    The send can be broken off by something that is no outcome. When the caller is
+    interrupted (what was raised is no `Exception`, and it gave no `guard`), the
+    message goes back to what is to be sent again as it was (`DeliveryState.
+    interrupted`) and the interrupt is raised. Anything else is a failed delivery of
+    the message, which is not sent again: whoever records the result says so of every
+    alert in it."""
+    flying = {"kind": kind, "batch": batch, "alerts": alerts, "total": total, "lost": False}
+    with run.state.lock:
+        run.state.sending.setdefault(run.sink.id, []).append(flying)
+    try:
+        result = _send(run, message, "trigger",
+                       idempotency_key(run.sink.id, message, "trigger"))
+    except BaseException as err:
+        if not run.held(err):
+            with run.state.lock:
+                if not flying["lost"]:
+                    run.state.interrupted.setdefault(run.sink.id, []).append(
+                        (kind, batch, alerts, total))
+            raise
+        result = run.note("failed", message, "trigger", "internal_error", type(err).__name__)
+    finally:
+        with run.state.lock:
+            left = [one for one in run.state.sending.get(run.sink.id) or []
+                    if one is not flying]
+            if left:
+                run.state.sending[run.sink.id] = left
+            else:
+                run.state.sending.pop(run.sink.id, None)
+    result.batch, result.kind, result.alerts = batch, kind, alerts
+    result.lost = bool(flying["lost"])
+    return result
+
+
+#: What a held alert carries for whoever records it and that no message lists: the id
+#: of its alert in Trailgrep.
+PRIVATE = ("alert_id",)
+
+
+def _listed(held: Dict[str, Any]) -> Dict[str, Any]:
+    """An alert that was held back for a summary, as the summary lists it."""
+    return {key: value for key, value in held.items() if key not in PRIVATE}
+
+
 def _send_summary(run: _Run, held: List[Dict[str, Any]], total: int,
                   batch: Optional[str]) -> DeliveryResult:
     """One rate-limit summary. `batch` is the journal's name for the alerts in it."""
-    bundle = _bundle(run, held, "summary", total)
-    result = _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
-    result.batch = batch
-    return result
+    bundle = _bundle(run, [_listed(item) for item in held], "summary", total)
+    return _on_its_way(run, "summary", batch, held, total, bundle)
 
 
 def _rate_limited(run: _Run, detection: Dict[str, Any], summary: bool = True) -> bool:
@@ -705,6 +827,10 @@ def _rate_limited(run: _Run, detection: Dict[str, Any], summary: bool = True) ->
         if not summary:
             return True
         compact = _compact(detection, run.base_url)
+        if detection.get("alert_id"):
+            # Not sent (`PRIVATE`): the records of this alert name it, also the one
+            # that says what became of the summary.
+            compact["alert_id"] = detection["alert_id"]
         # Written before it is counted. When it cannot be written it is counted all the
         # same: sending it would break the limit, and the count is right while the
         # process lives. Such a one is remembered apart (`loose`), because the summary
@@ -750,14 +876,10 @@ def _send_digest(run: _Run, items: List[Dict[str, Any]],
     alerts in the same order give the same message id and so the same idempotency key:
     a digest that is sent again after a kill can be told from a new one."""
     if len(items) == 1:  # one alert needs no digest wrapper
-        result = _send(run, items[0], "trigger",
-                       idempotency_key(run.sink.id, items[0], "trigger"))
-        result.batch = batch
-        return result
+        return _on_its_way(run, "digest", batch, items, 1, items[0])
     bundle = _bundle(run, [_compact(item, run.base_url) for item in items], "digest",
                      len(items), items)
-    result = _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
-    result.batch = batch
+    result = _on_its_way(run, "digest", batch, items, len(items), bundle)
     if result.ok:
         with run.state.lock:
             for item in items:
@@ -772,7 +894,7 @@ def _resume(run: _Run) -> List[DeliveryResult]:
     destination may have accepted it already, and the same alerts give the same
     idempotency key."""
     results = []  # type: List[DeliveryResult]
-    while True:
+    while not run.halted():
         with run.state.lock:
             waiting = run.state.interrupted.get(run.sink.id)
             if not waiting:
@@ -793,6 +915,7 @@ def _resume(run: _Run) -> List[DeliveryResult]:
             results.append(_send_summary(run, items[:MAX_HELD], total, batch))
         else:
             results.append(_send_digest(run, items, batch))
+    return results
 
 
 def _prepare(run: _Run, detection: Dict[str, Any], action: str) -> Optional[DeliveryResult]:
@@ -840,9 +963,14 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
                             idempotency_key=key)
         flushed.extend(_resume(run))
         for flush in (_flush_summary, _flush_digest):
-            done = flush(run)
+            done = None if run.halted() else flush(run)
             if done is not None:
                 flushed.append(done)
+        if run.halted():
+            # The caller's time was over before this alert had its turn: it is not
+            # held, not counted and not sent.
+            return run.note("failed", detection, action, "shutdown", NOT_BEGUN,
+                            idempotency_key=key, flushed=flushed)
         if flushed and _breaker_blocks(run):
             return run.note("circuit_open", detection, action, "circuit_open",
                             idempotency_key=key, flushed=flushed)
@@ -861,12 +989,13 @@ def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> 
                     digest["items"].append(detection)
                     full = len(digest["items"]) >= sink.digest_max
             if held:
-                if full:
-                    done = _flush_digest(run, force=True)
-                    if done is not None:
-                        flushed.append(done)
-                return run.note("queued", detection, action, "digest", idempotency_key=key,
-                                flushed=flushed)
+                filled = _flush_digest(run, force=True) if full else None
+                if filled is not None:
+                    flushed.append(filled)
+                result = run.note("queued", detection, action, "digest",
+                                  idempotency_key=key, flushed=flushed)
+                result.filled = filled
+                return result
             # The journal could not write it. Held in memory only, a kill would lose
             # it, so it is not held: it goes out now, on its own.
         if _rate_limited(run, detection, summary=action == "trigger"):
@@ -899,7 +1028,8 @@ def deliver(detection: Any, sink: Any, transport: Any = None,
             sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
             action: str = "trigger", rule: Any = None, state: Optional[DeliveryState] = None,
             log: Any = None, rng: Optional[Callable[[], float]] = None, resolver: Any = None,
-            base_url: Optional[str] = None, force: bool = False) -> DeliveryResult:
+            base_url: Optional[str] = None, force: bool = False,
+            halt: Optional[Callable[[], Any]] = None, guard: bool = False) -> DeliveryResult:
     """Deliver one detection to one sink. Never raises for a delivery problem.
 
     transport  callable(Request) -> Response. Default: real network, SMTP and sockets.
@@ -914,14 +1044,23 @@ def deliver(detection: Any, sink: Any, transport: Any = None,
     resolver   callable(host, port) -> [addresses], for the DNS part of the URL check.
     base_url   the Trailgrep app URL, for the link back to the alert.
     force      skip routing, digest, rate limit, breaker and duplicate checks.
+    halt       callable() -> true once the caller's time is over (it stops): no further
+               attempt is made then, and the result is `failed` with the reason
+               `shutdown` and the attempts that were made.
+    guard      for a thread that must go on whatever happens: what is raised on the way
+               that is no `Exception` (a `SystemExit` from a transport) is a failed
+               delivery too, and is not raised.
     """
     record, view, wrong = _checked(detection, sink)
-    run = _Run(view, transport, sleep, now, state, log, rng, resolver, rule, base_url)
+    run = _Run(view, transport, sleep, now, state, log, rng, resolver, rule, base_url, halt,
+               guard)
     if wrong:
         return run.note("failed", record, action, wrong[0], wrong[1])
     try:
         return _deliver(run, record, action, force)
-    except Exception as err:  # last line of defence: evaluation must never be blocked
+    except BaseException as err:  # last line of defence: evaluation must never be blocked
+        if not run.held(err):
+            raise
         return run.note("failed", record, action, "internal_error", type(err).__name__)
 
 
@@ -943,10 +1082,15 @@ def flush_due(sinks: Any, transport: Any = None,
               sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
               state: Optional[DeliveryState] = None, log: Any = None,
               rng: Optional[Callable[[], float]] = None, resolver: Any = None,
-              base_url: Optional[str] = None, force: bool = False) -> List[DeliveryResult]:
+              base_url: Optional[str] = None, force: bool = False,
+              halt: Optional[Callable[[], Any]] = None,
+              guard: bool = False) -> List[DeliveryResult]:
     """Send every digest whose window has closed and every rate-limit summary whose
     minute is over. Call it on a timer (every few seconds is enough). With `force`,
-    everything pending is sent now, which is what a shutdown wants."""
+    everything pending is sent now, which is what a shutdown wants. `halt` says when
+    the caller's time is over: nothing more is begun then, and what was not begun
+    stays held. `guard` is for a thread that must go on whatever happens (see
+    `deliver`)."""
     if isinstance(sinks, dict) or not isinstance(sinks, (list, tuple)):
         sinks = [sinks]
     results = []  # type: List[DeliveryResult]
@@ -954,16 +1098,21 @@ def flush_due(sinks: Any, transport: Any = None,
         _record, view, wrong = _checked({}, sink)
         if wrong:
             continue
-        run = _Run(view, transport, sleep, now, state, log, rng, resolver, None, base_url)
+        run = _Run(view, transport, sleep, now, state, log, rng, resolver, None, base_url,
+                   halt, guard)
+        if run.halted():
+            break
         try:
             if _prepare(run, {}, "trigger") is not None or _breaker_blocks(run):
                 continue
             results.extend(_resume(run))
             for flush in (_flush_summary, _flush_digest):
-                done = flush(run, force)
+                done = None if run.halted() else flush(run, force)
                 if done is not None:
                     results.append(done)
-        except Exception as err:
+        except BaseException as err:
+            if not run.held(err):
+                raise
             results.append(run.note("failed", {}, "trigger", "internal_error",
                                     type(err).__name__))
     return results
