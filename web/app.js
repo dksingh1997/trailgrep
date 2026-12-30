@@ -12,6 +12,7 @@ import { notFoundPage, forbiddenPage, crashedPage } from "./shell/syspages.js";
 import { errorPanel } from "./components/states.js";
 import { closeOverlays } from "./components/overlay.js";
 import { toast } from "./components/feedback.js";
+import { forgetHistory } from "./lib/searchhistory.js";
 
 const appRoot = document.getElementById("app");
 let shell = null;
@@ -202,6 +203,8 @@ async function signOut() {
       return;
     }
   }
+  // While `me` still names the user: the queries they ran are not the next person's.
+  forgetHistory(globalThis.localStorage || null);
   store.set("me", null);
   store.set("health", null);
   router.navigate("/login");

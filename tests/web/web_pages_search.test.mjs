@@ -98,7 +98,7 @@ test("include, exclude and has-field clicks edit the query text and run it", asy
   assert.deepEqual([s.lastCall("runQuery").args[0].start, s.lastCall("runQuery").args[0].end], ["-7d", "now"]);
   assert.match(textOf(s.el.querySelector(".empty")), /Nothing matched this query in the last 7 days\./);
   assert.equal(findByText(s.el.querySelector(".empty"), "Connect a source", "a").getAttribute("href"), "#/connections", "already at 7 days: the next step is a source");
-  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("trailgrep.search.history")).slice(0, 2), ["eventName=Nothing", "eventName=GetObject ecs.event.outcome!=" + value + " not eventName:*"]);
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("trailgrep.search.history." + s.ctx.store.get("me").user.id)).slice(0, 2), ["eventName=Nothing", "eventName=GetObject ecs.event.outcome!=" + value + " not eventName:*"]);
   s.page.destroy();
 });
 

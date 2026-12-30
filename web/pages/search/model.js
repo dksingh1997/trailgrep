@@ -7,6 +7,10 @@ import { firstLeaf } from "../../lib/jsonview.js";
 import { stageNames } from "../../lib/query/tokenize.js";
 import { pivotQuery } from "../../lib/query/edit.js";
 import { rangeAround, resolveRange, toIso } from "../../lib/time.js";
+import { HISTORY_MAX } from "../../lib/searchhistory.js";
+
+// This browser's query history, one list for each user (lib/searchhistory.js).
+export { HISTORY_KEY, HISTORY_MAX, historyKey, readHistory, pushHistory } from "../../lib/searchhistory.js";
 
 export const DEFAULT_COLUMNS = Object.freeze(["_time", "_type", "ecs.event.action", "ecs.user.name", "ecs.source.ip", "ecs.event.outcome"]);
 export const EVENT_LIMIT = 200;
@@ -56,8 +60,6 @@ export function factsDetails(result) {
   if (resultKind(result) === "events" && !meta.partial) for (const note of meta.notes || []) out.push(String(note));
   return out;
 }
-export const HISTORY_KEY = "trailgrep.search.history";
-export const HISTORY_MAX = 50;
 const TRANSFORMING = ["stats", "count", "timechart", "top", "rare"];
 const MAX_SERIES = 12; // more lines than this cannot be told apart
 
@@ -264,28 +266,6 @@ export function columnChoices(fields, chosen) {
     }
   }
   return out;
-}
-
-// Query history, newest first, without repeats. `storage` is localStorage or a fake.
-export function readHistory(storage) {
-  try {
-    const list = JSON.parse((storage && storage.getItem(HISTORY_KEY)) || "[]");
-    return Array.isArray(list) ? list.filter((t) => typeof t === "string" && t !== "") : [];
-  } catch (err) {
-    return [];
-  }
-}
-
-export function pushHistory(storage, text) {
-  const clean = String(text || "").trim();
-  if (clean === "") return readHistory(storage);
-  const next = [clean].concat(readHistory(storage).filter((t) => t !== clean)).slice(0, HISTORY_MAX);
-  try {
-    if (storage) storage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch (err) {
-    // Storage full or disabled: history is a convenience, not a requirement.
-  }
-  return next;
 }
 
 // The server's history (GET /v1/query/history items: {id, query, start, end, ran_at,

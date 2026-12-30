@@ -166,25 +166,28 @@ test("the column choices are the defaults, the chosen, then every field seen, on
 });
 
 test("history is newest first, without repeats, capped, and survives a broken store", () => {
+  // The history is one user's (lib/searchhistory.js, web_signout_history.test.mjs).
+  const who = "usr_1";
   const storage = fakeStorage();
-  assert.deepEqual(m.readHistory(storage), []);
-  m.pushHistory(storage, "a=1");
-  m.pushHistory(storage, "  b=2  ");
-  assert.deepEqual(m.pushHistory(storage, "a=1"), ["a=1", "b=2"], "running a query again moves it to the front");
-  assert.deepEqual(m.pushHistory(storage, "   "), ["a=1", "b=2"], "an empty query is not history");
-  for (let i = 0; i < 60; i += 1) m.pushHistory(storage, "q" + i);
-  const all = m.readHistory(storage);
+  assert.deepEqual(m.readHistory(storage, who), []);
+  m.pushHistory(storage, "a=1", who);
+  m.pushHistory(storage, "  b=2  ", who);
+  assert.deepEqual(m.pushHistory(storage, "a=1", who), ["a=1", "b=2"], "running a query again moves it to the front");
+  assert.deepEqual(m.pushHistory(storage, "   ", who), ["a=1", "b=2"], "an empty query is not history");
+  for (let i = 0; i < 60; i += 1) m.pushHistory(storage, "q" + i, who);
+  const all = m.readHistory(storage, who);
   assert.equal(all.length, m.HISTORY_MAX);
   assert.equal(all[0], "q59");
   assert.ok(!all.includes("a=1"), "the oldest fall off");
 
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: "{not json" })), []);
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: '{"a":1}' })), []);
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: '["ok", 3, "", null, "fine"]' })), ["ok", "fine"]);
-  assert.deepEqual(m.readHistory(null), []);
+  const key = m.historyKey(who);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: "{not json" }), who), []);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: '{"a":1}' }), who), []);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: '["ok", 3, "", null, "fine"]' }), who), ["ok", "fine"]);
+  assert.deepEqual(m.readHistory(null, who), []);
   const full = { getItem: () => "[]", setItem: () => { throw new Error("quota"); } };
-  assert.deepEqual(m.pushHistory(full, "x"), ["x"], "a full store does not break a search");
-  assert.deepEqual(m.pushHistory(null, "x"), ["x"]);
+  assert.deepEqual(m.pushHistory(full, "x", who), ["x"], "a full store does not break a search");
+  assert.deepEqual(m.pushHistory(null, "x", who), ["x"]);
 });
 
 test("an empty editor asks for everything; other text is sent as typed", () => {
