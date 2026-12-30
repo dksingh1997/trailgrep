@@ -114,8 +114,8 @@ A closed alert can be reopened with `{"status": "open"}`. It keeps its resolutio
 you set another.
 
 Closing an alert tells the sinks that have such a notion: a pager resolves its incident
-and a machine destination receives `alert.resolved`. See
-[Resolve notifications](../detections/sinks.md#resolve-notifications).
+and a machine destination receives `alert.resolved`. See "Resolve notifications" in
+[Sinks](../detections/sinks.md).
 
 ### Several alerts at once
 
