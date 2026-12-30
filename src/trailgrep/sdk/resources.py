@@ -78,17 +78,36 @@ class Query(Group):
     """
 
     def __call__(self, text: str, start: Any = None, end: Any = None, limit: int = 100,
-                 max_scan: Optional[int] = None, index: Any = None) -> Any:
+                 max_scan: Optional[int] = None, index: Any = None,
+                 allow_partial: bool = False) -> Any:
         """Run a query and wait. Returns `Rows`: a list of dicts with `columns` and
         `meta`. `rows.more` is true when the result is cut at `limit` or by the server's
-        own cap, and `rows.indexes` lists the indexes that were searched."""
-        from .client import Rows
-        return Rows.from_result(self.run(text, start, end, limit, max_scan, index))
+        own cap, and `rows.indexes` lists the indexes that were searched.
+
+        `limit` is the most events to return. It does not shorten what a `stats`, a
+        `sort` or any other stage is computed over: those run over every event that
+        matches, and a table is returned whole (up to the server's own cap).
+
+        A result that was made from part of the events that match is not returned as
+        if it were the answer. When the search stopped early (a scan limit, a read the
+        engine cut short), a count is short, a group can be missing and a sorted list
+        need not hold the rows that belong at its top: `ApiError` with the code
+        `incomplete_result` is raised, and its message carries what the server said.
+        `allow_partial=True` returns such a result as it is, with `rows.partial` true
+        and the reason in `rows.notes`."""
+        from .client import Rows, incomplete
+        found = Rows.from_result(self.run(text, start, end, limit, max_scan, index))
+        if found.partial and not allow_partial:
+            raise incomplete("The result of the query", len(found), found.notes)
+        return found
 
     def run(self, text: str, start: Any = None, end: Any = None, limit: int = 100,
             max_scan: Optional[int] = None, index: Any = None) -> Dict[str, Any]:
         """Run a query and return the result object as the API sends it: `columns`,
-        `rows`, `events` and `meta` (with `more`, `indexes` and `notes`)."""
+        `rows`, `events` and `meta` (with `more`, `partial`, `indexes` and `notes`).
+        Nothing is checked here: when `meta.partial` is true the rows were made from
+        part of the events that match, and it is for the caller to see that.
+        `client.query(...)` runs the same request and raises for such a result."""
         return self._client.post("/v1/query", _clean({
             "query": text, "start": start, "end": end, "limit": limit, "max_scan": max_scan,
             "index": _indexes(index)}))
@@ -111,29 +130,55 @@ class Query(Group):
 
     def histogram(self, text: str, start: Any = None, end: Any = None,
                   buckets: Optional[int] = None, span_seconds: Optional[int] = None,
-                  max_scan: Optional[int] = None, index: Any = None) -> Dict[str, Any]:
+                  max_scan: Optional[int] = None, index: Any = None,
+                  allow_partial: bool = False) -> Dict[str, Any]:
         """Event counts over time for the query's filter. Without `start` the range is
         the last 24 hours; with `start="all"` the chart begins at the first matching
-        event. `more` in the answer is true when the counts are short."""
-        return self._client.post("/v1/query/histogram", _clean({
+        event.
+
+        Counts that are short are not returned as if they were the counts. When the
+        search stopped before it had read every matching event (`more` in the answer),
+        `ApiError` with the code `incomplete_result` is raised, and its message carries
+        what the server said. `allow_partial=True` returns the answer as it is: the
+        counts are then a floor, `more` is true and `exact` is false."""
+        from .client import incomplete
+        found = self._client.post("/v1/query/histogram", _clean({
             "query": text, "start": start, "end": end, "buckets": buckets,
             "span_seconds": span_seconds, "max_scan": max_scan, "index": _indexes(index)}))
+        if isinstance(found, dict) and found.get("more") and not allow_partial:
+            meta = found.get("meta") if isinstance(found.get("meta"), dict) else {}
+            said = meta.get("notes") or []
+            raise incomplete("The histogram", len(found.get("buckets") or []),
+                             [said] if isinstance(said, str) else [str(note) for note in said])
+        return found
 
     def export(self, text: str, start: Any = None, end: Any = None, format: str = "csv",
                fields: Optional[Sequence[str]] = None, limit: Optional[int] = None,
                max_scan: Optional[int] = None, index: Any = None,
-               raw_cells: Optional[bool] = None) -> bytes:
+               raw_cells: Optional[bool] = None, allow_partial: bool = False) -> bytes:
         """The result as a file: `csv` or `jsonl`. Returns the file's bytes as an
         `Export`, which also says what the server said about the file: `.more` (True
         when the file is cut, None when the server could not tell), `.note` (what to do
         about it) and `.row_cap` (the most rows any export holds). `raw_cells=True`
-        writes CSV cells as they are, without the guard against spreadsheet formulas."""
-        from .client import Export
+        writes CSV cells as they are, without the guard against spreadsheet formulas.
+
+        A file whose rows were made from part of the events that match is not returned
+        as if it were the result: a table in it is built from the events the search
+        read before it stopped, so its numbers are short. `ApiError` with the code
+        `incomplete_result` is raised, and its message carries the server's note.
+        `allow_partial=True` returns the bytes as they are, with `.partial` true. A
+        file that holds the first rows of the whole answer (`.more` alone) is returned
+        as before."""
+        from .client import Export, incomplete
         _, answered, data = self._client.exchange("POST", "/v1/query/export", None, _clean({
             "query": text, "start": start, "end": end, "format": format,
             "fields": list(fields) if fields else None, "limit": limit,
             "max_scan": max_scan, "index": _indexes(index), "raw_cells": raw_cells}))
-        return Export.from_response(data, answered)
+        found = Export.from_response(data, answered)
+        if found.partial and not allow_partial:
+            raise incomplete("The exported file", None, [found.note] if found.note else [],
+                             {"bytes": len(found)})
+        return found
 
     def context(self, event_id: str, index: Optional[str] = None, before: Optional[str] = None,
                 after: Optional[str] = None, fields: Optional[Sequence[str]] = None,

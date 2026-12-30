@@ -91,6 +91,7 @@ client.logout()
 | `meta` | The metadata of the result: `matched`, `scanned`, `partial`, `more`, `indexes`, `notes` and the timings |
 | `is_table` | `True` when the rows are table rows, `False` when they are events |
 | `more` | `True` when the result is cut: more rows match than were returned |
+| `partial` | `True` when the rows were made from part of the events that match: the search stopped early |
 | `indexes` | The indexes the query searched |
 | `notes` | What the server had to say about the result, as sentences |
 
@@ -100,15 +101,47 @@ return and defaults to 100. `index` limits the search to one index, a pattern su
 `aws-*`, or a list of them; without it the query searches the indexes it names, or every
 index the key may read.
 
+`limit` and `max_rows` count rows of the result. They do not shorten what a stage is
+computed over: `stats`, `timechart`, `sort` and the other stages run over every event
+that matches, and the rows are cut after that. `... | stats count()` with one row asked
+for is the count of every matching event.
+
+A search can also stop before it has read every matching event, at a scan limit for
+example. A result made from part of the events is not the answer: a count is short, a
+group can be missing, and a sorted list need not hold the rows that belong at its top.
+The server marks such a result `partial`, and the SDK does not return it as if it were
+whole. `client.query`, `client.query_iter` and `client.query.histogram` raise `ApiError`
+with the code `incomplete_result` and the status 0. The message carries what the server
+said, and the details hold `partial` (true), `rows` and `notes`. Asking for few rows
+does not change this, since one row of a short count is as wrong as many. Pass
+`allow_partial=True` to get the result as it is, with `.partial` true and the reason in
+`.notes`. `client.query.run(...)` checks nothing: read `meta.partial` yourself there.
+
+```python
+from trailgrep.sdk import ApiError, Client
+
+client = Client()
+try:
+    rows = client.query("eventName=ConsoleLogin | stats count() as n", start="-30d")
+    print("logins:", rows[0]["n"])
+except ApiError as error:
+    if error.code != "incomplete_result":
+        raise
+    print("not counted:", " ".join(error.details["notes"]))
+```
+
 For a result too large for one response, `client.query_iter(text, start, end)` runs the
 query as a background job and yields rows page by page. If you stop iterating early, the
-job is cancelled. A job keeps a limited number of rows and a search can stop early. When
-the job does not hold every row that matches, the iterator yields the rows it holds and
-then raises `ApiError` with the code `incomplete_result`, so a loop never takes a cut
-result for a whole one. Pass `max_rows` to ask for the first rows only: that many rows
-then end the loop without an error. Keep the object `query_iter` returns to read, after
-its last row, `.more` (whether rows that match are missing), `.notes` (what the server
-said about the result) and `.job_id`.
+job is cancelled. A job keeps a limited number of rows. When the job does not hold every
+row that matches, the iterator yields the rows it holds and then raises `ApiError` with
+the code `incomplete_result`, so a loop never takes a cut result for a whole one. Pass
+`max_rows` to ask for the first rows only: that many rows then end the loop without an
+error. Rows of a `partial` result are a different case. The error is raised before the
+first of them is yielded, whatever `max_rows` is, so code that takes one row and leaves
+does not leave with a wrong number. Keep the object `query_iter` returns to read, after
+its last row or after the error, `.more` (whether rows that match are missing),
+`.partial` (whether the rows were made from part of the events), `.notes` (what the
+server said about the result) and `.job_id`.
 
 ```python
 from trailgrep.sdk import Client
@@ -125,7 +158,11 @@ print(total)
 `client.query.export(text, format="csv")` returns the whole result as the bytes of a CSV
 or JSON lines file. The bytes carry what the server said about the file before its first
 row: `.more` is `True` when the file is cut and `None` when the server could not tell,
-and `.note` says what to do. A download that the server breaks off part way raises
+and `.note` says what to do. A file that holds the first rows of the whole answer is
+returned that way. A file whose rows were made from part of the events that match is
+not: `export` raises `incomplete_result` for it, as `client.query` does, unless you pass
+`allow_partial=True`, and `.partial` is then `True`. A download that the server breaks
+off part way raises
 `ApiError` with the code `incomplete_response`, and no bytes are returned. See
 [Export a result](../query/saved-and-jobs.md#export-a-result).
 

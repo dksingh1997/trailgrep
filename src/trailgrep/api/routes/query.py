@@ -43,6 +43,8 @@ MAX_LIMIT = 10000        # when the app does not say: see `_max_limit`
 MAX_QUERY_CHARS = 100000
 MAX_INDEX_NAMES = 100
 EVERYTHING = "*"         # what an empty query means
+#: On an export whose rows are made from part of the events that match.
+PARTIAL_HEADER = "X-Trailgrep-Partial"
 
 #: The body fields each endpoint takes. Anything else is refused.
 _QUERY_FIELDS = ("query", "index", "start", "end")
@@ -529,6 +531,10 @@ def export_query(app: Any, request: Any) -> Any:
                              else "true" if found.more else "false"))
     if found.note:
         response.headers.append(("X-Trailgrep-Note", found.note))
+    if getattr(found, "partial", False):
+        # The rows are made from part of the events that match: not the first rows of
+        # the answer, which `X-Trailgrep-More` alone would say.
+        response.headers.append((PARTIAL_HEADER, "true"))
     return response
 
 
