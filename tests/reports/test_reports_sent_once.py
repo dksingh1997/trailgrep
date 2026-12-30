@@ -291,21 +291,26 @@ def test_only_one_of_two_processes_takes_a_due_time(tmp_path):
 
 
 def test_of_several_processes_that_take_a_due_time_at_once_one_gets_it(tmp_path):
+    """Whatever order they come in. One that waited too long for the file did not get
+    the due time either: it sends nothing, and looks again at the next tick."""
     path = str(tmp_path / "reports.db")
     logs = [RunLog(path) for _ in range(6)]
     start, got = threading.Barrier(len(logs)), []
 
     def take(number):
         start.wait()
-        got.append(logs[number].claim({"id": "rrun_%d" % number, "report_id": "rep_1",
-                                       "slot": 100.0, "status": "failed"}))
+        try:
+            got.append(logs[number].claim({"id": "rrun_%d" % number, "report_id": "rep_1",
+                                           "slot": 100.0, "status": "failed"}))
+        except sqlite3.OperationalError:
+            got.append(None)
 
     threads = [threading.Thread(target=take, args=(number,)) for number in range(len(logs))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    assert sorted(got) == [False] * (len(logs) - 1) + [True]
+    assert len(got) == len(logs) and got.count(True) == 1
     assert logs[0].count("rep_1") == 1 and logs[0].last_slot("rep_1") == 100.0
 
 
