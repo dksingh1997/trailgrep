@@ -452,6 +452,20 @@ def test_real_docs_tree_builds_into_valid_pages(real_site):
             assert article.find("script") is None and article.find("iframe") is None, path
 
 
+def test_the_real_site_links_to_its_guide_collection_from_the_header_of_every_page(real_site):
+    """The collection of SIEM guides was two clicks from the home page, through the docs:
+    the header of every page now names it."""
+    _built, trees = real_site
+    assert "docs/siem/" in trees
+    for path, tree in trees.items():
+        nav = tree.root.find("nav", id="site-nav")
+        guides = [link for link in nav.find_all("a") if link.text == "Guides"]
+        assert len(guides) == 1, path
+    home = trees[""].root.find("nav", id="site-nav")
+    (link,) = [link for link in home.find_all("a") if link.text == "Guides"]
+    assert link.attrs["href"] in ("docs/siem/", "/docs/siem/")
+
+
 def test_no_two_indexed_pages_share_a_title_or_a_description(real_site):
     """A search result shows a page's title and description. Two pages with the same one
     compete for one result, and the reader cannot tell which of them is which."""

@@ -185,3 +185,52 @@ def test_header_marks_the_current_section(trees):
     assert current("docs/query/syntax/") == ["Docs"]
     assert current("") == []
     assert current("404.html") == []
+
+
+def header_links(tree):
+    nav = tree.root.find("nav", id="site-nav")
+    return [(link.text, link.attrs["href"], link.attrs.get("aria-current")) for link in nav.find_all("a")]
+
+
+def test_the_header_has_no_entry_for_a_guide_collection_that_is_not_written(trees):
+    # The fixture docs have no `siem/` folder: an entry would be a second link to the
+    # docs home, and both would be marked on every docs page.
+    for path in ("", "pricing/", "docs/query/syntax/"):
+        labels = [label for label, _href, _current in header_links(trees[path])]
+        assert labels == ["Product", "Use cases", "Pricing", "Compare", "Open source", "Docs"], path
+
+
+def test_the_header_links_to_the_guide_collection_from_every_page(tmp_path):
+    docs = lib.copy_docs(tmp_path / "docs")
+    lib.write(tmp_path / "docs" / "siem" / "index.md",
+              "---\ntitle: SIEM and AI security guides\ndescription: Guides with worked "
+              "examples and local exercises.\norder: 1\n---\nStart with [what a SIEM does]"
+              "(what-is-siem.md).\n")
+    lib.write(tmp_path / "docs" / "siem" / "what-is-siem.md",
+              "---\ntitle: What a SIEM does\ndescription: What a SIEM collects, and what it "
+              "does with it.\norder: 2\n---\nA SIEM collects logs.\n")
+    built = lib.build(tmp_path / "out", docs, write=False)
+    trees = dict((path, lib.parse(markup)) for path, markup in built.pages.items())
+    for path, tree in trees.items():
+        links = header_links(tree)
+        assert [label for label, _href, _current in links] == [
+            "Product", "Use cases", "Pricing", "Compare", "Open source", "Guides", "Docs"], path
+        # Every page has it, and it leads to the collection itself and not to the docs home.
+        (guides,) = [href for label, href, _current in links if label == "Guides"]
+        (docs_home,) = [href for label, href, _current in links if label == "Docs"]
+        assert guides != docs_home and guides.rstrip("/").endswith("siem"), path
+
+    def current(path):
+        return [label for label, _href, mark in header_links(trees[path]) if mark == "page"]
+
+    # A guide is under Guides, and not under Docs as well.
+    assert current("docs/siem/") == ["Guides"]
+    assert current("docs/siem/what-is-siem/") == ["Guides"]
+    assert current("docs/query/syntax/") == ["Docs"]
+    assert current("docs/") == ["Docs"]
+    assert current("pricing/") == ["Pricing"]
+    assert current("") == []
+    # The footer names it as well.
+    footer = trees[""].root.find("footer")
+    (link,) = [link for link in footer.find_all("a") if link.text == "SIEM guides"]
+    assert link.attrs["href"].rstrip("/").endswith("siem")

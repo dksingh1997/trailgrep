@@ -1,7 +1,7 @@
 """HTML shell shared by every page: head, header, footer and the search dialog."""
 
 import html
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from . import brand
 from .docs import DOCS_PREFIX, DocsTree
@@ -51,12 +51,29 @@ def _is_current(target: str, current: str) -> bool:
     return current == target or (target.endswith("/") and current.startswith(target))
 
 
+def main_links(ctx: Context) -> List[Tuple[str, str]]:
+    """The entries of the header as (label, site path). An entry that names a docs page
+    which has not been written is left out: in the header it would be a second link to
+    the docs home."""
+    links = []  # type: List[Tuple[str, str]]
+    for label, target in brand.MAIN_NAV:
+        if target.startswith("doc:") and not ctx.has_doc(target[4:].partition("#")[0]):
+            continue
+        links.append((label, ctx.target(target)))
+    return links
+
+
 def header(ctx: Context, current: str) -> str:
     items = []  # type: List[str]
-    for label, target in brand.MAIN_NAV:
-        mark = ' aria-current="page"' if _is_current(target, current) else ""
+    links = main_links(ctx)
+    # One entry is the current one, the most specific: a guide is under Guides and not
+    # under Docs as well.
+    under = [path for _label, path in links if _is_current(path, current)]
+    here = max(under, key=len) if under else None
+    for label, path in links:
+        mark = ' aria-current="page"' if path == here else ""
         items.append('<li><a href="%s"%s>%s</a></li>' % (
-            esc(ctx.href(target, current)), mark, esc(label)))
+            esc(ctx.urls.href(path, current)), mark, esc(label)))
     return (
         '<a class="skip-link" href="#main">Skip to content</a>\n'
         '<header class="site-header">\n<div class="wrap header-row">\n'

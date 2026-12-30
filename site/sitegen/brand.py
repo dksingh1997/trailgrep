@@ -13,13 +13,17 @@ LOGO_MARK = FAVICON_SVG.strip().replace(
     '<svg ', '<svg class="logo-mark" width="34" height="34" aria-hidden="true" focusable="false" ', 1
 )
 
-# (label, site path). Paths under `docs/` are checked against the built docs.
+# (label, site path or doc source path). Paths under `docs/` are checked against the
+# built docs. A target that starts with `doc:` names a Markdown file under docs/site: the
+# header leaves the entry out when that page has not been written.
 MAIN_NAV = [
     ("Product", "product/"),
     ("Use cases", "use-cases/"),
     ("Pricing", "pricing/"),
     ("Compare", "compare/"),
     ("Open source", "open-source/"),
+    # The collection of SIEM and AI security guides: one click from every page.
+    ("Guides", "doc:siem/index.md"),
     ("Docs", "docs/"),
 ]  # type: List[Tuple[str, str]]
 
@@ -36,6 +40,7 @@ FOOTER_NAV = [
     ]),
     ("Developers", [
         ("Documentation", "docs/"),
+        ("SIEM guides", "doc:siem/index.md"),
         ("Quick start", "doc:getting-started/index.md"),
         ("Query language", "doc:query/index.md"),
         ("Detection rules", "doc:detections/index.md"),
