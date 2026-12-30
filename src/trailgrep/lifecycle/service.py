@@ -130,8 +130,13 @@ class Lifecycle(object):
 
     def health_items(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
         """Items for the health page and Home, in the shape of `HealthService.attention`:
-        the budget when it is close or used up, and deletions that are stuck."""
+        the parts that have not settled since the data directory was restored from a
+        backup, the budget when it is close or used up, and deletions that are stuck."""
+        from trailgrep.server import restored   # here: that package loads the whole server
         items = self.budget.health_items(now)
+        waiting = restored.health_item(self.app.store)
+        if waiting is not None:
+            items.insert(0, waiting)
         for item in self.deletions.items():
             if item.get("state") == "pending" and item.get("note") \
                     and (item.get("stuck") or "still in the index" in item["note"]):
