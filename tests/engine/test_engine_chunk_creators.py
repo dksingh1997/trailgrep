@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -241,6 +242,195 @@ def test_an_index_made_where_a_record_was_left_is_whole(tmp_path):
         assert creator.ingest("t", [event(number)]) == {"ingested": 1, "rejected": 0}
     assert spot.open().compact("t") >= 0 and ids(spot.open()) == ["4", "5"]
     assert len(spot.records()) == 1 and spot.records()[0].endswith(uid)
+
+
+def deleted(spot):
+    """An index `t` that held an event was deleted: in a bucket the mark of that
+    deletion has the name of its settings from then on."""
+    old = spot.open()
+    old.create_index("t")
+    assert old.ingest("t", [event(7)]) == {"ingested": 1, "rejected": 0}
+    old.delete_index("t")
+    assert not spot.open().index_exists("t") and spot.records() == []
+
+
+def whole(spot, creator):
+    """The index `t` is there and is the one `creator` has. It has a commit record,
+    takes an event and gives it back, and holds nothing of an index before it."""
+    assert spot.open().index_exists("t"), "create_index answered, and there is no index"
+    uid = creator.index_uid("t")
+    assert spot.open().index_uid("t") == uid
+    assert [name for name in spot.records() if name.endswith(uid)], \
+        "the index has settings and no commit record"
+    assert creator.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["1"]
+    assert all(name.endswith(uid) for name in spot.records())
+
+
+@pytest.mark.parametrize("before", ["nothing", "a deleted index"])
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_settings_are_not_written_on_the_mark_of_another_creator(tmp_path, monkeypatch, kind,
+                                                                 before):
+    """A creator in a bucket that finds a commit record and no settings takes it for
+    what an unfinished creation left. It writes a mark in the place of the settings,
+    so that a late request of that creation is refused, and removes the record. The
+    first settings of an index are written on such a mark. The creator whose record
+    was removed was still at work here (it counts a lease as its own that has ended
+    for the other one), and wrote its settings on the mark that was to keep them
+    out: the index had settings and no commit record, and every search called it
+    damaged."""
+    spot = Spot(tmp_path, kind)
+    if before != "nothing":
+        deleted(spot)
+    first, second = spot.open(), spot.open()
+    one = first._folder("t", must_exist=False)
+    two = second._folder("t", must_exist=False)
+    write, start = one.write_meta, two.start
+    at_settings, cleared, done = threading.Event(), threading.Event(), threading.Event()
+    told = []
+
+    def wait_for_the_other(*args, **kwargs):
+        # The first creator has written its record. The second one clears it away.
+        if not at_settings.is_set():
+            at_settings.set()
+            assert cleared.wait(30)
+        return write(*args, **kwargs)
+
+    def wait_for_the_first(*args, **kwargs):
+        # The second creator has written its mark and removed the record. The first
+        # one goes on to its settings now, and the second one after it.
+        if not cleared.is_set():
+            cleared.set()
+            assert done.wait(30)
+        return start(*args, **kwargs)
+
+    def create_first():
+        try:
+            first.create_index("t")
+        except Exception as err:  # noqa: BLE001 - whatever it is, the test says it
+            told.append(err)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(one, "write_meta", wait_for_the_other)
+    monkeypatch.setattr(two, "start", wait_for_the_first)
+    worker = threading.Thread(target=create_first)
+    worker.start()
+    try:
+        assert at_settings.wait(30)
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            second.create_index("t")
+    finally:
+        cleared.set()
+        worker.join(60)
+    assert not worker.is_alive() and not told, "the first creator failed: %s" % (told,)
+    uid = first.index_uid("t")
+    assert second.index_uid("t") == uid
+    assert [name for name in spot.records() if name.endswith(uid)], \
+        "the index has settings and no commit record"
+    assert first.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    assert second.ingest("t", [event(2)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["1", "2"]
+    assert all(name.endswith(uid) for name in spot.records())
+
+
+def refused(monkeypatch, folder, answer):
+    """Inside `write_meta` of `folder`, once: the read of what has the name of the
+    settings, which follows a write that was refused, is answered with what
+    `answer(data, tag)` gives or raises."""
+    write, read = folder.write_meta, folder.bucket.get_tagged
+    state = {"writing": False, "fired": False}
+
+    def writing(*args, **kwargs):
+        state["writing"] = True
+        try:
+            return write(*args, **kwargs)
+        finally:
+            state["writing"] = False
+
+    def reading(key):
+        found = read(key)
+        if state["writing"] and not state["fired"] and key.endswith(store.META_FILE):
+            state["fired"] = True
+            return answer(*found)
+        return found
+
+    monkeypatch.setattr(folder, "write_meta", writing)
+    monkeypatch.setattr(folder.bucket, "get_tagged", reading)
+    return state
+
+
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_a_creator_that_is_refused_by_a_mark_makes_the_index(tmp_path, monkeypatch, kind):
+    """Where an index was deleted, the first settings of the next one are written on
+    the mark of the deletion. A creator read that mark. Before it wrote, another
+    creator took its commit record for what an unfinished creation left, put a mark
+    of its own there, removed the record and stopped. The write was refused, the
+    creator took that for the settings of another creator, and its call answered as
+    for an index that exists. There was none."""
+    spot = Spot(tmp_path, kind)
+    deleted(spot)
+    creator, other = spot.open(), spot.open()
+
+    def stops(*args, **kwargs):
+        raise RuntimeError("the machine of the other creator stops here")
+
+    def cleared(data, tag):
+        monkeypatch.setattr(other._folder("t", must_exist=False), "start", stops)
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            with pytest.raises(RuntimeError):
+                other.create_index("t")
+        return data, tag
+
+    state = refused(monkeypatch, creator._folder("t", must_exist=False), cleared)
+    creator.create_index("t")
+    assert state["fired"]
+    whole(spot, creator)
+
+
+@pytest.mark.parametrize("answer", ["an error", "no such object"])
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_a_creator_that_cannot_read_what_refused_it_makes_the_index(tmp_path, monkeypatch,
+                                                                    kind, answer):
+    """The same place, and nobody else at work: the one read of what has the name of
+    the settings fails, or is answered "not there". That was taken for the settings
+    of another creator too, and the call answered without an index."""
+    spot = Spot(tmp_path, kind)
+    deleted(spot)
+    creator = spot.open()
+
+    def wrong(data, tag):
+        if answer == "an error":
+            raise EngineError("chunk engine: cannot read the settings: no answer in time")
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", store.META_FILE)
+
+    state = refused(monkeypatch, creator._folder("t", must_exist=False), wrong)
+    creator.create_index("t")
+    assert state["fired"]
+    whole(spot, creator)
+
+
+@pytest.mark.parametrize("kind", ["bucket", "lake"])
+def test_two_creators_that_write_on_one_mark_end_with_one_index(tmp_path, monkeypatch, kind):
+    """Both read the mark of the deletion, and both write on it: the bucket does one
+    of the two writes. The other creator looks again, finds settings, and has that
+    index."""
+    spot = Spot(tmp_path, kind)
+    deleted(spot)
+    first, second = spot.open(), spot.open()
+
+    def meanwhile(data, tag):
+        with monkeypatch.context() as patch:
+            unseen(patch)
+            second.create_index("t")
+        return data, tag
+
+    state = refused(monkeypatch, first._folder("t", must_exist=False), meanwhile)
+    first.create_index("t")
+    assert state["fired"] and first.index_uid("t") == second.index_uid("t")
+    whole(spot, second)
 
 
 # ------------------------------------------------- a creation that is overtaken

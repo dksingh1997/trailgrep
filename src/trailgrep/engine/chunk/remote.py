@@ -1771,6 +1771,10 @@ class IndexBucket(IndexFolder):
         self._settings: Optional[Tuple[float, str, str]] = None
         #: While this object holds the lease of the index: what keeps it in force.
         self._kept: Any = None
+        #: While this object creates the index: the mark of a deleted index that was
+        #: under the name of the settings when `create` was done with it, which the
+        #: first settings may be written on (`write_meta`). Empty: none was there.
+        self._fence = b""
 
     # -- settings ----------------------------------------------------------------
 
@@ -2032,26 +2036,33 @@ class IndexBucket(IndexFolder):
     def create(self) -> None:
         """Under the lease, clear the objects of an unfinished deletion or creation.
         Fence off a previous creator's delayed settings write before removing its
-        record. If it already won the name, leave the whole index alone."""
+        record. If it already won the name, leave the whole index alone.
+
+        What is under the name of the settings when this is done is kept (`_fence`):
+        the mark this wrote, the mark of a deleted index that was there, or nothing.
+        The first settings are written on that and on nothing else. A mark that is
+        there later was written by a creator that took this creation for an
+        unfinished one, and has removed its record."""
         seen = self._listing(reuse=True)
         sizes, has_meta = seen[1], seen[2] is not None
         if has_meta:
             self.refresh()
             raise self._overtaken()
+        key, mark, data = self.prefix + META_FILE, gone_mark(), b""
         if sizes or self._footers or seen[4] or seen[6]:
             self._renew()
-            key = self.prefix + META_FILE
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
-                reserved = self.bucket.put_if_absent(key, gone_mark())
+                reserved = self.bucket.put_if_absent(key, mark)
             else:
                 reserved = False
                 if is_gone(data):
-                    reserved = self.bucket.put_if_match(key, gone_mark(), tag) if tag else None
+                    reserved = self.bucket.put_if_match(key, mark, tag) if tag else None
             if reserved is False:
                 self.refresh()
                 raise self._overtaken()
+            self._fence = mark if reserved else bytes(data)
             # Receipts first: a receipt never stands without its segment.
             for name in list(seen[6]) + list(sizes) + [name for name, _, _ in self._footers] \
                     + [entry[1] for entry in seen[4]]:
@@ -2060,6 +2071,14 @@ class IndexBucket(IndexFolder):
             self.bucket.cache.drop(self.group)
             self.bucket.forget_footers(self.group)
             self._forget()
+        else:
+            # Nothing to clear. A mark that is there is the one to write on; settings
+            # that no listing showed are another creator's, as `write_meta` finds.
+            try:
+                data = self.bucket.get(key)
+            except FileNotFoundError:
+                pass
+            self._fence = bytes(data) if is_gone(data) else b""
 
     def _settings_text(self, read: Callable[[str], bytes]) -> str:
         """The settings as text, read with `read`. A 404 when there are none, or what
@@ -2215,31 +2234,49 @@ class IndexBucket(IndexFolder):
 
         Where an index of the name was deleted, its mark has the name (`destroy`):
         the first settings are then written on that mark only, so of two requests
-        that create the index, one of them late, the bucket does one."""
+        that create the index, one of them late, the bucket does one. They are
+        written on the mark this creator found or wrote when it cleared the place
+        (`create`), and on no other: a mark that is there since is of a creator that
+        took this creation for an unfinished one and removed its commit record. The
+        settings were once written on that mark too, and the index had settings and
+        no record. Then, and when what refused the write cannot be read as the
+        settings of another creator, this raises a 409 and the creation starts over
+        (`ChunkEngine.create_index`)."""
         text = json.dumps(meta, sort_keys=True)
         key, data = self.prefix + META_FILE, text.encode("utf-8")
         self._renew()
         tag, self._read_tag = self._read_tag, ""
         done: Optional[bool] = None
+        theirs = False
         if new:
             done = self.bucket.put_if_absent(key, data)
-            if done is False:
+            for _ in range(2):
+                # Refused: what is there is looked at, and looked at again when the
+                # write on the mark is refused too, which says that another creator
+                # wrote there first: its settings, or a mark of its own.
+                if done is not False:
+                    break
                 try:
                     there, mark = self.bucket.get_tagged(key)
                 except (FileNotFoundError, EngineError):
                     there, mark = b"", ""
-                if is_gone(there):
-                    self._renew()
-                    done = self.bucket.put_if_match(key, data, mark) if mark else None
+                theirs = bool(there) and not is_gone(there)
+                if not is_gone(there) or bytes(there) != self._fence:
+                    break
+                self._renew()
+                done = self.bucket.put_if_match(key, data, mark) if mark else None
         elif tag:
             done = self.bucket.put_if_match(key, data, tag)
         if done is False and self._stored_as(key, data) is not True:
             # Not this request done twice either: someone else wrote first.
             self.refresh()
-            if new:
+            if new and theirs:
                 # Another creator at the same moment: its index is the index, and
                 # the caller takes it (`ChunkEngine.create_index`). No error.
                 return False
+            if new:
+                # A mark this creator does not know, or nothing that can be read.
+                raise self._overtaken()
             raise EngineError("chunk engine: the settings of the index %s were changed by "
                               "another writer after this one read them, so this change "
                               "was not written. Run it again: it starts from the settings "
