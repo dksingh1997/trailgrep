@@ -874,6 +874,15 @@ def _problems(target: str, known: Optional[int]) -> List[str]:
                         newer = _newer_text(target, schema, known, True)
                         if newer not in problems:
                             problems.append(newer)
+                    elif known is not None and entry["path"] == STORE_FILE:
+                        # Opened as `restore` opens it, to make it ready for its place.
+                        from . import restoreaccess
+                        closed = restoreaccess.unopenable(copy)
+                        if closed is not None:
+                            problems.append(
+                                "%s holds a store that this build of Trailgrep cannot "
+                                "open: %s. A restore with this build refuses it."
+                                % (target, closed))
                 except BackupError as err:
                     problems.append(str(err))
                 except sqlite3.Error as err:
@@ -898,20 +907,35 @@ def verify(target: str) -> List[str]:
 
 def check(target: str, known_version: Optional[Callable[[], int]] = None) -> List[str]:
     """Why `restore` would refuse the backup file, whatever the data directory: the
-    problems `verify` finds, and a store schema newer than this build knows, by the
-    manifest or by the database in the file. An empty list is a file that `restore`
-    takes into an empty data directory, under the index prefix it was made with."""
+    problems `verify` finds, a store schema newer than this build knows, by the
+    manifest or by the database in the file, and a store this build cannot open. An
+    empty list is a file that `restore` takes into an empty data directory, under the
+    index prefix it was made with."""
     return _problems(target, (known_version or known_schema_version)())
 
 
 def restore(target: str, data_dir: str, force: bool = False, now: Optional[float] = None,
             known_version: Optional[Callable[[], int]] = None,
-            index_prefix: Optional[str] = None) -> Dict[str, Any]:
+            index_prefix: Optional[str] = None, by: Optional[str] = None,
+            credentials_as_of_backup: bool = False) -> Dict[str, Any]:
     """Put the databases of the backup `target` into `data_dir`; returns the manifest
     with `restored` (the paths written), `replaced_into` (where what was there went, or
     None), `set_aside` (the paths that went there), `not_in_backup` (those of them the
-    backup holds no database for) and `index_prefix_differs` (`prefix_difference`, or
-    None).
+    backup holds no database for), `index_prefix_differs` (`prefix_difference`, or
+    None) and `access` (what was done with the keys, users, roles and sessions of the
+    backup, or None when the backup's `trailgrep.db` is not a store).
+
+    The store of a backup holds every key, user, role and session as they were when
+    the backup was written. Before it gets its place, while it is still a copy in the
+    work folder, it is made ready (`trailgrep.server.restoreaccess.prepare`): what took
+    access away since the backup, by the word of the store that is in the data
+    directory now, stays taken away; every session is ended; the restore is recorded
+    in the copy, with its audit event, under the name of who ran it (`by`, which the
+    caller gives: nothing here asks the system). `credentials_as_of_backup` leaves the
+    keys, users and roles as the backup has them. The copy is opened as the store it
+    is, which brings it to the schema of this build, as its first start would. A server
+    therefore never opens a restored store that is not ready, and a store that cannot
+    be made ready is not restored.
 
     With `force`, every database of the data directory is moved into a new
     `replaced-<time>` folder inside it, with its `-wal`, `-shm` and `-journal` files:
@@ -921,7 +945,8 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
 
     Raises `BackupError`, with the data directory untouched, when the backup is damaged
     or does not agree with itself (`_disagreements`), when its store schema is newer
-    than this build knows, when another restore is at work in the data directory, and,
+    than this build knows or its store cannot be opened by this build, when another
+    restore is at work in the data directory, and,
     unless `force` is given, when the data directory holds anything or the backup is
     from a deployment with another index prefix than this process has (`index_prefix`,
     default its own). With `force` it is also raised, and nothing is touched, when
@@ -988,6 +1013,13 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
                             and schema > known:
                         raise _newer(target, schema, known)
                     staged.append((entry["path"], copy))
+                # Before anything of the data directory is touched, and while the store
+                # that is there can still be read where it is.
+                access = None  # type: Optional[Dict[str, Any]]
+                for name, copy in staged:
+                    if name == STORE_FILE:
+                        access = _ready(copy, data_dir, manifest, target, moment, by,
+                                        credentials_as_of_backup)
                 replaced_into, moved = _set_aside(data_dir, aside, moment)
                 for name, copy in staged:
                     final = os.path.join(data_dir, *name.split("/"))
@@ -1010,7 +1042,24 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
         end for end in _SIDE_FILES
         if name.endswith(end) and (name[:-len(end)] in names or name[:-len(end)] in moved)]]
     found["index_prefix_differs"] = differs
+    found["access"] = access
     return found
+
+
+def _ready(copy: str, data_dir: str, manifest: Dict[str, Any], target: str, moment: float,
+           by: Optional[str], as_of_backup: bool) -> Optional[Dict[str, Any]]:
+    """Make `copy`, the copy of the backup's store that is about to get its place,
+    ready for it (`trailgrep.server.restoreaccess.prepare`), and return what was done
+    with access. None, with the file untouched, when the database is not a store.
+    Raises `BackupError` when the copy cannot be made ready: the restore then stops
+    before it has touched the data directory."""
+    from . import restoreaccess
+    try:
+        return restoreaccess.prepare(
+            copy, _inside(data_dir, STORE_FILE), backup_made_at=manifest.get("created_at"),
+            backup=os.path.basename(target), now=moment, by=by, as_of_backup=as_of_backup)
+    except restoreaccess.RestoreAccessError as err:
+        raise BackupError("%s: %s Nothing was restored." % (target, err))
 
 
 def _occupied(data_dir: str, force: bool) -> List[str]:

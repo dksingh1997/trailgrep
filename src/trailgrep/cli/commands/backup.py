@@ -35,7 +35,11 @@ def register(commands: Any, common: Any) -> None:
                        "checksums before anything is written, and a backup from a newer "
                        "Trailgrep is refused. So is a backup of a deployment with another "
                        "index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless "
-                       "--force is given.")
+                       "--force is given. An API key that was revoked, a user that was "
+                       "removed or disabled and a role that was narrowed since the backup "
+                       "stay so when the data directory still holds the store they were "
+                       "taken away in; the command lists them. Every session of the "
+                       "backup is ended.")
     load.add_argument("file", help="a file `trailgrep backup` wrote")
     load.add_argument("--force", action="store_true",
                       help="restore into a data directory that is not empty (what is "
@@ -43,6 +47,27 @@ def register(commands: Any, common: Any) -> None:
                            "restore a backup that was made under another index prefix")
     load.add_argument("--check", action="store_true",
                       help="only check the backup file; write nothing")
+    load.add_argument("--credentials-as-of-backup", action="store_true",
+                      help="leave API keys, users and roles exactly as the backup has "
+                           "them: what was revoked, removed or narrowed since comes back "
+                           "and is listed (to get a deleted user back)")
+
+
+def operator() -> str:
+    """Who runs this command, for the note and the audit event of a restore: the
+    account this process runs as, and the host. The restore itself never asks the
+    system; the command is the one that knows who is at the terminal."""
+    import getpass
+    import socket
+    try:
+        user = getpass.getuser() or "unknown"
+    except Exception:  # noqa: BLE001 - no account name is no reason to fail a restore
+        user = "unknown"
+    try:
+        host = socket.gethostname()
+    except OSError:
+        host = ""
+    return "%s@%s" % (user, host) if host else user
 
 
 def _local(ctx: Context, what: str) -> None:
@@ -166,9 +191,13 @@ def restore_run(ctx: Context) -> int:
             ctx.emit(shown, "\n".join(lines))
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
-                               now=ctx.now, index_prefix=engine_index_prefix())
+                               now=ctx.now, index_prefix=engine_index_prefix(),
+                               by=operator(),
+                               credentials_as_of_backup=bool(
+                                   ctx.args.credentials_as_of_backup))
     except engine.BackupError as err:
         raise CliError(str(err))
+    from trailgrep.server import restoreaccess
     lines = ["Restored %d database%s into %s from a backup written %s." % (
         len(found["restored"]), "" if len(found["restored"]) == 1 else "s",
         ctx.data_dir, found.get("created_at"))]
@@ -184,6 +213,7 @@ def restore_run(ctx: Context) -> int:
                          "replaced." % (", ".join(absent), "is" if len(absent) == 1 else "are",
                                         "was" if len(absent) == 1 else "were"))
     lines.extend(_differs_line(found.get("index_prefix_differs")))
+    lines.extend(restoreaccess.lines(found.get("access")))
     lines.append("Start the server with the same TRAILGREP_SECRET_KEY as the server the "
                  "backup came from.")
     ctx.emit(found, "\n".join(lines))
