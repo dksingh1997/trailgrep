@@ -67,9 +67,20 @@ function framed(title, chart) {
   return chartFrame({ title, chart, legend: chart.legendItems ? chart.legendItems() : null, tableData: chart.tableData ? chart.tableData() : null });
 }
 
+// What a table that does not hold every row says under itself. `total_rows` is how many
+// rows there are; with `at_least` it is a lower bound (more events match than were
+// read, and nothing counted them), and then no number is given as the total.
+export function tableCutText(data) {
+  if (!data || !data.truncated) return null;
+  const shown = (data.rows || []).length;
+  const total = Number(data.total_rows) || 0;
+  if (data.at_least) return total > shown ? "Showing the first " + formatNumber(shown) + " of at least " + formatNumber(total) + " rows." : "Showing the first " + formatNumber(shown) + " rows. More match; how many is not known.";
+  return "Showing the first " + formatNumber(shown) + " of " + formatNumber(total) + " rows.";
+}
+
 function tableOf(title, data) {
   const columns = (data.columns || []).map((c, i) => ({ key: "c" + i, label: c.name, align: c.type === "number" ? "right" : null, mono: c.type !== "number", render: (row) => (c.type === "time" && row[i] ? formatDateTime(Date.parse(row[i]), { seconds: true }) : row[i] === null || row[i] === undefined ? "" : typeof row[i] === "object" ? JSON.stringify(row[i]) : String(row[i])) }));
-  return h("div", { class: "dashboards-table" }, table({ label: title, columns, rows: data.rows || [], height: 220 }), data.truncated ? h("p", { class: "muted" }, "Showing the first " + formatNumber((data.rows || []).length) + " of " + formatNumber(data.total_rows || 0) + " rows.") : null);
+  return h("div", { class: "dashboards-table" }, table({ label: title, columns, rows: data.rows || [], height: 220 }), data.truncated ? h("p", { class: "muted", dataset: { cut: "true" } }, tableCutText(data)) : null);
 }
 
 // One measure by a field, not over time: drawn as ranked bars, not as a chart frame.
@@ -82,7 +93,12 @@ export function drawData(title, data) {
   const kind = data.kind;
   if (kind === "stat") {
     const value = typeof data.value === "number" ? formatCompact(data.value) + (data.unit ? " " + data.unit : "") : String(data.value);
-    return statTile({ label: data.label || title, value, spark: Array.isArray(data.sparkline) && data.sparkline.length > 1 ? data.sparkline : null, sparkLabel: title + " over time" });
+    // `at_least`: the number counts what was read, and more match. `sparkline_cut`: the
+    // number is whole and the trend line is a part of the buckets. Each is said in words.
+    const cut = data.sparkline_cut;
+    // `total_rows`: the result has several rows and the number is the first row's.
+    const hint = data.at_least ? "At least: more match than were counted" : cut ? "Trend: the last " + formatNumber(cut.kept) + " of " + formatNumber(cut.of) + " points" : data.total_rows > 1 ? "The first of " + formatNumber(data.total_rows) + " rows" : null;
+    return statTile({ label: data.label || title, value: data.at_least && typeof data.value === "number" ? value + "+" : value, hint, spark: Array.isArray(data.sparkline) && data.sparkline.length > 1 ? data.sparkline : null, sparkLabel: title + " over time" });
   }
   if (kind === "table") return tableOf(title, data);
   if (kind === "line" || kind === "area") {
@@ -144,7 +160,7 @@ export function panelCard(ctx, panel, opts) {
     panel.description ? h("p", { class: "dashboards-panel-text muted" }, panel.description) : null,
     h("div", { class: "dashboards-panel-body" }, body),
     // Never a capped count without a word beside it: what the server says about the read.
-    panel.status === "error" || panel.error ? null : truthMarks(Object.assign({}, panel.meta || {}, { more: Boolean((panel.meta && panel.meta.more) || (data && data.truncated && data.kind !== "table")) })),
+    panel.status === "error" || panel.error ? null : truthMarks(Object.assign({}, panel.meta || {}, { partial: Boolean(panel.partial || (panel.meta && panel.meta.partial)), more: Boolean((panel.meta && panel.meta.more) || (data && (data.at_least || (data.truncated && data.kind !== "table")))) })),
     h("div", { class: "dashboards-panel-foot" }, range.inherited === false ? h("span", { class: "muted" }, "Own time range") : null, panel.cached ? h("span", { class: "muted" }, "Cached") : null, search, o.actions || null),
   );
   if (o.place !== false) {

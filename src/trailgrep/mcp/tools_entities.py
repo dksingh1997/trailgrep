@@ -12,7 +12,7 @@ table of that mapping.
 stored alerts, so the tool and the route cannot disagree about what a caller sees.
 """
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from trailgrep.core.tokenize import tokenize
 from trailgrep.entities import KIND_LABELS, KINDS, match_filter, resolve
@@ -22,8 +22,13 @@ from trailgrep.query.predicate import rfc3339_micros
 from .common import END, START, bounded, field_ref, quote, records
 from .registry import ToolError, tool
 from .render import event_line, fit
+from .tools_partial import SCAN_STOPPED, edge, events_left_out, is_partial, oldest, scan_note
 
 STORE_ROWS = 1000
+#: Source types `first_last_seen` lists, the ones with the most events.
+TYPES_LISTED = 10
+#: `events`, the first and the last time of everything a filter matches, in one row.
+_TOTALS = "%s | stats count() as events, earliest() as first_seen, latest() as last_seen"
 #: The orders of the entity list this tool offers: every one the service takes. `risk`
 #: is among them because the tool checks `alerts:read` itself before it asks for it.
 _SORTS = tuple(getattr(_manager, "SORTS", _manager.LIST_SORTS))
@@ -237,7 +242,10 @@ search_entities.more = "Pass kind or a longer q to narrow the list."  # type: ig
     in the range, and the most common actions and source types. The entity is matched in
     every field that can hold its kind, across all source types, so one call covers a
     user's cloud, identity and endpoint activity. The result has a result_id; read more
-    events with fetch_results. Default range: the last 24 hours.""",
+    events with fetch_results. When more events match than the result keeps, it says
+    `complete: false`; the number of events and the first and last time are still those
+    of all that match, unless `partial` says that the scan limit stopped the count.
+    Default range: the last 24 hours.""",
     permission="query:run",
     input_schema={
         "properties": {
@@ -261,7 +269,7 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     out = {
         "entity": "%s:%s" % (kind, value) if kind else value,
         "range": {"start": ctx.stamp(start), "end": ctx.stamp(end)},
-        "events_total": meta.get("matched", len(events)),
+        "events_total": len(events),
     }  # type: Dict[str, Any]
     if kind is None:
         out["matched_as"] = "text in any field, because the value's kind is not known"
@@ -269,11 +277,47 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["events"] = []
         out["note"] = ("No event mentions this entity in the range. first_last_seen checks "
                        "a longer period; search_entities finds the exact value.")
+        if is_partial(meta):
+            out["partial"] = SCAN_STOPPED
+            out["note"] = ("No event that mentions this entity was found before the scan "
+                           "limit stopped the read; older events of the range were not "
+                           "looked at. Narrow the range.")
         return out
-    result_id = ctx.keep(events, [], meta, text, start, end, False)
-    out["result_id"] = result_id
     out["first_seen"] = events[0].get("_time")
     out["last_seen"] = events[-1].get("_time")
+    cut = events_left_out(meta, len(events), STORE_ROWS)
+    stopped = []  # type: List[str]
+    if cut:
+        # The events kept are the newest that match, not all of them: their number and
+        # their first time are not the entity's. The engine gives both for the range.
+        whole = ctx.query(_TOTALS % text, start, end, limit=1)
+        row = (records(whole) or [{}])[0]
+        found = row.get("events")
+        usable = isinstance(found, int) and not isinstance(found, bool) \
+            and found >= len(events)
+        if usable:
+            out["events_total"] = found
+            out["first_seen"] = row.get("first_seen") or out["first_seen"]
+            out["last_seen"] = row.get("last_seen") or out["last_seen"]
+        if usable and not is_partial(whole):
+            # The engine counted every event of the range. The pages of the kept result
+            # say the same as this answer.
+            meta = dict(meta, matched=found, exact=True, more=found > len(events),
+                        partial=False)
+            if found > len(events):
+                out.update({"complete": False, "rows_left_out": found - len(events),
+                            "note": "%d events matched; the newest %d are kept. Narrow the "
+                                    "range to read the earlier ones." % (found, len(events))})
+        else:
+            # The count stopped early as well, or gave no number: what is known is a
+            # lower bound, and the first time is the first of the events read. The cut
+            # stays said, without a number of events left out.
+            out["events_total_exact"] = False
+            stopped.append("events_total and first_seen")
+            cut.pop("rows_left_out", None)
+            out.update(cut)
+    result_id = ctx.keep(events, [], meta, text, start, end, False)
+    out["result_id"] = result_id
     actions = ctx.query("%s | stats count() as count by ecs.event.action | sort -count "
                         "| head 8" % text, start, end, limit=8)
     out["top_actions"] = [[row.get("ecs.event.action"), row.get("count")]
@@ -281,10 +325,16 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     types = ctx.query("%s | stats count() as count by _type | sort -count | head 6" % text,
                       start, end, limit=6)
     out["source_types"] = [[row.get("_type"), row.get("count")] for row in records(types)]
-    matched = meta.get("matched")
-    if isinstance(matched, int) and matched > len(events):
-        out["note"] = ("%d events matched; the newest %d are kept. Narrow the range to "
-                       "read the earlier ones." % (matched, len(events)))
+    if is_partial(actions):
+        stopped.append("top_actions")
+    if is_partial(types):
+        stopped.append("source_types")
+    if stopped:
+        said = scan_note(meta) or scan_note(actions) or scan_note(types)
+        out["partial"] = ("The scan limit stopped a count early: %s cover the newest "
+                          "events read only, and the counts are lower bounds. Narrow the "
+                          "range.%s" % (", ".join(stopped),
+                                        " The server says: %s" % said if said else ""))
     out["events"] = [event_line(event) for event in events[:shown]]
     fitted = fit(out, ctx.limit - 120, lists=["events"],
                  more="Call fetch_results with the result_id.")
@@ -297,15 +347,8 @@ def entity_timeline(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     return fitted
 
 
-def _edge(rows: Any, name: str, pick: Any) -> Optional[str]:
-    """The earliest (`pick` is `min`) or latest (`max`) of the rows' `name`, by the
-    instant and as the engine printed it. The engine cuts a fraction after its last
-    digit that is not zero, so as text a whole second reads later than its fractions."""
-    timed = [(micros, text) for micros, text in
-             ((rfc3339_micros(text), text) for text in
-              (str(row.get(name)) for row in rows if row.get(name)))
-             if micros is not None]
-    return pick(timed)[1] if timed else None
+#: The earliest or latest of the rows' times, by the instant (`tools_partial.edge`).
+_edge = edge
 
 
 @tool(
@@ -313,7 +356,11 @@ def _edge(rows: Any, name: str, pick: Any) -> Optional[str]:
     title="First and last time a value was seen",
     description="""Answers "is this new?" for a value: how many events mention it, and
     the first and last time, within the range (default: the last 30 days), with the
-    earliest and the latest event. Give `field` to look in one field exactly
+    earliest and the latest event. The numbers are of every source type that holds the
+    value; `by_source_type` lists the ten with the most events and
+    `source_types_not_listed` says how many more there are. When the scan limit stopped
+    the count, `partial` says so and the numbers are lower bounds. Give `field` to look
+    in one field exactly
     (field=value); without it the value is treated as an entity (an address, a user, a
     key) and matched in every field of that kind, or as plain text if its kind is
     unknown. A value that was first seen minutes before an alert is a strong signal;
@@ -346,28 +393,89 @@ def first_last_seen(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         kind, cleaned = split_entity(value)
         text = entity_filter(kind, cleaned)
         out["matched_as"] = ("%s:%s" % (kind, cleaned)) if kind else "text in any field"
-    rows = records(ctx.query("%s | stats count() as events, earliest() as first_seen, "
-                             "latest() as last_seen by _type | sort -events | head 10"
-                             % text, start, end, limit=10))
+    # Every source type that holds the value, the largest first: the numbers are added
+    # up over all of them, and only the list that is shown is cut.
+    by_type = ctx.query("%s by _type | sort -events" % (_TOTALS % text), start, end,
+                        limit=TYPES_LISTED)
+    rows = records(by_type)
     total = sum(int(row.get("events") or 0) for row in rows)
+    first, last = _edge(rows, "first_seen", min), _edge(rows, "last_seen", max)
+    types_cut = is_partial(by_type)
+    lower = types_cut
+    said = scan_note(by_type)
+    if lower:
+        # The engine cut the list of source types, or the read stopped early: the rows
+        # do not add up to the value. One aggregation without the grouping does.
+        whole = ctx.query(_TOTALS % text, start, end, limit=1)
+        counted_rows = records(whole)[:1]
+        for row in counted_rows:
+            total = max(int(row.get("events") or 0), total)
+            first = row.get("first_seen") or first
+            last = row.get("last_seen") or last
+        # Whole only when the engine gave the number and did not stop early itself.
+        lower = is_partial(whole) or not counted_rows
+        said = scan_note(whole) or said
     out["events"] = total
     out["seen"] = total > 0
+    if lower:
+        out["events_exact"] = False
+        out["partial"] = ("The scan limit stopped the count early: `events` and the "
+                          "numbers of by_source_type are lower bounds, and first_seen is "
+                          "the first time among the newest events read, not in the whole "
+                          "range. Narrow the range.%s"
+                          % (" The server says: %s" % said if said else ""))
+    elif types_cut:
+        # The totals are the engine's; the list by source type is not whole.
+        out["partial"] = ("The count by source type stopped early: the numbers of "
+                          "by_source_type are lower bounds and a source type may be "
+                          "missing from it. `events`, first_seen and last_seen are of the "
+                          "whole range. Narrow the range to list every source type.%s"
+                          % (" The server says: %s" % said if said else ""))
     if not total:
         out["note"] = ("Not seen in this range. That does not prove it was never seen: "
                        "widen start to check older data.")
+        if lower:
+            out["note"] = ("Not seen among the events read before the scan limit stopped "
+                           "the count; older events of the range were not looked at.")
         return out
-    out["first_seen"] = _edge(rows, "first_seen", min)
-    out["last_seen"] = _edge(rows, "last_seen", max)
+    out["first_seen"] = first
+    out["last_seen"] = last
     out["by_source_type"] = [{"type": row.get("_type"), "events": row.get("events"),
                               "first_seen": row.get("first_seen"),
-                              "last_seen": row.get("last_seen")} for row in rows]
-    oldest = records(ctx.query("%s | sort _time | head 1" % text, start, end, limit=1))
+                              "last_seen": row.get("last_seen")}
+                             for row in rows[:TYPES_LISTED]]
+    if len(rows) > TYPES_LISTED:
+        out["source_types_not_listed"] = len(rows) - TYPES_LISTED
+    found, problem = _first_event(ctx, text, start, end, None if lower else first)
+    if found is not None and problem is None:
+        out["first_event"] = event_line(found)
+    elif problem:
+        # An event that is not the earliest is not shown under that name.
+        out["first_event_unknown"] = problem
     newest = records(ctx.query(text, start, end, limit=1))
-    if oldest:
-        out["first_event"] = event_line(oldest[0])
     if newest:
         out["last_event"] = event_line(newest[0])
     return out
+
+
+def _first_event(ctx: Any, text: str, start: Optional[int], end: Optional[int],
+                 first: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """`(event, problem)`: the earliest event that matches `text` in the range. `first`
+    is the time of it as the engine's aggregation gave it, when that is known: the
+    event is then read from that one second, which a read holds whatever the range
+    holds. Without it the whole range is sorted, and a read that the scan limit stopped
+    gives a problem and no event that could be taken for the earliest."""
+    micros = rfc3339_micros(str(first)) if first else None
+    if micros is not None:
+        second = micros // 1000000
+        low = second if start is None else max(int(start), second)
+        high = low + 1 if end is None else min(int(end), low + 1)
+        if high > low:
+            found, problem, _ = oldest(ctx, text, low, high, 1)
+            if found or problem:
+                return (found[0] if found else None), problem
+    found, problem, _ = oldest(ctx, text, start, end, 1)
+    return (found[0] if found else None), problem
 
 
 first_last_seen.lists = ("by_source_type",)  # type: ignore[attr-defined]
