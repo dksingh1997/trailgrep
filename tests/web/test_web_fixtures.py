@@ -146,6 +146,7 @@ def test_pages_ask_only_for_permissions_the_server_has():
 # that is neither here nor in web/lib/endpoints.js fails the test below.
 NOT_FOR_THE_WEB = {
     "/healthz": "a liveness probe for whatever runs the server; the app reads /v1/status",
+    "/readyz": "a readiness probe for whatever runs the server; the app reads /v1/status",
     "/metrics": "read by a metrics collector",
     "/mcp": "the MCP endpoint, for AI clients",
     "/scim/v2/{}": "called by an identity provider to provision users",
