@@ -441,6 +441,24 @@ def _caps(current: Any, given: List[str]) -> List[Dict[str, Any]]:
     return [{"connection_id": name, "daily_gb": amount} for name, amount in caps.items()]
 
 
+def _save_budget(client: Any, shown: Dict[str, Any], monthly: Any, **parts: Any) -> Any:
+    """Save the budget that was made from `shown`, the view this command read. The
+    version the view gave goes back with it: the server replaces the whole budget, so
+    without it the parts this command only read would be written over what someone
+    else saved in between."""
+    from trailgrep.sdk import ApiError
+    version = shown.get("version")
+    if isinstance(version, int) and not isinstance(version, bool):
+        parts["version"] = version
+    try:
+        return client.usage.set_budget(monthly, **parts)
+    except ApiError as err:
+        if err.code != "version_conflict":
+            raise
+        raise CliError("Someone else changed the ingest budget after this command read "
+                       "it, so nothing was saved. Run the command again.")
+
+
 def budget_set(ctx: Context) -> None:
     args = ctx.args
     if args.monthly_gb is None and args.warn_at is None and args.on_exceed is None \
@@ -451,15 +469,16 @@ def budget_set(ctx: Context) -> None:
         raise UsageError("--monthly-gb must be more than 0. `trailgrep usage budget clear` "
                          "removes the budget.")
     client = ctx.client()
-    now = client.usage.budget().get("budget") or {}
+    shown = client.usage.budget()
+    now = shown.get("budget") or {}
     monthly = args.monthly_gb if args.monthly_gb is not None else now.get("monthly_gb")
     if monthly is None and (args.warn_at is not None or args.on_exceed is not None):
         raise UsageError("There is no budget yet: give --monthly-gb N as well.")
     sink = now.get("budget_sink_id")
     if args.sink is not None:
         sink = None if args.sink.strip().lower() == "none" else args.sink.strip()
-    found = client.usage.set_budget(
-        monthly, warn_at=_fractions(args.warn_at) if args.warn_at is not None
+    found = _save_budget(
+        client, shown, monthly, warn_at=_fractions(args.warn_at) if args.warn_at is not None
         else now.get("warn_at"),
         on_exceed=args.on_exceed or now.get("on_exceed"), budget_sink_id=sink,
         connection_caps=_caps(now.get("connection_caps"), args.cap or [])
@@ -469,8 +488,9 @@ def budget_set(ctx: Context) -> None:
 
 def budget_clear(ctx: Context) -> None:
     client = ctx.client()
-    now = client.usage.budget().get("budget") or {}
+    shown = client.usage.budget()
+    now = shown.get("budget") or {}
     caps = now.get("connection_caps") or None
-    found = client.usage.set_budget(None, connection_caps=caps)
+    found = _save_budget(client, shown, None, connection_caps=caps)
     _show_budget(ctx, found, "Removed the ingest budget%s."
                  % (". The caps of single connections stay" if caps else ""))

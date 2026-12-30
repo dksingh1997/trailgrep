@@ -175,10 +175,12 @@ class RespondService(RunsMixin):
         return self.engine.switched_on()
 
     def settings(self) -> Dict[str, Any]:
+        version = self.app.store.setting_version(SWITCH)        # before the value is read
         value = self.app.store.get_setting(SWITCH, None)
         value = value if isinstance(value, dict) else {}
         return {"enabled": value.get("enabled") is not False, "reason": value.get("reason"),
                 "changed_by": value.get("changed_by"), "changed_at": value.get("changed_at"),
+                "version": version,
                 "approval_expiry_hours": self.engine.expiry_hours(),
                 "waiting_for_approval": self.app.store.count(
                     "playbook_runs", {"status": "pending_approval"})}
@@ -187,8 +189,18 @@ class RespondService(RunsMixin):
         """Change the playbook settings: the off switch (`enabled`, with an optional
         `reason`) and how long a run may wait for approval (`approval_expiry_hours`, 1 to
         720). Off takes effect before the next step of any run; a request that is
-        already on its way is not recalled. A key that is not sent keeps its value."""
+        already on its way is not recalled. A key that is not sent keeps its value.
+
+        What is kept is read in the store transaction that writes, so it is what is
+        stored at that moment: a change of the expiry that was on its way when the
+        switch was turned off leaves it off. With `version` (the one `settings` gave)
+        nothing is written unless the settings are still at that version."""
         known = ("enabled", "reason", "approval_expiry_hours")
+        if isinstance(changes, dict) and "version" in changes:
+            changes = dict(changes)
+            version = changes.pop("version")
+        else:
+            version = None
         if not isinstance(changes, dict) or not changes:
             raise ApiError.bad_request("Send at least one of: %s." % ", ".join(known))
         for key in changes:
@@ -199,6 +211,11 @@ class RespondService(RunsMixin):
         if "enabled" not in changes and "approval_expiry_hours" not in changes:
             raise ApiError.bad_request("reason goes with enabled; send enabled as well.",
                                        field="reason")
+        with self.app.store.transaction():
+            return self._configure(request, changes, version)
+
+    def _configure(self, request: Any, changes: Dict[str, Any], version: Any) -> Dict[str, Any]:
+        """`configure`, inside its transaction."""
         current = self.app.store.get_setting(SWITCH, None)
         value = dict(current) if isinstance(current, dict) else {}
         principal = principal_of(request)
@@ -222,7 +239,7 @@ class RespondService(RunsMixin):
             value["approval_expiry_hours"] = hours
             detail["approval_expiry_hours"] = hours
         value.update({"changed_by": who(principal)["name"], "changed_at": self.engine.stamp()})
-        self.app.store.set_setting(SWITCH, value, actor=principal)
+        self.app.store.set_setting(SWITCH, value, actor=principal, version=version)
         self.app.audit(request, "respond.switch", {"kind": "setting", "id": SWITCH}, detail)
         return self.settings()
 

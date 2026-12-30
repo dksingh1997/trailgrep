@@ -85,10 +85,12 @@ class Budget(object):
 
     def put(self, request: Any, body: Any) -> Dict[str, Any]:
         """`PUT /v1/usage/budget`. The whole budget is replaced; `monthly_gb: null` with
-        no caps removes it."""
+        no caps removes it. With `version` (the one `view` gave) it is replaced only
+        while the stored budget is still at that version, so that a save from a page
+        that was open for a while does not undo what someone else saved since."""
         if not isinstance(body, dict):
             raise bad_request("Send a JSON object with: %s." % ", ".join(FIELDS))
-        unknown = sorted(set(body) - set(FIELDS))
+        unknown = sorted(set(body) - set(FIELDS) - {"version"})
         if unknown:
             raise bad_request("`%s` is not a field of the budget, so nothing was saved. It "
                               "takes: %s." % (unknown[0], ", ".join(FIELDS)), unknown[0])
@@ -132,13 +134,16 @@ class Budget(object):
             caps.append({"connection_id": item["connection_id"],
                          "daily_gb": _number(item["daily_gb"], "connection_caps",
                                              "a number of GB above 0 in each `daily_gb`")})
-        before = self.config()
         saved = {"monthly_gb": monthly, "warn_at": warn_at, "on_exceed": mode,
                  "budget_sink_id": sink, "connection_caps": caps}
-        store.set_setting(SETTING, saved if monthly is not None or caps else {},
-                          actor=request.principal)
-        self.app.audit(request, "budget.update", target="budget",
-                       detail={"from": before, "to": saved})
+        # One transaction, so that the audit event says what this save replaced and not
+        # what was there a moment earlier, before someone else's save.
+        with store.transaction():
+            before = self.config()
+            store.set_setting(SETTING, saved if monthly is not None or caps else {},
+                              actor=request.principal, version=body.get("version"))
+            self.app.audit(request, "budget.update", target="budget",
+                           detail={"from": before, "to": saved})
         self.tick(self.app.now())   # a raised budget resumes what it had paused, now
         return self.view()
 
@@ -201,6 +206,7 @@ class Budget(object):
     def view(self, now: Optional[float] = None) -> Dict[str, Any]:
         """`GET /v1/usage/budget`."""
         moment = self.app.now() if now is None else now
+        version = self.app.store.setting_version(SETTING)       # before the value is read
         budget = self.config()
         found = self.figures(moment)
         state = self._state(found["month"])
@@ -223,7 +229,8 @@ class Budget(object):
                          "state": "unknown" if ingested is None
                          else "exceeded" if _gb(ingested) >= cap["daily_gb"] else "ok",
                          "paused": cap["connection_id"] in state["capped"]})
-        return {"budget": budget, "month": found["month"], "month_to_date_gb": used,
+        return {"budget": budget, "version": version, "month": found["month"],
+                "month_to_date_gb": used,
                 "projected_gb": found["projected_gb"], "used_fraction": fraction,
                 "state": status,
                 "thresholds": [{"at": at, "gb": round(monthly * at, 3),

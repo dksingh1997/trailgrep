@@ -49,7 +49,8 @@ def status(app, ident):
 def test_without_a_budget_the_view_still_has_the_figures(api, app):
     ingest(app, 235)
     found = data(api("GET", URL))
-    assert found == {"budget": None, "month": "2026-12", "month_to_date_gb": 235.0,
+    assert found == {"budget": None, "version": 0, "month": "2026-12",
+                     "month_to_date_gb": 235.0,
                      # 23.5 of 31 days are over: 235 GB * 31 / 23.5
                      "projected_gb": 310.0, "used_fraction": None, "state": "ok",
                      "thresholds": [], "paused_connections": [], "pause_unavailable": False,

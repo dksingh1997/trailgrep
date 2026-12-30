@@ -648,7 +648,11 @@ WARN AT  GB         REACHED
 | `--cap CONNECTION=GB` | Pause this connection for the rest of the UTC day after this many GB. Repeat for more. `CONNECTION=none` removes a cap |
 
 What you leave out keeps its value, so `trailgrep usage budget set --on-exceed notify`
-changes only that. `trailgrep usage budget show` prints the same record without changing
+changes only that. The command reads the budget and saves it with your change. If
+someone else saves the budget between the two, the command does not write over
+theirs: it prints `Someone else changed the ingest budget after this command read it,
+so nothing was saved. Run the command again.` and ends with status 1. The same holds
+for `clear`. `trailgrep usage budget show` prints the same record without changing
 anything, and `trailgrep usage budget clear` removes the budget:
 
 ```bash

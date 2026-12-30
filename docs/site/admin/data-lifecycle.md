@@ -499,6 +499,7 @@ The server code answered 200, the same body `GET /v1/usage/budget` returns:
     "budget_sink_id": null,
     "connection_caps": []
   },
+  "version": 1,
   "month": "2026-12",
   "month_to_date_gb": 412.0,
   "projected_gb": 543.3,
@@ -524,6 +525,18 @@ The server code answered 200, the same body `GET /v1/usage/budget` returns:
 | `connection_caps` | `[]` | `[{"connection_id": "...", "daily_gb": 20}]`: a daily ceiling for single connections |
 
 `PUT` replaces the whole budget: a field that is left out goes back to its default.
+
+Because of that, a change is made from a budget you read: read it, change one part and
+send every part back. Send the `version` of the answer you read along with it. The
+budget is then replaced only while it is still at that version. If someone else saved
+it in between, the answer is 409 `version_conflict` with `expected` and `actual`, the
+same answer [the other settings give](../api/idempotency.md#concurrent-changes), and
+nothing is stored, announced or paused: read the budget again and make the change on
+what is there now. `version` is 0 while no budget was ever saved, so `"version": 0`
+sets the first budget only if nobody else did. Without `version` the budget replaces
+whatever is there. The Usage page and `trailgrep usage budget set` and `clear` send
+the version they read; when it is no longer the current one they say that someone
+else changed the budget and save nothing.
 
 In the answer, `month_to_date_gb` comes from the usage counters the
 [usage page](../operations/usage-and-cost.md) reads. `projected_gb` is the month to

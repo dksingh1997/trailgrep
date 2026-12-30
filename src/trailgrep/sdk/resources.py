@@ -905,11 +905,17 @@ class Alerts(Group):
         defaults."""
         return self._get("/v1/alerts/sla")
 
-    def set_sla(self, value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    def set_sla(self, value: Optional[Mapping[str, Any]],
+                version: Optional[int] = None) -> Dict[str, Any]:
         """Set the response targets, for example `{"critical": {"acknowledge": "10m",
         "resolve": "4h"}}`. A severity that is not named keeps its default; None for a
-        severity or a target means no target."""
-        return self._client.put("/v1/alerts/sla", {"value": value})
+        severity or a target means no target. `version` is the version `sla` gave: the
+        targets are stored only while they are still at that version, and a change
+        someone else made since is answered with 409 `version_conflict`."""
+        body = {"value": value}  # type: Dict[str, Any]
+        if version is not None:
+            body["version"] = version
+        return self._client.put("/v1/alerts/sla", body)
 
 
 class Sinks(_Crud):
@@ -1416,13 +1422,16 @@ class Playbooks(Group):
                                 _clean({"enabled": enabled, "reason": reason}))
 
     def update_settings(self, enabled: Optional[bool] = None, reason: Optional[str] = None,
-                        approval_expiry_hours: Optional[int] = None) -> Dict[str, Any]:
+                        approval_expiry_hours: Optional[int] = None,
+                        version: Optional[int] = None) -> Dict[str, Any]:
         """Change the playbook settings: the off switch (`enabled`, with an optional
         `reason`) and `approval_expiry_hours`, how long a run may wait for approval (1
-        to 720). A setting that is left out keeps its value."""
+        to 720). A setting that is left out keeps its value. `version` is the version
+        `settings` gave: the change is made only while the settings are still at that
+        version, and otherwise answered with 409 `version_conflict`."""
         return self._client.put("/v1/playbooks/settings", _clean({
             "enabled": enabled, "reason": reason,
-            "approval_expiry_hours": approval_expiry_hours}))
+            "approval_expiry_hours": approval_expiry_hours, "version": version}))
 
     def get(self, playbook_id: str) -> Dict[str, Any]:
         """One playbook. Its secrets are shown as markers."""
@@ -1996,8 +2005,8 @@ class Usage(Group):
     def set_budget(self, monthly_gb: Optional[float] = None,
                    warn_at: Optional[Iterable[float]] = None,
                    on_exceed: Optional[str] = None, budget_sink_id: Optional[str] = None,
-                   connection_caps: Optional[Iterable[Mapping[str, Any]]] = None
-                   ) -> Dict[str, Any]:
+                   connection_caps: Optional[Iterable[Mapping[str, Any]]] = None,
+                   version: Optional[int] = None) -> Dict[str, Any]:
         """Set the ingest budget. The whole budget is replaced, so give every part you
         want to keep.
 
@@ -2007,7 +2016,11 @@ class Usage(Group):
             budget is reached.
         budget_sink_id: the alert destination that is told.
         connection_caps: `[{"connection_id": ..., "daily_gb": ...}]`; each pauses one
-            connection for the rest of the UTC day."""
+            connection for the rest of the UTC day.
+        version: the `version` that `budget` gave. The budget is replaced only while it
+            is still at that version; a save someone else made since you read it is
+            answered with 409 `version_conflict` and nothing is stored. Give it whenever
+            you send back parts of a budget you read."""
         body = {"monthly_gb": monthly_gb}  # type: Dict[str, Any]
         if warn_at is not None:
             body["warn_at"] = list(warn_at)
@@ -2017,6 +2030,8 @@ class Usage(Group):
             body["budget_sink_id"] = budget_sink_id
         if connection_caps is not None:
             body["connection_caps"] = [dict(item) for item in connection_caps]
+        if version is not None:
+            body["version"] = version
         return self._client.put("/v1/usage/budget", body)
 
 
