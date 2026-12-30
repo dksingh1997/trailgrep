@@ -145,7 +145,12 @@ class Pulse(object):
     It ends for good when `beat()` answers False: the step is no longer this holder's.
     A beat that raises, as when the store is busy, is made up for by the next one a
     period later; `log` is told the first time. The thread only waits and beats. The
-    step runs on the thread that entered, which never waits for this one."""
+    step runs on the thread that entered, which never waits for this one.
+
+    A process that has no thread left to give does not lose its step for that: the
+    step goes on without a heartbeat, as steps did before there was one, and `log` is
+    told. A step that has been marked as started must not end there, with nothing
+    sent and nobody carrying it out."""
 
     def __init__(self, beat: Callable[[], bool], period: float,
                  log: Optional[Callable[[str], Any]] = None):
@@ -153,16 +158,25 @@ class Pulse(object):
         self._over = threading.Event()
         self._thread = threading.Thread(target=self._run, name="respond-heartbeat")
         self._thread.daemon = True
+        self._started = False
 
     def __enter__(self) -> "Pulse":
-        self._thread.start()
+        try:
+            self._thread.start()
+            self._started = True
+        except RuntimeError as err:     # "can't start new thread"
+            if self._log is not None:
+                self._log("respond: a step is carried out without its heartbeat, which "
+                          "could not start: %s" % err)
         return self
 
     def __exit__(self, *exc: Any) -> None:
         self._over.set()
 
     def join(self, timeout: Optional[float] = None) -> bool:
-        """Wait for the thread to end; True when it has."""
+        """Wait for the thread to end; True when it has, or when it never started."""
+        if not self._started:
+            return True
         self._thread.join(timeout)
         return not self._thread.is_alive()
 
@@ -666,9 +680,10 @@ class Engine(object):
             body["touched_at"] = moment
 
         try:
+            # The store records every write of a run. This one says what it is.
             self.app.store.mutate("playbook_runs", run_id, change,
                                   actor=Principal.system() if principal is None
-                                  else principal)
+                                  else principal, detail={"reason": "heartbeat"})
         except _Stop:
             return False
         except StoreError as err:

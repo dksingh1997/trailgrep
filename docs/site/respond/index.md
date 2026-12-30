@@ -398,6 +398,13 @@ Two environment variables set the two times. They are read when the server start
 | `TRAILGREP_RESPOND_HEARTBEAT_SECONDS` | `30` | How often the process that carries a step out says that it is alive. From 1 to a third of the stale time: a larger value is cut to that |
 
 Set them to the same values on every server process that shares the data directory.
+All of this holds when every server process on the data directory runs this release: a
+process of an earlier release neither says that it is alive nor leaves a step it lost
+alone.
+
+Each sign of life is a write of the run, and the audit log has it like every other
+write of a run: a `playbook_run.update` event that changed `touched_at` only and whose
+`detail.reason` is `heartbeat`. A step that ends within 30 seconds writes none.
 
 ## The audit trail
 

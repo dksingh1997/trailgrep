@@ -216,6 +216,11 @@ def test_a_heartbeat_moves_touched_at_and_nothing_else():
     assert before["results"][0]["holder"] and before["results"][0]["status"] == "running"
     assert shown["status"] == "running" and "holder" not in shown
     assert "holder" not in stored(app, run_id)["results"][0], "gone when the step ends"
+    # The store records every write of a run in the audit log. This one says what it is.
+    beats = [event for event in app.store.drain_audit(limit=500)
+             if (event.get("detail") or {}).get("reason") == "heartbeat"]
+    assert [(event["action"], event["changed"]) for event in beats] == [
+        ("playbook_run.update", ["touched_at"])]
 
 
 # -- the timer asks again inside its write -----------------------------------------------
@@ -445,6 +450,36 @@ def test_a_beat_that_cannot_be_written_is_made_up_for_by_the_next_and_logged_onc
         assert pulse.join(30)
     assert len(beats) == 4
     assert len(logged) == 1 and "database is locked" in logged[0]
+
+
+def test_a_step_whose_heartbeat_cannot_start_is_carried_out_all_the_same(monkeypatch):
+    """A process that has no thread left: the step was marked as started, so it must not
+    end there with nothing sent and nobody carrying it out."""
+    app = FakeApp(now=Clock())
+    wire = Wire()
+    service = RespondService(app, transport=wire, sleep=wire.sleeps.append)
+    app.services["respond"] = service
+    people = everyone(app)
+    run_id = waiting(app, service, people, sessions_step())
+    start = threading.Thread.start
+    refused = []
+
+    def no_thread_for_the_heartbeat(thread):
+        if thread.name == "respond-heartbeat":
+            refused.append(thread.name)
+            raise RuntimeError("can't start new thread")
+        return start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread_for_the_heartbeat)
+    done = service.approve(caller(app, people["dana"]), run_id)
+    step = stored(app, run_id)["results"][0]
+    assert refused == ["respond-heartbeat"]
+    assert (done["status"], step["status"], step["attempts"]) == ("succeeded", "succeeded", 1), (
+        "the heartbeat of the step could not start; the step is %r in a run that is %r, "
+        "and this was sent: %r" % (step["status"], done["status"], wire.urls()))
+    assert len(wire.requests) == 1 and "holder" not in step
+    said = [line for line in app.logs if "without its heartbeat" in line]
+    assert len(said) == 1 and "can't start new thread" in said[0]
 
 
 def test_a_step_on_its_way_in_a_server_is_kept_alive_by_the_thread(tmp_path):
