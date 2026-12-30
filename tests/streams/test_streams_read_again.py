@@ -1,10 +1,11 @@
 """The two parts that bring the events of a lost buffer file back from a Kafka topic.
 
 `KafkaSource.rewind` reads a stretch of a partition a second time and then goes on
-where reading was. `StreamRunner` writes down, for each file it writes, which events it
-holds and which stretch they came from, and `read_again` takes exactly those events out
-of that stretch. The same notes are what lets a reader that was stopped in the middle
-of a read leave out what a file holds already.
+where reading was. `StreamRunner` writes down, for each file it writes, where its events
+are in the stream (the mark of the first and of the last event of each run of events of
+one partition), and `read_again` takes exactly the events at those places out of the
+stretch. A reader that was stopped in the middle of a read leaves out what a file holds
+already, by the ids that are written down for a read that is not stored whole.
 """
 
 import json
@@ -12,7 +13,7 @@ import json
 from fakes_kafka import FakeCluster
 from test_streams_runner import FlakyStore, numbers, stored_events
 
-from trailgrep.connections.runtime import RecordingBuffer
+from trailgrep.connections.runtime import RecordingBuffer, event_id
 from trailgrep.ingest.push import PushBuffer
 from trailgrep.streams import runner as reading
 from trailgrep.streams.kafka import KafkaSource
@@ -68,15 +69,18 @@ def test_a_stretch_is_read_again_and_reading_goes_on_where_it_was():
     source = source_of(cluster, state)
     first, = source.poll()
     assert read([first]) == list(range(12))
-    assert first.start == {KEY: "0"} and first.positions == {KEY: "12"} and not first.replay
-    assert source.rewind({KEY: "4"}, {KEY: "8"}) and source.replaying
+    assert first.positions == {KEY: "12"} and not first.replay
+    # Every event says where it is: the offset of its record, and its place in it.
+    assert first.key == KEY and first.marks == [(offset, 0) for offset in range(12)]
+    assert source.rewind({KEY: (4, 7)}) and source.replaying
     produce(cluster, [12, 13])                      # the topic goes on meanwhile
     again, = source.poll()
     assert read([again]) == [4, 5, 6, 7] and again.replay
+    assert again.marks == [(4, 0), (5, 0), (6, 0), (7, 0)]
     assert not source.replaying
     after, = source.poll()
     assert read([after]) == [12, 13] and not after.replay
-    assert after.start == {KEY: "12"} and after.positions == {KEY: "14"}
+    assert after.marks == [(12, 0), (13, 0)] and after.positions == {KEY: "14"}
     # The source saved nothing on the way: positions are saved by whoever stores events.
     assert list(state.items()) == []
 
@@ -89,7 +93,7 @@ def test_a_stretch_before_the_first_read_of_a_reader_leaves_its_start_alone():
     state = MemoryStreamState()
     state.put(KEY, "6")
     source = source_of(cluster, state)
-    assert source.rewind({KEY: "2"}, {KEY: "9"})   # it ends past the saved offset
+    assert source.rewind({KEY: (2, 8)})             # it ends past the saved offset
     again, = source.poll()
     assert read([again]) == [2, 3, 4, 5, 6, 7, 8] and again.replay
     after, = source.poll()
@@ -101,7 +105,7 @@ def test_two_stretches_of_one_partition_are_read_as_one():
     produce(cluster, range(10))
     source = source_of(cluster)
     source.poll()
-    assert source.rewind({KEY: "6"}, {KEY: "8"}) and source.rewind({KEY: "2"}, {KEY: "4"})
+    assert source.rewind({KEY: (6, 7)}) and source.rewind({KEY: (2, 3)})
     assert read(source.poll()) == [2, 3, 4, 5, 6, 7]
     assert not source.replaying and source.poll() == []
 
@@ -111,21 +115,22 @@ def test_a_stretch_that_cannot_be_named_is_refused_with_nothing_changed():
     produce(cluster, range(4))
     source = source_of(cluster)
     source.poll()
-    for positions, until in [
-            ({"kafka/default/other/0": "1"}, {"kafka/default/other/0": "2"}),  # not its topic
-            ({"kafka/else/audit/0": "1"}, {"kafka/else/audit/0": "2"}),        # not its name
-            ({KEY: "3"}, {KEY: "1"}),                                          # ends too early
-            ({KEY: "one"}, {KEY: "2"}),
-            ({KEY: "1"}, {}),
-            ({KEY: "1", "kafka/default/audit/x": "0"}, {KEY: "2", "kafka/default/audit/x": "1"}),
-            ({KEY: "1", OTHER: "5"}, {KEY: "2", OTHER: "1"})]:
-        assert source.rewind(positions, until) is False
+    for spans in [
+            {"kafka/default/other/0": (1, 1)},                  # not its topic
+            {"kafka/else/audit/0": (1, 1)},                     # not its name
+            {KEY: (3, 1)},                                      # ends before it begins
+            {KEY: ("one", 2)},
+            {KEY: (1,)},
+            {KEY: (-1, 2)},
+            {KEY: (1, 1), "kafka/default/audit/x": (0, 0)},
+            {KEY: (1, 1), OTHER: (5, 1)}]:
+        assert source.rewind(spans) is False
         assert not source.replaying
     assert source.poll() == []
-    # A stretch without records is no stretch.
-    assert source.rewind({KEY: "2"}, {KEY: "2"}) and not source.replaying
+    # No stretch is no stretch.
+    assert source.rewind({}) and not source.replaying
     only = source_of(cluster, partitions={TOPIC: [0]})
-    assert only.rewind({OTHER: "0"}, {OTHER: "1"}) is False
+    assert only.rewind({OTHER: (0, 0)}) is False
 
 
 def test_a_stretch_the_topic_dropped_ends_without_events():
@@ -135,11 +140,11 @@ def test_a_stretch_the_topic_dropped_ends_without_events():
     source = source_of(cluster)
     source.poll()
     expire(cluster, 6)
-    assert source.rewind({KEY: "1"}, {KEY: "5"})
+    assert source.rewind({KEY: (1, 4)})
     assert source.poll() == [] and not source.replaying
     assert source.gaps == [], "what is missing of a second read is not a gap of the first"
     # A stretch of which the end is still there: that end is read.
-    assert source.rewind({KEY: "1"}, {KEY: "8"})
+    assert source.rewind({KEY: (1, 7)})
     assert source.poll() == [] and source.replaying       # it found where the log begins
     assert read(source.poll()) == [6, 7] and not source.replaying
     assert source.poll() == [] and source.gaps == []
@@ -152,7 +157,7 @@ def test_a_stretch_past_the_end_of_a_topic_that_was_made_again_ends():
     source.poll()
     cluster.create_topic(TOPIC)
     produce(cluster, [100, 101, 102])
-    assert source.rewind({KEY: "1"}, {KEY: "8"})
+    assert source.rewind({KEY: (1, 7)})
     assert read(source.poll()) == [101, 102] and source.replaying
     assert source.poll() == [] and not source.replaying   # the log ends before the stretch does
 
@@ -164,7 +169,7 @@ def test_a_stretch_of_a_partition_the_topic_does_not_have_any_more_ends():
     source = source_of(cluster, clock=clock, metadata_seconds=60.0)
     source.poll()
     cluster.create_topic(TOPIC, partitions=1)
-    assert source.rewind({OTHER: "0"}, {OTHER: "4"}) and source.replaying
+    assert source.rewind({OTHER: (0, 3)}) and source.replaying
     clock.now += 61
     source.poll()
     assert not source.replaying
@@ -190,7 +195,7 @@ def keys_of(store, runner=None):
     """The keys of the buffer files; with a runner, in the order they were written."""
     keys = [info.key for info in store.list("buffer/")]
     if runner is not None:
-        keys.sort(key=lambda key: int(runner.described(key)["from"][KEY]))
+        keys.sort(key=lambda key: runner.described(key)["parts"][0][1:3])
     return keys
 
 
@@ -198,7 +203,7 @@ def events_of(store, key):
     return stored_events(store, prefix=key)
 
 
-def test_each_file_is_written_down_with_its_events_and_its_stretch(tmp_path):
+def test_each_file_is_written_down_with_the_places_of_its_events(tmp_path):
     cluster = cluster_of()
     produce(cluster, range(3))
     runner, state, store = pipeline(tmp_path, cluster)
@@ -207,8 +212,11 @@ def test_each_file_is_written_down_with_its_events_and_its_stretch(tmp_path):
     runner.step()
     first, second = keys_of(store, runner)
     found = runner.described(first)
-    assert (found["from"], found["to"]) == ({KEY: "0"}, {KEY: "3"}) and found["etag"]
-    assert runner.described(second)["from"] == {KEY: "3"}
+    # One run of three events of the partition: from offset 0 to offset 2.
+    assert found["parts"] == [[KEY, 0, 0, 2, 0, 3]] and found["n"] == 3 and found["etag"]
+    assert found["sum"] == reading.digest_of(
+        event_id(event) for event in events_of(store, first))
+    assert runner.described(second)["parts"] == [[KEY, 3, 0, 4, 0, 2]]
     assert runner.described("buffer/another") is None
     # It is saved with the offset, and gone when the file is indexed.
     assert state.get(reading.OBJECTS + first) and state.get(KEY) == "5"
@@ -245,7 +253,7 @@ def test_a_file_of_two_partitions_is_read_again_from_both(tmp_path):
     runner.step()
     key, = keys_of(store)
     held = stored_events(store)
-    assert runner.described(key)["to"] == {KEY: "2", OTHER: "2"}
+    assert sorted(part[0] for part in runner.described(key)["parts"]) == [KEY, OTHER]
     produce(cluster, [4])
     produce(cluster, [5], partition=1)
     assert runner.read_again(key)
@@ -264,10 +272,12 @@ def test_two_files_of_one_stretch_each_get_their_own_events(tmp_path):
     line = len('{"n":1}') + 1
     runner, state, store = pipeline(tmp_path, cluster, max_bytes=6 * line)
     runner.step()
-    first, second = keys_of(store)
+    first, second = keys_of(store, runner)
     held = {key: events_of(store, key) for key in (first, second)}
     assert numbers(held[first] + held[second]) == list(range(10))
-    assert runner.described(first)["from"] == runner.described(second)["from"] == {KEY: "0"}
+    # Where the first file ends in the read the second one begins.
+    (_, _, _, last, _, held_first), = runner.described(first)["parts"]
+    assert runner.described(second)["parts"] == [[KEY, last + 1, 0, 9, 0, 10 - held_first]]
     assert runner.read_again(second) and runner.read_again(first)
     runner.step()
     assert runner.restored == {first: {"events": held[first], "missing": 0},
@@ -329,7 +339,7 @@ def test_a_source_that_cannot_go_back_has_nothing_to_read_again(tmp_path):
     runner = StreamRunner(Pieces(state, [batch(0, 3, 3)]), buffer_of(store), store=store)
     runner.step()
     key, = keys_of(store)
-    assert runner.described(key)["from"] is None
+    assert runner.described(key)["parts"] is None and runner.described(key)["n"] == 3
     assert runner.read_again(key) is False and runner.read_again("buffer/unknown") is False
 
 
@@ -482,7 +492,7 @@ def test_a_file_that_is_not_among_the_waiting_ones_yet_stays_written_down(tmp_pa
     key, = keys_of(store)
     assert runner.blocked and buffer.unrecorded == [key] and state.get("p") is None
     runner.forget()                      # what a run does when no file waits
-    assert runner.described(key)["ids"], "it is still to be indexed"
+    assert runner.described(key)["n"] == 3, "it is still to be indexed"
     runner.step()
     assert not runner.blocked and taken == [None, key] and state.get("p") == "3"
     assert state.get(reading.OBJECTS + key), "saved with the position"

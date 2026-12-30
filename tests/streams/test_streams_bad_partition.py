@@ -112,6 +112,52 @@ def test_the_readable_partitions_are_not_made_to_wait_longer_and_longer(
     assert wait_of(svc, made, clock) == running.FIRST_BACKOFF_SECONDS
 
 
+def test_the_error_of_one_partition_is_said_by_the_run_that_met_it(app, api, svc, clock):
+    """Nothing else is there to read. The reader hands over what the other partitions
+    returned and keeps the error for its next read; the run ended after a read that
+    brought nothing, as a run that went well, and the connection read healthy until
+    the run after it."""
+    cluster = kafka(svc, partitions=2, leaders={0: 1, 1: 1})
+    made = connect(api)
+    unreadable(cluster)
+    run(svc, clock)
+    found = health_of(api, made)
+    assert found["errors"]["last_error"] is not None, "the first run says it"
+    assert "snappy" in found["errors"]["last_error"]["message"]
+    assert svc.state.get(made["id"])["consecutive_errors"] == 1
+    # Nothing was read beside it, so the connection waits as after any failure.
+    assert wait_of(svc, made, clock) == running.FIRST_BACKOFF_SECONDS
+    run(svc, clock)
+    assert svc.state.get(made["id"])["consecutive_errors"] == 2
+    assert wait_of(svc, made, clock) == 2 * running.FIRST_BACKOFF_SECONDS
+
+
+def test_the_only_partition_of_a_topic_cannot_be_read(app, api, svc, clock):
+    cluster = kafka(svc)
+    made = connect(api)
+    unreadable(cluster)
+    run(svc, clock)
+    assert "snappy" in health_of(api, made)["errors"]["last_error"]["message"]
+    assert svc.state.get(made["id"])["consecutive_errors"] == 1
+
+
+def test_the_error_is_said_once_in_a_run_and_the_others_are_still_read(
+        app, api, svc, clock, monkeypatch):
+    """The run that says the error at once does not stop at it: what the readable
+    partition gets meanwhile is read by the same run."""
+    cluster = kafka(svc, partitions=2, leaders={0: 1, 1: 1})
+    made = connect(api)
+    unreadable(cluster)
+    before = len(cluster.names("Fetch"))
+    run(svc, clock)
+    # The read that met the error, and one after it that brought nothing.
+    assert len(cluster.names("Fetch")) - before == 2
+    produce(cluster, [0, 1], partition=1)
+    run(svc, clock)
+    assert indexed(app, made) == [0, 1]
+    assert "snappy" in health_of(api, made)["errors"]["last_error"]["message"]
+
+
 def test_a_stream_that_cannot_be_read_at_all_is_tried_once_in_a_run(app, api, svc, clock):
     cluster = kafka(svc)
     made = connect(api)
