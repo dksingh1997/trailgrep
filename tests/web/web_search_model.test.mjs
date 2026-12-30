@@ -204,7 +204,10 @@ test("the server's query history becomes rows: one per query and range, newest f
   assert.ok(rows.length >= 2 && rows.length <= items.length);
   assert.deepEqual(rows.map((r) => r.text), Array.from(new Set(items.map((i) => i.query + "\u0000" + i.start + "\u0000" + i.end))).map((k) => k.split("\u0000")[0]), "the server's order is kept");
   const first = items[0];
-  assert.deepEqual(rows[0], { id: first.id, text: first.query, range: { start: first.start, end: first.end }, ranAt: first.ran_at, runs: first.runs, matched: first.matched, how: first.how });
+  // A run that stopped early has no total (`matched` is null): the row then says so, and
+  // how many it had found. web_search_history_count.test.mjs has the cases.
+  const cut = first.more === true;
+  assert.deepEqual(rows[0], { id: first.id, text: first.query, range: { start: first.start, end: first.end }, ranAt: first.ran_at, runs: first.runs, matched: first.matched, cut, atLeast: cut && typeof first.at_least === "number" ? first.at_least : null, how: first.how });
 
   const odd = m.historyRows([
     { id: "h1", query: "a=1", start: "-1h", end: "now", ran_at: "2026-12-24T11:00:00Z", runs: 4, matched: 12, how: "query" },
@@ -217,9 +220,9 @@ test("the server's query history becomes rows: one per query and range, newest f
     null,
   ]);
   assert.deepEqual(odd.map((r) => r.id), ["h1", "h3", "h4", "c=3\u0000\u0000"], "a repeat, an empty text and a non-text are left out");
-  assert.deepEqual(odd[0], { id: "h1", text: "a=1", range: { start: "-1h", end: "now" }, ranAt: "2026-12-24T11:00:00Z", runs: 4, matched: 12, how: "query" });
+  assert.deepEqual(odd[0], { id: "h1", text: "a=1", range: { start: "-1h", end: "now" }, ranAt: "2026-12-24T11:00:00Z", runs: 4, matched: 12, cut: false, atLeast: null, how: "query" });
   assert.deepEqual(odd[2].range, { start: "-1h", end: "now" }, "a missing end means now");
-  assert.deepEqual([odd[3].range, odd[3].ranAt, odd[3].runs, odd[3].matched, odd[3].how], [null, null, 1, null, "query"]);
+  assert.deepEqual([odd[3].range, odd[3].ranAt, odd[3].runs, odd[3].matched, odd[3].cut, odd[3].atLeast, odd[3].how], [null, null, 1, null, false, null, "query"]);
   assert.deepEqual(m.historyRows(null), []);
 });
 

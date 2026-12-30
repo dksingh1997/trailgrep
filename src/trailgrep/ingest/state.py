@@ -12,7 +12,7 @@ import re
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from trailgrep.sqlitefile import wal_mode
@@ -110,12 +110,30 @@ class MemoryFileState(object):
         with self._lock:
             self._rows[(record.rule_id, record.key, record.etag)] = record
 
+    def versions(self, rule_id: str, key: str) -> List[FileRecord]:
+        """The records of one object under every etag it was seen with."""
+        with self._lock:
+            return [record for (rule, name, _etag), record in self._rows.items()
+                    if rule == rule_id and name == key]
+
     def __len__(self) -> int:
         return len(self._rows)
 
     def checkpoint(self, records: List[FileRecord]) -> None:
         for record in records:
             MemoryFileState.put(self, record)
+
+    def inherit(self, rule_id: str, parent_id: str, until: float) -> int:
+        """Give `rule_id` the records of `parent_id`: see `SqliteFileState.inherit`."""
+        with self._lock:
+            mine = [replace(record, rule_id=rule_id, pending=None,
+                            status=record.status if record.pending is None else PARTIAL)
+                    for (rule, key, etag), record in self._rows.items()
+                    if rule == parent_id and key and record.updated_at <= until
+                    and (rule_id, key, etag) not in self._rows]
+            for record in mine:
+                self._rows[(rule_id, record.key, record.etag)] = record
+        return len(mine)
 
     def claim(self, rule_id: str, key: str, etag: str, owner: str,
               stale_seconds: Optional[float] = None,
@@ -208,6 +226,16 @@ class SqliteFileState(object):
             return None
         return FileRecord(*row[:-1], pending=json.loads(row[-1]) if row[-1] is not None else None)
 
+    def versions(self, rule_id: str, key: str) -> List[FileRecord]:
+        """The records of one object under every etag it was seen with."""
+        query = "SELECT %s FROM %s WHERE rule_id = ? AND key = ?" % (
+            ", ".join(_COLUMNS), self._table)
+        with self._lock:
+            rows = self._db.execute(query, (rule_id, key)).fetchall()
+        return [FileRecord(*row[:-1],
+                           pending=json.loads(row[-1]) if row[-1] is not None else None)
+                for row in rows]
+
     @staticmethod
     def _values(record: FileRecord) -> Tuple[Any, ...]:
         if not record.updated_at:
@@ -228,6 +256,30 @@ class SqliteFileState(object):
             self._db.execute("BEGIN IMMEDIATE")
             with self._db:
                 self._db.executemany(self._insert, values)
+
+    def inherit(self, rule_id: str, parent_id: str, until: float) -> int:
+        """Give `rule_id` a copy of each record of `parent_id` that was written no
+        later than `until` (epoch seconds) and that it has no record of its own for,
+        and return how many it got.
+
+        For an index that is a copy of another one: what was written down for that
+        one up to the moment of the copy is true of the copy as well, and from then
+        on each of the two has records of its own. A copy keeps the time it was
+        written at, so it can be handed on again. A record with a receipt that was
+        not confirmed (`pending`) is copied as `partial` without it: the receipt is
+        one of the other index, and the events up to `events` are in both. A record
+        with an empty key is not one of an object, and is left where it is. Calling
+        it again gives only what is missing, in one statement: a caller that was
+        interrupted calls it again."""
+        with self._lock:
+            done = self._db.execute(
+                "INSERT OR IGNORE INTO %s (%s) SELECT ?, key, etag, "
+                "CASE WHEN pending IS NULL THEN status ELSE ? END, events, raw_bytes, "
+                "bad_records, rejected, error, attempts, updated_at, NULL FROM %s "
+                "WHERE rule_id = ? AND key != '' AND updated_at <= ?"
+                % (self._table, ", ".join(_COLUMNS), self._table),
+                (rule_id, PARTIAL, parent_id, until))
+            return int(done.rowcount)
 
     # -- claims ------------------------------------------------------------------------
 
