@@ -99,6 +99,43 @@ def test_a_second_gap_adds_to_the_first(app, api, svc, clock):
     assert len([line for line in app.logs if "never read" in line]) == 2
 
 
+def test_a_gap_that_is_written_down_is_not_counted_again_when_the_next_one_fails(
+        app, api, svc, clock, monkeypatch):
+    """Two partitions lost records before one read, and what the second one lost could
+    not be written down in that run: the next run says the second, not the first again."""
+    cluster = kafka(svc, partitions=2)
+    made = connect(api)
+    produce(cluster, range(5))
+    produce(cluster, range(100, 105), partition=1)
+    run(svc, clock)
+    assert len(indexed(app, made)) == 10
+    assert api("POST", "/v1/connections/%s/pause" % made["id"]).status == 200
+    produce(cluster, range(5, 10))
+    expire(cluster, 10)
+    produce(cluster, [10])
+    produce(cluster, range(105, 108), partition=1)
+    expire(cluster, 8, partition=1)
+    produce(cluster, [108], partition=1)
+    assert api("POST", "/v1/connections/%s/resume" % made["id"]).status == 200
+    from trailgrep.streams import connection
+    real, calls = connection._loss, []
+
+    def loss(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise OSError("database is locked")
+        return real(*args)
+
+    monkeypatch.setattr(connection, "_loss", loss)
+    run(svc, clock, 4)
+    assert indexed(app, made) == [0, 1, 2, 3, 4, 10, 100, 101, 102, 103, 104, 108]
+    assert len(calls) == 3
+    problem, = [item for item in health_of(api, made)["quality"]["problems"]
+                if item["kind"] == "stream_gap"]
+    assert problem["count"] == 8, problem["text"]
+    assert len([line for line in app.logs if "never read" in line]) == 2
+
+
 def test_a_topic_that_was_made_again_is_said_too(app, api, svc, clock):
     """The saved offset is past the end of the log: the topic was deleted and created
     again. Reading starts at its oldest record; what the old topic held after the

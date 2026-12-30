@@ -438,6 +438,58 @@ def test_an_event_that_is_in_the_read_twice_is_left_out_as_often_as_it_is_stored
     assert state.get("p") == "5"
 
 
+def test_two_reads_that_were_begun_are_each_stored_once(tmp_path):
+    """The second reader gets less of the first read than is written down, begins a read
+    of another partition and is stopped in the middle of that one too. What is written
+    down is then about two reads, and where one of them ends does not end the other."""
+    state = SqliteStreamState(str(tmp_path / "streams.sqlite"))
+    store, held = stopped_in_the_middle(tmp_path, state)
+    assert len(held) >= 2
+    other = [{"n": n} for n in range(100, 110)]
+    line = len('{"n":100}') + 1
+    runner = StreamRunner(Pieces(state, [batch(0, 1, 1), StreamBatch(list(other), {"q": "10"})]),
+                          buffer_of(store, 2 * line), store=store)
+    store.left = 1
+    runner.step()
+    runner.close()
+    store.left = None
+    begun = [n for n in numbers(stored_events(store)) if n >= 100]
+    assert 0 < len(begun) < 10 and (state.get("p"), state.get("q")) == ("1", None)
+    assert len(json.loads(state.get(reading.AHEAD))) == 2, "one entry for each of the reads"
+    after(tmp_path, state, store, [batch(1, 10, 10), StreamBatch(list(other), {"q": "10"})])
+    assert numbers(stored_events(store)) == list(range(10)) + list(range(100, 110))
+    assert (state.get("p"), state.get("q")) == ("10", "10") and not state.get(reading.AHEAD)
+
+
+def test_a_file_that_is_not_among_the_waiting_ones_yet_stays_written_down(tmp_path):
+    """The file was written and whoever keeps the waiting files refused its key: the
+    buffer hands it over again later. Until then no file waits, and a run that finds
+    none takes away what is written down about every file: not about this one."""
+    state = MemoryStreamState()
+    store = FlakyStore(str(tmp_path / "store"))
+    taken = []
+
+    def on_key(key):
+        if not taken:
+            taken.append(None)
+            raise OSError("database is locked")
+        taken.append(key)
+
+    buffer = RecordingBuffer(PushBuffer(store, "buffer", "custom:json", max_bytes=1 << 20,
+                                        max_age=365 * 86400.0), on_key)
+    runner = StreamRunner(Pieces(state, [batch(0, 3, 3)]), buffer, store=store)
+    runner.step()
+    key, = keys_of(store)
+    assert runner.blocked and buffer.unrecorded == [key] and state.get("p") is None
+    runner.forget()                      # what a run does when no file waits
+    assert runner.described(key)["ids"], "it is still to be indexed"
+    runner.step()
+    assert not runner.blocked and taken == [None, key] and state.get("p") == "3"
+    assert state.get(reading.OBJECTS + key), "saved with the position"
+    runner.forget()
+    assert runner.described(key) is None
+
+
 class Bare(object):
     """A source that keeps no state: a test double, a one-off run."""
 

@@ -23,8 +23,9 @@ Three rules make this safe:
 
 What the runner keeps in the source's `StreamState`, beside the positions:
 
-    runner/ahead           the events of the batch after the committed positions that
-                           are in objects already: `{"keys", "ids"}`
+    runner/ahead           the events after the committed positions that are in
+                           objects already: for each batch that was begun, the keys
+                           of its positions and the ids, `[{"keys", "ids"}, ...]`
     runner/objects/<key>   with `store` given: one object that was written and is not
                            indexed yet, `{"etag", "ids", "from", "to"}`: the ids of
                            its events in their order, and the stretch of the stream
@@ -140,10 +141,10 @@ class StreamRunner(object):
         self._pending: Dict[str, str] = {}
         self._store_failed = False
         self._failures = 0
-        # What `AHEAD` held when this runner started: events to leave out of the
-        # batches with these position keys, each id as often as it is listed.
-        self._skip_keys: set = set()
-        self._skip: Dict[bytes, int] = {}
+        # What `AHEAD` held when this runner started, one entry for each batch that
+        # was begun: the keys of its positions, and the events to leave out of the
+        # batches with one of these keys, each id as often as it is listed.
+        self._skip: List[Tuple[set, Dict[bytes, int]]] = []
         self._ahead_saved = False
         # Notes of the source about records it left unread, not yet taken, and how
         # many of them, from the first, are saved with the positions.
@@ -185,12 +186,14 @@ class StreamRunner(object):
             gaps = json.loads(self._state.get(GAPS) or "null")
         except ValueError:
             ahead = gaps = None
-        if isinstance(ahead, dict) and ahead.get("ids"):
-            unpack = _names()[2]
-            for ident in unpack(ahead.get("ids")):
-                self._skip[ident] = self._skip.get(ident, 0) + 1
-            self._skip_keys = set(str(key) for key in ahead.get("keys") or [])
-            self._ahead_saved = True
+        for part in ahead if isinstance(ahead, list) else [ahead]:
+            if not isinstance(part, dict) or not part.get("ids"):
+                continue
+            counts: Dict[bytes, int] = {}
+            for ident in _names()[2](part.get("ids")):
+                counts[ident] = counts.get(ident, 0) + 1
+            self._skip.append((set(str(key) for key in part.get("keys") or []), counts))
+        self._ahead_saved = bool(self._skip)
         if isinstance(gaps, list) and gaps:
             self._gaps = [note for note in gaps if isinstance(note, dict)]
             self._gaps_kept = len(self._gaps)
@@ -198,22 +201,22 @@ class StreamRunner(object):
     def _ahead(self) -> str:
         """What `AHEAD` has to hold now: the events after the positions that are about
         to be committed that are in objects. Called when the buffer is empty."""
-        ids: List[bytes] = []
-        keys: set = set()
+        parts: List[Tuple[List[str], List[bytes]]] = []
         for number, read in enumerate(self._backlog):
             handed = read.next if number == 0 and read.next < len(read.batch.events) else 0
             if not handed and not read.before:
                 continue
-            ids.extend(read.before)
-            ids.extend(self._ids_of(read, handed))
-            keys.update(read.batch.positions)
-        left = [ident for ident, count in self._skip.items() for _ in range(count)]
-        if left:
-            ids.extend(left)
-            keys.update(self._skip_keys)
-        if not ids:
+            parts.append((sorted(read.batch.positions),
+                          list(read.before) + self._ids_of(read, handed)))
+        # Each batch on its own: where one of them ends says nothing about another.
+        for keys, counts in self._skip:
+            left = [ident for ident, count in counts.items() for _ in range(count)]
+            if left:
+                parts.append((sorted(keys), left))
+        if not parts:
             return ""
-        return json.dumps({"keys": sorted(keys), "ids": _names()[1](ids)},
+        pack = _names()[1]
+        return json.dumps([{"keys": keys, "ids": pack(ids)} for keys, ids in parts],
                           separators=(",", ":"))
 
     @staticmethod
@@ -309,7 +312,7 @@ class StreamRunner(object):
             if key not in self._adopted:
                 self._adopted.add(key)
                 self._wrote(key)
-                self.stats.objects -= 1  # counted when the buffer hands it on
+                self.stats.objects -= 1  # as before: only a key the buffer returned counts
 
     def described(self, key: str) -> Optional[Dict[str, Any]]:
         """What was written down about an object this runner, or one before it, wrote:
@@ -345,9 +348,13 @@ class StreamRunner(object):
         given up. Without keys: about every object."""
         with self._lock:
             if keys is None:
+                # Not an object the buffer wrote and could not hand on yet: it is not
+                # among the objects that wait so far, and will be.
+                coming = set(getattr(self.buffer, "unrecorded", None) or [])
                 names = list(self._described)
                 if self._state is not None:
                     names += [name for name, _ in self._state.items(OBJECTS)]
+                names = [name for name in names if name[len(OBJECTS):] not in coming]
             else:
                 names = [OBJECTS + key for key in keys]
             for name in names:
@@ -492,25 +499,32 @@ class StreamRunner(object):
     def _leave_out(self, batch: StreamBatch) -> List[bytes]:
         """Take out of a batch the events an object already holds (`AHEAD`). Returns
         their ids. The stretch that was stored is over at the first event that is not
-        among them: what is left of the list then names events the stream does not
-        give again, and is dropped."""
-        if not self._skip or not self._skip_keys.intersection(batch.positions):
+        among them: what is left of the list of that batch then names events the
+        stream does not give again, and is dropped. What is written down about a
+        batch with other position keys stays."""
+        mine = [part for part in self._skip if part[0].intersection(batch.positions)]
+        if not mine:
             return []
+        counts = mine[0][1]
+        for keys, more in mine[1:]:  # written down in two pieces: one list
+            mine[0][0].update(keys)
+            for ident, count in more.items():
+                counts[ident] = counts.get(ident, 0) + count
+        rest = [part for part in self._skip if not any(part is one for one in mine)]
         event_id = _names()[0]
         kept: List[Dict[str, Any]] = []
         out: List[bytes] = []
         for number, event in enumerate(batch.events):
             ident = event_id(event)
-            if not self._skip.get(ident):
+            if not counts.get(ident):
                 kept.extend(batch.events[number:])
-                self._skip = {}
+                counts.clear()
                 break
-            self._skip[ident] -= 1
-            if not self._skip[ident]:
-                del self._skip[ident]
+            counts[ident] -= 1
+            if not counts[ident]:
+                del counts[ident]
             out.append(ident)
-        if not self._skip:
-            self._skip_keys = set()
+        self._skip = rest + ([mine[0]] if counts else [])
         batch.events = kept
         self.stats.left_out += len(out)
         return out

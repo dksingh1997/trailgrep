@@ -134,10 +134,11 @@ def _loss(svc: Any, record: Any, now: float, records: Optional[int], text: str) 
 
 def _say_unread(svc: Any, record: Any, stream: Any, now: float) -> None:
     """Take the source's notes about records it left unread and write them down."""
-    notes = stream.gaps()
-    for note in notes:
+    for note in stream.gaps():
         _loss(svc, record, now, note.get("records"), str(note.get("text") or ""))
-    stream.gaps_taken(len(notes))
+        # One by one: when the next one cannot be written down, this one is not said,
+        # and not counted, a second time by the next run.
+        stream.gaps_taken(1)
 
 
 def _give_up(worker: Any, record: Any, live: Any, stream: Any, key: str) -> None:
@@ -229,6 +230,7 @@ def _index(worker: Any, record: Any, live: Any, stream: Any, now: float) -> Opti
     finished: List[str] = []
     lost: List[Dict[str, Any]] = []
     plain: List[str] = []
+    back: set = set()
     try:
         for key in keys:
             found = stream.described(key)
@@ -261,6 +263,7 @@ def _index(worker: Any, record: Any, live: Any, stream: Any, now: float) -> Opti
                     seen = live.files.inner.get(live.plan.rule.id, info.key, item["etag"])
                     if worker._tried_out(live, seen) and worker._unreadable(live, item):
                         svc.state.add_pending(connection_id, [info.key])
+                        back.add(info.key)
                         lost.append(item)
         asked: List[str] = []
         room = REREAD_FILES - len(stream.reading_again) - len(stream.restored)
@@ -277,8 +280,9 @@ def _index(worker: Any, record: Any, live: Any, stream: Any, now: float) -> Opti
         if plain:
             worker._ingest(connection_id, live, plain, now)
     finally:
-        # What left the list needs no description any more.
-        still = set(svc.state.pending(connection_id, running.PENDING_PER_RUN))
+        # What left the list needs no description any more. A file that was put back
+        # on it is at its end now, which can be past what one run looks at.
+        still = set(svc.state.pending(connection_id, running.PENDING_PER_RUN)) | back
         stream.forget([key for key in keys if key not in still])
     if not asked:
         return None
