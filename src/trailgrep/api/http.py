@@ -90,6 +90,9 @@ def human_size(count: int) -> str:
     return "%d bytes" % count
 
 
+_TOO_DEEP = "The %s body is nested too deep to read. Send a flatter document."
+
+
 class Request(object):
     """One API request.
 
@@ -191,11 +194,17 @@ class Request(object):
                 self._json = yaml.safe_load(self.text())
             except yaml.YAMLError as err:
                 raise ApiError.bad_request("The YAML body does not parse: %s" % (err,))
+            except RecursionError:
+                raise ApiError.bad_request(_TOO_DEEP % "YAML")
             return self._json
         try:
             self._json = json.loads(self.text())
         except ValueError as err:
             raise ApiError.bad_request("The JSON body does not parse: %s" % (err,))
+        except RecursionError:
+            # Not a ValueError: without this a few hundred kilobytes of "[" is a 500
+            # and a trace in the log on every route that reads a body, sign-in included.
+            raise ApiError.bad_request(_TOO_DEEP % "JSON")
         return self._json
 
     def json_object(self, required: bool = True) -> Dict[str, Any]:

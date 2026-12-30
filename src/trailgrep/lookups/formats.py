@@ -152,6 +152,9 @@ def array_to_lines(data: bytes) -> bytes:
         value = json.loads(data.decode("utf-8-sig"))
     except ValueError as err:
         raise LookupsError.invalid("The JSON does not parse: %s." % (err,), field="body")
+    except RecursionError:      # not a ValueError; without this it is a 500 and a trace
+        raise LookupsError.invalid("The JSON is nested too deep to read. A table is a flat "
+                                   "array of objects, one object per row.", field="body")
     if not isinstance(value, list):
         raise LookupsError.invalid("A JSON table is an array of objects, one object per row: "
                                    "[{\"ip\": \"198.51.100.7\", \"owner\": \"ana\"}].",

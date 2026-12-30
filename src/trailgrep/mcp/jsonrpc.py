@@ -75,6 +75,8 @@ def parse(raw: Any) -> Any:
         return json.loads(raw)
     except ValueError as err:
         raise JsonRpcError(PARSE_ERROR, "Parse error: %s" % (err,))
+    except RecursionError:      # not a ValueError; without this it is a 500 and a trace
+        raise JsonRpcError(PARSE_ERROR, "Parse error: the message is nested too deep to read")
 
 
 def _valid_id(value: Any) -> bool:
