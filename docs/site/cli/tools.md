@@ -46,9 +46,10 @@ Create a key for an agent with `trailgrep keys create --name my-agent --role age
 [the MCP server](../ai/mcp.md) for client configuration and the tools.
 
 > **Note** The hand-off from `trailgrep mcp` to the bridge is tested with in-memory streams
-> and a stand-in for the HTTP call. It was not run against a live server, and `--http`
-> was not started, because the environment this page was written in cannot open a
-> listening port.
+> and a stand-in for the HTTP call. It was not run against a live server. The `--http`
+> listener is started in the tests on a free port of `127.0.0.1`. It answers only a
+> request whose `Host` header names it, and it refuses an address that is not loopback;
+> see [the MCP server](../ai/mcp.md#the-local-http-bridge).
 
 ## trailgrep bench
 
