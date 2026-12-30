@@ -778,6 +778,209 @@ def test_a_second_process_inside_the_gap_leaves_one_whole_index(tmp_path, monkey
     assert all(name.endswith(seen[0]) for name in spot.records())
 
 
+# ------------------------------------------------ real processes on real locks
+
+#: What each of several processes does. Nothing is replaced in it: the lock of the
+#: folder and the lease of the bucket are the real ones. It says when it is ready,
+#: waits for the word, makes sure that the index is there, stores an event of its
+#: own and says which index it has.
+RACER = """
+import sys
+from trailgrep.engine.chunk.engine import ChunkEngine
+kind, root, cache, number = sys.argv[1:5]
+if kind == "folder":
+    engine = ChunkEngine(root, scan_workers=0)
+else:
+    engine = ChunkEngine(root, scan_workers=0, as_bucket=True, list_seconds=0,
+                         lease_settle=0, cache_dir=cache)
+print("ready", flush=True)
+sys.stdin.readline()
+engine.create_index("t")
+done = engine.ingest("t", [{"_time": "2026-12-20T10:00:00Z", "_type": "custom:json",
+                            "_id": number, "n": int(number)}])
+assert done == {"ingested": 1, "rejected": 0}, done
+print(engine.index_uid("t"), flush=True)
+"""
+
+#: A process that deletes the index and stops between the two steps of that: the
+#: settings are removed, the folder is not. It goes on when it is told to.
+DELETER = """
+import shutil, sys
+from trailgrep.engine.chunk.engine import ChunkEngine
+engine = ChunkEngine(sys.argv[1], scan_workers=0)
+rmtree, stopped = shutil.rmtree, []
+def then_removed(path, *args, **kwargs):
+    if not stopped:
+        stopped.append(True)
+        print("settings removed", flush=True)
+        sys.stdin.readline()
+    return rmtree(path, *args, **kwargs)
+shutil.rmtree = then_removed
+engine.delete_index("t")
+print("deleted" if stopped else "nothing to delete", flush=True)
+"""
+
+#: A process that creates the index and stops after its look, when it has made the
+#: folder and has not locked it. It goes on when it is told to.
+CREATOR = """
+import sys
+from trailgrep.engine.chunk.engine import ChunkEngine
+engine = ChunkEngine(sys.argv[1], scan_workers=0)
+folder = engine._folder("t", must_exist=False)
+locked, stopped = folder.locked, []
+def then_locked(*args, **kwargs):
+    if not stopped:
+        stopped.append(True)
+        print("folder made", flush=True)
+        sys.stdin.readline()
+    return locked(*args, **kwargs)
+folder.locked = then_locked
+engine.create_index("t")
+print(engine.index_uid("t"), flush=True)
+"""
+
+
+class Process(object):
+    """A process of its own that runs `script` and is spoken to line by line."""
+
+    def __init__(self, tmp_path, name, script, *args):
+        self.errors = tmp_path / ("%s.err" % (name,))
+        with open(str(self.errors), "w") as errors:
+            self.child = subprocess.Popen(
+                [sys.executable, "-c", script] + [str(arg) for arg in args],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True,
+                env=dict(os.environ, PYTHONPATH=SRC))
+        # A process that never answers is stopped, and the test fails on what it said.
+        self.watch = threading.Timer(120, self.child.kill)
+        self.watch.daemon = True
+        self.watch.start()
+
+    def said(self):
+        """The next line it wrote, "" when it ended without one."""
+        return self.child.stdout.readline().strip()
+
+    def go(self):
+        self.child.stdin.write("go\n")
+        self.child.stdin.flush()
+
+    def ended(self):
+        """What it wrote until it ended, and nothing else when it ended well."""
+        try:
+            rest = self.child.stdout.read().strip()
+            code = self.child.wait(120)
+        finally:
+            self.stop()
+        assert code == 0, "the process failed: %s" % (self.errors.read_text()[-2000:],)
+        return rest
+
+    def stop(self):
+        self.watch.cancel()
+        if self.child.poll() is None:
+            self.child.kill()
+        self.child.wait()
+        for pipe in (self.child.stdin, self.child.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+
+@pytest.mark.parametrize("kind", ["folder", "bucket"])
+def test_several_processes_that_create_one_index_at_once_have_one_index(tmp_path, kind):
+    """Six processes start together on an empty place, each makes sure that the index
+    is there and stores an event. The lock of the folder, and in a bucket the lease,
+    are the real ones and each process sees them. One index, six events."""
+    spot = Spot(tmp_path, kind)
+    numbers = [str(number) for number in range(1, 7)]
+    racers = [Process(tmp_path, "racer-" + number, RACER, kind, tmp_path / "chunks",
+                      tmp_path / ("cache-of-" + number), number) for number in numbers]
+    try:
+        for racer in racers:
+            assert racer.said() == "ready", racer.errors.read_text()[-2000:]
+        for racer in racers:
+            racer.go()
+        uids = [racer.ended() for racer in racers]
+    finally:
+        for racer in racers:
+            racer.stop()
+    reader = spot.open()
+    uid = reader.index_uid("t")
+    assert uids == [uid] * len(racers), "the processes do not have one index: %r" % (uids,)
+    assert ids(reader) == numbers
+    assert spot.records() and all(name.endswith(uid) for name in spot.records())
+    assert spot.open().compact("t") >= 0 and ids(spot.open()) == numbers
+
+
+def test_a_process_that_creates_while_another_ends_a_deletion_makes_the_index(tmp_path):
+    """Two processes and the real lock. One deletes the index and has removed its
+    settings. The other looks, finds no index, makes the folder, which is there, and
+    is about to lock it. The deletion ends and takes the folder away. The creator
+    found no folder to lock, and failed with "index not found" for the index it was
+    asked to make."""
+    spot = Spot(tmp_path, "folder")
+    old = spot.open()
+    old.create_index("t")
+    assert old.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    gone = old.index_uid("t")
+    deleter = Process(tmp_path, "deleter", DELETER, tmp_path / "chunks")
+    creator = None
+    try:
+        assert deleter.said() == "settings removed", deleter.errors.read_text()[-2000:]
+        # The creator starts now: it is to look when the settings are gone.
+        creator = Process(tmp_path, "creator", CREATOR, tmp_path / "chunks")
+        assert creator.said() == "folder made", creator.errors.read_text()[-2000:]
+        deleter.go()
+        assert deleter.ended() == "deleted"
+        assert not (tmp_path / "chunks" / "trailgrep-t").exists()
+        creator.go()
+        uid = creator.ended()
+    finally:
+        deleter.stop()
+        if creator is not None:
+            creator.stop()
+    reader = spot.open()
+    assert reader.index_exists("t") and reader.index_uid("t") == uid != gone
+    assert ids(reader) == [], "the events of the deleted index are read"
+    assert reader.ingest("t", [event(2)]) == {"ingested": 1, "rejected": 0}
+    assert ids(spot.open()) == ["2"]
+    assert len(spot.records()) == 1 and spot.records()[0].endswith(uid)
+
+
+def test_settings_that_are_made_during_the_last_look_are_found(tmp_path, monkeypatch):
+    """The settings are asked for a set number of times, and each time the folder is
+    listed. Another creator links its settings into place between the last question
+    and its listing: not there, and listed. That was "could not be found out", and
+    the call failed. One of six processes that created an index together met it."""
+    spot = Spot(tmp_path, "folder")
+    writer = spot.open()
+    writer.create_index("t")
+    assert writer.ingest("t", [event(1)]) == {"ingested": 1, "rejected": 0}
+    uid = writer.index_uid("t")
+    settings = str(tmp_path / "chunks" / "trailgrep-t" / store.META_FILE)
+    stat, listdir, looks = os.stat, os.listdir, []
+
+    def not_yet(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path) == settings \
+                and len(looks) < store.SETTINGS_LOOKS:
+            looks.append(True)
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", settings)
+        return stat(path, *args, **kwargs)
+
+    def listed_at_the_last(path="."):
+        return [name for name in listdir(path)
+                if name != store.META_FILE or len(looks) >= store.SETTINGS_LOOKS]
+
+    other = spot.open()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", not_yet)
+        patch.setattr(os, "listdir", listed_at_the_last)
+        with pytest.raises(EngineError) as told:
+            other.create_index("t", exist_ok=False)
+    assert told.value.status == 400 and "already exists" in str(told.value), told.value
+    assert len(looks) == store.SETTINGS_LOOKS
+    assert other.index_uid("t") == uid and ids(spot.open()) == ["1"]
+
+
 def test_an_index_that_every_look_denies_is_not_created_over_itself(tmp_path, monkeypatch):
     """The looks of `create_index` are all answered "no such file", and the folder
     does not list the settings either: what is left to keep the index is that its

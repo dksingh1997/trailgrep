@@ -374,7 +374,10 @@ def test_create_index_leaves_an_index_alone_whose_settings_cannot_be_looked_at(
                 assert times == 99 and err.status != 404
             else:
                 assert times == 2
-        assert fault.fired == min(times, store.SETTINGS_LOOKS)
+        # "No such file" for a file that the last look lists is asked once more
+        # (`store.asked`): the file may have been made during that look.
+        most = store.SETTINGS_LOOKS + (1 if make is no_such_file else 0)
+        assert fault.fired == min(times, most)
         reader = folder.open()
         assert (reader.index_uid("t"), ids(reader)) == (uid, EVERY), \
             "create_index of an index that holds 12 events left another one"
@@ -488,13 +491,21 @@ def test_the_looks_are_as_many_as_the_setting_says_and_wait_only_in_doubt(
             assert held.uid() == writer.index_uid("t")      # the last look settles it
         assert fault.fired == looks - 1 and slept == [0.25] * (looks - 1)
         del slept[:]
+        # The file is listed at the last look and was not there: one look more, which
+        # settles it here and does not in the block after this one.
         with monkeypatch.context() as patch:
             fault = Odd(patch, "open", settings_of(folder), no_such_file, times=looks)
+            assert held.uid() == writer.index_uid("t")
+        assert fault.fired == looks and slept == [0.25] * looks
+        del slept[:]
+        with monkeypatch.context() as patch:
+            fault = Odd(patch, "open", settings_of(folder), no_such_file, times=looks + 1)
             with pytest.raises(EngineError) as failed:
                 held.meta()
-        assert fault.fired == looks and slept == [0.25] * (looks - 1), \
+        assert fault.fired == looks + 1 and slept == [0.25] * looks, \
             "no pause after the last look"
-        assert failed.value.status is None and "asked %d times" % looks in str(failed.value)
+        assert failed.value.status is None
+        assert "asked %d times" % (looks + 1) in str(failed.value)
 
 
 @pytest.mark.parametrize("variable, reader, default, low, high", [

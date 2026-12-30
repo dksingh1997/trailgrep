@@ -320,15 +320,25 @@ def asked(path: str, ask: Callable[[str], Any], failing: str,
     either, any of those times. Anything else settles nothing, and is asked again
     `SETTINGS_PAUSE` seconds later. When the last look has not settled it this raises
     an `EngineError` that is no 404, which starts with `failing`: the caller fails,
-    and concludes nothing about the index."""
-    doubt = ""
-    for left in range(SETTINGS_LOOKS - 1, -1, -1):
-        unsure = ""
+    and concludes nothing about the index.
+
+    A file that is made between the question of the last look and its listing is
+    listed and was not there: that look is asked once more. Without that, one of six
+    processes that created an index at the same moment failed with "could not be
+    found out" for the settings another one linked into place just then."""
+    doubt, looks, came = "", SETTINGS_LOOKS, False
+    for left in range(SETTINGS_LOOKS, -1, -1):
+        if not left:
+            if not came:
+                break
+            looks += 1                   # listed at the last look, and not there before
+        unsure, came = "", False
         try:
             return ask(path)
         except (FileNotFoundError, NotADirectoryError) as err:
             try:
                 if lists(path):
+                    came = left == 1
                     unsure = "%s, and a listing shows it" % (err,)
             except OSError as other:
                 unsure = "%s, and what holds it cannot be listed: %s" % (err, other)
@@ -336,14 +346,14 @@ def asked(path: str, ask: Callable[[str], Any], failing: str,
             unsure = str(err)
         if unsure:
             doubt = unsure
-            if left and SETTINGS_PAUSE > 0:
+            if (left > 1 or came) and SETTINGS_PAUSE > 0:
                 time.sleep(SETTINGS_PAUSE)
     if not doubt:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
     raise EngineError("chunk engine: %s: %s. It was asked %d times; whether it is there "
                       "could not be found out, so nothing was concluded from it and "
                       "nothing was changed. Run the call again."
-                      % (failing, doubt, SETTINGS_LOOKS))
+                      % (failing, doubt, looks))
 
 
 def settings_text(path: str) -> str:

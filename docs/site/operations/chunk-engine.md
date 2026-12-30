@@ -253,7 +253,10 @@ What the engine does about it:
   and each time it lists the folder that would hold what it asked for. It takes
   "there is no such index" only from three such answers in a row and no listing
   that shows the file. An error on one of these looks is asked again in the same
-  way. When three looks have not settled it, the call fails and says so, and
+  way. A file that the last look lists and did not find is asked for once more: it
+  may have been made between the question and the listing, as the settings of an
+  index are when several processes create it together. When the looks have not
+  settled it, the call fails and says so, and
   nothing is concluded: a search does not answer, nothing is merged, created or
   deleted, and an ingest that asks what became of a batch is told that it cannot be
   told yet, so the batch is not sent again. With the index in a bucket the settings
