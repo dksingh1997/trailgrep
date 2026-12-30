@@ -143,6 +143,31 @@ The accepted forms of this operation are a path with a boolean, a path with the 
 `"False"` (as Entra ID sends it), and no path with a value object such as
 `{"active": false}` (as Okta sends it).
 
+### The last administrator
+
+SCIM does not take the last administrator away. A workspace whose people all come from
+the provider has no local account to fall back on, so a request that would leave it
+without an administrator answers 409 and changes nothing:
+
+- `active` set to `false`, or a `DELETE`, for the last administrator;
+- a `roles` value taken away, when that value is what makes them an administrator;
+- a group membership taken away or a group deleted, when the group gives the `admin`
+  role.
+
+```json
+{
+  "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+  "status": "409",
+  "detail": "This change would leave the workspace without an administrator: nobody else holds the admin role and can act. Give another user the admin role first."
+}
+```
+
+The rule is the one the API follows, with the same exception for a server that runs with
+`TRAILGREP_ADMIN_API_KEY`; see
+[The last administrator](roles-and-permissions.md#the-last-administrator). Make another
+person an administrator, then let the provider send the request again. Two such requests
+that arrive together take turns, and the second one is the one that is refused.
+
 ## Roles for provisioned users
 
 SCIM creates users without roles. A role can reach a provisioned user in four ways.
@@ -168,12 +193,17 @@ sends `{"value": "admin"}` does not make anyone an administrator.
 A role that `role_map` names, or that a user holds through a value, cannot be deleted
 while that is so. See [Deleting a role](roles-and-permissions.md#deleting-a-role).
 
+The setting cannot be changed or deleted while that would take the `admin` role from
+the last administrator: `PUT /v1/settings/scim` and `DELETE /v1/settings/scim` then
+answer 409 `last_admin` and the mapping stays as it is.
+
 ## What SCIM cannot touch
 
 SCIM sees users that it created or that single sign-on created, and groups that it
 created. Local users and local groups are invisible to it: they are not listed, and a
 request for one returns 404. A provisioning mistake therefore cannot disable or delete
-the local administrator you keep for emergencies.
+the local administrator you keep for emergencies. Without such an account, the
+[last administrator](scim.md#the-last-administrator) the provider manages stays as well.
 
 ## Filters and paging
 
@@ -213,6 +243,7 @@ Errors use the SCIM error body:
 | 404 | | Unknown resource, unknown endpoint, or a resource SCIM may not see |
 | 405 | | The method is not allowed on that endpoint |
 | 409 | `uniqueness` | The `userName` or the group name is taken |
+| 409 | | The change would leave the workspace without an administrator. See [The last administrator](scim.md#the-last-administrator) |
 
 A `PATCH` is all or nothing. If one operation is refused, none is applied.
 
@@ -227,7 +258,10 @@ set to `false` ends every session and key the user has at that moment.
 
 Every change made through SCIM is in the [audit log](audit.md) with the SCIM token as the
 actor (`actor.type` is `scim` and `actor.name` is the token's name). Failed
-authentication on `/scim/v2` is recorded as `auth.scim` with outcome `failure`.
+authentication on `/scim/v2` is recorded as `auth.scim` with outcome `failure`. A request
+that was refused because it would have taken the last administrator away is recorded as
+`access.denied` with outcome `denied`, the token as the actor, the user or group it was
+about, and `detail.code` `last_admin`.
 
 ## Limits
 

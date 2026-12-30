@@ -87,6 +87,21 @@ class ServiceAccountSignIn(Forbidden):
     code = "service_account"
 
 
+class LastAdministrator(AuthError):
+    """A change was refused because the workspace would be left without what it must
+    keep. `lost` says what: `administrator` (an account with the `admin` role that
+    somebody can act as), `person` (a person among those accounts) or `setup` (somebody
+    who can sign in, without whom first-run setup would open again). The change was
+    undone; `FirstRun.loss` and `FirstRun.keeping` say when each applies."""
+
+    code = "last_admin"
+    status = 409
+
+    def __init__(self, message: str, lost: str = "administrator"):
+        super().__init__(message)
+        self.lost = lost
+
+
 class WeakPassword(AuthError):
     """The password does not meet the policy; the message says what to fix. `field`
     names the request field that carried it, so a form can show the message there:

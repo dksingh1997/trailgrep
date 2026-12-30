@@ -420,12 +420,26 @@ not stand in for the last person. The one exception is a server that is started 
 `TRAILGREP_ADMIN_API_KEY`: the holder of that key may remove the last person, and the
 setup page, which then asks for the key, creates the next one.
 
+The rule does not depend on how the change arrives:
+
+| How the last administrator would go | What happens |
+|---|---|
+| `DELETE /v1/users/{id}`, `PATCH /v1/users/{id}` with `active: false` or without the `admin` role, the same through `/v1/service-accounts/{id}`, or the last API key of a service account is revoked | 409 `last_admin` |
+| The identity provider deactivates or deletes them through SCIM, or takes away the role value or the group that makes them an administrator | 409. See [SCIM](scim.md#the-last-administrator) |
+| The role mapping of SCIM no longer gives them the role (`PUT` or `DELETE /v1/settings/scim`) | 409 `last_admin` |
+| The single sign-on connection they sign in through is turned off, deleted or pointed at another issuer | 409 `last_admin` |
+| They sign in through single sign-on and the provider no longer gives the role | The sign-in goes through and the role stays. See [Single sign-on](sso.md#the-last-administrator) |
+
+Roles given by hand and roles that a mapping gives count together. Someone who holds
+`admin` through single sign-on, a SCIM value or a group is still an administrator when
+the roles they were given directly change, so that change is not refused.
+
 An account counts as an administrator while it holds the `admin` role and somebody can
 act as it:
 
 | Account | Counts while |
 |---|---|
-| A person | The account is not disabled, and it has a password or can sign in through an enabled single sign-on connection |
+| A person | The account is not disabled, and it has a password or can sign in through an enabled single sign-on connection. An account that is linked to a provider needs an enabled connection to that provider |
 | A service account | The account is not disabled and has an API key that has not expired |
 
 An account that keeps the role and that nobody can use does not count. The account that
@@ -440,6 +454,7 @@ had a person (its owner has only an API key), the administrator is a service acc
 use its key to create a user with a password (`POST /v1/users`); the setup page does
 not open for the first caller on the machine. A server that is started with
 `TRAILGREP_ADMIN_API_KEY` asks for that key on the setup page, as before.
+
 ## Deleting a role
 
 `DELETE /v1/roles/{id}` deletes a custom role that nothing gives any more. While
@@ -504,6 +519,7 @@ between the server processes that share a data directory.
 | Sent at the same moment | What you get |
 |---|---|
 | Two requests that would each remove an administrator (`DELETE /v1/users/{id}`, or `PATCH` with `active: false` or without the `admin` role), and only those two administrators exist | One answers 200. The other answers 409 `last_admin`. The workspace always keeps an administrator, and first-run setup does not open again |
+| The same two administrators go in two different ways at once: one through the API and one through SCIM, a change of the SCIM role mapping or of a single sign-on connection, or a sign-in that no longer gives the role | One change is made. The other answers 409, and a sign-in goes through and keeps the role. It does not matter which server process each request reaches |
 | An administrator takes a permission out of a role, and a holder of the role sends the role as it was | The holder's request is compared with the role as it is when it is written. After the administrator's change it gives more than it stores, so the ceiling applies: 403 `grant_exceeds_own_rights` |
 | `DELETE /v1/roles/{id}` and a request that gives that role to a user, a new user or a service account | Either the role is given and the deletion answers 409 `role_in_use`, or the role is deleted and the other request answers 400 because the role does not exist. Nobody keeps the name of a role that is gone |
 | `DELETE /v1/roles/{id}` and a sign-in through a single sign-on connection that maps to that role | Either the sign-in gives the role and the deletion answers 409 `role_in_use`, or the role is deleted and the sign-in goes on without it |

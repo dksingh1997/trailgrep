@@ -36,9 +36,10 @@ written, and still leaves its audit event (`_deciding`).
 
 import functools
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 
 from trailgrep.api import ApiError, Request, Response
+from trailgrep.auth.firstrun import ADMINISTRATOR, PERSON, SETUP
 from trailgrep.auth.permissions import BUILTIN_ROLES
 from trailgrep.auth.roleuse import RoleUse
 from trailgrep.auth.roleuse import describe as describe_role_use
@@ -85,6 +86,28 @@ def _deciding(app: Any, request: Request) -> Iterator[None]:
     except BaseException:
         request.audited = marked  # type: ignore[attr-defined]
         raise
+
+
+def _keeping_admins(handler: Callable[[Any, Request], Any],
+                    settings: Optional[Sequence[str]] = None
+                    ) -> Callable[[Any, Request], Any]:
+    """A write that can take the `admin` role, or the way in, from accounts it does not
+    name: the role mapping of SCIM (the setting `scim`), a single sign-on connection
+    that is turned off, deleted or pointed at another provider.
+
+    The handler runs inside one store transaction. Who administers the workspace is
+    looked at before the change and again after it, and a change that leaves no
+    administrator is undone and answered 409 `last_admin` (`FirstRun.keeping`).
+    `settings`: only the settings with these names are guarded; the others go
+    straight to the handler."""
+    @functools.wraps(handler)
+    def keeping_admins(app: Any, request: Request) -> Any:
+        if settings is not None and request.params.get("name") not in settings:
+            return handler(app, request)
+        with _deciding(app, request):
+            with app.auth.firstrun.keeping():
+                return handler(app, request)
+    return keeping_admins
 
 
 def _caller_now(app: Any, request: Request) -> Any:
@@ -167,19 +190,21 @@ def register(router: Any) -> None:
 
     router.get("/v1/settings", list_settings, permission="settings:read")
     router.get("/v1/settings/{name}", get_setting, permission="settings:read")
-    router.put("/v1/settings/{name}", _stored(put_setting), permission=config,
-               audit="setting.update")
-    router.delete("/v1/settings/{name}", _stored(delete_setting), permission=config,
+    # The setting `scim` holds the role mapping of SCIM, which can give `admin`.
+    router.put("/v1/settings/{name}", _stored(_keeping_admins(put_setting, ("scim",))),
+               permission=config, audit="setting.update")
+    router.delete("/v1/settings/{name}",
+                  _stored(_keeping_admins(delete_setting, ("scim",))), permission=config,
                   audit="setting.delete")
 
     router.get("/v1/sso-connections", list_sso, permission="settings:read")
     router.post("/v1/sso-connections", _stored(create_sso), permission=config,
                 audit="sso_connection.create")
     router.get("/v1/sso-connections/{id}", get_sso, permission="settings:read")
-    router.put("/v1/sso-connections/{id}", _stored(update_sso), permission=config,
-               audit="sso_connection.update")
-    router.delete("/v1/sso-connections/{id}", _stored(delete_sso), permission=config,
-                  audit="sso_connection.delete")
+    router.put("/v1/sso-connections/{id}", _stored(_keeping_admins(update_sso)),
+               permission=config, audit="sso_connection.update")
+    router.delete("/v1/sso-connections/{id}", _stored(_keeping_admins(delete_sso)),
+                  permission=config, audit="sso_connection.delete")
 
     router.get("/v1/scim-tokens", list_scim_tokens, permission="settings:read")
     router.post("/v1/scim-tokens", _stored(create_scim_token), permission=config,
@@ -236,40 +261,39 @@ def _names(app: Any) -> Dict[str, str]:
 # --------------------------------------------------------------------------- users
 
 
-def _is_admin(app: Any, record: Any) -> bool:
-    """True when the account holds the `admin` role and somebody can act as it. Who
-    counts is one rule, `FirstRun.can_act_as`, which first-run setup asks too: a
-    disabled account, a service account without a key that works and a person with no
-    password and no single sign-on link are administrators for nobody."""
-    return app.auth.firstrun.is_administrator(record.id)
+def _without_admin(body: Dict[str, Any]) -> None:
+    """A user's stored body once `admin` is out of the roles they were given directly."""
+    body["roles"] = [name for name in body.get("roles") or [] if name != "admin"]
 
 
 def _keep_an_admin(app: Any, record: Any, what: str, leaves: bool = True) -> None:
     """The one check for a change that takes an account away (deleted, disabled:
-    `leaves`) or takes the `admin` role from it (`leaves=False`). Call it inside the
-    transaction of the change, before the change. It refuses a change that would leave:
+    `leaves`) or takes the `admin` role out of the roles it was given directly
+    (`leaves=False`). Call it inside the transaction of the change, before the change.
+    It refuses a change that would leave:
 
     - no administrator, or no administrator who is a person: a service account with
       the role does not stand in for the last person who holds it;
     - nobody who can sign in, so that first-run setup would open again on a workspace
       that is in use, for whoever reaches the server first.
 
-    Who counts is one rule for both, `FirstRun.can_act_as`. The one exception to the
-    person and to the setup rule is a server that runs with `TRAILGREP_ADMIN_API_KEY`:
-    setup then asks for that key, so it opens for its holder only, and that way back
-    in stays."""
-    first = app.auth.firstrun
-    guarded = first.needs_bootstrap_key()
-    if _is_admin(app, record):
-        left = first.administrators(without=record.id)
-        person = record.body.get("type") != "service"
-        if not left or (person and not guarded
-                        and all(user.body.get("type") == "service" for user in left)):
-            raise ApiError.conflict(
-                "%s is the only administrator, so you cannot %s. Give another user the "
-                "admin role first." % (record.body.get("username"), what), "last_admin")
-    if leaves and not guarded and not first.required() \
-            and first.required(without=record.id):
+    What must stay is said in one place, `FirstRun.loss`, which SCIM and single
+    sign-on ask too. Who counts as an administrator is one rule as well,
+    `FirstRun.can_act_as`, which first-run setup asks: a disabled account, a service
+    account without a key that works and a person with no password and no single
+    sign-on link are administrators for nobody.
+
+    An account that keeps the `admin` role another way (a role mapped by single
+    sign-on or SCIM, or the role of a group) loses nothing when its direct roles
+    change, and is not refused. The one exception to the person and to the setup rule
+    is a server that runs with `TRAILGREP_ADMIN_API_KEY`: setup then asks for that
+    key, so it opens for its holder only, and that way back in stays."""
+    lost = app.auth.firstrun.loss(record.id, None if leaves else _without_admin)
+    if lost in (ADMINISTRATOR, PERSON):
+        raise ApiError.conflict(
+            "%s is the only administrator, so you cannot %s. Give another user the "
+            "admin role first." % (record.body.get("username"), what), "last_admin")
+    if lost == SETUP:
         raise ApiError.conflict(
             "%s is the only person who can sign in, so you cannot %s: first-run setup "
             "would open again. Give another person an account first."

@@ -13,6 +13,11 @@ is `scim`. Accounts made in Trailgrep itself (`local`) are invisible to SCIM and
 changed or deleted by it, so a break-glass administrator survives a provisioning
 mistake. Setting `active` to false deprovisions a user: every session and API key is
 revoked at once.
+
+A workspace without such a local account keeps an administrator all the same. A write
+that would take the last one away (the user is deactivated or deleted, loses the SCIM
+role value or the group that gave the `admin` role) is undone and answered 409, by the
+rule the API uses (`FirstRun.keeping`), and the attempt is in the audit log.
 """
 
 import hashlib
@@ -25,6 +30,7 @@ from trailgrep.store import DuplicateError, NotFoundError, StoreError, Validatio
 from trailgrep.store.records import parse_timestamp, timestamp
 
 from . import scim_schema as docs
+from .errors import LastAdministrator
 from .scim_filter import ScimProblem, apply_patch, matches, parse_filter
 
 TOKEN_PREFIX = "pscim_"
@@ -92,6 +98,7 @@ class Scim:
     def handle_scim(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None,
                     body: Any = None, token: Any = None) -> Result:
         """Serve one SCIM request. Never raises: every fault is a SCIM error body."""
+        actor = None
         try:
             actor = self._actor(token)
             if actor is None:
@@ -100,6 +107,8 @@ class Scim:
                                         detail={"reason": "missing or invalid token"})
                 return 401, docs.error(401, "a valid SCIM bearer token is required")
             return self._route(str(method).upper(), path, query or {}, body, actor)
+        except LastAdministrator as refused:
+            return self._refused(actor, str(method).upper(), path, refused)
         except ScimProblem as problem:
             return problem.status, docs.error(problem.status, problem.detail,
                                               problem.scim_type)
@@ -111,6 +120,21 @@ class Scim:
             return 400, docs.error(400, err.message, "invalidValue")
         except StoreError as err:
             return 500, docs.error(500, "the request could not be completed (%s)" % err.code)
+
+    def _refused(self, actor: Any, method: str, path: str,
+                 refused: LastAdministrator) -> Result:
+        """A write that would have taken the last administrator away. Nothing of it is
+        stored: the error undid the transaction. The identity provider is told why,
+        and the attempt is in the audit log with the token that sent it."""
+        parts = [part for part in _PREFIX.sub("", str(path), count=1).split("/") if part]
+        kind = "users" if parts and parts[0].lower() == "users" else "groups"
+        self.store.record_audit(
+            actor, "access.denied",
+            {"kind": kind, "id": parts[1]} if len(parts) > 1 else None, "denied",
+            {"status": refused.status, "code": refused.code, "lost": refused.lost,
+             "request": "%s %s/%s/{id}" % (method, self.base, kind.capitalize()),
+             "reason": refused.message})
+        return refused.status, docs.error(refused.status, refused.message)
 
     def _route(self, method: str, path: str, query: Mapping[str, Any], body: Any,
                actor: Dict[str, Any]) -> Result:
@@ -327,7 +351,10 @@ class Scim:
                  actor: Dict[str, Any]) -> Dict[str, Any]:
         """Write a whole resource. What it decides on (may SCIM touch this record, was
         the user active, are the members users that SCIM manages) is read inside the
-        transaction of the write, never before it."""
+        transaction of the write, never before it. So is who administers the workspace
+        once the write is made: one that leaves no administrator is undone
+        (`FirstRun.keeping`)."""
+        keeping = self.auth.firstrun.keeping
         with self.store.transaction():
             record = self._owned(kind, ident)
             if kind == "groups":
@@ -341,8 +368,9 @@ class Scim:
                     else:
                         body.pop("external_id", None)
 
-                return self._resource(kind, self.store.mutate("groups", ident, change_group,
-                                                              actor=actor))
+                with keeping(self._leaving(record, fields["members"])):
+                    changed = self.store.mutate("groups", ident, change_group, actor=actor)
+                return self._resource(kind, changed)
             fields = self._user_fields(payload)
             was_active = record.body.get("active") is not False
 
@@ -354,24 +382,38 @@ class Scim:
                     else:
                         body[key] = value
 
-            updated = self.store.mutate("users", ident, change_user, actor=actor)
-            if was_active and not fields["active"]:
-                reason = "deprovisioned through SCIM"
-                self.auth.sessions.revoke_all(ident, actor, reason)
-                self.auth.keys.revoke_all(ident, actor, reason)
-            elif not was_active and fields["active"]:
-                self.store.touch("users", ident, {"auth_state": None})
+            with keeping([ident]):
+                updated = self.store.mutate("users", ident, change_user, actor=actor)
+                if was_active and not fields["active"]:
+                    reason = "deprovisioned through SCIM"
+                    self.auth.sessions.revoke_all(ident, actor, reason)
+                    self.auth.keys.revoke_all(ident, actor, reason)
+                elif not was_active and fields["active"]:
+                    self.store.touch("users", ident, {"auth_state": None})
             return self._resource(kind, updated)
 
     def _delete(self, kind: str, ident: str, actor: Dict[str, Any]) -> None:
         # One transaction: the record that is deleted is the one that was just seen to
-        # be SCIM's. An account that was made local in between is not deleted.
+        # be SCIM's. An account that was made local in between is not deleted. And the
+        # workspace keeps an administrator, as for a write.
         with self.store.transaction():
-            self._owned(kind, ident)
+            record = self._owned(kind, ident)
             if kind == "users":
-                self.auth.delete_user(ident, actor)
+                with self.auth.firstrun.keeping([ident]):
+                    self.auth.delete_user(ident, actor)
             else:
-                self.store.delete("groups", ident, actor=actor)
+                with self.auth.firstrun.keeping(self._leaving(record)):
+                    self.store.delete("groups", ident, actor=actor)
+
+    @staticmethod
+    def _leaving(group: Any, staying: Any = ()) -> List[str]:
+        """The members a change of this group can take the `admin` role from: those who
+        stop being members, when the group gives that role. Any other group takes it
+        from nobody, and nobody is looked up."""
+        if "admin" not in (group.body.get("roles") or []):
+            return []
+        return [member for member in group.body.get("members") or []
+                if member not in staying]
 
     # --- groups --------------------------------------------------------------------------
 
