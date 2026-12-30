@@ -65,6 +65,7 @@ against the server application and check the code and the status.
 | `not_found` | 404 | No such endpoint, job or saved query. A job or a private saved query of somebody else gives the same answer | Check the ID. A job is removed one hour after it ends |
 | `method_not_allowed` | 405 | The endpoint exists, but not for this method | Use the method named in the message |
 | `version_conflict` | 409 | You sent a `version` with a change to a saved query, and somebody changed the query since you read it | Read the saved query again, apply your change and send it with the new `version` |
+| `job_elsewhere` | 409 | You asked for the rows of a job that another server process of the same data directory runs. The rows are in that process's memory | Ask the process that started the job. Behind a load balancer, send the request again |
 | `rate_limited` | 429 | You called live tail more often than a tail needs: more than 30 calls at once, or more than five a second after that | Wait for the number of seconds in the `Retry-After` header. Wait `poll_after_ms` between two calls |
 | `too_many_jobs` | 429 | You already have ten jobs queued or running. The server setting `query_jobs_max_per_owner` changes the number | Wait for a job to end, or cancel one |
 | `job_queue_full` | 429 | The server already has a hundred jobs queued or running, for all callers together. The server setting `query_jobs_max_active` changes the number | Send the job again later |
