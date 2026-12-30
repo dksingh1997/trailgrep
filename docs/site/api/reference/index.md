@@ -6,7 +6,7 @@ order: 1
 
 # REST API reference
 
-The API has 337 endpoints in 25 groups. Each group below is one page, generated from the routes the server registers, so a page cannot name an endpoint that does not exist.
+The API has 338 endpoints in 25 groups. Each group below is one page, generated from the routes the server registers, so a page cannot name an endpoint that does not exist.
 
 Read [authentication](../authentication.md), [errors](../errors.md), [paging](../paging.md), [rate limits](../rate-limits.md) and [idempotency](../idempotency.md) first: they apply to every endpoint.
 
@@ -33,7 +33,7 @@ Read [authentication](../authentication.md), [errors](../errors.md), [paging](..
 | [Sign-in and identity](auth.md) | 23 | Sign in, sign out, read the caller's identity and permissions, and reach the SCIM endpoints. |
 | [AI analyst](agent.md) | 5 | Start a triage or an investigation run and read earlier runs. |
 | [MCP endpoint](mcp.md) | 3 | Send Model Context Protocol requests to the server. |
-| [Status and Home](core.md) | 7 | Check liveness, read the server status, load the Home page data, scrape the metrics and fetch the OpenAPI document. |
+| [Status and Home](core.md) | 8 | Check liveness, read the server status, load the Home page data, scrape the metrics and fetch the OpenAPI document. |
 | [Demo data](demo.md) | 3 | Load, inspect and remove the demo data set. |
 | [intake](intake.md) | 18 |  |
 | [lifecycle](lifecycle.md) | 6 |  |
@@ -346,6 +346,7 @@ Read [authentication](../authentication.md), [errors](../errors.md), [paging](..
 | `GET` | `/mcp` | `agents:use` | [MCP endpoint](mcp.md) |
 | `DELETE` | `/mcp` | `agents:use` | [MCP endpoint](mcp.md) |
 | `GET` | `/healthz` | Public | [Status and Home](core.md) |
+| `GET` | `/readyz` | Public | [Status and Home](core.md) |
 | `GET` | `/v1/status` | `health:read` | [Status and Home](core.md) |
 | `GET` | `/v1/home` | Any signed-in caller | [Status and Home](core.md) |
 | `GET` | `/metrics` | `settings:read` | [Status and Home](core.md) |

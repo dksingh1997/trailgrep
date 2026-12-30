@@ -158,6 +158,7 @@ a 403 `run_not_readable`.
 | `GET /v1/demo`, `POST /v1/demo/seed`, `DELETE /v1/demo` | The demo data set |
 | `/v1/agent/triage/{alert_id}`, `/v1/agent/ask`, `/v1/agent/runs`, `/v1/agent/status` | The AI analyst |
 | `GET /healthz` | Liveness, no auth |
+| `GET /readyz` | Readiness, no auth: 200 `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds; otherwise 503 with `reason` `database` or `engine` and nothing else |
 | `GET /metrics` | Prometheus text. Needs the metrics token as a bearer token, or `settings:read` |
 
 **Sign-in.** `GET /v1/auth/status` (reports `setup_required` while nobody can sign in),

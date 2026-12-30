@@ -15,7 +15,7 @@ curl "http://127.0.0.1:8280/v1/openapi.json" \
   -H "Authorization: Bearer $API_KEY" -o trailgrep-openapi.json
 ```
 
-Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 operations in 25 groups. It was not fetched from a running server for this page; the numbers below are read from the route table.
+Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 operations in 25 groups. It was not fetched from a running server for this page; the numbers below are read from the route table.
 
 ## What the document holds
 
@@ -34,7 +34,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 opera
 
 ## Summaries by source
 
-149 of the 337 handlers have a docstring of their own. The other 188 fall back to a line written elsewhere, and 48 of those have no written line at all, so their summary is worked out from the method and the path.
+150 of the 338 handlers have a docstring of their own. The other 188 fall back to a line written elsewhere, and 48 of those have no written line at all, so their summary is worked out from the method and the path.
 
 | Group | Endpoints | Handler docstring | Table in docgen | Module docstring | Worked out from the path |
 |---|---|---|---|---|---|
@@ -59,11 +59,11 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 opera
 | [Sign-in and identity](../api/reference/auth.md) | 23 | 22 | 0 | 1 | 0 |
 | [AI analyst](../api/reference/agent.md) | 5 | 1 | 1 | 3 | 0 |
 | [MCP endpoint](../api/reference/mcp.md) | 3 | 3 | 0 | 0 | 0 |
-| [Status and Home](../api/reference/core.md) | 7 | 7 | 0 | 0 | 0 |
+| [Status and Home](../api/reference/core.md) | 8 | 8 | 0 | 0 | 0 |
 | [Demo data](../api/reference/demo.md) | 3 | 0 | 2 | 1 | 0 |
 | [intake](../api/reference/intake.md) | 18 | 18 | 0 | 0 | 0 |
 | [lifecycle](../api/reference/lifecycle.md) | 6 | 6 | 0 | 0 | 0 |
-| Total | 337 | 149 | 62 | 78 | 48 |
+| Total | 338 | 150 | 62 | 78 | 48 |
 
 ## Endpoints without a written summary
 

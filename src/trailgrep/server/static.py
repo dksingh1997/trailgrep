@@ -51,7 +51,7 @@ APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'se
            "font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; "
            "form-action 'self'; frame-ancestors 'none'")
 API_PREFIXES = ("/v1/", "/scim/", "/services/", "/mcp/")
-API_EXACT = ("/healthz", "/metrics", "/v1", "/mcp", "/scim", "/services")
+API_EXACT = ("/healthz", "/readyz", "/metrics", "/v1", "/mcp", "/scim", "/services")
 STREAM_ABOVE = 8 * 1024 * 1024
 CHUNK = 64 * 1024
 

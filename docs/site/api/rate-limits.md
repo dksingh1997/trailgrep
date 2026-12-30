@@ -52,7 +52,7 @@ The limit of 3 was set for the example; the default is 1,200.
   that you are held to the rate. With 1,200 a minute, one more request is allowed every
   50 milliseconds.
 - Two API keys have two allowances, also when they belong to one user.
-- `GET /healthz` is never counted.
+- `GET /healthz` and `GET /readyz` are never counted.
 - The operator can change each rate or turn a class off with the setting `rate_limit`.
   Read the headers; do not build the defaults into a client.
 

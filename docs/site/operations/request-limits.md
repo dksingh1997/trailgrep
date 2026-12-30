@@ -57,7 +57,7 @@ Every request is counted in one of three buckets:
 | `anonymous` | Requests without a credential: the sign-in page, a wrong key, a scrape with the metrics token | Source address | 120 |
 | `ingest` | Requests to the push receivers under `/v1/collect/` and `/services/collector` | Source address | 6,000 |
 
-`GET /healthz` is never counted, so a load balancer's probe cannot use up a limit.
+`GET /healthz` and `GET /readyz` are never counted, so a load balancer's probe cannot use up a limit.
 
 A bucket holds one minute's worth of requests. A caller may send that many at once and
 is then held to the rate: with 1,200 a minute, one more request is allowed every 50

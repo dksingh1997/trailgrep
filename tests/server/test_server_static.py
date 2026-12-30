@@ -148,10 +148,11 @@ def test_large_files_are_streamed_with_their_length(site, monkeypatch):
 
 
 def test_which_paths_belong_to_the_api():
-    for path in ("/healthz", "/v1", "/v1/me", "/scim/v2/Users", "/services/collector/event",
-                 "/mcp", "/mcp/sse"):
+    for path in ("/healthz", "/readyz", "/v1", "/v1/me", "/scim/v2/Users",
+                 "/services/collector/event", "/mcp", "/mcp/sse"):
         assert is_api_path(path), path
-    for path in ("/", "/index.html", "/v1x", "/healthz2", "/alerts", "/mcpx", "/app.js"):
+    for path in ("/", "/index.html", "/v1x", "/healthz2", "/readyz2", "/alerts", "/mcpx",
+                 "/app.js"):
         assert not is_api_path(path), path
 
 

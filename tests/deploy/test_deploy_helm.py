@@ -163,6 +163,26 @@ def test_chart_matches_the_specs_and_the_image():
     assert VALUES["securityContext"]["allowPrivilegeEscalation"] is False
 
 
+def test_readiness_asks_whether_the_server_can_serve_and_liveness_whether_it_answers():
+    """A pod whose database or engine is gone answers /healthz all the same. Asked for
+    readiness too, it kept the pod in the Service."""
+    deployment = TEMPLATE_TEXT["deployment.yaml"]
+    probes = dict(re.findall(
+        r"(?m)^ {10}(startupProbe|livenessProbe|readinessProbe):\n {12}httpGet:\n {14}path: (\S+)",
+        deployment))
+    assert probes == {"startupProbe": "/healthz", "livenessProbe": "/healthz",
+                      "readinessProbe": "/readyz"}
+    assert probes["readinessProbe"] != probes["livenessProbe"]
+    from trailgrep.api.routes import core
+    from trailgrep.server.static import is_api_path
+    assert callable(core.readyz) and is_api_path("/readyz")
+    assert "`GET /readyz`" in lib.read(os.path.join(lib.SPEC, "api.md"))
+    # The answer comes inside the probe's own timeout, with both parts at their bound.
+    timeout = int(re.search(r"readinessProbe:\n(?: {12,}.*\n)*? {12}timeoutSeconds: (\d+)",
+                            deployment).group(1))
+    assert core.READY_DATABASE_SECONDS + core.READY_ENGINE_SECONDS < timeout
+
+
 def test_one_pod_and_no_engine_port_on_the_service():
     deployment = TEMPLATE_TEXT["deployment.yaml"]
     assert re.search(r"(?m)^  replicas: 1$", deployment)

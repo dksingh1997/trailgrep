@@ -55,7 +55,7 @@ curl http://127.0.0.1:8280/v1/me -H "Authorization: Bearer $API_KEY"
 | Session | A cookie named `trailgrep_session` | The browser sends it | The same endpoints; used by the web app |
 | Push token | Starts with `trailgrep_push_` | `Authorization: Bearer <token>`, or one of the other forms in [HTTP push](../ingestion/http-push.md) | The push and HEC endpoints of its connection only |
 | SCIM token | Created with `POST /v1/scim-tokens` | `Authorization: Bearer <token>` | `/scim/v2/` only |
-| None | | | The public endpoints: `GET /healthz`, the sign-in endpoints |
+| None | | | The public endpoints: `GET /healthz`, `GET /readyz`, the sign-in endpoints |
 
 A push token and a SCIM token are not API keys. They open nothing else, and an API key
 does not work in their place.
