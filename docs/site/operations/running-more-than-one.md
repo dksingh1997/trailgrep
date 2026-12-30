@@ -254,6 +254,10 @@ transaction that reads the account again, so a new password, a lockout or a disa
 account in one process holds for a sign-in that another process was checking at that
 moment.
 
+Processes may start together on an empty data directory. Each opens the new database,
+waiting for the others where it has to, and with `TRAILGREP_ADMIN_API_KEY` set they
+create the first key once; see [API keys](../admin/api-keys.md).
+
 A deletion request is in the store as well, and the events it names are hidden from
 every query at once in the process that took the request. Another process reads the
 list of pending deletions again every five seconds, so for up to five seconds it can

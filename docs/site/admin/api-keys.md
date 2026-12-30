@@ -281,6 +281,10 @@ users and keys, revoke the bootstrap key and
 remove the variable. If the variable stays set, the key is created again whenever it is
 missing.
 
+Several server processes may start on one empty data directory at the same moment with
+the same variable, for example a server and a worker. One of them creates the `admin`
+account and the key; the others find the key there and start as well.
+
 ## Limits
 
 - A key cannot be limited to single endpoints. Limit it with roles and network ranges.

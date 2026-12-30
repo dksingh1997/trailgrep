@@ -29,7 +29,7 @@ now, which gives the answer the request would have got had it arrived a moment l
 import os
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from trailgrep.store import ValidationError
+from trailgrep.store import DuplicateError, ValidationError
 from trailgrep.store.records import timestamp
 
 from . import config
@@ -630,6 +630,12 @@ class Auth:
         Does nothing when the variable is unset or the key already exists. Otherwise it
         makes sure a user named `admin` with the `admin` role exists and gives that
         user this key. Returns the key record when one was created.
+
+        Several processes may start on one empty data directory at the same moment with
+        the same variable (a server and a worker, say), and all of them may look before
+        any has written. The store keeps a key once and lets one process write at a
+        time, so the write decides: one creates the key, and each of the others is
+        refused, has changed nothing, and finds the key there.
         """
         env = self.store.env if env is None else env
         self.firstrun.use_env(env)   # setup asks for this key while it is configured
@@ -643,16 +649,23 @@ class Auth:
         from .apikeys import key_hash
         if self.store.get_by_unique("api_keys", key_hash(key)) is not None:
             return None
-        with self.store.transaction():
-            user = self.store.get_by_unique("users", username)
-            if user is None:
-                user = self.create_user(username, roles=["admin"], type="service",
-                                        display_name="Bootstrap administrator")
-            elif "admin" not in (user.body.get("roles") or []):
-                raise AuthError("cannot bootstrap: user %r exists without the admin role"
-                                % username)
-            _, record = self.keys.create(user.id, "bootstrap (TRAILGREP_ADMIN_API_KEY)",
-                                         roles=["admin"], key=key)
+        try:
+            with self.store.transaction():
+                user = self.store.get_by_unique("users", username)
+                if user is None:
+                    user = self.create_user(username, roles=["admin"], type="service",
+                                            display_name="Bootstrap administrator")
+                elif "admin" not in (user.body.get("roles") or []):
+                    raise AuthError("cannot bootstrap: user %r exists without the admin "
+                                    "role" % username)
+                _, record = self.keys.create(user.id, "bootstrap (TRAILGREP_ADMIN_API_KEY)",
+                                             roles=["admin"], key=key)
+        except DuplicateError:
+            # Another process made the key between the look above and this write. What
+            # this one wrote was undone as a whole.
+            if self.store.get_by_unique("api_keys", key_hash(key)) is None:
+                raise
+            return None
         return record
 
 
