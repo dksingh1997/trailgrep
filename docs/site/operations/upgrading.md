@@ -26,7 +26,7 @@ The parts that matter, from a real answer of the server code:
 {
   "status": "ok",
   "version": "0.1.0",
-  "store": {"schema_version": 5, "audit_backlog": 25, "secret_key_set": true},
+  "store": {"schema_version": 6, "audit_backlog": 25, "secret_key_set": true},
   "services": {"running": ["agent", "cases", "connections", "dashboards", "detect", "entities", "health", "lookups", "mcp", "queryapi", "reports", "sysindex"], "missing": ["respond"]},
   "routes": {"skipped": []}
 }
@@ -71,12 +71,16 @@ applies every newer one, each in its own transaction together with its version r
 migration that fails leaves the database exactly as it was, and the server does not
 start.
 
+A migration takes no time you would notice, with one exception: version 6 builds an
+index over the audit events that still wait to be indexed. With a million of them
+waiting, that start took two seconds longer.
+
 **It refuses a database from the future.** An older build does not open a database
 that a newer build has migrated. This was tried on a scratch database with a version
 row one higher than the build knows:
 
 ```text
-MigrationError database schema is version 6 but this build of Trailgrep only knows version 5; upgrade Trailgrep instead of opening this database with an older build
+MigrationError database schema is version 7 but this build of Trailgrep only knows version 6; upgrade Trailgrep instead of opening this database with an older build
 ```
 
 That is why going back needs the backup.

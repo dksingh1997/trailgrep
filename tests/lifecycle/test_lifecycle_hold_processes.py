@@ -100,6 +100,12 @@ elif mode == "release":
     slow(engine, "set_retention")       # it read the record and tells the engine
     answer = call(app, router, "DELETE", "/v1/indexes/main/legal-hold",
                   {"reason": "Matter closed"})
+elif mode == "connect":
+    import types
+    from trailgrep.connections.manager import ensure_index
+    slow(engine, "create_index")        # it decided the period and asks the engine
+    ensure_index(types.SimpleNamespace(app=app), "main", 7)
+    answer = types.SimpleNamespace(status=200)
 else:
     slow(app.store, "update", "indexes")    # it read the record and writes it back
     slow(app.store, "mutate", "indexes")
@@ -304,3 +310,21 @@ def test_another_index_is_not_kept_waiting_by_the_process_that_has_this_one(
     assert holding.answered_within(10)
     assert holding.done().status == 200 and held(shared, "other")
     assert deleting.go_on() == 200
+
+
+# ------------------------------------------------- the index is made by another process
+
+
+def test_an_index_made_by_another_process_for_a_held_record_has_no_period(
+        shared, api, other):
+    """The record is in the store both processes share, so the process that makes the
+    index reads the hold there."""
+    assert api("POST", HOLD, REASON).status == 200
+    shared.engine.delete_index("main")          # the engine lost it; the record stays
+    process = other("connect")                  # a connection there makes it again
+    assert process.go_on() == 200
+    assert shared.engine.index_exists("main")
+    assert shared.engine.retention("main") is None, (
+        "the engine holds a retention period for an index whose record is under legal "
+        "hold")
+    assert held(shared)

@@ -438,7 +438,10 @@ def test_engine_sizes_when_the_engine_can_describe():
     app = make(engine=Engine())
     found = check_engine(app, NOW)
     assert found["indexes"] == 2 and found["events"] == 1200 and found["size_bytes"] == 5000000
-    assert found["summary"] == "Reachable, 2 indexes, 1,200 events, 5.0 MB"
+    # `app` could not be described, so the sums are a floor and the answer says so.
+    assert found["partial"] is True and found["indexes_counted"] == 1
+    assert found["summary"] == ("Reachable, 2 indexes, at least 1,200 events, 5.0 MB "
+                                "(counted in 1 of them)")
     assert found["per_index"] == [{"name": "app", "events": None, "size_bytes": None},
                                   {"name": "main", "events": 1200, "size_bytes": 5000000}]
 

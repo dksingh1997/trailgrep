@@ -193,7 +193,7 @@ curl \
 
 ## GET /v1/rules/health
 
-One row per rule that is evaluated: when it last ran and failed, how noisy it is (alerts per day and the share judged or closed as false positives, over 7 days), whether it is muted, and what its last catch-up did. Rules with problems come first, then noisy ones. `?noisy=true` keeps the noisy rules only.
+One row per rule that is evaluated: when it last ran and failed, how noisy it is (alerts per day and the share judged or closed as false positives, over 7 days), whether it is muted, and what its last catch-up did. Rules with problems come first, then noisy ones. `?noisy=true` keeps the noisy rules only. The alerts counted are the ones the caller may see.
 
 - Permission: `rules:read`.
 

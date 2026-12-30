@@ -44,7 +44,7 @@ each failure.
 | `python` | Python is 3.9 or later |
 | `pyyaml` | PyYAML can be imported |
 | `data directory` | The data directory exists and is writable, or can be created |
-| `secret key` | `TRAILGREP_SECRET_KEY` is set. Stored credentials are encrypted with it |
+| `secret key` | `TRAILGREP_SECRET_KEY` is set, and it reads the secrets that are stored. Stored credentials are encrypted with it. The check fails when stored secrets are under another key: the state after a restore with the wrong key |
 | `settings` | Every `TRAILGREP_*` setting has a usable value |
 | `index prefix` | `TRAILGREP_ENGINE_INDEX_PREFIX` is not set, or has a usable value. The line shows the prefix |
 | `engine` | The built-in engine can make, read and write its folder, or list its bucket. Quickwit answers at the engine URL |
@@ -90,8 +90,15 @@ When the settings are not usable, the checks that depend on them are skipped, so
 `settings` line first. `--json` prints `{"ok": ..., "checks": [...]}` where each check has
 `name`, `ok`, `detail` and `fix`.
 
+One more line, `services`, is printed only when it fails: a service did not start (a
+database of the data directory such as `connections.db` or `reports.db` cannot be
+opened), or runs without something it needs (the detect service without `detect.db`).
+The line names each service with the reason. Both it and the stored-secrets part of
+`secret key` need the databases, so they are checked once `trailgrep.db` exists.
+
 With `--api-url`, `doctor` checks a running server instead: that it answers, that its
-engine is reachable, that its secret key is set, and its storage accounts.
+engine is reachable, that its secret key is set and reads the stored secrets, that its
+services run, and its storage accounts.
 
 ### The index prefix
 
@@ -254,6 +261,16 @@ process     this command, which is not a server and runs no background work. No 
 `scheduler` says `not running` when the command reads a data directory, because the
 scheduler lives in the server process. Ask the server itself with `--api-url` to see
 whether its scheduler runs. `--json` prints the full status object of `GET /v1/status`.
+
+The first row is `ok` only when nothing is known to be wrong. It is `down` when the
+engine does not answer, and `degraded` when a service did not start or runs without
+something it needs, when stored secrets cannot be read with the secret key that is
+set, when a route module was skipped or when a background job failed. The command then
+exits with status 1 and says why on standard error, one reason for each fault:
+
+```text
+trailgrep: The status is degraded. services.connections: The connections service is not running: it did not start (DatabaseError: file is not a database). What it does is not done until the cause is removed and the server is restarted.
+```
 
 The `process` row says what the process that answered does, and which process holds the
 worker lease of the data directory. The holder is the one process that collects data and
@@ -569,7 +586,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 5, Trailgrep 0.1.0.
+Store schema version 6, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 
@@ -589,7 +606,7 @@ trailgrep restore --check trailgrep-backup.tar.gz
 ```
 
 ```text
-The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 5.
+The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 6.
   connections.db                  57.3 KB  sha256 7d052c74ed41c614
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856

@@ -183,11 +183,28 @@ export function a11yProblems(document) {
 // own request log) talking to it, and what one test writes the next can see. Pass
 // {own: true} for a server no other test has touched. The first-run and the mock
 // server are quick to start and are always the test's own.
+// How much of what the server process wrote to its standard error is kept, in
+// characters and in lines, to say in a test's failure why the process ended.
+const LAST_WORDS_CHARS = 4000;
+const LAST_WORDS_LINES = 3;
+
 function openBridge(args) {
-  const child = spawn("/usr/bin/python3", [join(ROOT, "tests", "web", "web_mock_bridge.py")].concat(args), { stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn("/usr/bin/python3", [join(ROOT, "tests", "web", "web_mock_bridge.py")].concat(args), { stdio: ["pipe", "pipe", "pipe"] });
   const waiting = new Map();
   let nextId = 0;
   let buffer = "";
+  // What the server writes to its standard error goes on to this process's, as before,
+  // and its end is kept: a server that ends says there why (a traceback's last lines).
+  let lastWords = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    process.stderr.write(chunk);
+    lastWords = (lastWords + chunk).slice(-LAST_WORDS_CHARS);
+  });
+  const gone = () => {
+    const lines = lastWords.split("\n").map((line) => line.trim()).filter(Boolean).slice(-LAST_WORDS_LINES);
+    return new TypeError("The server process ended." + (lines.length ? " It wrote: " + lines.join(" | ") : ""));
+  };
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
@@ -203,7 +220,8 @@ function openBridge(args) {
       if (entry) entry(reply);
     }
   });
-  child.on("exit", () => {
+  // "close" comes after "exit", when the last of what the process wrote has been read.
+  child.on("close", () => {
     for (const entry of waiting.values()) entry(null);
     waiting.clear();
   });
@@ -212,9 +230,9 @@ function openBridge(args) {
 
   function write(message) {
     return new Promise((resolve, reject) => {
-      if (ended()) return reject(new TypeError("The server process ended."));
+      if (ended()) return reject(gone());
       const id = (nextId += 1);
-      waiting.set(id, (reply) => (reply ? resolve(reply) : reject(new TypeError("The server process ended."))));
+      waiting.set(id, (reply) => (reply ? resolve(reply) : reject(gone())));
       child.stdin.write(JSON.stringify(Object.assign({ id }, message)) + "\n");
     });
   }
