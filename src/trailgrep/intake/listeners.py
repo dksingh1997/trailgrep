@@ -487,9 +487,13 @@ class Listeners(object):
     def _flush_one(self, listener: Listener) -> int:
         stored = 0
 
-        def store(records: List[Dict[str, Any]], size: int) -> None:
+        def store(records: List[Dict[str, Any]], size: int) -> int:
+            # How many of the lines can never be written. They are in the connection's
+            # rejected records; the others are stored, and none is tried again.
             service, connection, collect = door.receiver(self.app, listener.receiver_id)
-            door.keep(service, connection, collect, records, size)
+            unwritable: List[int] = []
+            door.keep(service, connection, collect, records, size, "syslog", unwritable)
+            return len(unwritable)
 
         for _ in range(FLUSH_ROUNDS):
             try:

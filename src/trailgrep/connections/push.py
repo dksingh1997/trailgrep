@@ -25,20 +25,21 @@ its fields, its own time and its normalized fields, as it would from a file.
 from __future__ import annotations
 
 import base64
+import json
 import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.ingest import PushBuffer, make_time_extractor
-from trailgrep.ingest.push import MAX_BYTES
+from trailgrep.ingest.push import MAX_BYTES, NotWritable, encode_event
 from trailgrep.sources import SourceType, get_source, source_records
 
 from . import rejects as rejected
 from .ingestrules import collect_prefix
 from .manager import token_digest
-from .receivers import (HEC_HEALTHY, HEC_INVALID_AUTHORIZATION, HEC_INVALID_TOKEN,
-                        HEC_SERVER_BUSY, HEC_SUCCESS, HEC_TOKEN_REQUIRED, PushRejected,
-                        decode_body, json_line, parse_hec_events, parse_hec_raw,
-                        parse_json_events)
+from .receivers import (HEC_HEALTHY, HEC_INVALID_AUTHORIZATION, HEC_INVALID_DATA,
+                        HEC_INVALID_TOKEN, HEC_SERVER_BUSY, HEC_SUCCESS, HEC_TOKEN_REQUIRED,
+                        MAX_ERRORS_SHOWN, PushRejected, decode_body, hec_invalid, json_line,
+                        parse_hec_events, parse_hec_raw, parse_json_events)
 from .senders import MAX_BODY_BYTES
 
 NEVER = 365 * 86400.0
@@ -46,6 +47,18 @@ NEVER = 365 * 86400.0
 JSON_FORMATS = ("jsonl", "json_array", "json_concat", "cloudtrail")
 #: What a door puts beside a line it hands over as `{"message": line}`.
 LINE_KEYS = frozenset(("message", "syslog"))
+#: What a sender is told about an event that can never be written to storage.
+NOT_WRITABLE = ("text that cannot be written as UTF-8 (half of a surrogate pair, such "
+                "as a cut emoji), or a value that cannot be written as JSON")
+
+
+def _as_sent(record: Any) -> Optional[str]:
+    """An event that cannot be written, as text that can be: plain ASCII, with what
+    UTF-8 cannot hold as a `\\u` escape. None when there is no such text."""
+    try:
+        return json.dumps(record, separators=(",", ":"), default=str)
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def line_reader(source: Optional[SourceType]) -> Optional[Callable[[str], Any]]:
@@ -198,14 +211,49 @@ class Receivers(object):
     # -- storing -------------------------------------------------------------------------
 
     def _keep(self, connection: Any, collect: Any, records: List[Dict[str, Any]],
-              size: int) -> int:
-        """Write the records as one object and remember it. Returns how many were kept."""
+              size: int, receiver: str = "push", numbers: Optional[List[int]] = None,
+              unwritable: Optional[List[int]] = None) -> int:
+        """Write the records as one object and remember it. Returns how many were kept.
+
+        A record that can never be written (`trailgrep.ingest.push.NotWritable`) is no
+        reason to refuse the others, and no reason to ask for the request again: the
+        same request would fail the same way for ever. It is left out, the others are
+        stored, and it is added to the connection's rejected records.
+
+        receiver: the door, as the rejected records name it.
+        numbers: the number each record has for its sender, from 1 (its position in
+            `records` when not given).
+        unwritable: a list that gets the position in `records`, from 0, of each record
+            that was left out, so the door can tell its sender.
+        """
         svc = self.svc
         source_type = connection.body.get("source_type") or ""
         source = get_source(source_type)
-        kept = [record for record in source_records(source, open_lines(source, records))
-                if isinstance(record, dict) and record]
+        position = [0]
+
+        def numbered() -> Any:
+            # A line parser reads a record and gives its events before it takes the
+            # next one, so `position` is where the event in hand came from.
+            for position[0], record in enumerate(opened):
+                yield record
+        opened = open_lines(source, records)
+        kept: List[bytes] = []
+        refused: List[Any] = []
+        for record in source_records(source, numbered()):
+            if not (isinstance(record, dict) and record):
+                continue
+            try:
+                kept.append(encode_event(record))
+            except NotWritable:
+                where = position[0]
+                if unwritable is not None and where not in unwritable[-1:]:
+                    unwritable.append(where)
+                number = numbers[where] if numbers and where < len(numbers) else where + 1
+                refused.append((number, rejected.RECORD_NOT_WRITABLE,
+                                _as_sent(record) if len(refused) < rejected.PER_OBJECT
+                                else None))
         if not kept:
+            rejected.push_refused(svc, connection, receiver, refused)
             return 0
         try:
             # A buffer of its own: when the store refuses the write nothing stays
@@ -213,7 +261,7 @@ class Receivers(object):
             buffer = PushBuffer(svc.clients.system_store(), collect_prefix(collect.id),
                                 source_type, max_bytes=MAX_BYTES, max_age=NEVER,
                                 clock=svc.now)
-            keys = buffer.add_many(kept)
+            keys = [key for key in map(buffer.add_line, kept) if key]
             last = buffer.flush()
             if last:
                 keys.append(last)
@@ -224,6 +272,9 @@ class Receivers(object):
             raise PushRejected(503, "storage_unavailable",
                                "Trailgrep could not store the events just now, so none were "
                                "accepted. Send the request again.", dict(HEC_SERVER_BUSY))
+        # After the others are stored: a request that is sent again because storage
+        # was away does not list its rejected record twice.
+        rejected.push_refused(svc, connection, receiver, refused)
         now = svc.now()
         with self._owed_lock:
             first, count = self._owed.pop(connection.id, (now, 0))
@@ -259,7 +310,8 @@ class Receivers(object):
     #: The same, for another front door (`trailgrep.intake`): hand over the records of one
     #: request of an authorized connection, already decoded, and they are stored like a
     #: push. `connection` and `collect` are what `authorize` returns; `size` is the
-    #: request's bytes, for usage. Raises `PushRejected` (503) when they cannot be stored.
+    #: request's bytes, for usage. Raises `PushRejected` (503) when storage or the state
+    #: database refuses, and for nothing a sender can put into an event.
     keep = _keep
 
     def _noted(self, connection: Any, receiver: str) -> "_Noted":
@@ -287,8 +339,23 @@ class Receivers(object):
                                "objects, or one object per line."
                                % (received, "" if received == 1 else "s",
                                   first.get("item", 1), first.get("error", "not usable")))
-        accepted = self._keep(connection, collect, records, len(data))
-        return {"accepted": accepted, "rejected": received - len(records),
+        turned_away = set(error["item"] for error in errors)
+        numbers = [number for number in range(1, received + 1) if number not in turned_away]
+        unwritable: List[int] = []
+        accepted = self._keep(connection, collect, records, len(data), "http", numbers,
+                              unwritable)
+        for where in unwritable:
+            error: Dict[str, Any] = {"item": numbers[where]}
+            if len(errors) < MAX_ERRORS_SHOWN:
+                error["error"] = NOT_WRITABLE
+            errors.append(error)
+        errors.sort(key=lambda error: error["item"])
+        if unwritable and not accepted:
+            raise PushRejected(400, "invalid_request",
+                               "No event was accepted: item %d holds %s. Sending the "
+                               "same request again would fail the same way; correct the "
+                               "sender." % (numbers[unwritable[0]], NOT_WRITABLE))
+        return {"accepted": accepted, "rejected": received - len(records) + len(unwritable),
                 "received": received, "errors": errors,
                 "connection_id": connection.id}
 
@@ -299,7 +366,7 @@ class Receivers(object):
         with self._noted(connection, "hec_event"):
             data = decode_body(body, headers.get("content-encoding"), MAX_BODY_BYTES)
             records = parse_hec_events(data, line_reader(source), time_reader(source))
-        self._keep(connection, collect, records, len(data))
+        self._hec_keep(connection, collect, records, len(data), "hec_event")
         return dict(HEC_SUCCESS)
 
     def hec_raw(self, headers: Mapping[str, str], body: bytes,
@@ -310,13 +377,25 @@ class Receivers(object):
         with self._noted(connection, "hec_raw"):
             data = decode_body(body, headers.get("content-encoding"), MAX_BODY_BYTES)
             records = parse_hec_raw(data, query or {}, line_reader(source))
-        self._keep(connection, collect, records, len(data))
+        self._hec_keep(connection, collect, records, len(data), "hec_raw")
         return dict(HEC_SUCCESS)
+
+    def _hec_keep(self, connection: Any, collect: Any, records: List[Dict[str, Any]],
+                  size: int, receiver: str) -> None:
+        """`_keep` for an HEC request. HEC's reply has no place for counts: an event
+        that cannot be written is left out and listed in the connection's rejected
+        records, and the request succeeds with the others. A request of which nothing
+        could be written is answered as HEC answers bad data, with the event's number,
+        and not as a busy server."""
+        unwritable: List[int] = []
+        if not self._keep(connection, collect, records, size, receiver, None,
+                          unwritable) and unwritable:
+            raise hec_invalid(HEC_INVALID_DATA, unwritable[0])
 
     def hec_health(self) -> Dict[str, Any]:
         """`GET /services/collector/health`."""
         return dict(HEC_HEALTHY)
 
 
-__all__ = ["JSON_FORMATS", "Receivers", "line_reader", "open_lines", "read_token",
+__all__ = ["JSON_FORMATS", "NOT_WRITABLE", "Receivers", "line_reader", "open_lines", "read_token",
            "time_reader"]

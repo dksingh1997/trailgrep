@@ -89,6 +89,7 @@ summary:
 | The line parser of the source type cannot read a line | `line_not_parsed` | Yes |
 | A pushed item is an empty JSON object | `empty_object` | Yes |
 | A pushed item is larger than one event may be | `record_too_large` | Yes |
+| A pushed item, or a line a syslog listener took, holds text that cannot be written as UTF-8 (half of a surrogate pair) or a value that cannot be written as JSON. It is left out and the other events of the request are stored | `record_not_writable` | Yes |
 | An object cannot be read to its end, for example a gzip file that was cut off | `object_unreadable` | No |
 | The search engine refused events | `engine_rejected` | No |
 | A push request was refused as a whole | `request_refused` | No |

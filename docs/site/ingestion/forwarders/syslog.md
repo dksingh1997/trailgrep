@@ -240,6 +240,7 @@ dropped.
 | `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
 | `dropped.no_receiver` | Lines for a connection that was deleted |
 | `dropped.not_stored` | Lines that storage refused until the listener was stopped |
+| `dropped.not_writable` | Lines that can never be written to storage: a line that is a JSON object with half of a surrogate pair in it (`"\ud800"`), for a connection whose source type reads JSON. The line is left out and kept in the connection's [rejected records](../rejected-records.md); the lines before and after it are stored. The counter is listed once this has happened |
 | `last_message_at` | When the last message arrived |
 | `connections` | Open TCP or TLS connections |
 | `buffered` | Lines waiting to be stored |
