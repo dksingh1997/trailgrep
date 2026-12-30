@@ -147,10 +147,12 @@ role included. A typo can therefore never open a door.
   these two, through `*`. To let someone else place legal holds and delete events,
   create a custom role for a records manager with `indexes:hold`, `events:delete`,
   `indexes:read` and `query:run`, and give it to that person. `query:run` is part of
-  it because a deletion is refused for a caller who cannot search the index. A deletion
-  also needs a data scope that shows the caller every event it would remove: the index
-  must be inside the role's indexes, and a restriction filter must not hide a matching
-  event. Otherwise the answer is 403. See [Data lifecycle](data-lifecycle.md).
+  it because a deletion is refused for a caller who cannot search the index. Deleting
+  events, and previewing a deletion, also needs a data scope that shows the caller the
+  whole index: the index must be inside the role's indexes, with no restriction filter
+  and no masked fields on it. Otherwise the answer is 403, whatever the filter of the
+  deletion matches: a refusal that depended on the hidden events would tell the caller
+  that they exist. See [Data lifecycle](data-lifecycle.md).
 
 ## Built-in roles
 
