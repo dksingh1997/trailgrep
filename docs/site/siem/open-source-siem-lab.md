@@ -8,7 +8,7 @@ order: 40
 
 Can you rebuild your SIEM from the files you actually back up? Try it with a small log export and two user accounts. A successful restore should bring back the records an analyst needs and keep the rest out of view.
 
-Use a disposable installation and keep a copy of the synthetic logs outside the lab. If you're comparing open-source SIEM tools, give each one the same files, time interval and access rules. Record the version and license of each component you need to repeat the test.
+Use a disposable installation and keep a copy of the synthetic logs outside the lab. If you [already run a log management system](siem-vs-log-management.md), include it in the exercise. Give each tool the same files, time interval and access rules. Record the version and license of each component you need to repeat the test.
 
 ## Get a result you can check
 
@@ -31,7 +31,7 @@ Expect ten event types. Use the counts from your own load as the baseline. The g
 
 Save the search. Create a test role with [access to one index](../admin/data-scope.md), such as `demo-identity`. Give a separate lab user only that role with the permissions needed to sign in and run a search.
 
-In a new search as that user, replace `_index=demo-*` with `_index=demo-identity`. You should see Okta, Google Workspace, Slack and 1Password events. Repeat with the index filter removed and confirm the same four types appear. Try an explicit search of `demo-cloud` as well. If the restricted user can read cloud events, fix the role before testing recovery. A restore that reproduces an overly broad grant is still a failed test.
+In a new search as that user, replace `_index=demo-*` with `_index=demo-identity`. You should see Okta, Google Workspace, Slack and 1Password events. Repeat with the index filter removed and confirm the same four types appear. Try an explicit search of `demo-cloud` as well. If the restricted user can read cloud events, review [every role assigned to the account](siem-access-control.md), including grants through groups. A restore that reproduces an overly broad grant is still a failed test.
 
 ## Interrupt collection, then rebuild
 
@@ -39,4 +39,6 @@ The built-in demo files sit still. To test a backlog, connect a separate [test f
 
 Now take a [metadata backup](../operations/backup-and-restore.md) and restore it into an isolated copy of the lab. Keep the original logs, encryption key and any external lookup files available separately. The backup alone won't bring your searchable events back.
 
-Repeat each user’s search over the original demo interval. Check for ten demo types as the administrator and four as the restricted user. Compare records in `lab-replay` by producer ID as the administrator. Stop the recovery timer when both users see exactly what they should. Include the time spent finding the key, reconnecting storage and [rebuilding the index](../ingestion/replay.md). Those minutes belong in the estimate you give the on-call team.
+If you restored the metadata into an empty search engine, the old index rule can still remember every file as complete. A backfill that reports zero files can leave the index empty. Follow the [index rebuild procedure](../operations/backup-and-restore.md) with a fresh rule for each missing index. On a surviving index, check for records newer than the backup before replaying anything.
+
+Repeat each user's search over the original demo interval. Check for ten demo types as the administrator and four as the restricted user. Compare records in `lab-replay` by producer ID as the administrator. Stop the recovery timer when both users see exactly what they should. Include the time spent finding the key, reconnecting storage and [checking for replay duplicates](../ingestion/replay.md). Those minutes belong in the estimate you give the on-call team.

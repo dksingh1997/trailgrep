@@ -36,14 +36,14 @@ Near the end of the demo, a session from Boston is followed about twenty minutes
 _type=google:workspace actor.email=olivia.brown@example.com events.name=email_forwarding_out_of_domain
 ```
 
-Open the event and look under `events.parameters` for the forwarding destination. The change came from `203.0.113.201`, the address on the second sign-in. Check what else happened from there.
+Open the event and find the parameter named `email_forwarding_destination_address` under `events.parameters`. Check message traces separately to establish whether the mailbox actually sent anything there. The change came from `203.0.113.201`, the address on the second sign-in. Check what else happened from there.
 
 ```query
 _type=google:workspace actor.email=olivia.brown@example.com ipAddress=203.0.113.201 id.applicationName=drive events.name=download
 | stats count() as downloads, earliest() as first, latest() as last
 ```
 
-The demo records 64 download events. To scope a possible disclosure, inspect the document identifiers and permissions with the [Workspace audit logs](../ingestion/sources/google-workspace.md). Repeated downloads can refer to the same file.
+The demo records 64 download events. To scope a possible disclosure, inspect the document identifiers and permissions with the [Workspace audit logs](../ingestion/sources/google-workspace.md). Repeated downloads can refer to the same file. To see whether this account also accessed stored credentials, [check the vault activity](threat-hunting-with-siem.md) in the same interval.
 
 ## When to escalate
 

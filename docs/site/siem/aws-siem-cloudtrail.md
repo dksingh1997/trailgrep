@@ -10,7 +10,7 @@ To find who read a file from S3, search your SIEM for CloudTrail `GetObject` dat
 
 ## Was CloudTrail recording reads?
 
-Check the trail's data event selectors for the bucket, prefix and read operations during the incident. Management events such as `CreateAccessKey` can arrive even when the trail collects no S3 object reads.
+Check the trail's data event selectors for the bucket, prefix and read operations during the incident. Management events such as `CreateAccessKey` can arrive even when the trail collects no S3 object reads. CloudTrail Event history lists management events. For `GetObject`, check the trail files or an event data store configured to record those data events.
 
 If coverage is unclear, retrieve a harmless test object with an approved identity. Save the UTC time, bucket, key and S3 request ID. Find the corresponding `requestID` in the delivered CloudTrail file, then search your SIEM for its `eventID`. If the file contains the event but search misses it, check the [CloudTrail connection](../ingestion/sources/aws-cloudtrail.md), delivery prefix and search interval. A test today can verify current coverage. It cannot establish what the trail captured yesterday.
 
@@ -36,4 +36,4 @@ _type=aws:cloudtrail eventName=CreateAccessKey requestParameters.userName=svc-ba
 | table _time, userIdentity.arn, sourceIPAddress, responseElements.accessKey.accessKeyId
 ```
 
-Match the returned key ID to the one on the read. In the demo, the issuing session's ARN contains `AWSReservedSSO_AdministratorAccess`. It created the key shortly before the download. That gives you a second identity to investigate. Compare the key creation time with the rotation record and the reads with the backup job's execution log. If the job never used that key, follow the [session and approval trail](privileged-access-audit.md) for the administrator who issued it.
+Match the returned key ID to the one on the read. CloudTrail can omit the signing key ID. If it's missing, the principal alone cannot distinguish two active keys for the same user. In the demo, the issuing session's ARN contains `AWSReservedSSO_AdministratorAccess`. It created the key shortly before the download. That gives you a second identity to investigate. Compare the key creation time with the rotation record and the reads with the backup job's execution log. If the job never used that key, follow the [session and approval trail](privileged-access-audit.md) for the administrator who issued it.

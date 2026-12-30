@@ -22,11 +22,13 @@ _type=zeek:dns (query=scribe.example or query=*.scribe.example)
 | sort -lookups
 ```
 
+Run the first line on its own before relying on the table. A DNS record without a response code or a normalized client address can match the domain and disappear when you group by those fields. Inspect those records separately.
+
 A browser can resolve a name while previewing a link. Check the response code and inspect the answers before following up. If the address belongs to a shared resolver, find the client-facing DNS record. Use the device assignment at the time of the lookup. A cached answer or a resolver outside your monitoring coverage can leave no DNS event at all.
 
 ## Did the meeting assistant actually join?
 
-Suppose the first lookup came from a laptop just after an invitation arrived. The proxy shows an allowed connection to the assistant's website. Someone could have opened its privacy page. Check the meeting's participant log for a bot joining and the calendar integration's audit history for a grant to that service.
+Suppose the first lookup came from a laptop just after an invitation arrived. The proxy shows an allowed connection to the assistant's website. Someone could have opened its privacy page. Check the meeting's participant log for a bot joining and the calendar integration's audit history for [a grant to that service](oauth-consent-investigation.md).
 
 These observations lead to different decisions.
 

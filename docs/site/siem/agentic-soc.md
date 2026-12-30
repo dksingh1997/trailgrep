@@ -21,9 +21,9 @@ Suppose a finance employee signs in from a new country. The security team has se
 | AI assistant | Summarizes the records an analyst gives it and suggests a follow-up question. |
 | AI agent | Selects an available tool, examines the result and decides whether to check the mailbox, device or another system next. |
 
-A product sold as an AI SIEM might perform several of these jobs. Ask for the actual sequence of calls on a test alert. A fluent summary doesn't reveal whether anything beyond the original sign-in was examined.
+A product sold as an AI SIEM might perform several of these jobs. Compare the [automated response steps](siem-vs-soar.md) with the decisions the agent actually made. Ask for the actual sequence of calls on a test alert. A fluent summary doesn't reveal whether anything beyond the original sign-in was examined.
 
-## The interesting case is the company VPN
+## Would a VPN account for the mailbox change?
 
 Now tell the investigator the address belongs to the company's VPN. That explains the country. It doesn't explain a rule created two minutes later to forward invoices to an outside address.
 
@@ -33,7 +33,7 @@ A good first report identifies the forwarding rule, its destination and any know
 
 ## Who has authority to act?
 
-Write one sentence for each action that changes state. For example, “The assistant may draft a note. The duty analyst approves session revocation. The identity service records whether it succeeded.” Assign a fallback owner for unanswered approvals.
+In the [incident response playbook](incident-response-playbooks.md), name who can authorize each change. For example, “The assistant may draft a note. The duty analyst approves session revocation. The identity service records whether it succeeded.” Assign a fallback owner for unanswered approvals.
 
 Trailgrep's [built-in analyst](../ai/ai-analyst.md) investigates with read-only tools and leaves a triage note. An external agent using [MCP](mcp-security.md) has the permissions of its own credential. Check those separately before connecting it to an incident queue.
 

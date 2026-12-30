@@ -26,13 +26,15 @@ _type=k8s:audit verb=create objectRef.resource=pods objectRef.name=debug-shell r
 | table _time, sourceIPs, user.username, objectRef.namespace, objectRef.name
 ```
 
-The pod request names the deployment service account, `system:serviceaccount:ci:deployer`. It comes from the same address as the clones. Inspect the original request for the pod's security settings. The records leave open how the caller obtained the deployment credential. Ask for a pipeline run or a credential issuance record that ties the two activities together.
+The pod request names the deployment service account, `system:serviceaccount:ci:deployer`. It comes from the same address as the clones. Compare the creation time with `last_clone`. In the 14-day demo, the gap is more than nine hours. A [correlation rule](siem-correlation-rules.md) limited to 30 minutes should leave them separate, even if an analyst later connects them in a case.
 
-You can investigate the privileged pod immediately while leaving the question of who controlled both credentials open.
+Inspect the original request for the pod's security settings. The records leave open how the caller obtained the deployment credential. Ask for a pipeline run or a credential issuance record that ties the two activities together.
+
+You can investigate the privileged pod immediately while leaving the question of who controlled both credentials open. For build agents on Tailscale, [check the worker's network permissions](tailscale-agent-network.md) against the policy in effect at the time. That can narrow the list of machines with a route to the cluster API.
 
 ## Change one fact at a time
 
-Build three small test cases in an isolated workspace. Give them to an analyst who has not seen the expected answers. Keep automated actions disabled.
+Build three small test cases in an isolated workspace. Give them to an analyst who has not seen the expected answers. Keep automated actions disabled. Put both activities inside the product's configured time window so the test isolates how it matches identities.
 
 1. **A documented deployment.** Include a build record that ties a repository revision to a run ID and a credential issued to that run. Carry the credential identifier into the deployment log. Ask the analyst to trace the deployment back to the build.
 2. **Two jobs behind one gateway.** Keep the address and timing. Give the jobs separate run IDs and credentials. If the product merges them, can the analyst see why and separate them?

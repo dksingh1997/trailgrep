@@ -22,11 +22,11 @@ _type=1password:events item_uuid:*
 
 Match the vault and item UUIDs to the deployment inventory. Keep `used_version` with each match. An edit can change the item version without rotating the credential, so check which registry key ID that version held. There's no reason to copy a token into the case.
 
-Read the action alongside the client. The sample event shows `reveal` in 1Password for Mac on version 25. That tells you little about the build worker. A `server-fetch` from 1Password Connect can represent a request for item details or a file. Check the calling tool's record to see what it requested and whether it passed a value to the worker.
+Read the action alongside the client. The sample records a `reveal` action in 1Password for Mac. The number 25 identifies the version of the item the client displayed. That tells you little about the build worker. A `server-fetch` from 1Password Connect can represent a request for item details or a file. Check the calling tool's record to see what it requested and whether it passed a value to the worker.
 
 ## Reconcile one failed build
 
-For run `build-617`, the launcher resolved both item references and passed them into the job environment. The registry audit log identifies the key on authenticated requests.
+In this example, the launcher for run `build-617` resolved both item references and passed them into the job environment. The registry audit log identifies the key on authenticated requests.
 
 | Item | Registry evidence | Finding |
 | --- | --- | --- |

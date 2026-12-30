@@ -22,7 +22,7 @@ _type=k8s:audit ecs.resource.type="pods/exec" objectRef.namespace=payments
 
 The sample returns one row. The caller is `system:serviceaccount:ci:build-runner`. The account belongs to the `ci` namespace. Its target, pod `api-7c9d8b6f5-x2k4q`, belongs to `payments`. The verb is `create` and the response at `ResponseComplete` is 403. Kubernetes denied this request. The word `create` describes what the client asked for.
 
-Check for retries with other audit IDs, including requests against replacement pods. Multiple rows with the same audit ID can describe a single attempt.
+Check for retries with other audit IDs, including requests against replacement pods. Multiple rows with the same audit ID can describe a single attempt. A pod name can also be reused. Compare the pod UID when available, or check the creation and deletion times.
 
 ## What would an open session look like?
 
@@ -31,6 +31,8 @@ Check for retries with other audit IDs, including requests against replacement p
 | Only `RequestReceived` | The API server received the request. Check whether the audit policy omits later stages. |
 | An authorization decision of `allow` | The request passed authorization. The connection could still fail. |
 | A WebSocket upgrade with HTTP 101 | The connection switched to streaming. You still need separate evidence of commands and their results. |
+
+Try the same search in the last 14 days of [Trailgrep's demo](../getting-started/demo-data.md). The `deployer` service account in the `ci` namespace receives a 101 for `debug-shell`. The [network investigation](network-siem-investigation.md) picks up the case with a process and socket on that node.
 
 An initial command can appear in the request URI. Later input typed into an interactive shell travels over the stream. Consult restricted session recordings or runtime process events if you need to establish what ran. Treat the URI itself as sensitive because arguments can contain credentials.
 

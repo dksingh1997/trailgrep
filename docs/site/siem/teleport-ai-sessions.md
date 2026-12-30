@@ -16,7 +16,7 @@ Give the agent a dedicated Teleport identity, limit it to the replica and map it
 
 Rehearse on a test node. Try to start the job before the moderator arrives. Check that it waits. Join, let the agent print a harmless status line, then have the moderator terminate the session. Verify on the node that the job stopped. Check the scheduler too. An automatic retry could open another session after the engineer walks away.
 
-## Who was present when the disk filled?
+## Who joined the agent's session?
 
 In [Teleport audit events](../ingestion/sources/teleport-audit.md), `user` identifies the Teleport principal and `login` names the server account. Start with the approved node's ID and a window that includes the beginning of the job.
 
@@ -44,4 +44,4 @@ _type=teleport:audit event=exec server_hostname="db-01"
 
 The sample remote command ran under `deploy` and returned exit code 1. The user and node ID match the sample interactive session, but the dates and session IDs differ. Investigate it separately. A nonzero exit can follow a partial change.
 
-For commands typed inside the shell, check for `session.command` events if enhanced recording was enabled. Trailgrep doesn't ingest Teleport's binary session recordings. Review any available playback in Teleport and check the server's own logs for file changes and processes that survived disconnection.
+For commands typed inside the shell, check for `session.command` events if enhanced recording was enabled. Trailgrep doesn't ingest Teleport's binary session recordings. Review any available playback in Teleport. If a command required elevated privileges, compare the login and time with the server's [sudo audit records](linux-sudo-audit.md). Check for changes and processes that survived disconnection.

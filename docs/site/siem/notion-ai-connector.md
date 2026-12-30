@@ -17,10 +17,10 @@ Look up the ID of **Interview guide**. Searching only for **Calibration** risks 
 ```query
 _type=notion:audit event.details.target.page_id="9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"
 | sort _time
-| table _time, event.type, event.actor.id, event.details.page_name, event.id
+| table _time, event.workspace_id, event.type, event.actor.id, event.details.page_name, event.id
 ```
 
-Look for `page.moved` and any accompanying permission changes. If your feed uses a different target field, inspect a recent move and adjust the page ID filter. Repeat the search for the old and new parents. An earlier `page.permissions.integration_role_added` on the handbook could explain how the connector gained access without a grant on the guide itself. Check the connection's identity in the underlying records. The actor on the move may simply be the editor who tidied the handbook.
+The sample ID on the connector page returns a web sharing event for a different page. For the recruiting review, verify the workspace and guide IDs together, then look for `page.moved` and any accompanying permission changes. If your feed uses a different target field, inspect a recent move and adjust the page ID filter. Repeat the search for the old and new parents. An earlier `page.permissions.integration_role_added` on the handbook could explain how the connector gained access without a grant on the guide itself. Check the connection's identity in the underlying records. The actor on the move may simply be the editor who tidied the handbook.
 
 Notion starts pushing audit events when the receiver is connected. If the original grant predates collection, inspect the connection's current content access and ask the owner for the last approved page list. Mark any uncertainty about past access.
 
@@ -32,6 +32,6 @@ Record who approved the resulting list, which connection it covers and when to r
 
 ## Check Notion and the search index
 
-Using the connector's own identity, try to read the guide and the restricted child by ID. Verify that the guide's content comes back and that access to the notes fails. A missing search result alone could mean the indexer hasn't caught up.
+Have the connector owner use its normal sync path to retrieve the blocks of both pages by ID. Check that the guide's text comes back and the notes stay inaccessible. A response containing a page title alone doesn't test access to the blocks. A missing search result alone could mean the indexer hasn't caught up.
 
 If a sync ran during the move, look for the child ID in its import log. Remove unauthorized indexed copies and [test retrieval and cached answers](rag-security.md) as a manager who cannot open the notes. Keep the branch out of subsequent syncs until the source permissions and the assistant agree.

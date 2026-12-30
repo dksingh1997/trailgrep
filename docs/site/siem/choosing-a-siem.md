@@ -10,9 +10,15 @@ Choose a SIEM by asking two analysts to solve the same incident on each candidat
 
 An hour is enough to spot a deal breaker. Reserve a longer pilot for sustained ingest, peak search load and recovery from outages.
 
+If you used a [SIEM Magic Quadrant](siem-magic-quadrant.md) to draw up the shortlist, write the edition and deployment model next to each name. Ask the supplier to run the trial on the configuration in its quote.
+
 ## Set up a case with a known answer
 
-Before the trial, connect a test source and create the roles your team would actually use. Record how long setup takes. Give the analyst a ticket that says, “A new access key appeared on the backup account this morning. Who created it, and did anyone use it?”
+Before the trial, connect a test source and create the roles your team would actually use. Record how long setup takes.
+
+If the same analysts test several products, vary the account, key IDs and event times between trials. Reverse the product order for the second pair of reviewers if you have one. That makes it harder to answer from memory.
+
+Give the analyst a ticket that asks, “A new access key appeared on the backup account this morning. Who created it, and did anyone use it?”
 
 Prepare a small batch of sanitized CloudTrail events. Include a failed attempt to create a key, a successful attempt and an object read using the new key. Hold back the read until the analyst starts searching. Add an unrelated key creation from an account the analyst cannot access.
 
@@ -40,4 +46,6 @@ For the successful call, copy the returned key ID and look for it in `userIdenti
 
 Stop the trial for an unexplained missing event or a disclosure across accounts. If the second analyst needed administrator help, record what they needed and repeat the handoff after correcting the role. A system that requires permanent administrator access for routine work fails this test.
 
-For each remaining option, keep the setup hours, time to a correct answer, handoff time and number of interventions. Price the same daily input, searchable history, query volume and support coverage. Ask which byte count drives the bill and include staff time for upgrades and on-call work. If a provider will handle investigations, run a [missed-page drill](managed-siem-and-soc.md) before you price that service as full coverage.
+If a vendor promises automatic incident grouping, [test its correlation](next-gen-siem.md) with two unrelated users behind the same address.
+
+For each remaining option, keep the setup hours, time to a correct answer, [handoff time](soc-shift-handoff.md) and number of interventions. Price the same daily input, searchable history, query volume and support coverage. Ask which byte count drives the bill and include staff time for upgrades and on-call work. If a provider will handle investigations, run a [missed-page drill](managed-siem-and-soc.md) before you price that service as full coverage.

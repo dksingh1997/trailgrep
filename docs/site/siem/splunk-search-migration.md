@@ -29,7 +29,7 @@ _index=web status>=500
 
 Two things are easy to miss in the command's diagnostics. The time range travels separately as `start=-4h`. Trailgrep also uses text ordering for numbers stored as strings. A stray string such as `"99"` can sort above `"500"`. Inspect the parsed fields before trusting that filter.
 
-For a longer search, add `--json` and check `complete`, `warnings` and `unsupported`. If the translator hits an unsupported command such as `transaction`, it can return just the part before that command. A working prefix may still produce a plausible report.
+For a longer search, add `--json` and check `complete`, `warnings` and `unsupported`. If the translator hits an unsupported command such as `transaction`, it can return just the part before that command. If `complete` is false, withhold the translated search from the schedule until you've verified a replacement for the missing stages. A working prefix can still produce a plausible report.
 
 ## Freeze the four hours
 

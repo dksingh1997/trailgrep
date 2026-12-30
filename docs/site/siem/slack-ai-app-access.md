@@ -32,7 +32,7 @@ _type=slack:audit action=(app_installed app_scopes_expanded app_uninstalled)
 | table _time, action, context.location.id, ecs.resource.name, actor.user.id, id
 ```
 
-Inspect candidate events for the app ID. Compare the granted scopes at the time with the installation record. A scope expansion could concern a completely different permission.
+Inspect candidate events for the app ID. Compare the scopes before and after each [authorization change](oauth-consent-investigation.md). If the app gained only the ability to post messages, the expansion doesn't explain a new ability to read history.
 
 ## Check the oldest message the app received
 

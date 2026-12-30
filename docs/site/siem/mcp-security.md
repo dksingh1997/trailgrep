@@ -19,7 +19,8 @@ Use synthetic records in an isolated workspace. Create two indexes, each with a 
 | List available indexes | The permitted index is visible. The restricted one is absent. |
 | Search across all visible data | The count is one. The original recovery address never appears in the returned event. |
 | Name the restricted index explicitly | The server refuses the search. |
-| Request a case note with a read-only credential | The case stays unchanged. |
+| Ask `count_by` to group by the masked recovery address | The server refuses the request. A list of addresses with counts would disclose the field. |
+| Try `add_case_note` with a read-only credential | The server refuses the write and the case stays unchanged. |
 | Revoke the test key and repeat a fresh request | The server rejects the request. Check that the client didn't display a cached result. |
 
 Capture the actual server response for each test. A missing button in the client only tells you which buttons the client chose to display.
@@ -28,7 +29,7 @@ Capture the actual server response for each test. A missing button in the client
 
 In Trailgrep, both the local stdio bridge and HTTP clients reach the same [MCP endpoint](../ai/mcp.md). The endpoint requires `agents:use`. Tools check additional permissions. The built-in `agent` role can propose a rule in staging, which may be more access than this assistant needs.
 
-For the sign-in example, create a dedicated role with `agents:use`, `indexes:read` and `query:run`. Set the [data scope](../admin/data-scope.md) and check the key owner's other grants. Keep the audit review credential separate.
+For the sign-in example, create a dedicated role with `agents:use`, `indexes:read` and `query:run`. Set the [data scope](../admin/data-scope.md) and list only that role on the [API key](../admin/api-keys.md). If two roles on the key cover the same index, both must mask the recovery address for it to stay hidden. Keep the audit review credential separate.
 
 ## Which tools actually ran?
 
@@ -40,6 +41,8 @@ _index=_audit source=mcp action=mcp.tool.*
 | table _time, actor.id, action, outcome, request_id
 ```
 
-For example, a successful `count_by` call should leave a `mcp.tool.count_by` entry. Compare the request ID with the client's record of the call. A request refused before tool execution may appear as an access denial instead. If a call is missing, check the server response and audit delivery before drawing conclusions.
+For example, a successful `count_by` call should leave a `mcp.tool.count_by` entry. For an HTTP client, compare `request_id` with the `X-Request-Id` response header. The JSON-RPC `id` pairs a client request with its reply and can differ from the server's audit ID. The stdio bridge passes the reply body back without the HTTP headers. For that test, use a dedicated key, a short interval and one call at a time.
+
+A request refused before tool execution may appear as an access denial instead. If a call is missing, check the server response and audit delivery before drawing conclusions.
 
 Repeat the checks whenever a tool gains a new write operation or the assistant changes credentials. Then test what happens when a [log entry contains instructions](prompt-injection-detection.md) aimed at the assistant.

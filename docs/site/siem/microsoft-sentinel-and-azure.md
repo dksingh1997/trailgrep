@@ -10,16 +10,16 @@ Start with the sign-in's category in Microsoft Entra ID. For an interactive user
 
 ## Find the attempt before counting failures
 
-In Entra, open a known sign-in and copy its UTC time, correlation ID, application and user ID. Confirm that you're searching the workspace for the right tenant. Set a time range around the attempt and run this KQL query in Sentinel, replacing the sample correlation ID.
+In Entra, open a known sign-in and copy its UTC time, request ID, correlation ID, application and user ID. Confirm that you're searching the workspace for the right tenant. Set a time range around the attempt and run this KQL query in Sentinel, replacing the sample correlation ID.
 
 ```kusto
 SigninLogs
 | where CorrelationId == "6e3a7b2d-9f4c-4d8e-8b21-3c4d5e6f7a81"
-| project TimeGenerated, UserId, AppDisplayName, IPAddress, ResultType, ResultDescription
+| project TimeGenerated, CreatedDateTime, Id, UserId, AppDisplayName, IPAddress, ResultType, ResultDescription
 | order by TimeGenerated asc
 ```
 
-If several rows share the correlation ID, compare each application's name, user ID and time with the Entra record. Once you've found the attempt, add your alert's filters one at a time. The first filter that drops the row tells you which field to inspect.
+If several rows share the correlation ID, compare `Id` with the sign-in request ID, then check `CreatedDateTime`, the application and the user. If the correlation search misses the event, try filtering on `Id` alone. Entra derives the correlation ID from client parameters and can't guarantee its accuracy. Once you've found the attempt, add your alert's filters one at a time. The first filter that drops the row tells you which field to inspect.
 
 If there's no row, try a wider interval and check for other sign-ins from that tenant. A blank table points you toward the connector, workspace access or delivery. When other users appear, recheck the event category. Non-interactive users, service principals and managed identities have separate sign-in categories.
 
@@ -32,7 +32,7 @@ In Trailgrep's sample Azure export, `203.0.113.80` appears on two failures less 
 | 12:21:40 | `SignInLogs` | `alice@example.com` tried Exchange Online. Code `50126` indicates an invalid username or password. |
 | 12:23:05 | `ServicePrincipalSignInLogs` | `ci-deployer` tried Azure Key Vault. Code `7000215` indicates an invalid client secret. |
 
-The first row belongs in a user sign-in investigation. For the second, check the deployment's credential configuration. A search limited to interactive users should return only the first attempt.
+The first row belongs in a user sign-in investigation. Include it in a [password spray search](password-spraying-detection.md) if other names appear from that address. For the second, check the deployment's credential configuration. A search limited to interactive users should return only the first attempt.
 
 ## Compare the storage export with Sentinel
 

@@ -21,7 +21,7 @@ _type=aws:guardduty type="UnauthorizedAccess:IAMUser/InstanceCredentialExfiltrat
 
 The example has three useful clocks. Activity starts at 09:58 UTC. The finding is created at 10:02 and updated at 10:14. Trailgrep uses the update time first for these events. A search ending at 10:05 could miss this copy of the finding.
 
-Open the event. Its action shows `ListBuckets`, `AccessDenied` and `203.0.113.80`. The finding count is four. Don't turn that number into four denied bucket listings without checking the individual calls.
+Open the event. Its action shows `ListBuckets`, `AccessDenied` and `203.0.113.80`. The finding count is four, with activity last seen at 10:10 UTC. Check the individual calls before reporting four denied bucket listings. The 10:14 update is a later change to the finding, so don't use it as the last known time the key was used.
 
 ## Follow the temporary key
 
@@ -35,7 +35,7 @@ _type=aws:cloudtrail userIdentity.accessKeyId=ASIAIOSFODNN7EXAMPLE
 
 There's a useful trap in the two sets of sample data. The CloudTrail samples reuse the same illustrative key ID and IP for a denied `DeleteBucket` request at 10:03:44 UTC. That request belongs to a `Developer` session. The GuardDuty example names `web-server-role` and an EC2 instance session. These are separate examples. A match on the placeholder key and address could lead you to pin a bucket deletion attempt on the wrong worker.
 
-For a real finding, reconcile the issuing account, session principal and key ID before attributing calls. Check whether any successful call created another session, changed a permission or accessed data. Verify coverage for the relevant accounts and operations. For example, excluding S3 data events leaves an open question about object reads.
+For a real finding, reconcile the issuing account, session principal and key ID before attributing calls. Check whether any successful call created another session, changed a permission or accessed data. Verify coverage for the relevant accounts and operations. For example, excluding S3 data events leaves an open question about [object reads](aws-siem-cloudtrail.md). If calls stop appearing unexpectedly, [check the trail's configuration and delivery](cloudtrail-log-tampering.md) before relying on the gap.
 
 ## Was the agent responsible?
 

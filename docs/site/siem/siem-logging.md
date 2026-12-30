@@ -21,7 +21,7 @@ Choose a question you might have to answer on a bad day. For an account takeover
 | What was read or changed? | Application and object access logs | Resource ID, operation and result |
 | Could the SIEM see it in time? | Delivery receipts, parser errors and arrival times | Original event time alongside arrival time |
 
-Keep the producer's event ID and account or tenant identifier where available. A unique ID in one account may be reused in another. Keep passwords, bearer tokens and session cookies out of the records.
+Keep the producer's event ID and account or tenant identifier where available. A unique ID in one account may be reused in another. [Remove passwords, bearer tokens and session cookies](sensitive-log-redaction.md) before the records reach the search index.
 
 ## Four records in, four records out, one still missing
 
@@ -29,7 +29,7 @@ Suppose an identity service exported events A, B, C and D between 11:00 and noon
 
 At 12:12, D arrives with an event time of 11:58. Your search for the original hour now finds all four IDs, plus the duplicate. A scheduled rule checking five minutes of activity every five minutes would miss D. It was absent at noon and too old for the next run.
 
-Use a fixed time interval and compare IDs at each handoff. If D appears in the exported file, check the collector receipt. If it reached the collector, look for a rejected record. If it's indexed, compare the parsed timestamp and the field names with the filter on the chart. Record the delay before deciding how far back a scheduled rule should look.
+Use a fixed time interval and compare IDs at each handoff. If D appears in the exported file, compare the file's delivery time with the [collector and index timestamps](log-ingestion-latency.md). If it reached the collector, look for a rejected record. If it's indexed, compare the parsed timestamp and the field names with the filter on the chart. Record the delay before deciding how far back a scheduled rule should look.
 
 ## Check an identity feed in Trailgrep
 

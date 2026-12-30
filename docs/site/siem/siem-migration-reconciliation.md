@@ -35,7 +35,7 @@ For Trailgrep, send this body to the [query export endpoint](../query/saved-and-
 }
 ```
 
-Read the `X-Trailgrep-More` response header. If it says `true`, split the hour into smaller windows and export again. If it says `unknown`, check the final row count against `X-Trailgrep-Row-Cap` and split any file that reached the cap.
+Read the `X-Trailgrep-More` response header. If it says `true`, split the hour into smaller windows and export again. When a single timestamp exceeds the cap, split that slice by a second field such as region. Include records without a region and check that each event belongs to exactly one slice. If it says `unknown`, check the final row count against `X-Trailgrep-Row-Cap` and split any file that reached the cap.
 
 ## Count the copies
 
@@ -50,9 +50,11 @@ def counts(path):
     with open(path, encoding="utf-8") as records:
         for line, raw in enumerate(records, 1):
             row = json.loads(raw)
+            if not isinstance(row, dict):
+                raise ValueError(f"Expected an object in {path} on line {line}")
             key = (row.get("recipientAccountId"), row.get("eventID"))
-            if not all(key):
-                raise ValueError(f"Missing account or event ID in {path} on line {line}")
+            if not all(isinstance(value, str) and value.strip() for value in key):
+                raise ValueError(f"Invalid account or event ID in {path} on line {line}")
             result[key] += 1
     return result
 
@@ -63,11 +65,13 @@ for key in sorted(old.keys() | new.keys()):
         print(*key, old[key], new[key])
 ```
 
+Read the final two columns as the original and replacement counts. In this example, `a17` ends in `1 2` and `b42` in `1 0`. An empty output says both files have the same IDs with the same counts. Two empty files also pass, so verify the original export contains a known event first.
+
 Trace `a17` to its input files and check whether a replay overlapped live collection. For `b42`, look at the [rejected records](../ingestion/rejected-records.md) and search the neighboring hours for a timestamp error. Rerun the comparison after each fix.
 
 ## Test the alert path before retiring the old one
 
-Matching IDs still leave room for a parser to drop `eventName` or an exception to suppress the wrong account. Compare the parsed fields for `b42` and [backtest the rule](../detections/testing-rules.md) over the incident window. Verify that the right responder can see the trail, account and actor.
+When [moving a Splunk search](splunk-search-migration.md) to Trailgrep, matching IDs still leave room for a parser to drop `eventName` or an exception to suppress the wrong account. Compare the parsed fields for `b42` and [backtest the rule](../detections/testing-rules.md) over the incident window. Verify that the right responder can see the trail, account and actor.
 
 During parallel operation, put the Trailgrep rule in [staging](../detections/staging-and-promotion.md). The staged rule records detections without opening its own alerts. Check active correlation rules that consume those detections, since a parent rule can still page responders. Verify delivery with a separate test destination. Keep one system responsible for live pages at a time.
 

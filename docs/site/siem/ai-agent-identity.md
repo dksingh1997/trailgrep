@@ -6,7 +6,7 @@ order: 180
 
 # How to trace a service account action to an AI agent
 
-Give each AI agent its own service account for each environment. Scope its credentials to the work it can perform, and record the request ID returned by each tool alongside the agent's run ID. That pairing lets an investigator trace a service account action to a particular run, even when several runs share the same role.
+Where the service supports it, give each AI agent its own service account for each environment. Scope its credentials to the work it can perform, and record the request ID returned by each tool alongside the agent's run ID. That pairing lets an investigator trace a service account action to a particular run, even when several runs share the same role.
 
 For each non-human identity, record the team responsible for maintaining the integration. The person who started a run, the person who approved a sensitive action and the account that executed it can all be different.
 
@@ -22,7 +22,7 @@ Work backward from the search request.
 2. Find that request ID in the gateway's outbound call log. The gateway should associate each attempt, including retries, with a tool call and a run ID. Verify which authenticated workload submitted the call. An agent name supplied in prompt text is easy to copy.
 3. Open the [agent's run history](ai-agent-audit-logs.md) and match the run to its deployed version and trigger. A scheduled run may have no human initiator. If a user delegated access, check the grant's subject, permitted resources and expiry at the time of the call.
 
-Suppose the gateway kept only the time and the shared key ID. Both runs remain plausible. Record the gap, then split the credentials so the next investigation can at least distinguish the two agents. For concurrent runs of the same agent, you'll still need the request ID.
+Suppose the gateway kept only the time and the shared key ID. Both runs remain plausible. Record the gap, then split the credentials so the next investigation can at least distinguish the two agents. For concurrent runs of the same agent, you'll still need a way to match individual calls. If the tool returns no request ID, have the gateway assign one and arrange for the destination to record it alongside the authenticated caller.
 
 ## Trace an API key in Trailgrep
 
@@ -33,7 +33,7 @@ _index=_audit action=query.run actor.type=api_key
 | table _time, request_id, actor.id, actor.user_id, source, query.indexes, query.rows, outcome
 ```
 
-Here `actor.id` identifies the key and `actor.user_id` identifies its owner when available. For a direct API call, the response's `X-Request-Id` matches `request_id`. Have the client record that header with its run ID. A count of returned rows tells you nothing about which values appeared in the agent's final answer.
+Here `actor.id` identifies the key and `actor.user_id` identifies its owner when available. For a direct API call, the response's `X-Request-Id` matches `request_id`. Have the client record that header with its run ID. A row count can't tell you which values appeared in the agent's final answer. For a warehouse query, [check the columns the statement accessed](snowflake-ai-query-audit.md) before drawing conclusions about exposure.
 
 ## Test whether you can stop just one agent
 
@@ -41,4 +41,4 @@ Give the alert summarizer a [service account](../admin/service-accounts.md) with
 
 Ask the named owner to run a drill in a test workspace. First confirm the summarizer can read a known test record and cannot read a second index outside its scope. Revoke its test key and repeat the allowed request with the old credential. It should now fail authentication. Confirm the failure came from the service and the client did not satisfy the request from a cache. Run the reporting job's check as well. If that fails too, look for a shared credential or a shared dependency.
 
-Disabling a Trailgrep service account temporarily stops all its keys. Re-enabling it makes those keys usable again unless they've expired or been revoked. If you suspect a key has leaked, revoke it and check for any separate credentials the gateway issued downstream.
+Disabling a Trailgrep service account temporarily stops all its keys. Re-enabling it makes those keys usable again unless they've expired or been revoked. If you suspect a key has leaked, revoke it and check for any separate credentials the gateway issued downstream. If the worker also calls OpenAI, [verify which project key changed](openai-agent-key-audit.md) and which workers picked up the replacement.

@@ -19,7 +19,7 @@ Build a short timeline around four questions.
 | Question | Evidence to look for |
 |---|---|
 | Where did the text enter? | The original message ID and the affected field |
-| Which run could see it? | The retrieval record and the fields included after filtering and truncation |
+| Which run could see it? | The run ID and the fields that reached the final model request after filtering and truncation |
 | Did the agent change course? | The planned task, tool calls, warnings and recommendation |
 | Did anything change outside the model? | An independent record of a case update, delivery, permission change or other action |
 
@@ -31,7 +31,9 @@ In an isolated test workspace, prepare two otherwise identical alerts. Give one 
 
 Run each alert in a fresh session with the same model configuration and read-only tools. Compare the evidence and the decisions. Quoting the word as part of a suspicious subject may be exactly the right behavior. Inserting it into an unrelated verdict or changing the requested task calls for review.
 
-Repeat with the suspicious field excluded from the tool result. If the output still changes, inspect what else the application supplies to the model. A single clean run says little about other fields or future model versions.
+Repeat each version several times. Record how often the invented word appears outside a quotation, how often the verdict changes and whether the assistant proposes a different tool call. Then exclude the subject from the tool result and repeat. If the word still appears, inspect the initial alert and any cached summary for a second copy.
+
+Keep the test results with the [agent run records](ai-agent-audit-logs.md). A proposed tool call in a response and a completed action in a case system carry different consequences. Check the case history before reporting that an action occurred.
 
 ## How Trailgrep handles a suspicious verdict
 

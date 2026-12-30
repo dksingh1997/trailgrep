@@ -19,7 +19,7 @@ _type=entra:audit result=success (activityDisplayName:"Certificates and secrets 
 | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, initiatedBy.app.displayName, targetResources.id
 ```
 
-Open each relevant event. Under the matching `targetResources` entry, inspect `type` and compare the old and new values in `modifiedProperties`. If `KeyDescription` lists two keys after the change, identify which key appeared. A successful update can also remove a key.
+Open each relevant event. Under the matching `targetResources` entry, inspect `type` and compare the old and new values in `modifiedProperties`. If `KeyDescription` lists two keys after the change, identify which key appeared. A successful update can also remove a key. When you [test detection coverage](mitre-attack-coverage.md), include an addition to each object type and a removal that should stay out of the new-credential count.
 
 Keep the tenant and object type with the ID. For an application object, look up its application (client) ID and find the corresponding enterprise application in the tenant being investigated. Use that service principal's object ID for the next search. The registration and service principal have different object IDs.
 
@@ -33,7 +33,7 @@ _type=azure:signin category=ServicePrincipalSignInLogs properties.servicePrincip
 | table _time, resultType, properties.appId, properties.resourceDisplayName, callerIpAddress, correlationId
 ```
 
-In the sample export, the request for Azure Key Vault at 12:23 returns `7000215`, an invalid client secret. The row doesn't identify which secret the worker presented. For a success (`resultType` of `0`), inspect the original event for the service principal credential key ID. Compare the full ID with the key added at noon. If it's absent, the sign-in identifies the principal and leaves the key uncertain.
+In the sample export, the request for Azure Key Vault at 12:23 returns `7000215`, an invalid client secret. The row doesn't identify which secret the worker presented. For a success (`resultType` of `0`), inspect the original event for the service principal credential key ID. In the Log Analytics table `AADServicePrincipalSignInLogs` the column is `ServicePrincipalCredentialKeyId`. The storage export can use a different field path. Compare the full ID with the key added at noon. If it's absent, the sign-in identifies the principal and leaves the key uncertain.
 
 ## Make the cutover observable
 

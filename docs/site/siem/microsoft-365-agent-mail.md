@@ -26,7 +26,9 @@ _type=m365:audit Workload=Exchange Operation=(Send SendAs SendOnBehalf)
 | table _time, Operation, UserId, MailboxOwnerUPN, ResultStatus, Item.InternetMessageId, Id
 ```
 
-Read the result status alongside the operation. On a successful `SendAs`, the message appears to come from the mailbox owner. With `SendOnBehalf`, the recipient can see the delegate too. Compare the actor and mailbox with the application's signed-in user and grant. For delegated Graph sends from another mailbox, check both `Mail.Send.Shared` and the user's Exchange sending rights.
+Read the result status alongside the operation. On a successful `SendAs`, the message appears to come from the mailbox owner. With `SendOnBehalf`, the recipient can see the delegate too. Compare the actor and mailbox with the application's signed-in user and [OAuth grant](oauth-consent-investigation.md). For delegated Graph sends from another mailbox, check both `Mail.Send.Shared` and the user's Exchange sending rights.
+
+Which mailbox holds a sent copy depends on the endpoint and mailbox settings. With `/me/sendMail`, look first in the signed-in user's Sent Items. A delegated send through `/users/{id}/sendMail` targeting the events mailbox also requires Full Access to that mailbox. By default the sent copy goes there. Exchange can save an additional copy for the mailbox owner, so two saved copies can describe one send.
 
 Some records omit the message ID or mailbox owner. A delegate could also have used Outlook manually. Look for matching application and request details before attributing a send to the agent. Check audit coverage and delays if a known send is missing.
 

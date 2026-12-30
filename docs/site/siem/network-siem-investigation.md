@@ -21,13 +21,13 @@ _type=aws:vpcflow dstaddr=203.0.113.141 dstport=4444
 
 The demo has 12 accepted records from `10.0.1.11`, all using source port `46822` and protocol `6` (TCP). Remove the pipeline and inspect `start` and `end` in the [original flow records](../ingestion/sources/aws-vpcflow.md). Each row covers a minute. A single long connection could span all twelve intervals.
 
-An `ACCEPT` tells you the traffic was allowed at the observed interface. It can't tell you whether the remote application replied. Look for the reverse direction, with the ports swapped, if that matters to the incident. If you see only `REJECT`, investigate the attempted connection and check coverage before reporting that nothing got through.
+An `ACCEPT` tells you the traffic was allowed at the observed interface. It can't tell you whether the remote application replied. Look for the reverse direction, with the ports swapped, if that matters to the incident. If the destination is a shared DNS resolver, [check the names the client requested](dns-tunneling-detection.md) before treating the resolver as the suspicious host. If you see only `REJECT`, investigate the attempted connection and check coverage before reporting that nothing got through.
 
 ## Find the process behind port 46822
 
 Look up the interface attachment and private address assignment for the first interval. If the interface belongs to a NAT gateway, get the translation record or a flow from the workload side. The source port can change in transit. Yesterday's address assignment and today's inventory can also point to different machines.
 
-In the demo, osquery recorded a socket with both endpoints. Leave a little time on either side of the first flow interval when looking for the connect event.
+In the demo, osquery recorded a socket with both endpoints. Allow at least a minute on either side of the first interval when looking for the connect event. AWS flow timestamps can differ from packet times by up to 60 seconds.
 
 ```query
 _type=osquery:results columns.local_address=10.0.1.11 columns.remote_address=203.0.113.141
@@ -45,6 +45,6 @@ _type=k8s:audit objectRef.namespace=payments objectRef.name=debug-shell
 | sort _time
 ```
 
-Inspect the creation request for the node name, privileged container and mount of the host root directory. A later `exec` request names the same pod. Compare the node name with `hostIdentifier` and check whether the deployment service account had an approved reason to open that shell. A service account alone won't identify the person using it.
+Inspect the creation request for the node name, privileged container and mount of the host root directory. A later [`exec` request](kubernetes-agent-permissions.md) names the same pod and has response code 101, indicating a protocol upgrade. Compare the node name with `hostIdentifier` and check whether the deployment service account had an approved reason to open that shell. A service account alone won't identify the person using it.
 
-For the incident handoff, include the interface, flow intervals, socket, process ID and audit event IDs. To estimate bytes sent, use one observation point and one direction. Check for skipped collection intervals separately, since a record missing its destination won't appear in the filtered search. Report gaps alongside the total. Flow logs can't identify which files, if any, left the host.
+For the incident handoff, include the interface, flow intervals, socket, process ID and audit event IDs. To estimate bytes sent, use one observation point and one direction. Run a second search on that interface with `log-status=SKIPDATA` and no destination filter. A skipped interval may have no destination to match. Report gaps alongside the total. To determine [which files left the host](data-exfiltration-detection.md), follow the process to its file reads and the receiving service's records.

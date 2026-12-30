@@ -12,7 +12,7 @@ Security and observability teams can share log collection when the pipeline pres
 
 Suppose the storage dashboard shows a spike in reads from the payments backup bucket at lunch. The backup team usually runs restores overnight. An engineer can use a graph of bytes per minute to find when the spike started and whether it affected the service. Security needs to know which credential read the objects and who issued it.
 
-Try that investigation on the last 14 days of [Trailgrep's demo data](../getting-started/demo-data.md). This chart uses S3 data events recorded by CloudTrail. On your own account, check that you're collecting object reads for the bucket in question.
+Try that investigation on the last 14 days of [Trailgrep's demo data](../getting-started/demo-data.md). This chart uses S3 data events recorded by CloudTrail. When [choosing log sources](siem-log-sources.md) for your own account, verify that object reads are enabled for the bucket in question.
 
 ```query
 _type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-corp-db-backups
@@ -28,7 +28,7 @@ _type=aws:cloudtrail eventName=CreateAccessKey requestParameters.userName=svc-ba
 | table _time, userIdentity.arn, responseElements.accessKey.accessKeyId, eventID
 ```
 
-Compare the returned key ID with the one on the read. In the demo they match. The `userIdentity.arn` on the creation event identifies the principal that requested the key. The same field on the object read identifies the service user. Send the creation event to whoever can [check the approval for that change](privileged-access-audit.md).
+Compare the [new key ID in the response](log-normalization.md) with the one on the read. In the demo they match. The `userIdentity.arn` on the creation event identifies the principal that requested the key. The same field on the object read identifies the service user. Send the creation event to whoever can [check the approval for that change](privileged-access-audit.md).
 
 ## Decide where the logs split
 
@@ -46,6 +46,6 @@ In Trailgrep, [data scopes](../admin/data-scope.md) control which indexes, event
 
 ## Is a second full copy worth keeping?
 
-At 10 GB per day, keeping two complete copies for 30 days means 600 GB of logical input. Keeping one for 30 days and one for seven brings that to 370 GB. Compression, indexes, replicas and retrieval charges will change the bill.
+At 10 GB per day, keeping two complete copies for 30 days means 600 GB of logical input. Keeping one for 30 days and one for seven brings that to 370 GB. Measure [compressed files and searchable copies](siem-storage-retention.md) separately before estimating the bill.
 
-Try the investigation again for a read that's eight days old. If the only record of the key ID expired yesterday, keep that field in the longer-lived audit copy before shortening retention. If the event is there but the search is too slow or incomplete, test the query on the proposed [index profile](../ingestion/index-profiles.md) before committing to it.
+Try the investigation again for a read that's eight days old. Test the link from the dashboard with a service owner's account, then have a responder follow it using their own permissions. If the only record of the key ID expired yesterday, keep that field in the longer-lived audit copy before shortening retention. If the event is there but the search is too slow or incomplete, test the query on the proposed [index profile](../ingestion/index-profiles.md) before committing to it.

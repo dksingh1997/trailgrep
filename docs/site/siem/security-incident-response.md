@@ -29,13 +29,22 @@ _type=aws:cloudtrail sourceIPAddress=203.0.113.66
 
 Find `CreateAccessKey`. The principal in `userIdentity.arn` made the request. The user in `requestParameters.userName` received the key. If you keep filtering on Maya's name, you'll miss subsequent calls by `svc-backup`.
 
-Open the full event and compare the new key ID with `userIdentity.accessKeyId` on the [S3 reads](aws-siem-cloudtrail.md). Also look for `StopLogging`. In this exercise, an organization trail kept recording. In a real case, identify which accounts, regions and operations were still covered before estimating the impact.
+Open the full event and copy the new key ID from `responseElements.accessKey.accessKeyId`. The `userIdentity.accessKeyId` on that same record belongs to the caller. To trace the new key, compare its ID with the signing key on the [S3 reads](aws-siem-cloudtrail.md). Drop the original IP filter so a change of address won't hide the activity.
+
+```query
+_type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-corp-db-backups
+| stats count() as reads, dc(requestParameters.key) as objects by userIdentity.accessKeyId, sourceIPAddress
+```
+
+The matching key appears on reads of 48 distinct backup parts in the demo. For a real transfer, check response errors, repeated reads, ranges and bytes sent before reporting a complete download.
+
+Also look for `StopLogging`. In this exercise, an organization trail kept recording. In a real case, identify which accounts, regions and operations were still covered before estimating the impact.
 
 ## Verify containment from both ends
 
 Ask the identity team to confirm which sessions were invalidated. Have the cloud owner contain the unauthorized credential, check for other grants made during the incident and confirm that the legitimate backup job still has a safe way to run.
 
-Write down the effective time of each change. Search for successful calls by the affected identities after that time. Compare event time with arrival time so a delayed log doesn't look like fresh activity. Check that a known, authorized test event arrives through the same logging path.
+Write down the effective time of each change. Search for successful calls by the affected identities after that time. Compare [event time with arrival time](log-ingestion-latency.md) so a delayed log doesn't look like fresh activity. Check that a known, authorized test event arrives through the same logging path.
 
 ## A handoff the next shift can use
 

@@ -33,7 +33,7 @@ For CyberArk or another privileged access management system, inspect an approved
 - **Session.** Keep the request ID, operator, privileged account, gateway session ID, destination and opening and closing times.
 - **Target.** Keep the change ID, connection or session reference, resource, operation, result and timestamp. Verify that the operation completed.
 
-Use the clock offset recorded for each system when comparing events near an expiry boundary. Keep credentials, bearer tokens, sensitive configuration values and session recordings out of the general search index. [Redact sensitive fields](../transform/redaction.md) before indexing and inspect a sample of the result.
+Use the clock offset recorded for each system when comparing events near an expiry boundary. Keep credentials, bearer tokens, sensitive configuration values and session recordings out of the general search index. [Test redaction on the original export](sensitive-log-redaction.md) as well as on the parsed fields.
 
 ## Find changes with no matching session
 
@@ -48,6 +48,8 @@ _type=custom:json record_kind=target_change
 | table _time, change_id, target, session_id
 ```
 
-Each returned change needs a closer look. Check for a missing identifier, an earlier session start, a delayed export or a separate automation path before flagging a bypass. If the result is empty, verify that the first line alone returns the expected changes. Matching every session still leaves the scope of each approval to check.
+Test the search with two changes and one session record. Give the changes session IDs A and B and include only the session for A. The result should contain B alone. Remove the ID on B and verify the change still appears, this time with a blank session column.
 
-Trailgrep's [join](../query/joins.md) takes the first matching row on the right. Before adding an operator's name to a report, check that each session ID resolves to one operator and request in the selected scope. Leave access decisions, session enforcement and credential rotation in the privileged access manager.
+Each returned change needs a closer look. Check for a missing identifier, an earlier session start, a delayed export or a separate automation path before flagging a bypass. If the result is empty, verify that the first line alone returns the expected changes. Matching every session still leaves the scope of each approval to check. For a [supervised Teleport session](teleport-ai-sessions.md), verify who actually joined and when.
+
+Trailgrep's [join](../query/joins.md) takes the first matching row on the right. Before adding an operator's name to a report, check that each session ID resolves to one operator and request in the selected scope. Keep the unmatched changes in the [audit evidence](siem-audit-evidence.md) with the reason each one was cleared or escalated.
