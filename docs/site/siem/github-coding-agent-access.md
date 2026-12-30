@@ -29,10 +29,19 @@ _type=github:audit action=("git.clone" "git.fetch") ecs.resource.type=repository
 | table `@timestamp`, actor, actor_id, action, ecs.resource.name, user_agent
 ```
 
-The sample events return one clone of `example-org/infrastructure` by `carol-example`. The repository name here came from `repository`. Trailgrep also reads `repo` when filling `ecs.resource.name`. The row gives you an account to investigate. It contains no agent run ID or list of files the model saw.
+In the sample, `carol-example` cloned `example-org/infrastructure`. Trailgrep filled `ecs.resource.name` from `repository` in this event and also accepts `repo`. The clone identifies an account worth checking. The event contains neither an agent run ID nor a list of files the model saw.
 
-If the event has a repository ID, match that to the grant before comparing names. A rename or transfer can change the path you see today. Match the checkout to the worker's job record. If there's no match, check file reads through the GitHub API, mounted directories and any search index available to the agent. Even a comment in `payments-api` could have named the script. Follow [what reached the model](llm-data-leakage.md) before reporting a disclosure.
+If the event has a repository ID, match that to the grant before comparing names. A rename or transfer can change the path you see today. Match the checkout to the worker's job record.
+
+If there's no match, check file reads through the GitHub API, mounted directories and any search index available to the agent. Even a comment in `payments-api` could have named the script. Follow [what reached the model](llm-data-leakage.md) before reporting a disclosure.
 
 ## Test the workspace twice
 
-Use two private test repositories with different harmless files. Allow the agent to read only the first. Confirm it can retrieve that file and that the service refuses a request for the second. Repeat on a worker that previously handled the second repository. If a local read now succeeds, isolate the checkout and cache for each job before relying on the narrower grant.
+Put a different harmless test file in each of two private repositories. Give the test installation access to the first repository only.
+
+| Worker | What to check |
+| --- | --- |
+| Fresh workspace | The first file is readable. GitHub refuses the request for the second. |
+| Worker previously used for the second repository | GitHub still refuses the second request. The old file is also absent from the new job's working directory and caches. |
+
+If GitHub refuses both attempts to read the second repository but the reused worker can still read the file locally, fix the workspace cleanup. Changing the installation permissions again won't remove a file already on disk.

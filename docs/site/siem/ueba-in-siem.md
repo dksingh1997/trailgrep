@@ -8,7 +8,7 @@ order: 620
 
 User and entity behavior analytics (UEBA) looks for activity that differs from the usual behavior of a person, device or other identity. In a SIEM, it can help an analyst decide which events deserve a closer look when every individual action was permitted.
 
-Suppose a payroll analyst downloads 400 files in an hour. That's a quiet afternoon for the backup service. It could be a year's worth of activity for someone in payroll. The useful question is which comparison belongs to this account.
+Take 400 downloads in one hour. A backup service might do that every afternoon. For a payroll analyst the same count might justify a call to the team lead. How do you pick a fair comparison?
 
 ## Three ways to interpret 400 downloads
 
@@ -20,7 +20,7 @@ Imagine a team looking at the same hour from three angles.
 | People doing the same job | Six colleagues also downloaded hundreds of files today. | Was there a scheduled payroll migration? |
 | The objects they accessed | The colleagues downloaded payslips. This user downloaded bank change forms. | Did the approved migration include these forms? |
 
-The peer comparison explains the volume. It leaves the choice of files unresolved. If you group people by department alone, you may also put contractors, managers and an automated export account in the same baseline.
+Colleagues also moved hundreds of files, so the volume looks less unusual. The bank change forms still need explaining. Narrow the peer group to people doing the same job with similar access. A department-wide average could mix payroll analysts, contractors and the automated export account.
 
 ## Start with a smaller question you can reproduce
 

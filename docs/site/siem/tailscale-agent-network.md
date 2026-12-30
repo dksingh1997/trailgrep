@@ -24,11 +24,11 @@ _type=tailscale:audit ecs.event.action=TAILNET.UPDATE.ACL
 | table eventTime, actor.loginName, target.name, ecs.event.outcome, error
 ```
 
-The sample update failed because the caller lacked permission. In that case the old policy still needs attention. For a successful save, compare the active policy with the reviewed change and check for later edits.
+The sample update failed because the caller lacked permission. That leaves the old policy in effect. For a successful save, compare the active grants with the reviewed change and look for any later edit that restored wider access.
 
 ## Test the same mirror twice
 
-From the worker's execution environment, download a small, uncached test package over HTTPS. Verify its expected contents. Then try a fresh TCP connection to the mirror's SSH port without submitting credentials. Confirm from an authorized maintenance host that the SSH listener is up. Otherwise a stopped service could account for the failed connection.
+From the worker's execution environment, download a small, uncached test package over HTTPS and verify its contents. Open a fresh TCP connection to the same mirror's SSH port without submitting credentials. Check that both tests used the intended Tailscale route. Confirm from an authorized maintenance host that the SSH listener is up, since a stopped service would look like a successful block.
 
 Use [network flow logs](../ingestion/sources/tailscale-network.md) to check the test interval. Enable logging before the exercise. Replace the example node ID and resolver address with yours.
 

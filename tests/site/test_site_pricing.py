@@ -284,15 +284,11 @@ def test_site_examples_and_costs_are_the_expected_ones():
     source = data("pricing")
     rows = source["examples"]["rows"]
     assert [str(row["gb_per_day"]) for row in rows] == list(EXPECTED["year_examples"])
-    for row in rows:
-        want = EXPECTED["year_examples"][str(row["gb_per_day"])]
-        assert pricing.dollars(row["competitor_usd"]) == "$" + want["competitor"]
-        assert "tenant plan" in row["competitor_plan"]
+    assert all(set(row) == {"gb_per_day"} for row in rows)
     small = [str(volume) for volume in source["examples"]["small"]]
     assert small == list(EXPECTED["small_examples"])
     assert source["examples"]["kept_retention_days"] == 365
-    assert source["competitor"]["checked"] == EXPECTED["competitor_checked"]
-    assert source["competitor"]["source_url"] == "https://scanner.dev/pricing"
+    assert "competitor" not in source
     assert source["calculator"]["gb_per_day"] == EXPECTED["month_example"]["gb_per_day"]
     costs, want = source["costs"], EXPECTED["costs"]
     assert costs["fixed_monthly"] == want["fixed_monthly"]
@@ -752,16 +748,14 @@ def test_pricing_page_quotes_the_examples_with_their_caveats(result):
     assert "one index, 365 days a year in 12 equal months, the base fee included" in table.find("caption").text
     heads = [th.text for th in table.find("thead").find_all("th")]
     assert heads == ["Daily volume", "A month, index in your bucket", "A year, index in your bucket",
-                     "A year, index kept by us for a year", "Scanner's published example, a year"]
+                     "A year, index kept by us for a year"]
     rows = table.find("tbody").find_all("tr")
     assert [row.attrs["data-gb"] for row in rows] == list(EXPECTED["year_examples"])
     for row in rows:
         want = EXPECTED["year_examples"][row.attrs["data-gb"]]
         cells = row.find_all("td")
-        assert [cell.text for cell in cells[:3]] == [
+        assert [cell.text for cell in cells] == [
             "$" + want["month"], "$" + want["year"], "$" + want["year_kept"]]
-        assert cells[3].find("span", class_="num").text == "$" + want["competitor"]
-        assert cells[3].text.endswith("tenant plan")
     small = main.find("table", id="small-table")
     assert [th.text for th in small.find("thead").find_all("th")] == [
         "Daily volume", "GB in a month", "For the GB", "Base fee", "A month", "A year"]
@@ -772,18 +766,9 @@ def test_pricing_page_quotes_the_examples_with_their_caveats(result):
         assert [cell.text for cell in row.find_all("td")] == [
             want["gb"], "$" + want["usage"], "$20.00", "$" + want["month"], "$" + want["year"]]
     text = main.text
-    assert "examples on its public pricing page on 24 December 2026" in text
-    assert "$50,000 to $95,000 a year for 250 to 500 GB a day on its multi-tenant plan" in text
-    assert "up to $275,000 a year for 2,000 GB a day on its single-tenant plan" in text
-    assert "Its price also leaves the index in the customer's bucket." in text
     assert "One month at 250 GB a day is $760.42 for the GB plus the base fee of $20, which is $780.42." in text
-    assert "Our prices are a proposal for a service that does not exist yet." in text
-    assert "Scanner's are the published prices of a running service." in text
-    # the two sets of figures stand side by side; the page draws no conclusion from them
-    assert not re.search(r"cheaper|less than Scanner|lower than Scanner|times (less|lower)|a fraction of",
-                         text, re.IGNORECASE)
-    links = [a.attrs["href"] for a in main.find_all("a")]
-    assert "https://scanner.dev/pricing" in links
+    assert "The hosted service is still a proposal." in text
+    assert "Scanner" not in text and "data-competitor" not in result.pages["pricing/"]
 
 
 def test_pricing_page_says_what_it_costs_us_and_what_is_assumed(result):
@@ -899,22 +884,16 @@ def test_calculator_has_its_inputs_and_shows_the_working(result):
     assert not any("pricing.js" in source for source in others), "only the pricing page loads the calculator"
 
 
-def test_home_and_comparison_state_the_same_price(result):
+def test_home_and_pricing_keep_the_proposal_separate_from_the_trial(result):
     home = main_of(result, "").text
     assert ("Its proposed Startup plan is $20 a month for a workspace plus $0.10 per GB ingested, the "
             "same rate for every index.") in home
     assert "Enterprise terms are by agreement." in home
-    price = [row for row in main_of(result, "compare/").find_all("tr")
-             if row.find("th") is not None and row.find("th").text == "Price"][0]
-    theirs, ours = [cell.text for cell in price.find_all("td")]
-    assert "$50,000 to $95,000 for 250 to 500 GB a day (multi-tenant)" in theirs
-    assert "up to $275,000 for 2,000 GB a day (single-tenant)" in theirs
-    assert "$20 a month for a workspace plus $0.10 per GB ingested" in ours
-    assert "the same rate for every index and no free allowance" in ours
-    assert "is $9,365.04, $18,489.96 and $73,239.96" in ours
-    assert "the hosted service does not exist yet" in ours
-    assert "not final until a run on cloud hardware confirms the cost" in ours and "Planned" in ours
-    assert not re.search(r"cheaper|less than|lower than", ours, re.IGNORECASE)
+    pricing_page = main_of(result, "pricing/")
+    assert "$20" in pricing_page.text and "$0.10" in pricing_page.text
+    comparison = main_of(result, "compare/")
+    assert "$" not in comparison.text
+    assert "/pricing/" in [link.attrs["href"] for link in comparison.find_all("a")]
 
 
 # -- no other price anywhere -----------------------------------------------------------------
@@ -956,7 +935,8 @@ def test_no_page_or_data_file_states_a_price_that_is_not_in_the_spec(result):
         assert not re.search(r"first [0-9,.]+ GB", text), path
         assert set(re.findall(r"(\w+) free allowance", text)) <= {"no"}, path
         assert not re.search(r"GB a day (are )?free|free (tier|plan|trial)|GB (are|is) free", text), path
-    assert {"$20", "$0.10", "$0.005", "$0.16", "$9,365.04", "$50,000", "$95,000", "$275,000"} <= seen
+    assert {"$20", "$0.10", "$0.005", "$0.16", "$9,365.04", "$18,489.96", "$73,239.96"} <= seen
+    assert seen.isdisjoint({"$50,000", "$95,000", "$275,000"})
     stale = re.compile(r"\$?0\.15\b|\$0\.08\b|13,140|13,700|7,300|free_gb_per_day|price_per_gb"
                        r"|\$0\.07\b|6,303\.48|525\.29|17,109\.48|\"0\.016\"|\"0\.010\"|\"0\.008\""
                        r"|price allowance|price rate (full|lean|compact)|price_profile")

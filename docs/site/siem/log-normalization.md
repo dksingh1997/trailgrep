@@ -8,7 +8,7 @@ order: 920
 
 An administrator creates a key for a backup account. The audit event contains two user names and two key IDs. A parser can extract all four perfectly and still leave an analyst searching for the wrong key.
 
-Log normalization gives fields from different systems a consistent meaning and representation. Parsing breaks the record into fields. Normalization decides which person, resource, action and outcome each field describes. The test is whether a search using those fields answers the same question as the original record.
+Parsing extracts the field values. Log normalization assigns each value a consistent meaning across systems. In this case one key authorized the request and the other came into existence because of it. A good mapping lets the analyst follow either credential without confusing their histories.
 
 ## Read a key creation side by side
 
@@ -32,7 +32,7 @@ To find out what the new key did, copy its ID from the **response**. Search for 
 
 ## Try a record where the convenient assumption breaks
 
-Keep a few small input records and their expected results with every mapping. Change the sample above into a denied request. Leave the caller and requested user in place, add an access error and remove the response. The target is still known. The outcome should now be failure and there should be no new key ID.
+Give the mapping a negative test. In a copy of the sample, keep the caller and requested user, add an access error and remove the response. The normalized event should still identify `svc-backup` as the target. Expect a failure outcome and no new key ID.
 
 Next, remove the target name. Check that your mapping leaves it absent unless another field establishes the target. Substituting the caller to avoid a blank column would hide how often the source omits that detail.
 
@@ -42,4 +42,4 @@ For a second source, inspect an [Okta event](../ingestion/sources/okta-system.md
 
 An ingest mapping gives every reader the same stored fields. Changing it can leave old and new events with different meanings. A search-time mapping can reinterpret history immediately, so rerunning last month's saved report may now give different results.
 
-Record the mapping version with the test cases. Before switching, compare the old and new searches by source event ID and inspect the records that moved between groups. Check missing values separately. A stable total can conceal a complete swap of caller and target. If you're choosing a shared schema, [compare OCSF and ECS](ocsf-vs-ecs.md) against those same cases.
+Record the mapping version with the test cases. Before switching, compare the old and new results by source event ID. For each ID, flag any change to the caller, target or credential, including a value that disappeared. Counting rows alone would miss a complete swap of caller and target. If you're choosing a shared schema, [compare OCSF and ECS](ocsf-vs-ecs.md) against those same cases.

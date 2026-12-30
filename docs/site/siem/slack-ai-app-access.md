@@ -24,7 +24,7 @@ _type=slack:audit entity.channel.id=C0EXAMPLE77 action=(user_channel_join user_c
 
 On a join, the actor is the member who joined. Look in the original event's `details` for an inviter. Compare the joining ID with the bot user ID. If the feed lacks a matching join, check channel membership and the app's installation records before ruling out access.
 
-Widen the time range to include the original installation and any later changes.
+The date the bot joined and the date it acquired permission to read history may differ. Widen the search to include the original installation and later changes to its scopes.
 
 ```query
 _type=slack:audit action=(app_installed app_scopes_expanded app_uninstalled)
@@ -40,4 +40,4 @@ Ask the app owner for the channel ID and message timestamps returned by each his
 
 If the app received sensitive messages, check the [outbound model request](llm-data-leakage.md) and the audience of the handoff separately. Removing the bot won't retract a summary posted elsewhere.
 
-For the next handoff, put approved updates in a separate channel. In a test workspace, post an invented incident code in the private discussion and a different one in the handoff channel. Verify the bot can summarize the handoff and that Slack denies its history request for the private discussion.
+For the next handoff, put approved updates in a separate channel. In a test workspace, post a different harmless incident code in each channel. Have the app read both using the same token it uses for summaries. Verify that it can summarize the handoff and that Slack refuses the private history request. A summary that omits the private code could simply mean the model left it out.

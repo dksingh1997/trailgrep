@@ -31,7 +31,7 @@ Suppose the search gives you these two requests. The Ray IDs are shortened for r
 | 16:15:04 | 7ab1 | 202 | 202 | Empty |
 | 16:15:09 | 7ab2 | 403 | 0 | block |
 
-The first response says the origin accepted work for processing. The second request was blocked. An assistant that reports only the last response loses the reason the customer received a link.
+The `202` on `7ab1` tells you the origin accepted work. It could still be running, have finished or have failed later. The block on `7ab2` applies only to the retry. Check the application's job log for a request associated with `7ab1` before letting the agent try again.
 
 An origin status of zero by itself is ambiguous. A cached response or a Worker can complicate the picture. Check the security action, cache status and any Worker subrequests. If the origin logged a different response from the one the browser received, keep both in the case.
 
@@ -39,4 +39,6 @@ An origin status of zero by itself is ambiguous. A cached response or a Worker c
 
 Look for the first Ray ID in the origin's `Cf-Ray` request header if the application logged it. Ray IDs can repeat. Match the host, method, path and time too. For a Worker subrequest, use `ParentRayID` in the edge logs to connect the two requests. Follow the application's request ID to the authenticated principal, export job and delivery record. Confirm the destination was authorized and look for any second job with the same [operation ID](ai-agent-audit-logs.md).
 
-If the origin invokes a function, [match the Lambda report to the attempt](lambda-agent-tools.md) before retrying. Where the application supports it, let the agent check an existing job's status before submitting work again. Exercise this in a test account with an empty export. The useful result is a single job and a single delivery even when the first browser session closes early.
+If the origin invokes a function, [match the Lambda report to the attempt](lambda-agent-tools.md). For a running job, check its status again later. For a completed job, verify who received the link. If the job has no recorded outcome, have the application owner reconcile it before allowing a fresh submission.
+
+To test the workflow, request an empty export in a test account and close the browser after the origin accepts it. When the assistant reconnects, it should find the existing job. Check for one job and one delivery.

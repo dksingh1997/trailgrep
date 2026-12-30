@@ -26,13 +26,13 @@ Keep the workspace identifier and export time with the results. Check for partia
 
 ## Test one change at the boundary
 
-A role update took effect on June 30 at 23:50 UTC. The review ticket closed on July 1 at 10:00. If you stop collecting reviews at the end of June, the update looks unreviewed. Follow each June change through its full deadline, even when that extends into July.
+Consider a role update at 23:50 UTC on June 30. The ticket closed at 10:00 on July 1, just 10 hours and 10 minutes later. A June-only ticket export would make the review look missing. Keep the update in the June count and collect its review history through 23:50 UTC on July 1.
 
 Open the ticket history. Find the reviewer's decision time, identity and the version or exact change they inspected. A ticket can close automatically hours after the decision. Check independence against the person responsible for the change, including the operator behind a deployment account.
 
 ## Account for every outcome
 
-Suppose the search returns 23 changes after reconciliation. Twenty tickets document timely, independent reviews, one per change. The remaining three need different treatment.
+In this example the SIEM and deployment records account for 23 changes. The 20 tickets each cover a different change and document an independent review within the deadline. What should the auditor hear about the remaining three?
 
 | Change | What the reviewer found | How to report it |
 | --- | --- | --- |

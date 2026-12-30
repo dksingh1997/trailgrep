@@ -121,7 +121,7 @@ _type=aws:cloudtrail userIdentity.arn:*/build-agent
 <div data-reveal>
 <p class="overline">Detections</p>
 <h2 id="detect-title">Rules are files you can review.</h2>
-<p class="section-lead">A detection rule is a query with a schedule, kept as YAML. Rules that fit a streaming shape are tested against every event before it is indexed. The rest run as scheduled queries.</p>
+<p class="section-lead">A detection rule is a query with a schedule, kept as YAML. The server checks streaming rules as it ingests events. When a separate ingest node writes the data, the server checks for new events once a minute. Late arrivals can take longer.</p>
 <ul class="fact-list">
 <li><strong>About 1,000 rules in 24 packs</strong> ship in the repository, for AWS, identity, Kubernetes, network and SaaS logs. Every rule carries its own tests.</li>
 <li><strong>Staging before live.</strong> A rule in staging runs and records detections but delivers to no sink.</li>
@@ -248,7 +248,8 @@ dedup: 6h
 </div>
 </div>
 <div data-reveal data-reveal-delay="1">
-{{ code bash "From a checkout of the repository" }}
+<p><strong>First run only.</strong> Save both keys in a password manager before you close the terminal. On the next start, reuse them with the same data directory. A new secret key cannot unlock saved alert destinations.</p>
+{{ code bash "From a fresh checkout" }}
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -e .
@@ -265,8 +266,8 @@ trailgrep serve
 <div class="next-steps" data-reveal>
 <h3>Explore Trailgrep</h3>
 <ul class="explore">
-<li><a href="@/compare/"><strong>Compare features <span aria-hidden="true">→</span></strong><span>How Trailgrep differs from the closest product, with a source for every statement.</span></a></li>
-<li><a href="@/use-cases/"><strong>Security use cases <span aria-hidden="true">→</span></strong><span>Guides for investigations and detections, starting with incident response.</span></a></li>
+<li><a href="@/compare/"><strong>Compare approaches <span aria-hidden="true">→</span></strong><span>Try the same investigation in a SIEM, a SQL data lake and Trailgrep.</span></a></li>
+<li><a href="@doc:siem/index.md"><strong>SIEM and AI security guides <span aria-hidden="true">→</span></strong><span>Trace a stolen key, investigate an agent or recover a missing log feed.</span></a></li>
 <li><a href="@/open-source/"><strong>Open source <span aria-hidden="true">→</span></strong><span>What the repository contains and how to run, test and change it.</span></a></li>
 <li><a href="@/pricing/"><strong>Pricing calculator <span aria-hidden="true">→</span></strong><span>Work out a month of the planned hosted service from your GB ingested.</span></a></li>
 </ul>

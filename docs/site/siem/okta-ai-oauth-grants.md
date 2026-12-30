@@ -20,13 +20,17 @@ _type=okta:system eventType=(app.oauth2.admin.consent.grant app.oauth2.admin.con
 | table _time, uuid, actor.alternateId, eventType, outcome.result, target.id, target.displayName
 ```
 
-Open the matching events and inspect each object in `target`. A single row can list the application and the scope together. Use the event `uuid` to reopen the record and read each target's type and ID together. Separate columns of names and IDs can lose that pairing when one object lacks a name. Record the client identifier where available, the scope, the Okta organization and the administrator. If a revoke event names only the app, check its grants directly before marking a particular scope removed.
+Use each event's `uuid` to open the original record. An application and a scope can appear as separate objects in the `target` array. Read the type, ID and name from each object together. Pairing the first displayed name with the first displayed ID can give you the wrong client when a target lacks a name.
 
-Suppose both clients have the display name `Help Desk Assistant`. The grant at 10:12 matches the production client ID. The successful revoke at 10:34 matches the sandbox client. Production still lists the management scope. Check the role assignments and the users those roles cover to establish which accounts were exposed. If neither client belongs to the approved deployment, [check for an unapproved assistant](shadow-ai-detection.md) before attributing the grant to the help desk.
+Record the client identifier where available, the scope, the Okta organization and the administrator. If a revoke event names only the app, check its grants directly before marking a particular scope removed.
+
+Here the sandbox and production clients share the display name `Help Desk Assistant`. The 10:12 grant matches the production client ID. The successful revoke at 10:34 matches the sandbox client. Production still lists the management scope.
+
+Check the role assignments and the users those roles cover to establish which accounts the app could manage. If neither client belongs to the approved deployment, [check for an unapproved assistant](shadow-ai-detection.md) before attributing the grant to the help desk.
 
 ## Did the assistant change a user?
 
-For the production client, look for `app.oauth2.token.grant.access_token` events from the org authorization server. Check the issued scopes where recorded. Token issuance alone leaves the help desk's question open.
+For the production client, look for `app.oauth2.token.grant.access_token` events from the org authorization server. Use the issuance time and recorded scopes to narrow the interval in which the assistant could have acted. You still need a directory event to establish that a user account changed.
 
 Pick a reported account change. Check the affected user's ID, the actor and the outcome on the directory event. Match the API request identifier, if available, to the [tool request recorded for the agent run](ai-agent-audit-logs.md). A separate administrator could have made the change during the same test.
 

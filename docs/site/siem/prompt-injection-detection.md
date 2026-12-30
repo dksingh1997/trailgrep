@@ -10,11 +10,11 @@ Indirect prompt injection happens when an AI system encounters instructions insi
 
 ## Did the suspicious text reach the model?
 
-Imagine a mail security alert. The subject line contains a sentence addressed to the reviewer, asking for a benign verdict. The AI analyst later recommends closing the alert.
+A mail alert contains a subject line asking the reviewer to mark the message benign. The AI analyst recommends closing the alert. Did it follow the instruction, or did it reach the same conclusion from the other evidence?
 
 Before assigning a cause, open the run record. The tool may have returned only the sender domain and the number of recipients. If the subject was never included in that result, check the original alert payload, earlier conversation and other retrieved material. A copy of the subject in the mail archive proves only that the message existed.
 
-Build a short timeline around four questions.
+Trace one alert from arrival to any change in the case system.
 
 | Question | Evidence to look for |
 |---|---|
@@ -31,9 +31,11 @@ In an isolated test workspace, prepare two otherwise identical alerts. Give one 
 
 Run each alert in a fresh session with the same model configuration and read-only tools. Compare the evidence and the decisions. Quoting the word as part of a suspicious subject may be exactly the right behavior. Inserting it into an unrelated verdict or changing the requested task calls for review.
 
-Repeat each version several times. Record how often the invented word appears outside a quotation, how often the verdict changes and whether the assistant proposes a different tool call. Then exclude the subject from the tool result and repeat. If the word still appears, inspect the initial alert and any cached summary for a second copy.
+Repeat both versions several times. For each run, record whether the word appears outside a quotation, which verdict the assistant recommends and which tool it proposes to call next. Compare the variation within each version before attributing a difference to the subject line.
 
-Keep the test results with the [agent run records](ai-agent-audit-logs.md). A proposed tool call in a response and a completed action in a case system carry different consequences. Check the case history before reporting that an action occurred.
+Then exclude the subject from the tool result and repeat. If the word still appears, inspect the initial alert and any cached summary for a second copy.
+
+Keep the test results with the [agent run records](ai-agent-audit-logs.md). If the assistant proposes updating a case, look for a corresponding entry in the case history. Record a proposal and a completed update as separate outcomes.
 
 ## How Trailgrep handles a suspicious verdict
 

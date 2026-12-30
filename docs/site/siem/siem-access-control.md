@@ -8,13 +8,13 @@ order: 990
 
 A contractor needs to count failed sign-ins for one customer. The saved dashboard already filters to that customer and hides email addresses. What happens when the contractor opens Search, removes the filter and exports the results?
 
-The access policy has to follow the person into every one of those requests. Start by writing down the account they may read, the details they need and the actions they may take. Then test the account they actually use, including roles assigned through groups and single sign-on.
+Write down exactly what the contract allows. May the contractor open individual failures, or only see a count? May they download results? Test those decisions with the account they'll use on shift, including the roles picked up through groups and single sign-on.
 
 ## Build a test small enough to count by hand
 
 Create an isolated index named `support-demo` with four synthetic sign-in failures. Give two events `customer_id=amber` and one `customer_id=birch`. Omit the customer ID on the fourth. Put a different invented address in `contact.email` on each event. Keep the timestamps within one fixed search interval.
 
-An administrator should see four events. The contractor should see the two Amber events, with both addresses hidden. A missing tenant field is a useful test of what happens when the parser changes.
+The administrator should count four events. The contractor should see only the two Amber events, with both addresses hidden. The fourth event represents a common parser failure. If a producer renames `customer_id`, records with no recognized owner must stay out of the contractor's results.
 
 This example [Trailgrep role](../admin/roles-and-permissions.md) grants search access for the exercise.
 

@@ -8,7 +8,7 @@ order: 550
 
 A SIEM gives you a system for collecting security events, detecting suspicious activity and investigating incidents. Managed detection and response (MDR) gives you a team contracted to investigate threats and take agreed actions. Some MDR providers operate their own platform. Others work with a SIEM you already run.
 
-A useful dividing line is the first question the provider can't answer without your help.
+Before comparing prices, ask who will keep investigating after the provider has contained the immediate threat.
 
 ## A contained laptop and an open question
 
@@ -16,7 +16,7 @@ An MDR analyst spots suspicious activity on a sales laptop and isolates it. The 
 
 The answer may be in the customer management application's audit log. If the application runs in a browser, the [endpoint record alone](siem-vs-edr-xdr.md) may tell you little about the export. A second operating system event feed won't fix that.
 
-Ask the provider to walk through this case with you. Give them a synthetic export with a known transaction ID. Keep a copy of the event so you can compare their answer.
+In the trial, arrange a harmless export in a test workspace and keep its transaction ID. Give the provider the laptop identity and incident interval. See whether their analyst can return the correct export ID and outcome without your team handing them the application event.
 
 | Question to put in the trial | What a useful answer includes |
 |---|---|
@@ -35,6 +35,6 @@ Ask the provider to walk through this case with you. Give them a synthetic expor
 
 ## Run an exit test before signing
 
-Ask for a closed test case and its underlying event identifiers. Have someone on your side reconstruct it without using the provider's console. Can they still identify the file, account and export time?
+Request a closed test case with its event IDs. Ask a colleague to reconstruct it without opening the provider's console. Can they still identify the file, account and export time? If an ID only works as a link into the console, agree on an export format and a retrieval deadline before the contract ends.
 
 You can retain your own [application logs](../ingestion/custom-sources.md) and investigate them in Trailgrep. Your team still needs a responder or a contracted service. Run a separate [after-hours handoff drill](managed-siem-and-soc.md) to see who picks up the work when the first contact is unavailable.

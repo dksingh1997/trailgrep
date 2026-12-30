@@ -8,7 +8,7 @@ order: 570
 
 A small business needs a SIEM when important security questions cross several systems and the team can't answer them reliably with the tools it has. The number of employees is a poor way to make that decision. A ten-person payroll bureau and a ten-person design studio have different evidence to protect.
 
-Try this exercise with whoever looks after IT and the person who can approve payroll changes. It takes half an hour and requires no new software.
+Set aside half an hour with whoever looks after IT and the person who can approve payroll changes. Have a deputy join for the last ten minutes. You can run this exercise with tools you already pay for.
 
 ## A request arrives just before payroll closes
 
@@ -18,7 +18,7 @@ Imagine that a member of staff reports an unexpected bank details change. An ema
 
 **Spend the next ten minutes on the email account.** Can you find the original message, recent sign-ins and any new forwarding rules? If an external IT company runs email, try its normal support channel. Record when somebody with the right access responds.
 
-**Give the final ten minutes to a colleague.** Hand over the event IDs and times. Ask them to explain what changed and what remains uncertain. Have them repeat the exercise for a date six weeks ago. Short retention often becomes visible only on that second attempt.
+**Give the final ten minutes to a colleague.** Hand over the event IDs and times. Ask them to explain what changed and what remains uncertain. Can they open a similar record from six weeks ago? A retention limit can stay hidden until someone reports a discrepancy on a later pay slip.
 
 ## Use the result to choose your next purchase
 
@@ -30,7 +30,7 @@ Imagine that a member of staff reports an unexpected bank details change. An ema
 | The evidence exists but takes hours to match | Pilot a SIEM with just these two feeds. |
 | Nobody can investigate until Monday | Compare [managed response coverage](siem-vs-mdr.md) and verify that the service covers the relevant applications. |
 
-If you finished comfortably with the existing tools, save the procedure where the deputy can find it. Repeat it when the payroll provider or IT contractor changes.
+If both people reconstructed the change in time to stop the payment, save the procedure where the deputy can find it. Repeat the drill when the payroll provider or IT contractor changes. The most useful first purchase may be a longer audit history on the payroll plan you already have.
 
 ## Keep a first pilot small
 

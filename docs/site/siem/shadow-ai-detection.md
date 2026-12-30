@@ -28,9 +28,9 @@ A browser can resolve a name while previewing a link. Check the response code an
 
 ## Did the meeting assistant actually join?
 
-Suppose the first lookup came from a laptop just after an invitation arrived. The proxy shows an allowed connection to the assistant's website. Someone could have opened its privacy page. Check the meeting's participant log for a bot joining and the calendar integration's audit history for [a grant to that service](oauth-consent-investigation.md).
+A lookup just after the meeting invitation arrived looks promising, especially if the proxy allowed a connection to the assistant's website. But a visit to its privacy page could explain both records. Check the meeting's participant log for a bot joining and the calendar integration's audit history for [a grant to that service](oauth-consent-investigation.md).
 
-These observations lead to different decisions.
+Use the meeting ID to connect the invitation, participant list and any export. Recurring meetings can share a title and host, so check the occurrence time as well.
 
 | What you can verify | What to do next |
 | --- | --- |

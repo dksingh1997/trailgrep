@@ -123,15 +123,15 @@ by the same rules as in the app; see [Data scope](../admin/data-scope.md).
 | `explain_query` | `query:run` | Whether a query parses, its canonical form, the indexes it searches, how the server would run it (`plan`), what it returns, an estimate of matching events and warnings, without returning rows. Arguments: `query`, `start`, `end`, `estimate`. |
 | `get_event` | `query:run` | One event with every field, by `_id`. Arguments: `id`, `index`, `start`, `end`. |
 | `surrounding_events` | `query:run` | The events just before and after one event. Arguments: `id`, `index`, `before`, `after`, `same_field`, `limit`. |
-| `translate_query` | `query:run` | A query from Splunk SPL, a Sigma rule or Scanner syntax, converted to this language, with notes on what changed. Arguments: `query`, `from`. |
+| `translate_query` | `query:run` | Translate an SPL search, a pipeline query or a Sigma rule and review the changes. Arguments: `query`, `from`. |
 
 `translate_query` returns the converted `query`, `notes` on what changed, `warnings`,
 what was `unsupported`, and `complete: false` when something was left out. A time range
 found in the source comes back separately as `time_range`, to pass as `start` and `end`.
 For a Sigma rule it also returns the converted `rule`, in status `staging`.
 
-> **Note** `translate_query` was tested with Splunk SPL and Sigma input. Scanner syntax
-> goes through the same call but no test in this area covers it.
+Check the translated filter against a known event before you schedule it. For example,
+a change in case sensitivity can exclude an account from a sign-in rule.
 
 ### What explain_query says about the plan
 

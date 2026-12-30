@@ -16,7 +16,7 @@ A device's remote logging settings often put several independent choices on the 
 - **Transport.** UDP sends separate datagrams with no delivery confirmation. TCP provides an ordered byte stream. For an encrypted hop, configure TLS and verify the receiver's certificate and name at the sender. Agree on the port explicitly.
 - **Message boundaries.** For TCP, check whether the sender ends messages with a newline or prefixes each message with its byte length and a space. Standard syslog over TLS uses the length prefix. A newline inside a message can split a record on a line-based receiver.
 
-A relay can accept one format and emit another. Capture a harmless example on each side before choosing the SIEM parser.
+A relay might receive separate UDP datagrams and forward the messages over a single TCP connection. Inspect a harmless test message on both sides. If the relay rewrites the timestamp or hostname, document which values the SIEM should receive.
 
 ## Count the bytes on a known message
 
@@ -48,4 +48,4 @@ Compare listener counters before and after a quiet test. If nothing arrives, che
 
 Once stored, the record still has to be indexed. If it arrives late, [measure the delay at each hop](log-ingestion-latency.md). Remove the app and message ID filters, look for the probe text and check [timestamp parsing](../ingestion/timestamps.md). A message that stayed as plain text will never match a filter on its missing header fields.
 
-Finally, in a test environment, interrupt the receiver briefly and send another numbered batch. Compare the IDs after reconnecting. A successful TCP write alone can't tell you whether the receiver saved the event or whether the sender will retry it.
+In a test environment, pause the receiver and send another numbered batch. After reconnecting, count copies of each probe at the relay and in search. A missing number points to a delivery gap. Two copies can mean the sender retried a message the receiver had already saved. A successful TCP write alone settles neither question.

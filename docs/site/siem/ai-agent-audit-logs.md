@@ -21,7 +21,7 @@ In this example the assistant updates ticket 481. It makes one decision, sends a
 | `attempt_id` | A particular request to the tool | Changes for every attempt |
 | `revision_id` | A change committed by the ticket service | A second revision merits investigation |
 
-Generate these identifiers in trusted application code. Record the initiating user and the [service identity](ai-agent-identity.md) that exercised the permission. If an approval was required, preserve its ID, the approved action and resource, the policy version and when the approval expired.
+Have the application assign run, operation and attempt IDs. Keep the revision ID the ticket service returns. Record the initiating user and the [service identity](ai-agent-identity.md) that exercised the permission. If an approval was required, preserve its ID, the approved action and resource, the policy version and when the approval expired.
 
 ## A minimal log you can try
 
@@ -41,7 +41,11 @@ run_id=r7 operation_id=op4
 | table _time, attempt_id, event, ticket, revision_id
 ```
 
-The first attempt saved revision `v8`. The retry returned that same revision. To test the failure case, replace the last event with a second `saved` event for attempt `a2` and revision `v9`. Check which fields changed between revisions before blaming the retry. The ticket history should show one change. If the gateway had timed out and you had no ticket record, the outcome would still be unknown. Search by the operation ID across runs before authorizing another attempt.
+In these records, two attempts point to one saved revision, `v8`. The retry returned the original result. The ticket history should show one change.
+
+Suppose the ticket service records a second `saved` event for attempt `a2` and revision `v9` in place of the deduplication response. You now have two saved revisions for one operation. Compare the changed fields and the author on each revision. An address update followed by a staff note calls for a different response from two changes to the address.
+
+If you only have a timeout, leave the outcome open. Search for `operation_id=op4` without the run filter in case another worker took over. Check the ticket history before authorizing another attempt.
 
 ## What to leave out
 

@@ -19,7 +19,7 @@ trailgrep demo --size 3MB
 trailgrep serve
 ```
 
-Open Search and select the full demo period. Copy the start and end times in UTC. Use those same times for each repeat so yesterday's first event doesn't age out of a rolling window.
+Open Search and select the full demo period. Save the UTC start and end times alongside the result. Reuse those exact bounds after the restore. A rolling window can lose its oldest events while you're rebuilding the lab.
 
 ```query
 _index=demo-* | stats count() as events, dc(_id) as ids by _type
@@ -31,14 +31,20 @@ Expect ten event types. Use the counts from your own load as the baseline. The g
 
 Save the search. Create a test role with [access to one index](../admin/data-scope.md), such as `demo-identity`. Give a separate lab user only that role with the permissions needed to sign in and run a search.
 
-In a new search as that user, replace `_index=demo-*` with `_index=demo-identity`. You should see Okta, Google Workspace, Slack and 1Password events. Repeat with the index filter removed and confirm the same four types appear. Try an explicit search of `demo-cloud` as well. If the restricted user can read cloud events, review [every role assigned to the account](siem-access-control.md), including grants through groups. A restore that reproduces an overly broad grant is still a failed test.
+In a new search as that user, replace `_index=demo-*` with `_index=demo-identity`. You should see Okta, Google Workspace, Slack and 1Password events. Repeat with the index filter removed and confirm the same four types appear.
+
+Try an explicit search of `demo-cloud` as well. If the restricted user can read cloud events, review [every role assigned to the account](siem-access-control.md), including grants through groups. A restore that reproduces an overly broad grant is still a failed test.
 
 ## Interrupt collection, then rebuild
 
-The built-in demo files sit still. To test a backlog, connect a separate [test folder](../ingestion/connections.md) to an index called `lab-replay` and send two small files with different names and known event IDs. Pause collection before adding the second file. Resume it and check that each expected ID appears once. A repeated ID under another file name may have a different Trailgrep `_id`, so check the producer's ID too.
+The demo files are static. To test a backlog, connect a separate [test folder](../ingestion/connections.md) to an index called `lab-replay`. Prepare two small files with different names and known event IDs. Add the first file, wait for it to appear in search and pause collection. Add the second file while collection is paused.
 
-Now take a [metadata backup](../operations/backup-and-restore.md) and restore it into an isolated copy of the lab. Keep the original logs, encryption key and any external lookup files available separately. The backup alone won't bring your searchable events back.
+Resume collection and check that each expected ID appears once. A repeated ID under another file name may have a different Trailgrep `_id`, so check the producer's ID too.
+
+Now take a [metadata backup](../operations/backup-and-restore.md). Start the recovery timer and have a second operator rebuild an isolated copy of the lab using the files you actually retained. They should be able to locate the original logs, encryption key and any external lookup files separately. The metadata backup alone won't bring back the searchable events.
 
 If you restored the metadata into an empty search engine, the old index rule can still remember every file as complete. A backfill that reports zero files can leave the index empty. Follow the [index rebuild procedure](../operations/backup-and-restore.md) with a fresh rule for each missing index. On a surviving index, check for records newer than the backup before replaying anything.
 
-Repeat each user's search over the original demo interval. Check for ten demo types as the administrator and four as the restricted user. Compare records in `lab-replay` by producer ID as the administrator. Stop the recovery timer when both users see exactly what they should. Include the time spent finding the key, reconnecting storage and [checking for replay duplicates](../ingestion/replay.md). Those minutes belong in the estimate you give the on-call team.
+Repeat each user's search over the original demo interval. Expect ten demo types as the administrator and four as the restricted user. Compare the event and distinct ID counts for every type with the saved baseline. A missing file could reduce the counts while leaving all ten types present. Compare records in `lab-replay` by producer ID as the administrator.
+
+Stop the recovery timer when both users see exactly what they should. Include the time spent finding the key, reconnecting storage and [checking for replay duplicates](../ingestion/replay.md). Those minutes belong in the estimate you give the on-call team.

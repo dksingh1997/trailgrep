@@ -116,11 +116,12 @@ def render_page(ctx: Context, page: Page) -> str:
         heading_id = ' id="%s"' % esc(page.doc.headings[0]["id"])
     heading = page.heading_html or esc(page.title)
     lead = '<p class="lead">%s</p>\n' % esc(page.description) if page.description else ""
+    is_guide = page.folder == "siem" and not page.is_index
     article = (
         '%s<article class="prose">\n<header class="page-header">\n<h1%s>%s</h1>\n%s</header>\n'
         '%s\n</article>\n%s%s'
         % (breadcrumbs(ctx, page, page.title), heading_id, heading, lead, page.content_html,
-           source_line(ctx, page), pager(ctx, page)))
+           "" if page.folder == "siem" else source_line(ctx, page), pager(ctx, page)))
     title = page.title
     if page.section_title and page.section_title != page.title:
         with_section = "%s · %s" % (page.title, page.section_title)
@@ -129,7 +130,8 @@ def render_page(ctx: Context, page: Page) -> str:
         if len("%s · %s" % (with_section, brand.PRODUCT)) <= TITLE_LENGTH:
             title = with_section
     return layout.page(ctx, page.url_path, title, page.description,
-                       _frame(ctx, page, article, toc(page)), body_class="is-docs")
+                       _frame(ctx, page, article, toc(page)), body_class="is-docs",
+                       article_title=page.title if is_guide else "")
 
 
 def render_home(ctx: Context) -> str:

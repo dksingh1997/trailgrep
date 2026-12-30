@@ -8,7 +8,7 @@ order: 670
 
 A data export rule opened 40 alerts last week. Only two needed an incident responder. Calling the other 38 false positives would lead the rule author toward a risky fix.
 
-Suppose the rule promises to flag an account that **completed exports of at least five distinct customer datasets in ten minutes**. It currently counts every record named `export`. A review of the job history shows why the queue filled up.
+The rule description promises to flag an account that **completed exports of at least five distinct customer datasets in ten minutes**. The query counts every record named `export`. A single job can produce five status updates and trigger the rule before a single file leaves.
 
 ## Read the rule as a claim you can check
 
@@ -27,7 +27,7 @@ Start with the twelve incorrect matches. Save one as a [regression test](detecti
 
 The nightly job runs under `reporter` in tenant `north`. A broad exception for that account would also excuse a manual export under the same identity. Ask the scheduler for a run ID and compare it with an approved manifest of datasets and destinations. Check that the export service records the run ID from a trusted source.
 
-If that evidence is unavailable, keep the matches visible and route the scheduled batch to an owner who can reconcile it. If you can identify approved rows precisely, try an expiring exception in a test copy of the rule. Give it an owner and record the approval that justifies it.
+What if the job ID is missing? Keep the match visible and send it to the scheduler owner for reconciliation. Where you can identify the approved rows, test an exception with an owner, an expiry date and a link to the approval. Include the destination in the check. A scheduled run that sends the right files to a new recipient deserves a second look.
 
 ## Try the mixed batch before you ship
 

@@ -12,7 +12,7 @@ Check whether the VPN carried the second request. A list of corporate addresses 
 
 ## Find the two events the detector compared
 
-An impossible travel alert means two activities appear too far apart for the elapsed time. They usually come from the public IP addresses that a service saw. Those addresses can belong to network gateways far from the user. A phone on mobile data and a laptop on a VPN can put one person in two countries.
+An impossible travel alert fires when the distance between two reported locations makes the trip implausible in the time available. Most services estimate location from the public IP address they see. A phone on mobile data and a laptop on a VPN can put the same person in two countries.
 
 Open the events named by the alert and record the tenant, account ID, UTC times, addresses, applications and results. Check whether the detector compared two sign-ins or two actions inside existing sessions. Microsoft Defender for Cloud Apps can compare application activities. A search of interactive sign-ins alone can miss both.
 
@@ -36,10 +36,12 @@ Suppose the Toronto gateway shows a connection for the consultant's managed lapt
 | The VPN connected at 08:26. | This connection started seven minutes too late. Look for another route or session. |
 | The laptop used the VPN, but the app was excluded from it. | The VPN record doesn't explain this request. Check a browser proxy or a remote desktop session. |
 
-A blank device ID provides no match. If the gateway only records connections, use endpoint or proxy logs to narrow the path and describe what remains uncertain.
+Two empty device IDs tell you nothing about whether the devices match. If the gateway records only connection times, look for a request to the application in the laptop's proxy or endpoint logs. Without that link, record the VPN as a possible explanation and keep the case open.
 
 ## Which session needs containment?
 
 Ask the user through a trusted channel which applications they opened. Check the activity after **both** events. The nearer address could belong to an unauthorized session too.
 
-If the user disputes a successful session or you find an unexpected [mailbox change](business-email-compromise.md), involve the identity team and revoke affected sessions under your incident procedure. Check the application itself for continuing access. If the VPN explains the pair, save the gateway evidence with the alert. Limit any [tuning exception](../detections/tuning-and-exceptions.md) to the verified route and keep alerts for unfamiliar devices and sensitive changes.
+If the user disputes a successful session or you find an unexpected [mailbox change](business-email-compromise.md), involve the identity team and revoke affected sessions under your incident procedure. Confirm that access ended in the application itself.
+
+If the VPN explains the pair, save the gateway evidence with the alert. Limit any [tuning exception](../detections/tuning-and-exceptions.md) to the verified route. Keep alerts for unfamiliar devices and sensitive changes.

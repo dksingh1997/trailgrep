@@ -8,7 +8,7 @@ order: 30
 
 At noon the failed sign-in chart falls to zero. The help desk is still taking calls from people who are locked out. Which one do you believe?
 
-Start with a less selective search. Count *all* sign-in records over the same period, including successes and records with no outcome. A quiet account, a broken export and a changed field can all produce an empty chart. They need different repairs.
+Count *all* sign-in records for the same period, including successes and records with no outcome. If sign-ins are still arriving, open a failure from before noon and a recent record side by side. Did the provider move the result into a different field? If the entire feed went quiet, check delivery first.
 
 ## What should a SIEM log?
 
@@ -25,7 +25,7 @@ Keep the producer's event ID and account or tenant identifier where available. A
 
 ## Four records in, four records out, one still missing
 
-Suppose an identity service exported events A, B, C and D between 11:00 and noon UTC. At 12:05 the SIEM returns A, B, B and C. The row count balances. D is missing and B appears twice.
+An identity service exports events A, B, C and D between 11:00 and noon UTC. At 12:05 the SIEM returns A, B, B and C. Four rows on each side look reassuring until you compare the IDs. B appears twice and D is missing.
 
 At 12:12, D arrives with an event time of 11:58. Your search for the original hour now finds all four IDs, plus the duplicate. A scheduled rule checking five minutes of activity every five minutes would miss D. It was absent at noon and too old for the next run.
 
@@ -41,6 +41,6 @@ _type=okta:system
 | sort -events
 ```
 
-If the event count exceeds the distinct ID count, inspect a few records for a missing or repeated `uuid`. Equal counts tell you nothing about IDs that never arrived. You'll need the export for that comparison.
+An event count above the distinct ID count can mean a repeated `uuid` or a missing one. Inspect both. Also run the first line alone to catch records without `eventType` that the grouping may omit. Even when every count matches, only a comparison with the producer's export can tell you whether D arrived.
 
-For a larger gap, [compare both exports by event ID](siem-migration-reconciliation.md). If every event type stops together, inspect [connection health](../ingestion/source-health.md). If one type disappears, check the original payload and [rejected records](../ingestion/rejected-records.md) before arranging a replay. Replaying the same file through an unchanged parser can leave you with exactly the same hole.
+For a larger gap, [compare both exports by event ID](siem-migration-reconciliation.md). If every event type stops together, inspect [connection health](../ingestion/source-health.md). If one type disappears, check the original payload and [rejected records](../ingestion/rejected-records.md) before arranging a replay. Once you find where the records stopped, [verify the backfill against the missing interval](siem-missing-logs.md).

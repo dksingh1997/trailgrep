@@ -29,7 +29,7 @@ S3 applies the most restrictive combination of applicable settings. Check the ac
 
 Check Object Ownership. With **Bucket owner enforced**, ACLs are disabled. Otherwise inspect relevant object ACLs as well as the bucket ACL. Review policy conditions and explicit denies before judging a wildcard principal on its own.
 
-Suppose an existing policy allows anyone to read `catalog/*`. At 10:00 the owner enables only `BlockPublicPolicy`. At 10:40 the owner removes the public statement. If no other restriction applied, the public grant stayed effective for those 40 minutes and may have started much earlier. Check the policy history to find the beginning.
+Consider a bucket with a public read grant on `catalog/*`. Its owner turns on `BlockPublicPolicy` at 10:00 and removes the grant at 10:40. Unless another restriction applied, the files remained public throughout those 40 minutes. To find the start of the exposure, look for the earlier change that introduced the grant.
 
 ## Look for actual reads
 
@@ -44,4 +44,4 @@ S3 records a dash for an unauthenticated requester and authentication type. Trai
 
 A `206` response covers a range. Use the reported bytes and request IDs when [assessing downloads](aws-siem-cloudtrail.md). Server access logging is best effort, so an empty result can't rule out access.
 
-Remove unintended grants and verify the effective settings again. Check an approved application still works and use a harmless test object under equivalent controls to confirm anonymous access is denied. Keep the exposure interval and the evidence of actual reads separate in the incident record.
+After removing the grant, try an unsigned GET for a harmless object covered by the same policy. Use its exact key. A failed bucket listing tells you little about that GET. Repeat the read through the approved application to catch any disruption to legitimate access. In the incident record, give the interval when reads were possible and list the requests you could verify.

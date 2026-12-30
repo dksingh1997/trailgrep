@@ -8,7 +8,9 @@ order: 750
 
 A support engineer pastes a private download link into a public ticket. The engineer removes it two minutes later. At the incident review someone asks whether the link still worked after the edit.
 
-A useful incident response playbook should tell the next responder how to answer that question, who can stop further access and what to do if the evidence is incomplete. The incident plan sets authority and escalation policy. The playbook applies those decisions to a specific situation. Link to a technical runbook for the exact commands an authorized operator would use. Before [automating a response](siem-vs-soar.md), specify who approves it and how the team will recognize a failed action.
+An incident response playbook tells the next responder who can restrict access, how to verify that it stopped and who assesses exposure when the logs are incomplete.
+
+For an exposed download link, include the storage team's runbook for the commands. Before [automating a response](siem-vs-soar.md), specify who approves it and how the team will recognize a failed action.
 
 ## Start with a trigger and an owner
 
@@ -27,11 +29,11 @@ Record the ticket ID, publication and removal times, bucket, object key, version
 | A read occurred while the link was exposed | The analyst checks the requester and timing with the intended recipient and involves the data owner. | Request IDs, object version and bytes reported where available. |
 | Read logging was absent | The lead records the uncertainty and asks the privacy and data owners to assess exposure. | Which records were unavailable and which alternative records were checked. |
 
-Set a fallback contact and a maximum wait for each approval before an incident. A team that has to discover who owns the signing service during an exposure will lose time even with a technically correct procedure.
+For every approval, name a backup and say when to call them. Rehearse the case where the person who signed the link has gone off shift and the storage owner needs authorization to interrupt a customer download.
 
 ## Verify containment separately from impact
 
-S3 checks a presigned URL's expiry when a request begins. A large download that starts just before expiry can continue afterward. A fresh request failing after expiry tells you about new requests. It cannot rule out an earlier transfer.
+S3 checks a presigned URL's expiry when a request begins. A large download that starts just before expiry can continue afterward. Record when a fresh request first failed. Keep earlier transfers on the timeline and record how much data the service says it sent. If you lack transfer logs, leave the amount unknown.
 
 Check [CloudTrail object reads](aws-siem-cloudtrail.md) if data events covered the object. The signing identity can appear on a request made by someone else holding the URL. Compare delivery records, time, client details and any application download audit before attributing a read. A request by the intended customer and a second request from an unknown client need separate explanations.
 

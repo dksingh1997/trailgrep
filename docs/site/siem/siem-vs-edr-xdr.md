@@ -8,13 +8,13 @@ order: 520
 
 EDR monitors and responds to activity on endpoints such as laptops and servers. XDR connects related activity across the security tools it supports. A SIEM lets you collect, search and detect patterns across logs you choose to retain, including records from your own applications.
 
-To tell whether you need all three, pick the incident your team most fears having to explain. For a finance department, it might be a supplier invoice followed by a bank account change.
+For a finance team, the buying decision can come down to three questions. Who opened the invoice? What ran on their device? Who changed the supplier's bank account afterward?
 
 ## The invoice went to three people
 
-Suppose the email team finds the message in three inboxes. One recipient opened the attachment on a managed laptop. The second read the message on a personal phone. The third was on leave. An hour later the supplier's payment details changed.
+In this exercise the email team finds the invoice in three inboxes. One recipient opened the attachment on a managed laptop. The second read the message on a personal phone. The third was on leave. An hour later the supplier's payment details changed.
 
-Keep those three recipients separate as you work through the evidence.
+Start a separate timeline for each recipient. A process on the laptop and a payment change an hour later are worth investigating together, but you still need to identify the session that submitted the change.
 
 | Tool | Question it can help answer | What to verify first |
 |---|---|---|

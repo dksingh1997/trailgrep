@@ -35,7 +35,9 @@ _type=zeek:dns query=*.cdn-telemetry.example
 | stats count() as lookups, dc(query) as names, earliest() as first, latest() as last by ecs.source.ip, qtype_name, rcode_name
 ```
 
-The demo returns 156 TXT lookups and 104 A lookups from one address. Both groups have `NOERROR` responses. This code means the DNS server reported no error. Check the answers separately to see what it returned. A rule that looks only for nonexistent domains would miss the entire burst. A TXT-only rule would miss 40 percent of it.
+The demo returns 156 TXT lookups and 104 A lookups from one address. Both groups have `NOERROR` responses. A rule looking for nonexistent domains would miss every request. A TXT-only rule would miss 40 percent of them.
+
+Read the answer section separately. `NOERROR` tells you how the DNS server classified the request. You still need the answer records to describe what came back.
 
 A fleet update can also produce long unique names. Compare devices running the same software version and check the domain's owner and rollout schedule. A recurring pattern across the managed fleet gives you a specific explanation to test. An unfamiliar program on one machine warrants a closer look.
 
@@ -48,6 +50,6 @@ _type=osquery:results hostIdentifier=ws-lmurphy.corp.example.com columns.path=/t
 | table _time, columns.pid, columns.parent, columns.path
 ```
 
-Process `30412` started from `/tmp/.cache-x11/dnsupd` about 45 seconds before the burst. Its recorded command line names the same domain. Confirm the association with process-level DNS telemetry if available. Check the parent process and contain an unauthorized client under your incident procedure.
+Process `30412` started from `/tmp/.cache-x11/dnsupd` about 45 seconds before the burst. Add `columns.cmdline` to the table to see the same domain in its arguments. The timing and the domain make this process a candidate. Check process-level DNS records for a direct match if available, and trace parent PID `2211` on the same host at that time. Follow your incident procedure if the client is unauthorized.
 
 Look for continuing requests from other devices after containment. Report the number of observed lookups separately from any [estimate of data transferred](data-exfiltration-detection.md). The length of a domain name can't tell you what the receiving system retained.

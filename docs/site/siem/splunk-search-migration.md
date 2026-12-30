@@ -10,7 +10,7 @@ Translate the SPL, run both searches against the same events and time range, the
 
 ## Translate a saved search
 
-Suppose a Splunk report lists the five hosts with the most HTTP errors of 500 or higher over the previous four hours. The search expects a numeric `status` and a `host` field that identifies the server handling the request.
+The report lists the five hosts with the most HTTP responses carrying a status of 500 or higher in the previous four hours. It relies on a numeric `status` and a `host` field that identifies the server handling the request.
 
 Run the [Trailgrep SPL translator](../query/migrating.md) in an environment with Trailgrep installed.
 
@@ -37,11 +37,11 @@ Pick a completed window, say 08:00 through 12:00 UTC on the same date. In Splunk
 
 Use the same redacted logs on both sides. The example needs a `web` index with those fields. Verify that `host` in the new data names the web server. A collector hostname in that field can collapse an entire fleet into one row.
 
-First run only the filter and compare request IDs, including the number of copies of each. Include a 499, a 500, a missing status and a string value in your test records. If the two sides disagree, find the first differing request and inspect the original event and its extraction on each side.
+Run just the filter first. Compare request IDs and the number of copies of each, with test events for 499, 500, a missing status and a string value. Add requests at exactly 08:00 and 12:00 to catch a time boundary mismatch. If the results differ, trace the first disputed ID back to the original event and each system's extracted fields.
 
 ## Settle a tie at fifth place
 
-Now add the count by host on both sides. Leave off the sort and limit. Suppose four hosts have more than 12 errors and the next three look like this.
+Add the count by host in each system, leaving off the sort and limit. In this example four hosts have more than 12 errors. Here are the next three.
 
 | Host | Splunk count | Trailgrep count |
 | --- | ---: | ---: |

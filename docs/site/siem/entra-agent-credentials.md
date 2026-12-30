@@ -6,7 +6,7 @@ order: 420
 
 # Verifying an AI agent’s credential rotation in Microsoft Entra
 
-A successful sign-in by an agent's service principal can still belong to the old deployment. To establish that the new credential worked, match its key ID to a successful workload sign-in. To establish what the agent did with that access, follow the request into the receiving service.
+A successful sign-in after a credential rotation can still belong to an old deployment. To verify the cutover, match the new key ID to a fresh sign-in for each worker. Then follow one request from each worker into the receiving service.
 
 Suppose a release assistant has two workers. An operator rotates its secret at noon. At 12:23 one worker reports an invalid secret while the other finishes a release. Before retiring the old secret, find out which version each worker loaded.
 
@@ -33,10 +33,12 @@ _type=azure:signin category=ServicePrincipalSignInLogs properties.servicePrincip
 | table _time, resultType, properties.appId, properties.resourceDisplayName, callerIpAddress, correlationId
 ```
 
-In the sample export, the request for Azure Key Vault at 12:23 returns `7000215`, an invalid client secret. The row doesn't identify which secret the worker presented. For a success (`resultType` of `0`), inspect the original event for the service principal credential key ID. In the Log Analytics table `AADServicePrincipalSignInLogs` the column is `ServicePrincipalCredentialKeyId`. The storage export can use a different field path. Compare the full ID with the key added at noon. If it's absent, the sign-in identifies the principal and leaves the key uncertain.
+The sample request for Azure Key Vault at 12:23 returns `7000215`, an invalid client secret. That identifies the error but leaves the secret version unknown.
+
+For a success (`resultType` of `0`), inspect the original event for the service principal credential key ID. In the Log Analytics table `AADServicePrincipalSignInLogs`, look for `ServicePrincipalCredentialKeyId`. A storage export can use a different field path. Compare the full ID with the key added at noon. If the ID is absent, keep the worker's credential version unconfirmed.
 
 ## Make the cutover observable
 
-Record the secret manager's version reference and the worker ID at deployment. Have each worker acquire a fresh token in a clean process using only the new version. A release that reused a cached token could otherwise pass this check. Allow for [storage export delay](microsoft-sentinel-and-azure.md) before comparing the attempts.
+Record each worker's ID and the version reference it loaded from the secret manager. Keep the secret value out of the log. Start a clean process for each worker and have it acquire a fresh token using only the new version. Otherwise a cached token could carry a release through the test even if the new secret was wrong. Allow for [storage export delay](microsoft-sentinel-and-azure.md) before comparing the attempts.
 
 Use a harmless read of a designated test resource and match the service's request ID to each worker's [run history](ai-agent-identity.md). Once both workers pass, retire the old credential and repeat the read after another fresh sign-in.

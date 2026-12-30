@@ -12,7 +12,7 @@ order: 910
 
 Use the same set of records for each measurement. Count the input after decompression, the space one searchable copy uses after indexing settles and the size of the archived files. Measure several representative days per source. Repeated firewall fields and long application messages can compress very differently.
 
-Suppose a team accepts 100 GB of uncompressed events a day. Its trial produces 42 GB of searchable data per day including index structures, and 18 GB of compressed originals. The team wants 30 days searchable, two complete searchable copies and a year of original files. All units below are decimal.
+For a worked estimate, start with 100 GB of uncompressed events per day. Assume each day takes 42 GB in a searchable copy, including index structures, and 18 GB as compressed originals. The plan calls for two searchable copies covering 30 days and one year of original files. All units below are decimal.
 
 | Storage | Calculation | Steady usage |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Suppose a team accepts 100 GB of uncompressed events a day. Its trial produces 4
 | Originals archived from day one | 18 GB × 365 days | 6,570 GB |
 | Total | 1,260 + 1,260 + 6,570 | **9,090 GB** |
 
-Count the second copy only if the measurement covers one and the deployment actually stores two. A managed service may already include replication in its reported size or bill. Check the units before comparing its estimate with your disks.
+Here the two searchable copies add 2,520 GB on top of 6,570 GB of originals. That's about 38% more storage than the archive alone. Check whether your service already counts replicas in the reported index size before multiplying by two.
 
 ## Are the first 30 days in the archive?
 
@@ -33,7 +33,7 @@ Keep operating space separate. For example, if the 2,520 GB search tier must sta
 
 ## Restore a record that has already expired
 
-Choose a known event from 90 days ago. Give the responder its account, time and original event ID. Start timing when they request the archive and stop when they can open the correct event with their usual permissions. Include any wait to retrieve files, load mappings and verify the result.
+Choose a known event from 90 days ago that has expired from search but remains in the archive. Give the responder its account, time and original event ID. Start the clock when they request the archive and stop when they open the matching record with their usual permissions. Include retrieval, loading field mappings and verification.
 
 In Trailgrep, [index retention](../operations/retention-and-deletion.md) counts from event time. Importing a 90-day-old record into a 30-day index makes it eligible for removal on the next retention run. Use a restricted recovery index with a suitable period and a fresh [backfill rule](../ingestion/backfill.md). Set a cleanup date for the restored copy.
 

@@ -36,7 +36,7 @@ _type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-co
 | stats count() as reads, dc(requestParameters.key) as objects by userIdentity.accessKeyId, sourceIPAddress
 ```
 
-The matching key appears on reads of 48 distinct backup parts in the demo. For a real transfer, check response errors, repeated reads, ranges and bytes sent before reporting a complete download.
+In the demo, the new key signed requests for 48 different backup parts. Look at `reads` and `objects` separately. A second request for the same part raises the first count while the second stays put. Before reporting a complete download, check for failed requests, byte ranges and the volume returned.
 
 Also look for `StopLogging`. In this exercise, an organization trail kept recording. In a real case, identify which accounts, regions and operations were still covered before estimating the impact.
 
@@ -52,4 +52,4 @@ A useful [case note](../triage/cases.md) gives the next analyst a decision to ma
 
 > Maya denied initiating the session. The new key issued to svc-backup appears on the backup reads. We have a password reset confirmation for Maya. Cloud operations still needs to confirm when the key was disabled and check for successful calls after that time. Keep the case open pending that check.
 
-Attach the key creation event, a matching read and the query interval. Once containment is verified, record the affected objects, the gaps in logging and who owns the follow-up. The next drill should test the second identity explicitly.
+Attach the key creation event, a matching read and the query interval. If the backup job must keep running, give the next shift the replacement key ID as well. A successful read by `svc-backup` after containment could be the first healthy backup or another use of the compromised key. The signing ID is how the next analyst will tell.

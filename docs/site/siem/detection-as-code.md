@@ -14,7 +14,9 @@ Detection as code gives a team a way to review and release changes to detection 
 
 Use sanitized records from the payroll feed. This example uses a [custom JSON source](../ingestion/custom-sources.md) with `app=payroll`. Preserve each field's name, type and location, including the difference between a missing field and an empty value. The example below assumes the application identifies the employee who submitted the expense and the person who made the decision with IDs from the same directory.
 
-A rejected self-approval should stay out of an investigation into completed approvals. If that attempt needs attention, route it separately. Run the rejected example against the old rule and watch it fail before changing the query.
+Run the rejected example against the old rule first. The test should expect zero alerts and get one. That failure captures the bug. If the team also wants to investigate rejected attempts, give them a separate rule and a different alert title.
+
+The revised rule below requires a completed approval. Its third test protects against a second mistake, treating a supervisor's approval as a self-approval.
 
 ```yaml
 id: example.payroll.self-approval
@@ -58,7 +60,7 @@ Try removing `result=approved`. The rejected test should fail. Restore it, then 
 
 Ask the payroll team when the application began including `result`. If older workers still omit it, the new condition could silence approved self-payments from those workers. Count missing outcomes by application version and [check collection](siem-logging.md) before rollout.
 
-Backtest both versions across a payroll cycle. Compare the expense IDs that disappear. Give the reviewer one rejected attempt and one confirmed approval they can trace to the source.
+Backtest both versions across a payroll cycle. For each expense ID that disappears from the results, check whether the application rejected it, omitted the outcome or used a different value for approval. Only the rejected attempts should disappear without further review.
 
 ## Inspect the deployment as a whole
 
@@ -66,4 +68,4 @@ Use a separate staging rule ID if an existing production rule must stay active d
 
 Run a [sync preview](../detections/detection-as-code.md) on the exact archive you plan to deploy. By default, a sync can delete previously synced rules absent from that archive. A proposal to edit one payroll rule should have a good explanation for any deletion. Check the status of each changed rule too.
 
-After promotion, verify that the next approved test reaches the intended queue. Keep the last reviewed archive ready for rollback. If the failure came from an exception added through the console, restoring the archive won't undo it. Review the live exceptions separately.
+After promotion, verify that a controlled self-approval reaches the intended queue and that a rejected attempt stays out. Keep the last reviewed archive ready for rollback. If the failure came from an exception added through the console, restoring the archive won't undo it. Review the live exceptions separately.

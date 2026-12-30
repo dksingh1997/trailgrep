@@ -14,7 +14,7 @@ On Monday a contractor reports that they can still open a project they left on F
 
 Both records can be accurate. The contractor may have a direct grant, a second group membership or a session issued before the removal. They may also have signed in successfully and seen an empty project list.
 
-Ask the analyst to reconstruct the following sequence for a test account.
+Try to reconstruct the contractor's access with a test account. Start with the project ID and the time the removal should have taken effect.
 
 | Evidence | Question it settles |
 |---|---|
@@ -29,7 +29,7 @@ If your existing search can produce those records, you already have much of what
 
 Create a second exercise in a test workspace. Give a user a direct grant as well as group membership. Remove the membership. Have the test user read a harmless file after the revocation deadline your team expects.
 
-Who hears about that read? Check whether the platform can remember the offboarding event, recognize a later successful read and show the responder both records. Repeat with a denied read. A useful alert distinguishes a failed attempt from continuing access.
+Who hears about that read? The platform needs to connect the offboarding event to the later successful read and show the responder both records. Remove the direct grant, start a fresh session and try the same file again. A denial this time gives you a useful control. Check that the alert describes continuing access only on the first run.
 
 Finally, delay the application log and run the test again. An analyst may find both events the next day while a short detection window missed the pair. Measure [how late the records arrive](log-ingestion-latency.md) before changing the rule.
 

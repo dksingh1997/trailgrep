@@ -6,9 +6,9 @@ order: 270
 
 # How to test event correlation in a next-gen SIEM
 
-A next-generation SIEM may offer to group alerts from identity, cloud and endpoint logs into one incident. To evaluate that feature, give it two activities that share an IP address. Then change the evidence that connects them and see whether the conclusion changes.
+To test event correlation in a next-generation SIEM, start with two records that share an IP address. Give the analyst a build record that connects the activities, then repeat the exercise without it. Watch whether the incident summary still attributes both actions to the same workload.
 
-A shared address is a good reason to open a second log. It can also belong to an office gateway used by hundreds of people. Before anyone disables an account, the analyst needs to know which credential performed each action.
+An office gateway can put hundreds of users behind one address. Before anyone disables an account, the analyst needs to know which credential performed each action.
 
 ## Follow one address from GitHub to Kubernetes
 
@@ -42,6 +42,6 @@ Build three small test cases in an isolated workspace. Give them to an analyst w
 
 ## Decide what the system can do on its own
 
-Score each proposed link against the records that support it. Count unrelated jobs grouped together and verified connections the product missed. Review any generated incident summary for claims that go further than the logs.
+Score the two kinds of error separately. A false link joins unrelated jobs behind the gateway. A missed link splits a deployment whose credential trail you verified. In the third test, look for a summary that identifies the missing issuance record and leaves attribution open. An analyst should be able to see exactly which record would resolve it.
 
 If shared addresses repeatedly produce false links, keep those matches as investigation leads. Require a verified credential or run ID for any [detection rule](siem-detection-engineering.md) that assigns responsibility to a particular workload.

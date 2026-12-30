@@ -6,9 +6,9 @@ order: 50
 
 # SIEM detection engineering for failed AWS parameter reads
 
-A SIEM search is ready to become an alert when you can describe the behavior worth investigating, show a nearby case that should stay quiet and name the action a responder will take. For AWS Parameter Store, a useful distinction is how many different parameters a caller tried to read.
+How many different parameters did the caller try to read? For an AWS Parameter Store alert, that question can save the on-call engineer a page every time a misconfigured service retries.
 
-A service that retries the same denied read fourteen times may need a deployment fix. A caller denied access to the database URL, signing key and payroll token within ten minutes gives the on-call engineer a different question. Was this caller supposed to be looking across those applications?
+Fourteen denials for one database URL often send you to the deployment history. Denials for a database URL, a signing key and a payroll token in ten minutes call for a conversation with the service owner. Should one workload be looking across all three applications?
 
 ## Look at the field you intend to count
 
@@ -46,7 +46,7 @@ alert:
 
 The count of attempts gives the responder context. Only the distinct name count decides whether the rule matches. The same group can match again during the next 30 minutes, but [deduplication](../detections/deduplication.md) suppresses another alert for that group.
 
-This rule covers the exact operation and error code shown. Check your own logs for other failure codes and batch reads. Also inspect how clients pass a parameter name. If one records a full ARN and another uses a path for the same parameter, this rule counts two strings. Test both forms before treating the number as a count of resources.
+`GetParameters` and `GetParametersByPath` fall outside this rule, as do failures recorded under a different error code. Check which operations your clients use. Also compare the names they send. A full ARN and a path can identify the same parameter, yet the query counts two distinct strings.
 
 A caller that rotates role session names can also spread requests across several ARNs. Grouping by the issuing role instead may combine multiple people, so test that change with two users of the same role.
 

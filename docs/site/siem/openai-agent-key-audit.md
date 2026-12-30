@@ -10,9 +10,9 @@ When an agent stops working after a key change, look up the ID of the key the wo
 
 ## Two changes before the billing run
 
-Imagine a billing assistant that starts receiving authorization errors at 10:20 UTC. The on-call engineer finds two nearby records. Someone archived a project named `billing-assistant` at 09:47:26. At 10:19:50, just ten seconds before the first reported failure, a user changed an API key.
+A billing assistant starts receiving authorization errors at 10:20 UTC. Two audit records stand out. Someone archived a project named `billing-assistant` at 09:47:26. At 10:19:50, ten seconds before the first reported failure, a user changed an API key.
 
-The project name looks like an obvious lead. But the billing team recently retired a pilot with the same name. Pull the project ID and key ID for the failed job from the deployment inventory and compare them with the affected objects. Record which [secret version the launcher retrieved](1password-agent-vault.md) if you have that evidence. Keep the key value out of the ticket.
+The billing team recently retired a pilot with the same name. Pull the project ID and key ID for the failed job from the deployment inventory and match them to the audit records. Record which [secret version the launcher retrieved](1password-agent-vault.md) if you have that evidence. Keep the key value out of the ticket.
 
 ## Read the actor and the target separately
 
@@ -32,6 +32,8 @@ Open the original key event and inspect `changes_requested` inside `api_key.upda
 
 ## Finish the rotation
 
-For a planned change, deploy the replacement to one worker, run a harmless invoice fixture and verify the recorded key ID. Restart the scheduled job in the test environment and check which credential it uses. Check any jobs that load credentials only when they leave the queue. Then retire the old key and confirm there are no new attempts to use it.
+For a planned rotation, deploy the replacement to one worker and run a harmless test invoice. Verify the key ID in the worker's records. Before rolling out the change, test both a newly scheduled job and a job that was already waiting in the queue. A launcher that resolves credentials at dispatch can behave differently from one that saves a reference at submission.
+
+Once every worker uses the replacement, retire the old key and watch for new attempts to use it. A failure confined to the next scheduled run points you toward a launcher or worker that missed the rollout.
 
 If the key may have leaked, follow your containment policy immediately. Keep the collector's administrative credential separate from the [agent's runtime identity](ai-agent-identity.md). Verify that the revocation itself appears in the collector before declaring the audit trail intact.

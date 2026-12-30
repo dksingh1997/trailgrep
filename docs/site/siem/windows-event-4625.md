@@ -37,6 +37,6 @@ A type `3` failure at a file server can originate from a scheduled task on anoth
 
 For a domain account, locate event `4740` on the domain controllers around the first reported lockout. Check the account SID and the caller computer name, when present. Work back from that time across the relevant hosts. Include Kerberos pre-authentication failures (`4771`) or NTLM credential validation events (`4776`) where the domain controllers collect them.
 
-Suppose a job on `REPORTS02` runs every five minutes. A file server reports bad passwords from that host at 09:00, 09:05 and 09:10, then locked-account failures from 09:15 onward. Check the task history and credential change record before unlocking the account. Otherwise the next run may lock it again.
+A job on `REPORTS02` runs every five minutes. Suppose a file server reports bad passwords from that host at 09:00, 09:05 and 09:10, then locked-account failures from 09:15 onward. Look for a task start at each of those times and compare the configured account with the target on the file server. If the failures began just after a password rotation, check when the task's saved credential last changed. Unlocking the account alone could leave it locked again after the next few runs.
 
 Have the owner correct a stale credential and confirm a normal run completes without fresh failures. If the source tried many unrelated accounts, investigate a [possible password spray](password-spraying-detection.md). Check for successful `4624` logons too. One successful session deserves its own review even after the failures stop.

@@ -41,7 +41,7 @@ This distinction matters when preserving evidence. Save the report version and m
 
 Use a small test feed under your control. Publish two indicators, remove one on the next refresh and inspect the table. Trailgrep can keep a delisted entry until its `last_seen` is older than `expire_after_seconds`. If you require immediate withdrawal, measure how long the value remains available to each rule. Avoid using an unverified feed for automatic blocking.
 
-Next, simulate a failed fetch. Check when the last successful refresh happened, how many rows remain and who receives a warning. Track the publisher's update time separately. A collector can successfully fetch the same outdated file every hour.
+Try two failures. First, interrupt a fetch and check who gets a warning, how many rows remain and when the last successful refresh occurred. Then serve the same stale file on schedule. A healthy fetch counter will miss that second failure. Compare the publisher's update time with the refresh time your collector reports.
 
 ## Give the analyst a next step
 

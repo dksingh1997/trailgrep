@@ -10,7 +10,7 @@ Start with the change on the target system and work backward. Find the session t
 
 ## Two administrators, one shared account
 
-Consider an illustrative audit of a database setting changed at 10:17 UTC. Both administrators had permission to use the same maintenance account on the same host.
+A database timeout changed at 10:17 UTC. Two administrators were signed in to the same host through the same maintenance account. Both approvals were still valid.
 
 | Evidence | First administrator | Second administrator |
 | --- | --- | --- |
@@ -19,9 +19,9 @@ Consider an illustrative audit of a database setting changed at 10:17 UTC. Both 
 | Privileged session | A | B |
 | Database connection recorded by the gateway | 71 | 83 |
 
-Suppose the database audit log records a successful timeout change on connection 71. The gateway maps that connection to session A. The first administrator's approval covered inspection only. The second administrator had approval for that change and used connection 83.
+The database audit log records a successful timeout change on connection **71**. Follow that connection through the gateway and you arrive at session A, approved for inspection only. The administrator who had permission to make the change used connection 83.
 
-Report the action under session A and flag the mismatch in scope. Attaching the approval whose wording best matches the change would conceal the exception.
+Report the change under session A and flag the mismatch in scope. A reviewer who searched the tickets for “replication timeout” could easily attach the second administrator's approval and miss the exception.
 
 That conclusion depends on the gateway mapping. Verify that the connection ID belongs to the same database instance and session lifetime. A server restart may allow an ID to be reused. If all you have is the shared account and the timestamp, keep both sessions open as candidates and check for scheduled jobs using the account.
 
@@ -50,6 +50,8 @@ _type=custom:json record_kind=target_change
 
 Test the search with two changes and one session record. Give the changes session IDs A and B and include only the session for A. The result should contain B alone. Remove the ID on B and verify the change still appears, this time with a blank session column.
 
-Each returned change needs a closer look. Check for a missing identifier, an earlier session start, a delayed export or a separate automation path before flagging a bypass. If the result is empty, verify that the first line alone returns the expected changes. Matching every session still leaves the scope of each approval to check. For a [supervised Teleport session](teleport-ai-sessions.md), verify who actually joined and when.
+For each unmatched change, look for a missing identifier, an earlier session start, a delayed export or a separate automation path. If the result is empty, run the first line alone. An empty set of target changes would also produce an empty result.
+
+Once every change has a session, compare the action with the approval. For a [supervised Teleport session](teleport-ai-sessions.md), verify who actually joined and when.
 
 Trailgrep's [join](../query/joins.md) takes the first matching row on the right. Before adding an operator's name to a report, check that each session ID resolves to one operator and request in the selected scope. Keep the unmatched changes in the [audit evidence](siem-audit-evidence.md) with the reason each one was cleared or escalated.

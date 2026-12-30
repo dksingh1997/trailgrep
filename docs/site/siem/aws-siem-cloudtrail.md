@@ -25,7 +25,11 @@ _type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-co
 
 With the default demo seed, `svc-backup` made 48 calls from `203.0.113.66`. The records cover 48 distinct keys and all 48 report bytes, totaling 16,950,418,135. Open the events and look at the key names. They run from `full-backup.sql.gz.part-000` through `part-047` under the same prefix. Those are parts of one backup.
 
-On a real export, check for repeated `eventID` values before adding up bytes. A second copy of a log entry can inflate the total. When `with_bytes` falls short of `calls`, report the sum as a partial figure. Even complete byte counts can include overlapping ranges, so you still can't tell how much unique data the client retained.
+Before reporting a transfer volume, check three things.
+
+- **Duplicate records.** Count each `eventID` once. A second delivery of a log entry inflates the total.
+- **Missing byte counts.** Compare `with_bytes` with `calls` in each row. Where they differ, label the sum as the bytes reported for that subset of requests.
+- **Repeated reads.** Separate requests can fetch overlapping ranges of one object. Even with every byte count present, a transfer total can't tell you how much unique data the client retained.
 
 ## Did the backup job make those requests?
 
@@ -36,4 +40,6 @@ _type=aws:cloudtrail eventName=CreateAccessKey requestParameters.userName=svc-ba
 | table _time, userIdentity.arn, sourceIPAddress, responseElements.accessKey.accessKeyId
 ```
 
-Match the returned key ID to the one on the read. CloudTrail can omit the signing key ID. If it's missing, the principal alone cannot distinguish two active keys for the same user. In the demo, the issuing session's ARN contains `AWSReservedSSO_AdministratorAccess`. It created the key shortly before the download. That gives you a second identity to investigate. Compare the key creation time with the rotation record and the reads with the backup job's execution log. If the job never used that key, follow the [session and approval trail](privileged-access-audit.md) for the administrator who issued it.
+Match the returned key ID to the one on the read. CloudTrail can omit the signing key ID. If it's missing, the principal alone cannot distinguish two active keys for the same user.
+
+In the demo, the issuing session's ARN contains `AWSReservedSSO_AdministratorAccess`. It created the key shortly before the download. That gives you a second identity to investigate. Compare the key creation time with the rotation record and the reads with the backup job's execution log. If the job never used that key, follow the [session and approval trail](privileged-access-audit.md) for the administrator who issued it.

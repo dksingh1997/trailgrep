@@ -21,7 +21,9 @@ _type=aws:vpcflow dstaddr=203.0.113.141 dstport=4444
 
 The demo has 12 accepted records from `10.0.1.11`, all using source port `46822` and protocol `6` (TCP). Remove the pipeline and inspect `start` and `end` in the [original flow records](../ingestion/sources/aws-vpcflow.md). Each row covers a minute. A single long connection could span all twelve intervals.
 
-An `ACCEPT` tells you the traffic was allowed at the observed interface. It can't tell you whether the remote application replied. Look for the reverse direction, with the ports swapped, if that matters to the incident. If the destination is a shared DNS resolver, [check the names the client requested](dns-tunneling-detection.md) before treating the resolver as the suspicious host. If you see only `REJECT`, investigate the attempted connection and check coverage before reporting that nothing got through.
+An `ACCEPT` means the interface allowed the traffic. To check for a reply, look for traffic from `203.0.113.141:4444` back to `10.0.1.11:46822` during the same intervals. Even a return flow leaves the application response unknown.
+
+If the destination is a shared DNS resolver, [check the names the client requested](dns-tunneling-detection.md) before treating the resolver as the suspicious host. If you see only `REJECT`, investigate the attempted connection and check coverage before reporting that nothing got through.
 
 ## Find the process behind port 46822
 
@@ -34,7 +36,7 @@ _type=osquery:results columns.local_address=10.0.1.11 columns.remote_address=203
 | table _time, hostIdentifier, columns.local_port, columns.remote_port, columns.path, columns.uid, columns.pid
 ```
 
-The ports match. The program is `/usr/bin/bash`, running as UID `0` on a cluster node. That's enough to involve the cluster owner. The flow total alone would have given them very little to act on.
+The ports match. The program is `/usr/bin/bash`, running as UID `0` on a cluster node. Give the cluster owner the hostname, PID and first connection time. Together they can distinguish this shell from another process that reused the same port later.
 
 ## What happened on the node just before the connection?
 
@@ -47,4 +49,6 @@ _type=k8s:audit objectRef.namespace=payments objectRef.name=debug-shell
 
 Inspect the creation request for the node name, privileged container and mount of the host root directory. A later [`exec` request](kubernetes-agent-permissions.md) names the same pod and has response code 101, indicating a protocol upgrade. Compare the node name with `hostIdentifier` and check whether the deployment service account had an approved reason to open that shell. A service account alone won't identify the person using it.
 
-For the incident handoff, include the interface, flow intervals, socket, process ID and audit event IDs. To estimate bytes sent, use one observation point and one direction. Run a second search on that interface with `log-status=SKIPDATA` and no destination filter. A skipped interval may have no destination to match. Report gaps alongside the total. To determine [which files left the host](data-exfiltration-detection.md), follow the process to its file reads and the receiving service's records.
+For the incident handoff, include the interface, flow intervals, socket, process ID and audit event IDs.
+
+To estimate bytes sent, use one observation point and one direction. Run a second search on that interface with `log-status=SKIPDATA` and no destination filter. A skipped interval may have no destination to match. Report gaps alongside the total. To determine [which files left the host](data-exfiltration-detection.md), follow the process to its file reads and the receiving service's records.

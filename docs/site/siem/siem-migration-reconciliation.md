@@ -6,16 +6,16 @@ order: 290
 
 # SIEM migration reconciliation before cutover
 
-Before switching SIEMs, compare the number of copies of each source event, verify the fields your detections use and replay the decisions an analyst would make. Keep the original alert route available until you can account for the differences.
+Both SIEMs returned 1,002 CloudTrail events for the hour. The replacement missed the one event the on-call team needed.
 
-Consider a migration in which both systems return 1,002 CloudTrail events. A comparison by event ID turns up two exceptions.
+Here are the only two IDs whose counts differed in this example.
 
 | Event ID, shortened | Operation | Original | Replacement |
 | --- | --- | --- | --- |
 | `a17` | `ListBuckets` | 1 | 2 |
 | `b42` | `StopLogging` | 1 | 0 |
 
-A repeated inventory call has hidden a missing change to audit logging. That missing event alone is reason to postpone the switch.
+The extra copy of an inventory call hides the missing change to audit logging. Keep the old alert route running until you can explain both differences. Then replay the rule that should catch `StopLogging` and check which team receives it.
 
 ## Freeze the comparison window
 

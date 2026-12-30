@@ -380,7 +380,7 @@ sections:
       - path: query/cheat-sheet.md
         title: "Query cheat sheet"
       - path: query/migrating.md
-        title: "Migrate from SPL and Scanner syntax"
+        title: "Migrate saved searches and detection rules"
 
   - folder: detections
     title: "Detections"
@@ -943,3 +943,7 @@ sections:
         title: "How to test SIEM access control across roles and reports"
       - path: siem/log-ingestion-latency.md
         title: "How to measure log ingestion latency and find the slow step"
+      - path: siem/siem-missing-logs.md
+        title: "Why logs stopped arriving in your SIEM"
+      - path: siem/siem-disaster-recovery.md
+        title: "A SIEM disaster recovery test for a lost server"

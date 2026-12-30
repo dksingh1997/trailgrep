@@ -8,7 +8,7 @@ order: 820
 
 A backup administrator gets a notification that retention changed on the finance file server. The overnight job is still green. Should anyone wake the on-call team?
 
-Check what changed and who authorized it now. A successful backup job tells you little about how many older recovery points remain. An unexplained reduction in retention can give responders time to protect those copies before users report unreadable files.
+Check the old and new retention periods immediately and ask the backup owner who approved the change. The job status describes the latest run. Older recovery points may already be scheduled for deletion. If the owner can't explain a shorter retention period, escalate while those copies can still be protected.
 
 ## Put the backup event on the same clock as the file changes
 
@@ -20,13 +20,13 @@ Imagine this sequence on a weekday morning. The times are when the systems recor
 | 04:09 | One workstation opens files across three department shares. | Identify the client and check for an approved indexing or migration job. |
 | 04:11 | A normally idle decoy document changes, followed by rapid overwrites in unrelated folders. | Start incident response and isolate the affected client under the containment plan. |
 
-The first event earns attention before the file activity starts. The last one indicates that damage may already be happening. If you see destructive changes first, act on them without waiting for a backup alert or a ransom note.
+The retention change gives the team a five-minute head start in this example. Delivery delays can reverse the order in which the alerts arrive. If destructive writes surface first, begin containment immediately while another responder checks the backup inventory.
 
 ## Find the writer before disconnecting a shared server
 
 Start with a changed file and the file server's active or recorded SMB sessions. Collect the server, share, path, account, client address and time. Match the address to its device at that time. A server-side process handling remote writes can make the file server look like the origin.
 
-On Windows, Security event `5145` records a share access check. A request for write access can appear even when no bytes change. If file system auditing and the object's audit settings cover the operation, event `4663` can show that a particular right was used. Check for writes and deletions, then confirm the effect with file versions or storage change records.
+On Windows, Security event `5145` records a share access check. A client can request write access without changing a single byte. If file system auditing and the object's audit settings cover the operation, event `4663` can show that a particular right was used. Check for writes and deletions, then confirm the effect with file versions or storage change records.
 
 Match the account and logon ID on the same server to a successful network logon, event `4624` with type `3`, where available. On the client, inspect the [process history](windows-ai-agent-processes.md) and open connections. If the same account appears on another device, check that device independently. Containing one workstation may leave another writer active.
 

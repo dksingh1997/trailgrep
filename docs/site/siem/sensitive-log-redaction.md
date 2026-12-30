@@ -24,7 +24,7 @@ Use a deliberately invented marker in an isolated test. This record contains two
 }
 ```
 
-Redacting only the authorization header leaves the same value in `message`. Here the status already tells support what failed. Remove both values and keep the three fields support uses.
+Remove the header and `TESTONLY7Q` still turns up in `message`. For this request, support can look up `pay-813`, identify the route and see the 401 without either field. Drop both copies.
 
 For this input, the following [Trailgrep transform](../transform/redaction.md) removes the two fields before indexing.
 
@@ -39,7 +39,7 @@ If your team needs a reason, have the application emit a controlled value such a
 
 ## Test the copies people forget
 
-Send a normal request, one that fails validation and one that produces a retry. Give each a unique request ID. Use the marker only where the application normally receives a sensitive value. Then trace each ID through the pipeline.
+Follow three requests through the pipeline. Send one that succeeds, one that fails validation and one that triggers a retry. Give each a unique request ID and place the marker only where the application normally receives a sensitive value. If a retry gets a fresh ID, capture that one too.
 
 | Where to inspect | What the test can uncover |
 | --- | --- |

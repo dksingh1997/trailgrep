@@ -12,9 +12,9 @@ Start by recording the edition year and the product each vendor is offering toda
 
 ## Can the on-call analyst search 90 days back?
 
-Suppose your team needs to investigate cloud activity from 90 days ago. A responder has ten minutes to identify the principal behind a particular API call. Production logs must keep arriving during the search.
+Give each vendor the same trial. The on-call analyst has ten minutes to identify the principal behind an API call from 90 days ago. Production logs must keep arriving during the search.
 
-“Retains logs for a year” sounds promising. It could mean the responder can search all twelve months immediately. It could also mean someone has to restore a file from an archive and rebuild an index. That distinction can remove a product from the shortlist before you spend a week setting it up.
+Ask the vendor to demonstrate what “retains logs for a year” means. Start the clock when the analyst receives the case. If they have to request an archive restore, wait for approval and rebuild an index, those minutes count. Have them repeat the search once the records are online so you can see how much of the delay came from retrieval.
 
 | Ask about the quoted configuration | Keep it on the shortlist if |
 | --- | --- |
@@ -38,4 +38,4 @@ On Quickwit, `slim` keeps value columns for normalized fields but omits them for
 
 ## Record the reason for each decision
 
-Suppose the analyst finds the 90-day-old record in eight minutes, including the restore. Keep that edition on the shortlist if the team can also afford three restores during a busy week. Ask the buyer to [price that month under each contract](siem-pricing.md) before the [hands-on SIEM trial](choosing-a-siem.md).
+An eight-minute result including the restore clears the timing requirement. Now check the price of three such restores in a busy week. Ask the buyer to [price that month under each contract](siem-pricing.md) before the [hands-on SIEM trial](choosing-a-siem.md).
