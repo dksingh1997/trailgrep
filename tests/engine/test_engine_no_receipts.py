@@ -19,7 +19,7 @@ import os
 import pytest
 
 from trailgrep.engine import EngineError
-from trailgrep.engine.chunk import store
+from trailgrep.engine.chunk import segment, store
 from trailgrep.engine.chunk.engine import ChunkEngine
 
 
@@ -178,6 +178,27 @@ def test_a_merge_whose_segment_was_renamed_is_done(tmp_path, monkeypatch, writer
     assert fault.fired
     reader = opened(tmp_path)
     assert ids(reader) == list(range(12)) and len(reader._folder("t").live()) == 1
+
+
+@pytest.mark.parametrize("times", [1, 2], ids=["once", "both times"])
+def test_a_folder_that_is_not_synced_after_the_rename_holds_the_segment(
+        tmp_path, monkeypatch, writer, times):
+    """The rename is done and the call after it fails, the one that has the folder
+    written to disk. The segment is under its name: the call says so, also when the
+    folder cannot be synced the second time either."""
+    sync, asked = segment.sync_folder, []
+
+    def fails(path):
+        asked.append(path)
+        if len(asked) <= times:
+            raise io_error(path)
+        return sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(segment, "sync_folder", fails)
+        assert writer.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
+    assert len(asked) >= 2
+    assert ids(opened(tmp_path)) == [0, 1, 2]
 
 
 # ------------------------------------------------- in a bucket

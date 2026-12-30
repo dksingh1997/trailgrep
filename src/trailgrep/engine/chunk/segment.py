@@ -257,7 +257,10 @@ def write_segment(folder: str, segment_id: str, chunks: Sequence[Tuple[ChunkInfo
         sync_folder(folder)
     except OSError as err:
         if written is not None and _is_file(path, written):
-            sync_folder(folder)
+            try:
+                sync_folder(folder)
+            except OSError:
+                pass                     # as `sync_folder` itself: it is stored
             return path                  # renamed, whatever the answer was
         try:
             os.unlink(temporary)
