@@ -37,7 +37,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, TimeError, all_values, parse_time, to_rfc3339
 from trailgrep.store.audit import scrub
@@ -61,6 +61,7 @@ _QUERY_FACTS = (
     ("indexes", ("indexes",)), ("rows", ("rows", "rows_returned", "row_count")),
     ("bytes_scanned", ("bytes_scanned",)), ("duration_ms", ("duration_ms", "total_ms")),
 )
+_EPOCH = datetime.fromtimestamp(0, UTC)
 _USAGE_KEYS = ("metric", "amount", "index", "source_type", "connection_id", "connection",
                "actor", "source", "_time", "time", "when", "event_id", "_type", "_id",
                "_all", "_ingest_time", "detail")
@@ -84,6 +85,33 @@ def event_time(value: Any, now: float) -> str:
     if moment is None:
         moment = datetime.fromtimestamp(now, UTC)
     return to_rfc3339(moment)
+
+
+def own_time(raw: Mapping, now: float) -> bool:
+    """Whether an event carries a time of its own, so that its `_time` is the same
+    whenever it is put into shape and by whichever server. An event without one (no
+    time, a time that cannot be read, or one that is told from now, such as `-5m`)
+    gets the moment at which it is shaped."""
+    value = raw.get("_time") or raw.get("time")
+    return value is not None and event_time(value, now) == event_time(value, now - 86400.0)
+
+
+def time_span(times: Iterable[Any]) -> Optional[Tuple[int, int]]:
+    """Whole seconds `(start, end)` since 1970 such that every one of these `_time`
+    texts is in `[start, end)`, with a second to spare before and after: the time
+    range of a search that looks for the events again. None when there is no time,
+    or one that cannot be read or is before 1970: such a search takes no range."""
+    low = high = None   # type: Optional[float]
+    for value in times:
+        try:
+            moment = parse_time(value, _EPOCH).timestamp()
+        except (TimeError, ValueError, TypeError, OverflowError):
+            return None
+        low = moment if low is None else min(low, moment)
+        high = moment if high is None else max(high, moment)
+    if low is None or high is None or low < 1:
+        return None
+    return int(low) - 1, int(high) + 2
 
 
 def _text(value: Any, limit: int = 2000) -> Optional[str]:

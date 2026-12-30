@@ -53,21 +53,21 @@ class Unsure(FakeEngine):
     def __init__(self, unknown=(1,)):
         FakeEngine.__init__(self)
         self.unknown = unknown
-        self.calls = 0
+        self.writes = 0
         self.verdict = None
         self.asked = 0
         self.sent = []
 
     def ingest(self, name, events, commit="auto", retries=60):
         events = list(events)
-        self.calls += 1
+        self.writes += 1
         self.sent.extend(event["_id"] for event in events)
         done = FakeEngine.ingest(self, name, events, commit)
-        if self.calls not in self.unknown:
+        if self.writes not in self.unknown:
             return done
         err = EngineError("the index could not be looked at after the write", status=503)
         err.unknown = True
-        err.pending = {"kind": "index", "segments": ["s%d" % self.calls], "rejected": 0,
+        err.pending = {"kind": "index", "segments": ["s%d" % self.writes], "rejected": 0,
                        "accepted": len(events)}
         raise err
 
@@ -186,9 +186,9 @@ def test_a_held_batch_the_engine_did_not_store_is_sent_again_and_leaves(tmp_path
 
     class Lost(Unsure):
         def ingest(self, name, events, commit="auto", retries=60):
-            if self.calls == 0:                 # the first write is not stored at all
+            if self.writes == 0:                 # the first write is not stored at all
                 events = list(events)
-                self.calls += 1
+                self.writes += 1
                 err = EngineError("no answer", status=503)
                 err.unknown = True
                 err.pending = {"kind": "index", "segments": ["s1"], "rejected": 0,
@@ -222,8 +222,8 @@ def test_what_is_sent_is_sent_oldest_first_and_a_batch_that_was_lost_goes_first(
 
     class Lost(Unsure):
         def ingest(self, name, events, commit="auto", retries=60):
-            if self.calls == 0:                 # the first write is not stored at all
-                self.calls += 1
+            if self.writes == 0:                 # the first write is not stored at all
+                self.writes += 1
                 err = EngineError("no answer", status=503)
                 err.unknown = True
                 err.pending = {"kind": "index", "segments": ["s1"], "rejected": 0,
@@ -522,7 +522,7 @@ def test_nothing_is_sent_when_the_store_cannot_say_whether_the_events_wait(tmp_p
         raise OSError("the database is away")
 
     assert writer.send("audit", [_doc(2)], waiting=lambda: True, present=away) is False
-    assert engine.calls == 1 and journal.open("audit") == 1
+    assert engine.writes == 1 and journal.open("audit") == 1
     assert "could not be read from the store" in writer.stats()["indexes"]["audit"]["last_error"]
     store.close()
 

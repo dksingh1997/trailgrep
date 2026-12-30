@@ -223,6 +223,14 @@ class AuditMixin:
             events.append(event)
         return events
 
+    def last_audit_id(self) -> Optional[int]:
+        """The outbox id of the event that was written last among those that wait;
+        None when none waits. The ids grow as the events are written, so every event
+        that is written from now on has a greater one: a drainer that starts takes this
+        as the line between what waited before it and what came after."""
+        with self._reading() as conn:  # type: ignore[attr-defined]
+            return conn.execute("SELECT MAX(id) FROM audit_outbox").fetchone()[0]
+
     def waiting_audit(self, below: Optional[Tuple[int, str]] = None,
                       since: Optional[int] = None, limit: int = 500) -> List[Dict[str, Any]]:
         """The events that wait, newest first, without taking any out.

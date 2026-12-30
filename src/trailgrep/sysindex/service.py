@@ -15,6 +15,11 @@ the flush and the drain of the outbox of one round `FLUSH_SECONDS` each in all, 
 What a server has buffered when it stops while the engine is away is not lost with it:
 `keep` writes it to the store, and the tick of the server that runs next writes it to
 its index from there (`drain_kept`). It leaves the store when the engine has it.
+What waits in the store when a server begins its work may be in the index already,
+without the store knowing: the server before stored it and was killed before it could
+say so, or wrote nothing down (an older release), or the store is a backup that was
+restored beside an index that went on. Those events are looked for in the index before
+they are sent (`_marked`, `trailgrep.sysindex.writer.Doubt`); what comes after is not.
 The event shapes are in `trailgrep.sysindex.events`; buffering and retry in
 `trailgrep.sysindex.writer`; roll-ups and the cost estimate in `trailgrep.sysindex.usage`.
 """
@@ -23,7 +28,7 @@ import os
 import threading
 import time
 from collections import deque
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.store.outbox import MAX_BODY_BYTES, Outbox
 from trailgrep.store.usage import USAGE_METRICS
@@ -32,7 +37,7 @@ from . import events as shapes
 from . import usage as rollups
 from .journal import Journal
 from .names import AUDIT, DETECTIONS, SYSTEM_INDEXES, USAGE, SystemIndex, resolve_index
-from .writer import Writer, seconds_setting
+from .writer import Doubt, Writer, seconds_setting
 
 NAME = "sysindex"
 TICK_SECONDS = 5
@@ -168,6 +173,10 @@ class SysIndexService(object):
         # The creation of an index that is with the engine: its name, its thread and
         # what became of it. One at a time, so a hung engine holds one thread.
         self._creating = None  # type: Optional[tuple]
+        # The line between what waited in the store when this server began its work
+        # and what came after (`_marked`): the largest id of the audit outbox then,
+        # and that moment. None until the first pass.
+        self._doubt = None  # type: Optional[Tuple[int, float]]
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -259,7 +268,41 @@ class SysIndexService(object):
         return True
 
     def start(self) -> None:
+        # What waits in the store now may have been sent by the server before.
+        self._doubt = None
         self.ensure_indexes()
+
+    def _marked(self) -> Tuple[int, float]:
+        """The line between what waited in the store when this server began its work
+        and what came after: the largest id of the audit outbox at its first pass
+        after `start` (0 when nothing waited), and that moment.
+
+        Of an event at or before the line this server cannot say that the index is
+        without it. The server that ran before may have stored it and been killed
+        before it took it out of the store; an older release wrote no such request
+        down; and a store that was restored from a backup holds what waited when the
+        backup was made, beside an index that went on. Such an event is looked for in
+        the index before it is sent. An event behind the line was recorded while this
+        server did the work, and costs no question."""
+        marked = self._doubt
+        if marked is None:
+            marked = self._doubt = (self.store.last_audit_id() or 0, self.now())
+        return marked
+
+    def _doubted(self, raws: List[Mapping], docs: List[Dict[str, Any]], ids: List[int],
+                 moment: float) -> Optional[Doubt]:
+        """What the writer is told of one read of the audit outbox: which of its
+        events waited when this server began (`_marked`), since when nobody else can
+        have sent them, and the time range that holds them. None when none did."""
+        mark, since = self._marked()
+        old = [number for number, one in enumerate(ids) if one <= mark]
+        if not old:
+            return None
+        span = None
+        if all(shapes.own_time(raws[number], moment) for number in old):
+            span = shapes.time_span(docs[number]["_time"] for number in old)
+        start, end = span or (None, None)
+        return Doubt([docs[number]["_id"] for number in old], since, start, end)
 
     def stop(self) -> None:
         """Last chance to write what is buffered: one more round, waited for no longer
@@ -409,8 +452,11 @@ class SysIndexService(object):
         stop or a kill at any moment loses nothing of it: the server that runs next
         finds the message, asks the engine about the request that is written down, and
         sends what is not stored. Two servers that find the same message publish it
-        once. With an engine that cannot name a request before it stores it, a kill
-        between its answer and the removal sends the message again.
+        once. The events of every message are looked for in the index before they are
+        sent (`trailgrep.sysindex.writer.Doubt`), so a message is written once also
+        where nothing is written down: with an engine that cannot name a request
+        before it stores it, after a kill between its answer and the removal, and in a
+        store that was restored from a backup which held the message.
 
         One call waits for the engine no longer than the writer's `flush_seconds` in
         all, and writes `KEPT_MESSAGES` of an index at most; the rest is the next
@@ -420,6 +466,7 @@ class SysIndexService(object):
         for entry in SYSTEM_INDEXES:
             index = entry.index
             for row in self.kept.take(KEPT_TOPIC + index, KEPT_MESSAGES):
+                since = self._marked()[1]
                 left = until - time.monotonic()
                 if left <= 0:
                     return written
@@ -432,7 +479,8 @@ class SysIndexService(object):
                                   "holds no events and was removed" % index)
                 elif not self.writer.send(index, events, within=left,
                                           waiting=lambda seq=seq: self.kept.begin(seq),
-                                          scope=_scope(index, seq)):
+                                          scope=_scope(index, seq),
+                                          doubt=self._kept_doubt(events, since)):
                     if self.writer.unsure(index, events):
                         continue        # the engine cannot tell of it: the next may go
                     break               # the engine fails: the next tick tries again
@@ -441,6 +489,15 @@ class SysIndexService(object):
                     self.writer.settled(index, events)
                 written += len(events)
         return written
+
+    @staticmethod
+    def _kept_doubt(events: List[Dict[str, Any]], since: float) -> Doubt:
+        """What the writer is told of a message a stopped server left: every event
+        of it may be in the index already. A server sent it and was killed before it
+        took it out of the store, or the store is a backup that held it. Messages are
+        left at a stop only, so the question costs the usual writing nothing."""
+        start, end = shapes.time_span(event.get("_time") for event in events) or (None, None)
+        return Doubt(None, since, start, end)
 
     def _problem(self, message: str) -> None:
         if message != self._last_error:
@@ -524,11 +581,19 @@ class SysIndexService(object):
         engine publishes it (`trailgrep.sysindex.journal`), asks about what is written
         down before it sends, and the record goes with the acknowledgement.
 
+        Where nothing is written down the index itself is asked. The events that
+        waited when this server began its work (`_marked`) are looked for in `_audit`
+        by their `_id` before they are sent, and the ones it has leave the outbox
+        without being sent: after a server of a release that wrote no request down,
+        after a kill on an engine or an index that names no request, and after a
+        restore of the store. An event recorded since then is not asked for.
+
         One call waits for the engine no longer than the writer's `flush_seconds` in
         all, however many batches the outbox holds; the rest is the next tick's."""
         moment = self.now() if now is None else float(now)
         until = time.monotonic() + self.writer.flush_seconds
         moved = 0
+        self._marked()      # the first pass draws the line, also when nothing waits
         behind = None       # type: Optional[int]      # the last outbox id that was read
         head = None         # type: Optional[frozenset] # the `_id`s of the first read
         for _ in range(OUTBOX_ROUNDS):
@@ -539,11 +604,12 @@ class SysIndexService(object):
             if not read:
                 break
             behind = read[-1]["id"]
-            docs, ids = [], []
+            docs, ids, raws = [], [], []
             for event in read:
                 try:
                     docs.append(shapes.finish(shapes.audit_event(event, moment), moment))
                     ids.append(event["id"])
+                    raws.append(event)
                 except ValueError as err:
                     self._problem("an audit outbox event could not be indexed and stays "
                                   "in the outbox: %s" % (err,))
@@ -553,7 +619,8 @@ class SysIndexService(object):
                     AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
                     within=until - time.monotonic(),
                     where=dict((doc["_id"], one) for doc, one in zip(docs, ids)),
-                    present=lambda row, head=head: self._waits(row, head)):
+                    present=lambda row, head=head: self._waits(row, head),
+                    doubt=self._doubted(raws, docs, ids, moment)):
                 states = self.writer.state(AUDIT, docs)
                 if any(state is False for state in states):
                     break               # the engine fails or is not through: next tick

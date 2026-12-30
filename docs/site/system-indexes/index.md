@@ -147,12 +147,27 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   a kill, or a second server that takes the work over, asks the engine about every
   request that is written down before it sends anything, so a batch that is already
   stored is not stored again, and a batch two servers hold is published by one of
-  them. The record is removed in the same transaction as the events. With an engine
-  that cannot name a request before it stores it (Quickwit, or the built-in engine
-  with `TRAILGREP_CHUNK_RECEIPTS` turned off) this covers a batch the engine could not
-  tell of, but a kill between the engine's answer and the removal from the store
-  stores the batch a second time after the restart: two copies with the same `_id`.
-  The same holds for what a stopped server left in the store.
+  them. The record is removed in the same transaction as the events.
+- **What waited when a server started is looked for in the index before it is sent.**
+  The metadata store does not always know what the index has. A server may have stored
+  a batch and been killed before it took the events out of the store, and only the
+  built-in engine, on an index with receipts, leaves a written request to ask about:
+  a release before this one wrote none, and neither does an engine that cannot name a
+  request before it stores it (Quickwit, or an index the built-in engine created with
+  `TRAILGREP_CHUNK_RECEIPTS` turned off). So the first pass of a server searches
+  `_audit` for the audit events that waited in the store when it started, by their
+  `_id` and within the seconds of their times. An event the index has leaves the store
+  without being sent; the others are sent. What a stopped server left in the store for
+  one of the three indexes is looked for in the same way. Events recorded after the
+  start are not searched for, so the usual writing costs no search. While the index
+  cannot be searched those events wait, and the server log says so. An engine that
+  shows an event only some time after it accepted it is asked when three commit
+  timeouts of the index and 10 seconds have passed since that first pass (40 seconds
+  with the default timeout), and what waited at the start is written then. Two things
+  this does not cover, both with an engine or an index that cannot name a request:
+  two servers that write the same events at the same moment (one that lost the worker
+  lease and has not noticed, and the one that took it) can both store them, and an
+  event that such an engine accepted and does not show within that time is sent again.
 - **A batch the engine cannot confirm does not keep later audit events out of
   `_audit`.** While the engine cannot say whether a batch of audit events from the
   metadata store was stored, those events stay in the store, are asked about on every
@@ -187,5 +202,7 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
 ## Not tested
 
 The buffering, retry, drop accounting and event shapes are covered by unit tests against
-an in-memory engine that can be made to fail. Writing to a real Quickwit node, and the
-retention settings taking effect there, were not tested.
+an in-memory engine that can be made to fail. The search for events that waited at a
+start is tested against the built-in engine and the in-memory one. Writing to a real
+Quickwit node, that search on one, and the retention settings taking effect there, were
+not tested.
