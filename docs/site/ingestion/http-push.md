@@ -156,7 +156,11 @@ Send the token in one of these ways:
 A token in the URL is not accepted, because URLs end up in proxy and access logs.
 
 To replace a token, call `POST /v1/connections/{id}/rotate`. The old and the new token
-both work until the first event arrives with the new one; then the old one stops. Send
+both work until the first event arrives with the new one; then the old one stops. An
+event has arrived when a request with the new token was accepted and its events were
+stored. A request with the new token that stores nothing ends nothing: an empty or
+refused request, one that was answered 503, or the question an Elasticsearch client
+asks before it sends. Until then there is no time limit on the old token. Send
 `{"revoke_old": true}` to stop the old token at once, for example after a leak.
 
 ## Splunk HEC senders
