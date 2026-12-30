@@ -180,6 +180,15 @@ the refused start. `TRAILGREP_DETECT_DELIVERY_START_RETRY_SECONDS` sets that tim
 `delivery.worker_start_failures`. [Metrics](../operations/metrics.md) has the same three
 as `trailgrep_alert_delivery_worker_*`.
 
+An error in one delivery does not end that thread. Whatever a transport raises is a
+failed delivery of that alert to that sink, with the reason `internal_error`, and it is
+not retried. The alert goes on to its other sinks, and the alerts behind it are sent.
+That holds for an error that is not an ordinary one too, such as a plugin that tries to
+end the process. When something else fails on the way, such as a delivery record that
+cannot be written, the alert is taken once more for the sinks that have no record of it.
+If that fails as well, the alert gets a `failed` record with `internal_error`. The
+server log names each such error.
+
 Some sinks read more than the status. Slack reports errors inside a `200` response, Amazon
 SNS reports throttling inside a `400`, GitHub reports rate limits with a `403`, and SMTP
 reply codes have their own meaning. The page of each sink says what is retried.
@@ -700,6 +709,12 @@ A worker that can be stopped passes `halt=` to `deliver` and `flush_due`: a func
 returns true once the worker's time is over. After that no further attempt is made and
 no further message is begun. A delivery that was waiting for its next attempt ends with
 the status `failed`, the reason `shutdown` and the attempts it made.
+
+A worker whose thread must not end passes `guard=True` as well. Then everything a
+transport, a template or a sink type raises is a failed delivery, also a `SystemExit`.
+Without `guard` only an `Exception` is, and anything else is raised to the caller, as an
+interrupt of the caller should be. A digest or a summary that was on its way at that
+moment is kept, and the next `flush_due` sends it as it was.
 
 ## Limits
 

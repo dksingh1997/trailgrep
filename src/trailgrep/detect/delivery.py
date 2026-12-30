@@ -87,6 +87,16 @@ than `START_RETRY_SECONDS` after the refused start, until it runs. Every refused
 is counted (`start_failures`) and logged. A `stop` after a refused start is a stop
 like any other: nothing is waited for, and what waits is kept or recorded as above.
 
+**The worker's thread does not end with an error.** What a transport, a template or a
+sink type raises is a failed delivery of that alert to that sink, also when it is no
+`Exception` (a `SystemExit` from a plugin): the sinks are told so (`guard`). What is
+raised elsewhere while an alert goes to its sinks (the list of sinks cannot be read, a
+record cannot be written) gives the alert one more try, by whoever takes it next, for
+the sinks that have no record of it; after that it is recorded as failed. Any other
+step that raises is logged and counted (`outlived`), and the worker goes on. A caller
+that drains or flushes on a thread of its own is not shielded so: its interrupt is
+raised, and a digest that was on its way then is kept and goes out with the next flush.
+
 **Without a journal** (a detection store in memory: tests, backtests) the queue and the
 digests are in memory only. A stop then records what it could not send as failed
 deliveries with the reason `shutdown`, one record per alert, so that it is seen on the
@@ -596,6 +606,8 @@ class Deliverer(object):
         self._said: Set[str] = set()
         self.sent = 0
         self.dropped = 0
+        #: Steps of the worker that raised and did not end its thread (`_outlived`).
+        self.outlived = 0
         #: Alerts a stop left in the journal for whoever delivers next, at the last stop.
         self.waiting = 0
 
@@ -643,7 +655,8 @@ class Deliverer(object):
 
     def _options(self, worker: bool = False) -> Dict[str, Any]:
         """What every call of the sinks is given. On the worker's thread also `halt`:
-        once the time of a stop is over, no further attempt is made."""
+        once the time of a stop is over, no further attempt is made. And `guard`: that
+        thread goes on whatever a transport raises, also what is no `Exception`."""
         if self.state is None:
             # One state per deliverer: digests, rate windows and breakers are not shared
             # with whatever else delivers in this process.
@@ -655,6 +668,7 @@ class Deliverer(object):
             options["base_url"] = self.base_url
         if worker:
             options["halt"] = self._halt.is_set
+            options["guard"] = True
         return options
 
     # -- a sign of life ----------------------------------------------------------
@@ -942,40 +956,28 @@ class Deliverer(object):
 
     def _send(self, item: Any) -> List[Dict[str, Any]]:
         """Deliver one queued alert to its sinks and write the records. On the worker's
-        thread a `stop` that comes meanwhile is heeded (`_fan_out`)."""
+        thread a `stop` that comes meanwhile is heeded (`_fan_out`), and nothing that is
+        raised on the way ends the thread (`_gave_way`). On a caller's thread what is no
+        `Exception` is the caller's own interrupt, and is raised."""
         detection, rule, alert_id, seq, again, action = item
-        if seq is not None and self.journal is not None and not self._mine(seq):
-            return []                   # another deliverer sends it, or has
-        if alert_id and not detection.get("alert_id"):
-            # The id of the alert goes with its detection, as `raise_alert` has it: what
-            # is held for a digest is the detection, and its records name the alert.
-            detection = dict(detection, alert_id=alert_id)
-            item = (detection, rule, alert_id, seq, again, action)
-        self._busy = seq
-        hand = self._local.hand = self._hand = \
-            _Hand(detection, alert_id, action) if self._working() else None
+        hand: Optional[_Hand] = None
         try:
+            if seq is not None and self.journal is not None and not self._mine(seq):
+                return []               # another deliverer sends it, or has
+            if alert_id and not detection.get("alert_id"):
+                # The id of the alert goes with its detection, as `raise_alert` has it:
+                # what is held for a digest is the detection, and its records name the
+                # alert.
+                detection = dict(detection, alert_id=alert_id)
+                item = (detection, rule, alert_id, seq, again, action)
+            self._busy = seq
+            hand = self._local.hand = self._hand = \
+                _Hand(detection, alert_id, action) if self._working() else None
             records, finished = self._fan_out(item, hand)
-        except Exception as err:  # noqa: BLE001 - the worker must survive anything
-            self._say("delivery of %s failed: %s: %s" % (
-                detection.get("detection_id"), type(err).__name__, err))
-            if again:
-                # It failed for the one that held it before as well, or was never
-                # tried: either way it is not kept for a third.
-                try:
-                    self.store.record_delivery(delivery_record(
-                        {"status": "failed", "reason": "internal_error", "action": action,
-                         "error": type(err).__name__, "attempts": []},
-                        detection, alert_id, None))
-                except Exception:  # noqa: BLE001
-                    pass
-                self._drop(seq)
-            elif seq is not None and self.journal is not None:
-                try:                    # tried once more, by whoever takes it next
-                    self.journal.free([seq])
-                    self._more = True
-                except Exception:  # noqa: BLE001 - taken again when the claim ends
-                    pass
+        except BaseException as err:  # noqa: BLE001 - the worker must survive anything
+            if not isinstance(err, Exception) and not self._working():
+                raise
+            self._gave_way(item, err)
             self._busy = None
             return []
         finally:
@@ -994,6 +996,41 @@ class Deliverer(object):
                 pass
         self._busy = None
         return records
+
+    def _gave_way(self, item: Any, err: BaseException) -> None:
+        """Something was raised while an alert went to its sinks, outside of what the
+        sinks themselves turn into a failed delivery: the list of sinks could not be
+        read, a record could not be written. The alert is tried once more, by whoever
+        takes it next: with a journal its row is given back, without one it goes back
+        on the queue. Its sinks that have a record by then are left out. When it fails
+        that second time as well (or failed for the one that held it before, or was
+        never tried there), it is recorded as a failed delivery and not kept for a
+        third."""
+        detection, rule, alert_id, seq, again, action = item
+        self._say("delivery of %s failed: %s: %s" % (
+            detection.get("detection_id"), type(err).__name__, err))
+        if not again and seq is not None and self.journal is not None:
+            try:
+                self.journal.free([seq])
+                self._more = True
+            except Exception:  # noqa: BLE001 - taken again when the claim ends
+                pass
+            return
+        if not again and seq is None:
+            try:
+                self._queue.put_nowait((detection, rule, alert_id, None, True, action))
+                self._wake.set()
+                return
+            except queue.Full:
+                pass                    # no room for a second try: it is recorded
+        try:
+            self.store.record_delivery(delivery_record(
+                {"status": "failed", "reason": "internal_error", "action": action,
+                 "error": type(err).__name__, "attempts": []},
+                detection, alert_id, None))
+        except Exception:  # noqa: BLE001
+            pass
+        self._drop(seq)
 
     def _fan_out(self, item: Any, hand: Optional[_Hand]
                  ) -> Tuple[List[Dict[str, Any]], bool]:
@@ -1303,33 +1340,51 @@ class Deliverer(object):
             stopping = self._stop.is_set()
             if stopping and time.monotonic() >= self._drain_until:
                 break                        # `stop` sees to what is left
-            if self._wake.is_set():
-                self._wake.clear()
-                asked = True
-            item = self._next()
-            if item is None and self.journal is not None:
-                # Nothing in hand: what was accepted here a moment ago, and on a period
-                # what another process accepted or gave back.
-                moment = time.monotonic()
-                if asked or stopping or self._more or looked is None \
-                        or moment - looked >= self.look_seconds:
-                    asked, looked = False, moment
-                    if self._look():
-                        continue
-            if item is not None:
-                self._send(item)
-            elif stopping:
-                break                        # after `stop` the queue is emptied, not waited on
-            else:
-                self._wake.wait(min(IDLE_SECONDS, self.look_seconds))
-            self._beat()
-            if not stopping and time.monotonic() - flushed >= FLUSH_SECONDS:
-                flushed = time.monotonic()
-                self.flush()                 # digests and rate-limit summaries that are due
+            try:
+                if self._wake.is_set():
+                    self._wake.clear()
+                    asked = True
+                item = self._next()
+                if item is None and self.journal is not None:
+                    # Nothing in hand: what was accepted here a moment ago, and on a
+                    # period what another process accepted or gave back.
+                    moment = time.monotonic()
+                    if asked or stopping or self._more or looked is None \
+                            or moment - looked >= self.look_seconds:
+                        asked, looked = False, moment
+                        if self._look():
+                            continue
+                if item is not None:
+                    self._send(item)
+                elif stopping:
+                    break                    # after `stop` the queue is emptied, not waited on
+                else:
+                    self._wake.wait(min(IDLE_SECONDS, self.look_seconds))
+                self._beat()
+                if not stopping and time.monotonic() - flushed >= FLUSH_SECONDS:
+                    flushed = time.monotonic()
+                    self.flush()             # digests and rate-limit summaries that are due
+            except BaseException as err:  # noqa: BLE001 - one step, not the thread
+                self._outlived(err)
         if time.monotonic() < self._drain_until and not self._halt.is_set():
             # The stop, with time left: an open digest is sent now, before its window
             # closes, so that it does not wait for whoever delivers next.
-            self.flush(force=True)
+            try:
+                self.flush(force=True)
+            except BaseException as err:  # noqa: BLE001 - the thread ends as it should
+                self._outlived(err, wait=False)
+
+    def _outlived(self, err: BaseException, wait: bool = True) -> None:
+        """A step of the worker raised, also something that is no `Exception` (a
+        `SystemExit` from a plugin). The thread does not end with it: the alerts behind
+        would wait for a thread that nobody starts. It is counted and logged, and the
+        worker goes on after a moment, so that a step that fails every time does not
+        spin."""
+        self.outlived += 1
+        self._say("delivery: the thread that sends alerts goes on after %s: %s"
+                  % (type(err).__name__, err))
+        if wait:
+            self._halt.wait(IDLE_SECONDS)
 
     def stop(self, timeout: float = STOP_SECONDS) -> None:
         """Stop the worker. It first sends what is queued, for at most `timeout`
