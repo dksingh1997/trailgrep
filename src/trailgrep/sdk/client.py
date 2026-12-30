@@ -682,6 +682,13 @@ class Client(object):
         """The engine, sources, rules, sinks and the server's own parts."""
         return self.get("/v1/status")
 
+    def acknowledge_restore(self) -> Dict[str, Any]:
+        """Say that the API keys, users and roles a restore gave back were looked at.
+
+        After a restore the status carries the reason `restore.access` until this is
+        called. Needs `settings:write`."""
+        return self.post("/v1/admin/restore/acknowledge", {})
+
     def home(self) -> Dict[str, Any]:
         """Everything the Home page shows, for this caller."""
         return self.get("/v1/home")

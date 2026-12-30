@@ -318,7 +318,10 @@ def test_the_handler_answers_over_http_11_and_keeps_the_connection(gateway, logs
 
 def test_the_handler_reads_a_body_and_sets_cookies(gateway):
     body = json.dumps({"username": "root@example.com", "password": PASSWORD}).encode()
-    request = (b"POST /v1/auth/setup HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+    # The host is one of this server's names: first-run setup from the machine itself is
+    # refused under any other.
+    request = (b"POST /v1/auth/setup HTTP/1.1\r\nHost: localhost\r\n"
+               b"Content-Type: application/json\r\n"
                b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
     _, sent = _talk(gateway, request)
     assert sent.startswith("HTTP/1.1 201 Created\r\n")

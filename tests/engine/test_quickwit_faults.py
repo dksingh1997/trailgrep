@@ -627,9 +627,12 @@ class Settings(object):
         self.value = {"items": items}
 
     def get_setting(self, name, default=None):
-        return self.value
+        # Only the list of deletions is kept here: asked for anything else (the note a
+        # restore leaves, say) this store has nothing.
+        return self.value if name == "lifecycle.deletions" else default
 
     def set_setting(self, name, value, actor=None):
+        assert name == "lifecycle.deletions", name
         self.value = value
 
 
