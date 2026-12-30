@@ -3,6 +3,13 @@
 `run_stages(events, stages, lookups=None, now=None)` is the reference for what each stage
 means: the scan path of the executor and the detection engine both call it.
 
+Limits. Inside a search (`trailgrep.searchguard.budget`, `trailgrep.searchlimits.budget`)
+every stage looks at the deadline of the search and at whether its caller has gone, before
+it starts and every `LOOK_EVERY` records, and what an aggregate keeps is charged to the
+memory budget before it is kept. Nothing is built whose size is a product of the leaves of
+one record (`dc(a, b)`, a group by two fields that hold lists): such combinations are
+walked one at a time. Outside a search the looks and the charges do nothing.
+
 Records start as events (newest first). `where`, `head`, `tail`, `sort`, `dedup` keep them
 as events; `eval`, `rex`, `lookup`, `join`, `rename` and `fields - x` give modified shallow
 copies, still events. `fields` / `table` and the transforming stages (`stats`, `timechart`,
@@ -14,7 +21,7 @@ import math
 from fractions import Fraction
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from .. import searchlimits
+from .. import searchguard, searchlimits
 from ..core.flatten import leaf_to_str
 from . import ast
 from .errors import QueryError
@@ -31,6 +38,22 @@ __all__ = ["run_stages"]
 
 Record = Dict[str, Any]
 MAX_VALUES = 100  # values(f) keeps this many distinct values
+#: How many records, or combinations of the leaves of one record, a stage reads between
+#: two looks at the deadline of the search and at whether its caller has gone.
+LOOK_EVERY = 1024
+
+
+def _runs(records: List[Record]) -> Iterable[List[Record]]:
+    """`records` in runs of `LOOK_EVERY`, with a look at the search's deadline before
+    each run: a stage that reads every record stops when the search has run out of time
+    or its caller has gone, and not when it has read them all."""
+    if len(records) <= LOOK_EVERY:
+        searchguard.check()
+        yield records
+        return
+    for start in range(0, len(records), LOOK_EVERY):
+        searchguard.check()
+        yield records[start:start + LOOK_EVERY]
 
 # --------------------------------------------------------------------------- ordering
 
@@ -144,7 +167,8 @@ class _DistinctCombinations:
     the distinct leaves of each field in one record (see `_combinations`) and walks their
     product one combination at a time. The size of that product is not bounded by the size
     of the record (three fields of 400 values are 64 million combinations), so it is never
-    built: a combination is charged before it is kept."""
+    built: a combination is charged before it is kept, and the deadline of the search is
+    looked at on the way."""
     __slots__ = ("seen",)
 
     def __init__(self) -> None:
@@ -154,10 +178,15 @@ class _DistinctCombinations:
         if not lists:
             return
         seen = self.seen
+        look = LOOK_EVERY
         for key in itertools.product(*lists):
             if key not in seen:
                 searchlimits.charge(96 + 4 * len(str(key)))
                 seen.add(key)
+            look -= 1
+            if not look:
+                searchguard.check()
+                look = LOOK_EVERY
 
     def result(self) -> Any:
         return len(self.seen)
@@ -521,42 +550,51 @@ def _aggregate(records: List[Record], producers: List[Callable[[Record], List[An
     groups: Dict[Any, List[Any]] = {}
     shown: Dict[Any, Tuple[Any, ...]] = {}
     new, inputs, feed = plan.new, plan.inputs, plan.feed
-    for record in records:
-        lists = [produce(record) for produce in producers]
-        key = []
-        for leaves in lists:
-            if len(leaves) != 1:
-                break
-            leaf = leaves[0]
-            key.append(leaf if leaf.__class__ is str else group_key(leaf))
-        else:
-            # The usual case: one leaf per grouping column.
-            key = tuple(key)
-            accumulators = groups.get(key)
-            if accumulators is None:
-                searchlimits.group(key)
-                accumulators = groups[key] = new()
-                shown[key] = tuple(leaves[0] for leaves in lists)
+    for run in _runs(records):
+        for record in run:
+            lists = [produce(record) for produce in producers]
+            key = []
+            for leaves in lists:
+                if len(leaves) != 1:
+                    break
+                leaf = leaves[0]
+                key.append(leaf if leaf.__class__ is str else group_key(leaf))
+            else:
+                # The usual case: one leaf per grouping column.
+                key = tuple(key)
+                accumulators = groups.get(key)
+                if accumulators is None:
+                    searchlimits.group(key)
+                    accumulators = groups[key] = new()
+                    shown[key] = tuple(leaves[0] for leaves in lists)
+                values, micros = inputs(record)
+                feed(accumulators, values, micros)
+                continue
+            if not all(lists):
+                continue
+            distinct = []
+            for leaves in lists:
+                seen: Dict[Any, Any] = {}
+                for leaf in leaves:
+                    seen.setdefault(group_key(leaf), leaf)
+                distinct.append(list(seen.items()))
             values, micros = inputs(record)
-            feed(accumulators, values, micros)
-            continue
-        if not all(lists):
-            continue
-        distinct = []
-        for leaves in lists:
-            seen: Dict[Any, Any] = {}
-            for leaf in leaves:
-                seen.setdefault(group_key(leaf), leaf)
-            distinct.append(list(seen.items()))
-        values, micros = inputs(record)
-        for combination in itertools.product(*distinct):
-            key = tuple(item[0] for item in combination)
-            accumulators = groups.get(key)
-            if accumulators is None:
-                searchlimits.group(key)
-                accumulators = groups[key] = new()
-                shown[key] = tuple(item[1] for item in combination)
-            feed(accumulators, values, micros)
+            # A record is fed to every combination of its leaves. Groups that are new are
+            # counted against the limit; groups that are not cost only time, and a record
+            # can hold many thousands of them: the deadline is looked at on the way.
+            look = LOOK_EVERY
+            for combination in itertools.product(*distinct):
+                key = tuple(item[0] for item in combination)
+                accumulators = groups.get(key)
+                if accumulators is None:
+                    searchlimits.group(key)
+                    accumulators = groups[key] = new()
+                    shown[key] = tuple(item[1] for item in combination)
+                feed(accumulators, values, micros)
+                look -= 1
+                if not look:
+                    searchguard.check()
+                    look = LOOK_EVERY
     return groups, shown
 
 
@@ -578,9 +616,10 @@ def _stats(stage: ast.Stats, records: List[Record], columns: Optional[List[str]]
     if not by:
         # Exactly one row, even for no input: count 0, everything else null.
         accumulators = plan.new()
-        for record in records:
-            values, micros = plan.inputs(record)
-            plan.feed(accumulators, values, micros)
+        for run in _runs(records):
+            for record in run:
+                values, micros = plan.inputs(record)
+                plan.feed(accumulators, values, micros)
         return [dict(zip(names, [acc.result() for acc in accumulators]))], names
     groups, shown = _aggregate(records, [field_leaves(field) for field in by], plan)
     rows = []
@@ -701,7 +740,8 @@ def _first_leaf(name: str) -> Callable[[Record], Any]:
 def _where(stage: ast.Where, records: List[Record], columns: Optional[List[str]],
            context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
     test, now = compile_expr(stage.expr), context.now
-    return [record for record in records if truthy(test(record, now))], columns
+    return [record for run in _runs(records) for record in run
+            if truthy(test(record, now))], columns
 
 
 def _eval(stage: ast.Eval, records: List[Record], columns: Optional[List[str]],
@@ -709,13 +749,15 @@ def _eval(stage: ast.Eval, records: List[Record], columns: Optional[List[str]],
     compute, name, now = compile_expr(stage.expr), stage.name, context.now
     if columns is None:
         out = []
-        for record in records:
-            copy = dict(record)
-            _set_path(copy, name, compute(record, now))
-            out.append(copy)
+        for run in _runs(records):
+            for record in run:
+                copy = dict(record)
+                _set_path(copy, name, compute(record, now))
+                out.append(copy)
         return out, None
-    for record in records:
-        record[name] = compute(record, now)
+    for run in _runs(records):
+        for record in run:
+            record[name] = compute(record, now)
     return records, (columns if name in columns else columns + [name])
 
 
@@ -736,6 +778,7 @@ def _sort(stage: ast.Sort, records: List[Record], columns: Optional[List[str]],
     A missing value is last either way."""
     out = list(records)
     for key in reversed(tuple(stage.keys)):
+        searchguard.check()
         value_of = _first_leaf(key.column)
         if key.descending:
             def decorated(record: Record) -> Tuple[Any, ...]:
@@ -758,11 +801,12 @@ def _dedup(stage: ast.Dedup, records: List[Record], columns: Optional[List[str]]
     getters = [_first_leaf(field) for field in stage.fields]
     seen = set()
     out = []
-    for record in records:
-        key = tuple(group_key(getter(record)) for getter in getters)
-        if key not in seen:
-            seen.add(key)
-            out.append(record)
+    for run in _runs(records):
+        for record in run:
+            key = tuple(group_key(getter(record)) for getter in getters)
+            if key not in seen:
+                seen.add(key)
+                out.append(record)
     return out, columns
 
 
@@ -777,19 +821,23 @@ def _fields(stage: ast.Fields, records: List[Record], columns: Optional[List[str
         if columns is None:
             # Dropping from events keeps them events: there is no fixed column list to keep.
             out = []
-            for record in records:
-                copy = dict(record)
-                found = [_pop_path(copy, name)[0] for name in names]
-                out.append(copy if any(found) else record)
+            for run in _runs(records):
+                for record in run:
+                    copy = dict(record)
+                    found = [_pop_path(copy, name)[0] for name in names]
+                    out.append(copy if any(found) else record)
             return out, None
-        for record in records:
-            for name in names:
-                record.pop(name, None)
+        for run in _runs(records):
+            for record in run:
+                for name in names:
+                    record.pop(name, None)
         return records, [column for column in columns if column not in names]
     if columns is None:
         getters = [(name, field_leaves(name)) for name in names]
-        return [{name: _cell(getter(record)) for name, getter in getters} for record in records], names
-    return [{name: record.get(name) for name in names} for record in records], names
+        return [{name: _cell(getter(record)) for name, getter in getters}
+                for run in _runs(records) for record in run], names
+    return [{name: record.get(name) for name in names}
+            for run in _runs(records) for record in run], names
 
 
 def _rename(stage: ast.Rename, records: List[Record], columns: Optional[List[str]],
@@ -798,20 +846,21 @@ def _rename(stage: ast.Rename, records: List[Record], columns: Optional[List[str
     if columns is None:
         readers = {old: path_leaves(old) for old, _ in pairs}
         out = []
-        for record in records:
-            copy = dict(record)
-            changed = False
-            for old, new in pairs:
-                found, value = _pop_path(copy, old)
-                if not found:
-                    # A path through an array cannot be cut out; copy its leaves instead.
-                    leaves = readers[old](copy)
-                    if not leaves:
-                        continue
-                    value = _cell(leaves)
-                _set_path(copy, new, value)
-                changed = True
-            out.append(copy if changed else record)
+        for run in _runs(records):
+            for record in run:
+                copy = dict(record)
+                changed = False
+                for old, new in pairs:
+                    found, value = _pop_path(copy, old)
+                    if not found:
+                        # A path through an array cannot be cut out; copy its leaves instead.
+                        leaves = readers[old](copy)
+                        if not leaves:
+                            continue
+                        value = _cell(leaves)
+                    _set_path(copy, new, value)
+                    changed = True
+                out.append(copy if changed else record)
         return out, None
     names = list(columns)
     for old, new in pairs:
@@ -820,8 +869,9 @@ def _rename(stage: ast.Rename, records: List[Record], columns: Optional[List[str
         if new in names:
             names.remove(new)
         names[names.index(old)] = new
-        for record in records:
-            record[new] = record.pop(old, None)
+        for run in _runs(records):
+            for record in run:
+                record[new] = record.pop(old, None)
     return records, names
 
 
@@ -833,24 +883,26 @@ def _rex(stage: ast.Rex, records: List[Record], columns: Optional[List[str]],
         raise QueryError("rex needs a named capture group such as (?P<name>...) in %r" % stage.pattern)
     leaves_of = field_leaves(stage.field)
     out = []
-    for record in records:
-        found = None
-        for leaf in leaves_of(record):
-            found = regex.search(leaf if type(leaf) is str else leaf_to_str(leaf))
-            if found is not None:
-                break
-        if found is None:
+    for run in _runs(records):
+        for record in run:
+            found = None
+            for leaf in leaves_of(record):
+                found = regex.search(leaf if type(leaf) is str else leaf_to_str(leaf))
+                if found is not None:
+                    break
+            if found is None:
+                out.append(record)
+                continue
+            captured = [(name, found.group(name)) for name in names
+                        if found.group(name) is not None]
+            if columns is None:
+                record = dict(record)
+                for name, value in captured:
+                    _set_path(record, name, value)
+            else:
+                for name, value in captured:
+                    record[name] = value
             out.append(record)
-            continue
-        captured = [(name, found.group(name)) for name in names if found.group(name) is not None]
-        if columns is None:
-            record = dict(record)
-            for name, value in captured:
-                _set_path(record, name, value)
-        else:
-            for name, value in captured:
-                record[name] = value
-        out.append(record)
     if columns is not None:
         columns = columns + [name for name in names if name not in columns]
     return out, columns
@@ -925,33 +977,35 @@ def _joined(records: List[Record], columns: Optional[List[str]], find: Callable[
     elif table_columns is not None:
         added.update((lead + column, None) for column in table_columns if column != right)
     out = []
-    for record in records:
-        value = value_of(record)
-        match = None
-        if value is not None:
-            match = find(value if type(value) is str else leaf_to_str(value))
-        if kind == "anti":
+    for run in _runs(records):
+        for record in run:
+            value = value_of(record)
+            match = None
+            if value is not None:
+                match = find(value if type(value) is str else leaf_to_str(value))
+            if kind == "anti":
+                if match is None:
+                    out.append(record)
+                continue
             if match is None:
-                out.append(record)
-            continue
-        if match is None:
-            if kind == "left":
-                out.append(record)
-            continue
-        if output:
-            pairs = [(lead + column, match.get(column)) for column in output]
-        else:
-            pairs = [(lead + column, value) for column, value in match.items() if column != right]
-        if columns is None:
-            record = dict(record)
-            for name, value in pairs:
-                _set_path(record, name, value)
-        else:
-            for name, value in pairs:
-                record[name] = value
-                if name not in added:
-                    added[name] = None
-        out.append(record)
+                if kind == "left":
+                    out.append(record)
+                continue
+            if output:
+                pairs = [(lead + column, match.get(column)) for column in output]
+            else:
+                pairs = [(lead + column, value) for column, value in match.items()
+                         if column != right]
+            if columns is None:
+                record = dict(record)
+                for name, value in pairs:
+                    _set_path(record, name, value)
+            else:
+                for name, value in pairs:
+                    record[name] = value
+                    if name not in added:
+                        added[name] = None
+            out.append(record)
     if columns is not None and kind != "anti":
         columns = columns + [name for name in added if name not in columns]
     return out, columns
@@ -1011,6 +1065,7 @@ def run_stages(events: Iterable[Record], stages: Iterable[Any],
         handler = _HANDLERS.get(type(stage))
         if handler is None:
             raise QueryError("unknown pipeline stage %r" % (stage,))
+        searchguard.check()
         records, columns = handler(stage, records, columns, context)
     result = Result()
     if columns is None:
