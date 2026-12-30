@@ -122,7 +122,7 @@ from .receipt import PENDING, VOID, voided_among, voided_has, voided_lines, void
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
-from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
+from .store import (CURRENT, DEFAULT_SEAL_SECONDS, LOOKS, META_FILE, STALE_SECONDS, Formats,
                     IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
                     uid_of)
 
@@ -1833,8 +1833,19 @@ class IndexBucket(IndexFolder):
         receipts: Dict[str, Tuple[str, int, str, int]] = {}
         saw_settings = False
         skip = len(self.prefix)
+        shown: Dict[str, int] = {}
+        twice: List[str] = []
         for info in self.bucket.list(self.prefix):
             name = info.key[skip:]
+            if name in shown:
+                # A key that is listed twice is one object, and is taken once: with
+                # the later of two times, so that nothing is removed sooner for it.
+                if shown[name] != int(info.size):
+                    twice.append(name)
+                elif name in modified:
+                    modified[name] = max(modified[name], _modified(info))
+                continue
+            shown[name] = int(info.size)
             if name == META_FILE:
                 saw_settings = True
                 # The mark of an index that was deleted is no settings (`destroy`).
@@ -1854,6 +1865,20 @@ class IndexBucket(IndexFolder):
                 # with a pending receipt on the next independent read.
                 receipts[name] = receipt_parts(name) + (int(info.size),)  # type: ignore
                 modified[name] = _modified(info)
+        if twice:
+            # One key with two sizes: the listing shows an object in two states and
+            # does not say which it is in. Whichever was taken, a segment could be
+            # read by a size it does not have, or a receipt by a state it has left.
+            # The index is listed once more, and after that nothing is concluded.
+            self._forget()
+            if recheck:
+                return self._listing(recheck=False)
+            raise EngineError(
+                "chunk engine: the listing of the index %s names %s twice, with "
+                "different sizes: it shows an object in two states and does not say "
+                "which it is in. It was listed twice; nothing was concluded from it "
+                "and nothing was changed. Run the call again."
+                % (self.name, ", ".join(sorted(set(twice))[:3])), status=503)
         if not saw_settings and (self._settings is not None or sizes or commits or receipts):
             # A concurrent directory scan (or a store with stale listings) can
             # omit index.json. A writer would interpret that as deletion and
@@ -1886,6 +1911,12 @@ class IndexBucket(IndexFolder):
                 if recheck:
                     self._forget()
                     return self._listing(recheck=False)
+                # Listed twice as a reservation and not there: it is left out, as in
+                # a folder (`IndexFolder._entries`), and its segment is one without a
+                # receipt, which the look asks about (`_gaps`). Kept as a reservation,
+                # it had its segment left out as one that is still being written, and
+                # nothing said that the answer was short.
+                del receipts[name]
                 continue
             receipts[name] = parts[:3] + (length,)
         footers.sort(reverse=True)
@@ -2501,7 +2532,10 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
-        for _ in range(8):
+        patience: Optional[Iterator[bool]] = None
+        left = LOOKS
+        while left:
+            left -= 1
             seen = self._listing(reuse=True)
             sizes = self._with_written_sizes(seen[1])
             if seen[2] is None:
@@ -2549,6 +2583,8 @@ class IndexBucket(IndexFolder):
                                              for name, size in sizes.items()),
                                  record, unread, [(entry[0], entry[1]) for entry in seen[4]],
                                  uid, strict, receipts, gated)
+            if found.record is not None:
+                self._record_read = (found.record.number, found.record.index)
             if found.lost or found.resized or found.unread:
                 # Once more before the index is called damaged, and before `repair`
                 # goes on without a segment (`IndexFolder.survey`).
@@ -2557,17 +2593,47 @@ class IndexBucket(IndexFolder):
                     suspect = mark
                     self._forget()
                     continue
-                if not go_on:
+                # Twice the same. As in a folder, what the listing lacks is asked for
+                # by its key before the listing is believed: a segment the record or
+                # a receipt names, the commit record after the one the look went by,
+                # the one this object read last when none is listed, and for `repair`
+                # the receipt that says a segment is no part of the index. What is
+                # there is listed late. The index was called damaged for it, and
+                # `repair` was the way out it was told.
+                unlisted = self._unlisted(found)
+                if go_on:
+                    # A record that is listed and cannot be read was not left out.
+                    listed = set(name for _, name in found.records)
+                    unlisted = [name for name in unlisted if name not in listed] \
+                        + self._unlisted_proofs(found)
+                elif not unlisted:
                     raise self._damaged(found)
-                # What `repair` is about to go on without is asked for by its name.
-                there = [key + SUFFIX for key in found.lost
-                         if self.bucket.exists(self.prefix + key + SUFFIX)]
-                if there:
-                    raise EngineError(
-                        "chunk engine: the listing of the index %s does not name %d of the "
-                        "segments that are stored in it (%s). Nothing was changed. Run "
-                        "the command again when the store lists what it holds"
-                        % (self.name, len(there), ", ".join(there[:3])))
+                if unlisted or self._record_unknown(found):
+                    # Listed again for as long as a writer looks for its reservation,
+                    # and that is not one of the LOOKS.
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if next(patience, False):
+                        left += 1
+                        self._forget()
+                        continue
+                    if unlisted:
+                        raise self._listed_late(unlisted)
+            if found.unacked:
+                # What a folder does with such a look (`IndexFolder.survey`), with the
+                # objects asked for by their keys. Without it, a look that a commit
+                # crossed came back with a published segment as one nobody published,
+                # and `missing_receipt` took the new record for proof that the segment
+                # was published after the look: a search answered without acknowledged
+                # events and called its answer exact.
+                gaps = self._gaps(found)
+                if gaps is not None:
+                    found.unacked = gaps
+                elif left:
+                    self._forget()
+                    continue
+                else:
+                    found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
@@ -2599,6 +2665,24 @@ class IndexBucket(IndexFolder):
         """`IndexFolder._has`: the object is asked for by its key."""
         return self.bucket.exists(self.prefix + name)
 
+    def _there(self, segment: Segment) -> bool:
+        """`IndexFolder._there`: the object is asked for by its key."""
+        return self.bucket.exists(segment.remote.key)
+
+    def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
+        """`IndexFolder._listed_late`, in the words of a store."""
+        from . import store as folders        # the time as it is set now
+        return EngineError(
+            "chunk engine: the listing of the index %s does not name %d of the objects "
+            "that are stored in it (%s), %s seconds after they were first looked for. A "
+            "search would answer without events, so it is not run, and nothing was "
+            "changed. Run the call again when the store lists what it holds, or allow "
+            "more time with %s"
+            % (self.name, len(unlisted), ", ".join(unlisted[:folders.UNLISTED_NAMED])
+               + (" and %d more" % (len(unlisted) - folders.UNLISTED_NAMED)
+                  if len(unlisted) > folders.UNLISTED_NAMED else ""),
+               folders.RECEIPT_WAIT_SECONDS, folders.RECEIPT_WAIT_VARIABLE))
+
     def read_view(self) -> Survey:
         # Reopening just the listed commit is not enough: it can be retired
         # between the guards and the aggregation, or between two pages.
@@ -2610,8 +2694,11 @@ class IndexBucket(IndexFolder):
         return view.surveys[self.group]
 
     def checked_view(self) -> Tuple[Survey, List[Segment]]:
-        """`IndexFolder.checked_view` in a bucket: the look as it is. Whether the
-        store left the receipt of a segment out of its listing is not asked here."""
+        """`IndexFolder.checked_view` in a bucket: the look as it is. The receipt a
+        listing left out is asked for by its key in the look itself (`_asked`), and
+        a look that a commit crossed is taken again or says that it is not sure
+        (`survey`). A segment that got its receipt after the look had asked for it
+        was published after this verification began, and is not waited for."""
         return self.read_view(), []
 
     def missing_receipt(self, segment: Segment) -> bool:
@@ -2739,6 +2826,11 @@ class IndexBucket(IndexFolder):
             self._forget()
             commits = self._listing()[4]
             if commits and commits[-1][0] >= record.number:
+                return False
+            # And the name is asked for by itself: a listing can show a record late,
+            # and the record of another writer was then written over. What it named
+            # was part of nothing from there on.
+            if self.bucket.exists(key):
                 return False
             try:
                 self.bucket.put(key, data)

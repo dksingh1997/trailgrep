@@ -39,6 +39,9 @@ alr_01makdmrz0qewdxfdpvbtphkn7  2026-12-24T07:01:00Z  high      open    aws.cons
 trailgrep alerts list --since -7d --severity high --severity critical --status open
 ```
 
+When more alerts match than `--limit` lists, a note on standard error says so, and the
+object of `--json` has `"more": true`.
+
 For a script, `--json` prints the alerts as an object with `items`. A job that pages
 someone when a critical alert is open can test whether `items` is empty.
 
@@ -114,7 +117,8 @@ description  -
 ```
 
 `cases list --status` takes `open`, `in_progress` or `resolved` and can be repeated.
-`--limit N` sets the most cases to list (default 100).
+`--limit N` sets the most cases to list (default 100). When there are more, a note on
+standard error says so, and the object of `--json` has `"more": true`.
 
 `cases metrics` prints the figures of a period: how many cases were opened and resolved,
 how many are open now, and how long resolving took. The period defaults to the last 30

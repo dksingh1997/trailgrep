@@ -205,9 +205,10 @@ What the engine does about it:
   process that is shown no commit record and has read none has no name to ask
   for: it lists the folder again for that time before it believes the listing.
 - **`trailgrep engine verify` does not pass what it did not count.** A segment
-  whose receipt is there and not listed is left out of a look. The command looks
-  again for the same time, and reports a segment that is still left out as
-  unresolved, with status 1.
+  whose receipt is there and not listed is counted: the look asks for the receipt
+  by its name, as an entry below says. A segment that got its receipt while the
+  folder was listed is left out of that look. The command looks again for the same
+  time, and reports a segment that is still left out as unresolved, with status 1.
 - **A commit record that is in place counts as written.** A commit record and the
   reservation of a receipt are written to a temporary file and linked into place.
   A temporary file that cannot be removed afterwards is left for the next sweep, and
@@ -362,11 +363,76 @@ What the engine does about it:
 The last four hold for an index in a bucket as well, whose listing can show an
 object late or as it was a moment before: there the receipt, the commit record and
 the size of a segment its writer has just stored are asked for by their keys or
-known from the write.
+known from the write. The listing of a bucket gives a size with every key. A key
+that is listed twice with the same size is one object. With two sizes the listing
+shows the object as it is and as it was, and does not say which is which: neither
+is taken. The index is listed once more, and when the second listing does the same
+the call fails with `names ... twice, with different sizes` and changes nothing. A
+search, a merge, a deletion and `trailgrep engine verify` end that way; an ingest
+whose events were stored before the listing went wrong says that it could not
+find out what became of them. Until 30 December 2026 the size that came last was
+taken: a segment was read by a size it does not have, and the search failed with
+`gave ... bytes` although the next listing was right. A key that is listed twice
+with one size and two times is one object as well, as old as the later time says:
+nothing that is removed by its age is removed sooner for the earlier one.
+
+After its listing, the look at an index in a bucket does what the look at an index
+in a folder does, with the objects asked for by their keys:
+
+- **A segment that the listing does not show is asked for before the index is
+  called damaged.** So is the commit record after the one the look went by, and,
+  when no commit record is listed, the one this engine read last and the 16 after
+  it. When one of them is there, the listing is behind: the index is listed again
+  with the same pauses for the same time, and after that the call fails with `the
+  listing of the index ... does not name ... of the objects that are stored in it`
+  and names them. When none is there the index is damaged, and the call says so
+  after its second listing. Until 30 December 2026 two listings that agreed were
+  believed: a search failed with `the index ... is damaged` and named `trailgrep
+  engine repair` as the way out, with every object in its place.
+- **A look that a commit crossed is taken again.** A commit names the segments of
+  new events in its record and then removes their receipts. A look that listed the
+  index before the commit and asked for a receipt after it holds a published
+  segment as one without a receipt. So for a segment without a receipt the look
+  asks whether the commit record it went by is still the newest: for the record
+  after it, and for that record itself, by their keys. When it is not, the look is
+  taken again, eight times at most. The last look says that it is not sure: a
+  search by it answers with `"partial": true` and a total that is not exact,
+  `trailgrep engine verify` reports the segment as unresolved, `trailgrep engine
+  repair` stops, names the commit record that is not listed and changes nothing,
+  and a sweep removes no segment as abandoned. Until 30 December 2026 only a
+  folder did this. In a bucket, when the listing of the searching machine left out
+  the receipt of a segment and another machine named that segment in a commit
+  record during the look, the search answered without the events of the segment,
+  which had been stored and acknowledged before it began, and called the answer
+  exact; `trailgrep engine verify` counted the index without them and said ok; and
+  `trailgrep engine repair --unacknowledged drop`, with the newest commit record
+  not listed, removed a segment that record names.
+- **A reservation that is listed and not there is not taken at its word.** A
+  receipt that the listing shows as a reservation is read by its key. When it is
+  not there, a commit took it: the index is listed once more, and a receipt that
+  is still listed and still not there is left out, so that its segment is asked
+  about as one without a receipt. Before, it was kept as a reservation, and the
+  segment was left out of the answer as one that is still being written.
+- **`trailgrep engine repair` asks as it does in a folder.** Before it goes on
+  without a segment, before it takes or removes segments without a receipt, and,
+  without a commit record, before it keeps a segment whose cancellation the listing
+  may have left out. Until 30 December 2026 `--without-record` took such a
+  cancelled batch into the index beside the batch that was sent again in its place.
+- **A commit record is not written over.** On a store that cannot write an object
+  only when none is there (none of the built-in ones), the writer of a commit
+  record looked at a listing for a record with its number and then wrote. A listing
+  that did not show the record of another machine yet had that record written
+  over, and what only it named was part of nothing. Now the name of the record is
+  asked for by itself as well, which is still a check and not a guarantee.
+
+`trailgrep engine verify` does not look again in a bucket for a segment that got
+its receipt while the index was listed: that segment was published after the
+command began.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two, for the
-folder of an index that is listed again, for the two commands and for the look a
-commit record is written from, from 0 to 60 seconds. With `0` a writer looks once,
+folder of an index that is listed again, for the two commands, for the look a
+commit record is written from and for a bucket that is listed again, from 0 to 60
+seconds. With `0` a writer looks once,
 a look at the index is taken twice, which is what they did before, a folder is
 asked for three times and no longer, and a commit record is written from the first
 look that holds what its writer knows or not at all.
@@ -377,8 +443,8 @@ index that had lost nothing. With the newest commit record left out,
 `--unacknowledged drop` removed the segments that record names. `trailgrep engine
 verify` counted an index without a segment whose receipt was left out, and said ok.
 These were found by tests that hide the files from the listing, and were not seen
-to happen. A search leaves such a segment out in the same way and does not say so:
-that is not changed here, and is listed under "Limits" at the end of this page.
+to happen. A search left such a segment out in the same way and did not say so,
+until a look began to ask for the receipt by its name.
 
 `TRAILGREP_CHUNK_SETTINGS_LOOKS` sets how many times the settings are asked for,
 from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PAUSE`
@@ -1662,13 +1728,18 @@ printed `No indexes to verify.` for such a copy, with status 0.
   whose writer was stopped before its receipt cannot be told from one the lost
   record named, and when its events were sent again they are there twice.
   Trailgrep keeps no copy of the commit record; a bucket with versioning does.
-- **A search does not notice a receipt that its folder does not list.** In a
-  folder that lists its files late (see "Where the folder can be" above), a
-  segment whose receipt is there and not listed is left out of a search, and the
-  answer does not say so. `trailgrep engine verify` reports it. `trailgrep engine
-  repair --without-record` cannot ask for a commit record by its name when the
-  process has read none: it lists the folder again for
+- **`trailgrep engine repair --without-record` cannot ask for a commit record by
+  its name when the process has read none.** In a folder or a bucket that lists
+  late (see "Where the folder can be" above) it lists the index again for
   `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` and then goes by what is listed.
+- **A listing that is behind as a whole is not noticed.** What the engine asks for
+  by its name is what a listing contradicts: a receipt for a segment that has
+  none, a segment a receipt names, the commit record after the one that is listed.
+  A listing that shows an index exactly as it was a moment ago, without a segment
+  and its receipt that were stored since, contradicts nothing, and a search by it
+  answers without those events. Amazon S3, Google Cloud Storage and Azure Blob
+  Storage document that a listing shows what was written before it; a store of
+  another make that speaks the S3 protocol may not.
 - **A deletion that stopped is on record in the engine only.** Its task says
   `"state": "started"` in the settings of the index, which means that none or all of
   its events are gone. The engine does not run it again by itself. A deletion made

@@ -244,8 +244,65 @@ prefixes differ. `trailgrep restore <file> --check` prints the same warning with
 writing anything, and adds that a restore refuses the backup in that environment. A
 backup made before the prefix was recorded is restored without this check.
 
-A backup from an older Trailgrep is accepted. The server brings its schema up to date
-when it starts; see [Upgrading](upgrading.md).
+A backup from an older Trailgrep is accepted. The command brings the store
+(`trailgrep.db`) to the schema of this build, because it writes a note into it (the
+next section); the server does the same for the other databases when it starts. See
+[Upgrading](upgrading.md).
+
+### The note a restore leaves
+
+A restored store is older than what is around it. The events stayed in the search
+engine, the keys you handed out stayed with their holders and the buffers of pushed
+events stayed on the disk, and all of them went on after the backup was written. So
+the command writes a note into the store it restores, before the store gets its place
+in the data directory. A server never opens a restored store that has no note.
+
+The note is the setting `server.restored`:
+
+```bash
+curl http://127.0.0.1:8280/v1/settings/server.restored -H "Authorization: Bearer $API_KEY"
+```
+
+```json
+{
+  "name": "server.restored",
+  "value": {
+    "restored_at": "2026-12-24T11:00:00.000000Z",
+    "backup_made_at": "2026-12-24T10:00:00Z",
+    "backup": "trailgrep-backup.tar.gz",
+    "by": "operator@example.com",
+    "open": ["holds", "retention", "deletions", "audit", "credentials", "buffers"],
+    "settled": []
+  },
+  "version": 1,
+  "updated_at": "2026-12-24T11:00:00.000000Z"
+}
+```
+
+`by` is the account that ran the command, as its environment names it: `SUDO_USER`
+when the command ran under `sudo`, otherwise `LOGNAME` or `USER`. `open` names the
+parts of the server that still have to compare the restored store with what happened
+since the backup:
+
+| Part | What it compares the store with |
+|---|---|
+| `holds` | Legal holds placed or released since the backup |
+| `retention` | Retention periods changed since the backup |
+| `deletions` | Deletions the backup lists as pending |
+| `audit` | Audit events the backup still had to write to the audit log |
+| `credentials` | Keys, sessions and users revoked, ended or deleted since the backup |
+| `buffers` | Accepted events in push buffers that the restored databases do not name |
+
+A part that has done its work goes from `open` to `settled`, with the time. Until the
+last one has, `GET /v1/health` lists a warning of the kind `restore_unsettled` that
+names the open parts; see [Health](health.md). The setting can be read like any other.
+It cannot be written or deleted: `PUT` and `DELETE` answer 400, so that nobody ends the
+wait of a part by hand. `trailgrep restore --json` prints the note it left as `note`.
+
+A data directory that was restored with a release from before this note has none.
+Nothing waits on such a store and health says nothing: the server cannot tell it from
+one that was never restored. If no server was started on it yet, restore it again with
+this release.
 
 ## What holds state
 
@@ -313,7 +370,8 @@ backup is the only copy.
    start or runs without its state file (`services.failed`, `services.impaired`), or
    stored secrets that the secret key of step 3 cannot read
    (`store.secrets_unreadable`). `trailgrep doctor` fails on the same faults.
-5. Check `GET /v1/health`.
+5. Check `GET /v1/health`. Under `lifecycle.items` it names the parts that have not
+   settled since the restore (`restore_unsettled`), until the last one has.
 
 What to expect afterwards:
 
