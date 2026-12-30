@@ -718,8 +718,14 @@ How a job runs depends on the query:
 
 | Query | How it runs | Progress | Cancel |
 |---|---|---|---|
-| Only a filter | Over up to 16 slices of the time range, newest first | The share of the range read so far. You can read the rows found so far while it runs | Stops at the next slice |
-| With stages, `let` or a subquery | As one query | 0 until it returns, then 1 | The result is discarded when the query returns |
+| Only a filter | Over up to 16 slices of the time range, newest first | The share of the range read so far. You can read the rows found so far while it runs | The search of the slice in hand stops, and no further slice is read |
+| With stages, `let` or a subquery | As one query | 0 until it returns, then 1 | The search stops and what it had found is discarded |
+
+A cancel reaches the search that is running. A search checks between the pieces of work
+it does (the built-in engine between the chunks it reads, and every engine between two
+pages of events) whether it should go on, and a search of a cancelled job stops at its
+next check. The same happens when the job is removed and when the server stops. The job
+is then listed as `cancelled`, not as `failed`.
 
 What to know before you rely on jobs:
 

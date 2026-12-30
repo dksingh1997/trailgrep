@@ -11,10 +11,15 @@ reported as `failed` with the code `job_lost`.
 Status: `queued` -> `running` -> `done`, `failed` or `cancelled`.
 
 Progress. A query that is only a filter is run over slices of its time range, newest
-first, so `progress` is the share of the range read so far, the rows found so far can be
-paged while it runs, and a cancel stops it at the next slice. Any other query (stages,
-`let`, subqueries) cannot be cut up: it is one call, `progress` goes from 0 to 1 when it
-returns, and a cancel discards its result when it does.
+first, so `progress` is the share of the range read so far and the rows found so far can
+be paged while it runs. Any other query (stages, `let`, subqueries) cannot be cut up: it
+is one call, and `progress` goes from 0 to 1 when it returns.
+
+Cancelling. Every query a worker runs is run inside a search budget
+(`trailgrep.searchguard`) that carries the job's cancel signal. A search asks that budget
+between the pieces of work it does, so the search of a job that was cancelled or removed,
+or whose server is stopping, ends at its next check: it does not read on to throw the
+result away. The job is then `cancelled`, not `failed`.
 
 Ownership. A job belongs to the principal that created it (the API key, or the user's
 sessions). Anyone else gets "no such job", whatever their role.
@@ -45,6 +50,7 @@ import threading
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
+from .. import searchguard
 from ..engine import EngineError
 from ..query import QueryError
 from ..query.result import new_meta
@@ -65,6 +71,10 @@ MIN_SLICE_SECONDS = 60
 #: The server setting `query_jobs_max_per_owner` when the app has none.
 MAX_ACTIVE_PER_OWNER = 10
 SWEEP_SECONDS = 60
+#: A job has no deadline of its own: the server gives each query a job runs the deadline
+#: every search has. The budget a worker opens only carries the job's cancel signal to
+#: the running search, and a budget needs a time: this one, which no search reaches.
+NO_DEADLINE = 366 * 86400.0
 FULL_NOTE = ("Only the first %d %s are kept; narrow the time range, add a filter or raise "
              "`limit`.")
 _GAP = "part of the time range matched more events than one query may return"
@@ -401,13 +411,24 @@ class JobManager(object):
                     job_id, type(err).__name__, err, traceback.format_exc()))
                 error = {"code": "internal_error",
                          "message": "Something went wrong on the server. The error was logged."}
-        if error is not None:
+        if run.cancel.is_set():
+            # Cancelled, removed, or the server is stopping. Whoever set the signal wrote
+            # the final state, or leaves the job to be found lost. The signal is what
+            # ended the search, with "cancelled": that is not a failure of the job.
+            run.drop()
+        elif error is not None:
             run.drop()
             self._end(job_id, "failed", error)
-        elif run.cancel.is_set():
-            run.drop()  # `cancel` already wrote the final state
         else:
             self._end(job_id, "done", None, rows=len(run.rows), more=bool(run.meta.get("more")))
+
+    def _ask(self, run: _Run, text: str, start: Optional[int], end: Optional[int], limit: int,
+             options: Dict[str, Any]) -> Any:
+        """One query as the job's owner, which stops at its next check once the job's
+        cancel signal is set. A budget inside this one (the server opens one for every
+        query) keeps the signal and adds its own deadline."""
+        with searchguard.budget(NO_DEADLINE, run.cancel.is_set):
+            return self.app.query(run.principal, text, start, end, limit=limit, **options)
 
     def _run_query(self, job_id: str, run: _Run, job: Dict[str, Any]) -> None:
         from ..query import parse
@@ -416,7 +437,7 @@ class JobManager(object):
         if job.get("max_scan") is not None:
             options["max_scan"] = job["max_scan"]
         if not can_slice(parse(text), text) or start is None or end is None:
-            result = self.app.query(run.principal, text, start, end, limit=limit, **options)
+            result = self._ask(run, text, start, end, limit, options)
             meta = dict(new_meta(), **(result.meta or {}))
             meta["notes"] = list(meta.get("notes") or [])
             if result.columns is not None:
@@ -442,7 +463,7 @@ class JobManager(object):
             if run.cancel.is_set():
                 return
             wanted = limit - len(run.rows)
-            result = self.app.query(run.principal, text, lower, upper, limit=wanted, **options)
+            result = self._ask(run, text, lower, upper, wanted, options)
             got = len(result.events or [])
             run.rows.extend((result.events or [])[:wanted])
             found = result.meta or {}
@@ -461,7 +482,7 @@ class JobManager(object):
             if full:
                 if not beyond and lower > start:
                     # Full before the start of the range: is anything left? One count says.
-                    rest = self.app.query(run.principal, text, start, lower, limit=0, **options)
+                    rest = self._ask(run, text, start, lower, 0, options)
                     left = rest.meta or {}
                     beyond = bool(left.get("more"))
                     for name in ("engine_queries", "engine_ms", "total_ms"):

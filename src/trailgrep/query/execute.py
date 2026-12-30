@@ -106,6 +106,7 @@ import time
 import types
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .. import searchguard
 from ..core.flatten import LONG_FIELD, leaf_to_str
 from ..core.timeutil import TimeError, epoch_seconds, parse_duration, parse_rfc3339
 from ..engine import (DEFAULT_PROFILE, INDEX_PREFIX, PROFILES, EngineError, one_view,
@@ -302,6 +303,9 @@ class _Context(object):
 
     def search(self, indexes: List[str], body: Dict[str, Any], start: Optional[int],
                end: Optional[int]) -> Dict[str, Any]:
+        # Between two reads of the engine a search that was cancelled, or that is past
+        # its deadline, stops, whatever the engine: not every engine asks for itself.
+        searchguard.check()
         began = time.monotonic()
         self.engine_queries += 1
         try:
