@@ -1,7 +1,7 @@
 """`backup` and `restore`: a copy of the state in the data directory, and back."""
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .. import output
 from ..context import Context, engine_index_prefix
@@ -137,6 +137,17 @@ def _show_backup(ctx: Context, target: str, manifest: Dict[str, Any]) -> None:
     ctx.emit(shown, "\n".join(lines))
 
 
+def _operator(ctx: Context) -> Optional[str]:
+    """Who runs the command, for the note a restore leaves in the store: the account
+    the environment of the command names, the one behind `sudo` first. None when it
+    names none."""
+    for name in ("SUDO_USER", "LOGNAME", "USER", "USERNAME"):
+        value = str(ctx.env.get(name) or "").strip()
+        if value:
+            return value
+    return None
+
+
 def restore_run(ctx: Context) -> int:
     from trailgrep.server import backup as engine
     _local(ctx, "`trailgrep restore`")
@@ -166,7 +177,8 @@ def restore_run(ctx: Context) -> int:
             ctx.emit(shown, "\n".join(lines))
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
-                               now=ctx.now, index_prefix=engine_index_prefix())
+                               now=ctx.now, index_prefix=engine_index_prefix(),
+                               by=_operator(ctx))
     except engine.BackupError as err:
         raise CliError(str(err))
     lines = ["Restored %d database%s into %s from a backup written %s." % (

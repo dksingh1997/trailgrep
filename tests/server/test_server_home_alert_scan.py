@@ -75,3 +75,36 @@ def test_exactly_as_many_alerts_as_home_reads_is_whole(app, admin, monkeypatch):
     seen = admin.get("/v1/home").json_body()
     assert seen["alerts"]["total_14d"] == 23 and seen["alerts"]["truncated"] is False
     assert entities(app)["truncated"] is False
+
+
+def named(number, user, address):
+    """An alert that names a user and an address."""
+    made = alert(number)
+    made["entities"] = [{"kind": "user", "value": user}, {"kind": "ip", "value": address}]
+    return made
+
+
+def test_the_top_entities_count_the_alerts_home_reads_and_no_others(app, admin, monkeypatch):
+    """Three alerts name zed, and twenty newer ones name ada. Home reads the newest
+    first. With room for twenty it counts ada's twenty and none of zed's, and says that
+    it stopped; with room for one more, one of zed's; with room for all, all three."""
+    app.services["detect"] = object()
+    for number in range(23):
+        old = number < 3
+        app.store.create("alerts", named(number, "zed" if old else "ada",
+                                         "198.51.100.7" if old else "203.0.113.9"))
+    ada, zed = {"value": "ada", "alerts": 20}, {"value": "zed", "alerts": 3}
+    monkeypatch.setattr(home, "ALERT_SCAN", 20)
+    found = entities(app)
+    assert found["users"] == [ada] and found["truncated"] is True
+    assert found["ips"] == [{"value": "203.0.113.9", "alerts": 20}]
+    monkeypatch.setattr(home, "ALERT_SCAN", 21)
+    found = entities(app)
+    assert found["users"] == [ada, {"value": "zed", "alerts": 1}] and found["truncated"] is True
+    monkeypatch.setattr(home, "ALERT_SCAN", 23)
+    found = entities(app)
+    assert found["users"] == [ada, zed] and found["truncated"] is False
+    assert found["ips"] == [{"value": "203.0.113.9", "alerts": 20},
+                            {"value": "198.51.100.7", "alerts": 3}]
+    # the panel of the Home page is the same read
+    assert admin.get("/v1/home").json_body()["alerts"]["total_14d"] == 23
