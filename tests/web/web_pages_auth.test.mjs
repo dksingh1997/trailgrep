@@ -101,6 +101,13 @@ test("a refused sign-in is explained in the server's terms", () => {
   assert.equal(login.signInProblem(null), null);
 });
 
+test("the right password of an account that is held since a restore is not called wrong", () => {
+  // 401 `credentials_held`: the server's sentence says why and what ends it.
+  const held = "This account is held. The workspace was restored from a backup made 2026-12-24T07:14:21Z, and an administrator has to release it.";
+  assert.equal(login.signInProblem(fail(held, { code: "credentials_held", status: 401 })), held);
+  assert.match(login.signInProblem(fail("", { code: "credentials_held", status: 401 })), /held since the workspace was restored from a backup\. Ask an administrator/);
+});
+
 test("wrong credentials, a locked account, a server problem and a workspace that is not set up", async () => {
   let mode = "wrong";
   const s = await open(login, {
