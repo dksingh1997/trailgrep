@@ -9,10 +9,12 @@ left, and forty titles have it.
 
 These tests ask real questions of the index built from the real `docs/site`. A table names
 the page a reader wants for each question: it must be the first result, or, where two pages
-answer equally well, one of the two that the table names. The questions are then asked in
-other words, every page is asked for by its own title, and the search is given queries that
-are empty, endless or full of markup. The tests run the real script under node and are
-skipped where node is not installed."""
+answer equally well, one of the two that the table names. Every page of the site has a
+question in the table, so a page that cannot be found by its own subject fails here. The
+questions are then asked in other words and with their words in another order, which must
+change nothing; every page is asked for by its own title; and the search is given queries
+that are empty, endless or full of markup. The tests run the real script under node and
+are skipped where node is not installed."""
 
 import json
 import os
@@ -97,7 +99,6 @@ FIRST = [
     ("what is the detection engine", "docs/overview/detection-engine/"),
     ("what is a threat model", "docs/operations/threat-model/"),
     ("how do I ingest cloudtrail logs", "docs/ingestion/sources/aws-cloudtrail/"),
-    ("how do I delete old data", "docs/operations/retention-and-deletion/"),
     ("how do I rotate an api key", "docs/admin/api-keys/"),
     ("how do I set up single sign-on", "docs/admin/sso/"),
     ("send logs from okta", "docs/ingestion/sources/okta-system/"),
@@ -115,11 +116,9 @@ FIRST = [
     ("how do I deploy with terraform", "docs/getting-started/aws-terraform/"),
     ("how do I use the python sdk", "docs/sdk/"),
     ("how do I connect my first source", "docs/getting-started/first-source/"),
-    ("how do I write a compliance pack", "docs/compliance/packs/"),
     ("how do I tune a noisy rule", "docs/detections/tuning-and-exceptions/"),
     ("how do I move to another search engine", "docs/operations/move-engines/"),
     ("how do I run on several machines", "docs/operations/several-machines/"),
-    ("how are users and roles managed", "docs/admin/roles-and-permissions/"),
     ("why are queries fast", "docs/overview/fast-queries/"),
     ("what happens when a writer crashes", "docs/operations/several-machines/"),
     ("which metrics should I alert on", "docs/operations/metrics/"),
@@ -173,13 +172,10 @@ FIRST = [
     ("incident response", "docs/use-cases/incident-response/"),
     # Asked after the ranking was changed, to see what it still got wrong.
     ("sizing", "docs/getting-started/sizing/"),
-    ("what is a rule pack", "docs/detections/rule-packs/"),
-    ("how do I open a case", "docs/triage/cases/"),
     ("how do I share a dashboard", "docs/dashboards/sharing/"),
     ("playbook actions", "docs/respond/actions/"),
     ("what is the _audit index", "docs/system-indexes/audit/"),
     ("how do I validate my install", "docs/getting-started/validate/"),
-    ("how do I load demo data", "docs/getting-started/demo-data/"),
     ("first seen rules", "docs/detections/first-seen-rules/"),
     ("how do I deduplicate alerts", "docs/detections/deduplication/"),
     ("attack coverage", "docs/detections/attack-coverage/"),
@@ -190,7 +186,6 @@ FIRST = [
     ("how do I plan capacity", "docs/operations/capacity-planning/"),
     ("how do I write a plugin", "docs/operations/plugins/"),
     ("what is the mcp server", "docs/ai/mcp/"),
-    ("ai analyst", "docs/ai/ai-analyst/"),
     ("how do I create a service account", "docs/admin/service-accounts/"),
     ("how do I store secrets", "docs/admin/secrets/"),
     ("what is data scope", "docs/admin/data-scope/"),
@@ -232,6 +227,309 @@ FIRST = [
     ("subqueries", "docs/query/joins/"),
 ]
 
+# The third table: one question for every page that the tables above do not name, the one a
+# reader would type for it, taken from its title. With it every page of the site is the
+# answer to a question, or one of the two answers, so a page that cannot be found by its own
+# subject fails a test, and a new page needs a row here before the count of pages passes.
+PAGES = [
+    ("how do I ingest Amazon GuardDuty findings", "docs/ingestion/sources/aws-guardduty/"),
+    ("how do I ingest AWS Aurora and RDS audit logs", "docs/ingestion/sources/aws-rdsaudit/"),
+    ("how do I ingest AWS CloudWatch Logs", "docs/ingestion/sources/aws-cloudwatch/"),
+    ("how do I ingest AWS Config logs", "docs/ingestion/sources/aws-config/"),
+    ("how do I ingest AWS ECS container logs", "docs/ingestion/sources/aws-ecs/"),
+    ("how do I ingest AWS EKS audit logs", "docs/ingestion/sources/aws-eksaudit/"),
+    ("how do I ingest AWS Lambda logs", "docs/ingestion/sources/aws-lambda/"),
+    ("how do I ingest AWS S3 server access logs", "docs/ingestion/sources/aws-s3access/"),
+    ("how do I ingest AWS Security Hub findings", "docs/ingestion/sources/aws-securityhub/"),
+    ("how do I ingest Azure Activity Log", "docs/ingestion/sources/azure-activity/"),
+    ("how do I ingest Google Cloud audit logs", "docs/ingestion/sources/gcp-audit/"),
+    ("how do I ingest Kubernetes audit log", "docs/ingestion/sources/k8s-audit/"),
+    ("how do I ingest Lacework alerts", "docs/ingestion/sources/lacework-alerts/"),
+    ("how do I ingest Lacework audit logs", "docs/ingestion/sources/lacework-audit/"),
+    ("how do I ingest Wiz audit log", "docs/ingestion/sources/wiz-audit/"),
+    ("how do I ingest Wiz issues", "docs/ingestion/sources/wiz-issues/"),
+    ("how do I ingest 1Password events", "docs/ingestion/sources/1password-events/"),
+    ("how do I ingest Auth0 logs", "docs/ingestion/sources/auth0-logs/"),
+    ("how do I ingest Cisco Duo administrator activity", "docs/ingestion/sources/duo-admin/"),
+    ("how do I ingest Cisco Duo authentication logs", "docs/ingestion/sources/duo-auth/"),
+    ("how do I ingest Google Workspace activity", "docs/ingestion/sources/google-workspace/"),
+    ("how do I ingest Google Workspace Alert Center", "docs/ingestion/sources/google-alerts/"),
+    ("how do I ingest Microsoft Entra ID audit logs", "docs/ingestion/sources/entra-audit/"),
+    ("how do I ingest Microsoft Entra ID sign-in logs", "docs/ingestion/sources/entra-signin/"),
+    ("how do I ingest Microsoft Entra ID sign-in logs storage export",
+     "docs/ingestion/sources/azure-signin/"),
+    ("how do I ingest Teleport audit events", "docs/ingestion/sources/teleport-audit/"),
+    ("how do I ingest GitHub audit log", "docs/ingestion/sources/github-audit/"),
+    ("how do I ingest GitLab audit events", "docs/ingestion/sources/gitlab-audit/"),
+    ("how do I ingest CrowdStrike Falcon Data Replicator",
+     "docs/ingestion/sources/crowdstrike-fdr/"),
+    ("how do I ingest CrowdStrike Falcon Event Streams",
+     "docs/ingestion/sources/crowdstrike-events/"),
+    ("how do I ingest Falco alerts", "docs/ingestion/sources/falco-alerts/"),
+    ("how do I ingest Jamf audit events", "docs/ingestion/sources/jamf-audit/"),
+    ("how do I ingest Jamf Pro computer inventory", "docs/ingestion/sources/jamf-inventory/"),
+    ("how do I ingest Linux auditd", "docs/ingestion/sources/linux-auditd/"),
+    ("how do I ingest Microsoft Defender Antivirus events",
+     "docs/ingestion/sources/windows-defender/"),
+    ("how do I ingest osquery results", "docs/ingestion/sources/osquery-results/"),
+    ("how do I ingest OSSEC alerts", "docs/ingestion/sources/ossec-alerts/"),
+    ("how do I ingest SentinelOne activities", "docs/ingestion/sources/sentinelone-activities/"),
+    ("how do I ingest SentinelOne threats", "docs/ingestion/sources/sentinelone-threats/"),
+    ("how do I ingest Sophos Central alerts", "docs/ingestion/sources/sophos-alerts/"),
+    ("how do I ingest Sophos Central events", "docs/ingestion/sources/sophos-events/"),
+    ("how do I ingest Syslog RFC 3164 logs", "docs/ingestion/sources/syslog-rfc3164/"),
+    ("how do I ingest Syslog RFC 5424 logs", "docs/ingestion/sources/syslog-rfc5424/"),
+    ("how do I ingest Wazuh alerts", "docs/ingestion/sources/wazuh-alerts/"),
+    ("how do I ingest Windows Security event log", "docs/ingestion/sources/windows-security/"),
+    ("how do I ingest Windows Sysmon logs", "docs/ingestion/sources/windows-sysmon/"),
+    ("how do I ingest Amazon Route 53 Resolver query logs",
+     "docs/ingestion/sources/aws-route53resolver/"),
+    ("how do I ingest Apache HTTP Server access logs", "docs/ingestion/sources/apache-access/"),
+    ("how do I ingest AWS Application Load Balancer access logs",
+     "docs/ingestion/sources/aws-alb/"),
+    ("how do I ingest AWS CloudFront access logs", "docs/ingestion/sources/aws-cloudfront/"),
+    ("how do I ingest AWS Transit Gateway Flow Logs", "docs/ingestion/sources/aws-tgwflow/"),
+    ("how do I ingest AWS VPC Flow Logs", "docs/ingestion/sources/aws-vpcflow/"),
+    ("how do I ingest AWS WAF logs", "docs/ingestion/sources/aws-waf/"),
+    ("how do I ingest Cloudflare DNS logs", "docs/ingestion/sources/cloudflare-dns/"),
+    ("how do I ingest Cloudflare HTTP requests", "docs/ingestion/sources/cloudflare-http/"),
+    ("how do I ingest Fastly request logs", "docs/ingestion/sources/fastly-http/"),
+    ("how do I ingest Google Cloud VPC Flow Logs", "docs/ingestion/sources/gcp-vpcflow/"),
+    ("how do I ingest nginx access logs", "docs/ingestion/sources/nginx-access/"),
+    ("how do I ingest Suricata EVE", "docs/ingestion/sources/suricata-eve/"),
+    ("how do I ingest Tailscale configuration audit logs",
+     "docs/ingestion/sources/tailscale-audit/"),
+    ("how do I ingest Tailscale network flow logs", "docs/ingestion/sources/tailscale-network/"),
+    ("how do I ingest Zeek connection log", "docs/ingestion/sources/zeek-conn/"),
+    ("how do I ingest Zeek DNS log", "docs/ingestion/sources/zeek-dns/"),
+    ("how do I ingest Zeek HTTP log", "docs/ingestion/sources/zeek-http/"),
+    ("how do I ingest Zeek notices", "docs/ingestion/sources/zeek-notice/"),
+    ("how do I ingest Zeek TLS log", "docs/ingestion/sources/zeek-ssl/"),
+    ("how do I ingest Atlassian organization audit log", "docs/ingestion/sources/atlassian-audit/"),
+    ("how do I ingest Microsoft 365 unified audit log", "docs/ingestion/sources/m365-audit/"),
+    ("how do I ingest Notion audit log", "docs/ingestion/sources/notion-audit/"),
+    ("how do I ingest OpenAI audit logs", "docs/ingestion/sources/openai-audit/"),
+    ("how do I ingest Slack audit logs", "docs/ingestion/sources/slack-audit/"),
+    ("how do I ingest Snowflake access history", "docs/ingestion/sources/snowflake-access/"),
+    ("how do I ingest Snowflake login history", "docs/ingestion/sources/snowflake-login/"),
+    ("how do I ingest Snowflake query history", "docs/ingestion/sources/snowflake-query/"),
+    ("how do I ingest Sublime Security audit log", "docs/ingestion/sources/sublime-audit/"),
+    ("how do I ingest Sublime Security flagged message groups",
+     "docs/ingestion/sources/sublime-messages/"),
+    ("how do I ingest Custom CSV logs", "docs/ingestion/sources/custom-csv/"),
+    ("how do I ingest Custom JSON logs", "docs/ingestion/sources/custom-json/"),
+    ("how do I ingest Custom text logs", "docs/ingestion/sources/custom-text/"),
+    ("query api endpoints", "docs/api/reference/query/"),
+    ("saved queries api endpoints", "docs/api/reference/saved/"),
+    ("indexes api endpoints", "docs/api/reference/indexes/"),
+    ("connections api endpoints", "docs/api/reference/connections/"),
+    ("collect and push api endpoints", "docs/api/reference/collect/"),
+    ("rules, alerts and sinks api endpoints", "docs/api/reference/detections/"),
+    ("translation api endpoints", "docs/api/reference/translate/"),
+    ("cases api endpoints", "docs/api/reference/cases/"),
+    ("compliance packs api endpoints", "docs/api/reference/compliance/"),
+    ("health api endpoints", "docs/api/reference/health/"),
+    ("usage api endpoints", "docs/api/reference/sysindex/"),
+    ("sign-in and identity api endpoints", "docs/api/reference/auth/"),
+    ("mcp endpoint", "docs/api/reference/mcp/"),
+    ("status and home api endpoints", "docs/api/reference/core/"),
+    ("intake api endpoints", "docs/api/reference/intake/"),
+    ("lifecycle api endpoints", "docs/api/reference/lifecycle/"),
+    ("entities api endpoints", "docs/api/reference/entities/"),
+    ("dashboards api endpoints", "docs/api/reference/dashboards/"),
+    ("contact", "about/"),
+    ("benchmarks", "benchmarks/"),
+    ("open source license", "open-source/"),
+    ("product tour", "product/"),
+    ("security use cases", "use-cases/"),
+    ("trailgrep documentation", "docs/"),
+    ("how it works", "docs/overview/how-it-works/"),
+    ("boundaries and plug points", "docs/overview/boundaries/"),
+    ("what is the security model", "docs/overview/security-model/"),
+    ("how does trailgrep compare with other approaches", "docs/overview/comparison/"),
+    ("getting started", "docs/getting-started/"),
+    ("aws setup", "docs/getting-started/aws-setup/"),
+    ("aws setup with the aws cli", "docs/getting-started/aws-manual-cli/"),
+    ("upgrade and back up", "docs/getting-started/upgrade-and-backup/"),
+    ("how does ingestion work", "docs/ingestion/"),
+    ("source types", "docs/ingestion/sources/"),
+    ("read logs from cloud storage", "docs/ingestion/storage/"),
+    ("how do I read logs from amazon s3", "docs/ingestion/storage/amazon-s3/"),
+    ("s3-compatible storage", "docs/ingestion/storage/s3-compatible/"),
+    ("how do I read logs from google cloud storage",
+     "docs/ingestion/storage/google-cloud-storage/"),
+    ("how do I read logs from azure blob storage", "docs/ingestion/storage/azure-blob-storage/"),
+    ("streams", "docs/ingestion/streams/"),
+    ("how do I read from amazon kinesis", "docs/ingestion/streams/amazon-kinesis/"),
+    ("amazon msk", "docs/ingestion/streams/amazon-msk/"),
+    ("confluent cloud", "docs/ingestion/streams/confluent-cloud/"),
+    ("redpanda", "docs/ingestion/streams/redpanda/"),
+    ("cribl", "docs/ingestion/streams/cribl/"),
+    ("guided setup of a connection", "docs/ingestion/connections/"),
+    ("open-source collectors", "docs/ingestion/open-source-collectors/"),
+    ("what are index rules", "docs/ingestion/index-rules/"),
+    ("formats and compression", "docs/ingestion/formats/"),
+    ("timestamps and event time", "docs/ingestion/timestamps/"),
+    ("http push", "docs/ingestion/http-push/"),
+    ("forwarders", "docs/ingestion/forwarders/"),
+    ("elasticsearch-compatible", "docs/ingestion/forwarders/elastic/"),
+    ("api pull collectors", "docs/ingestion/api-pull/"),
+    ("replay and exactly-once", "docs/ingestion/replay/"),
+    ("landed objects", "docs/ingestion/landed-objects/"),
+    ("how do I add a custom source", "docs/ingestion/custom-sources/"),
+    ("threat feeds", "docs/ingestion/threat-feeds/"),
+    ("ingestion troubleshooting", "docs/ingestion/troubleshooting/"),
+    ("rejected records", "docs/ingestion/rejected-records/"),
+    ("source health", "docs/ingestion/source-health/"),
+    ("transform and enrich", "docs/transform/"),
+    ("transform steps", "docs/transform/steps/"),
+    ("transform performance", "docs/transform/performance/"),
+    ("query language", "docs/query/"),
+    ("lookups and enrichment", "docs/query/lookups/"),
+    ("indexes and the built-in indexes", "docs/query/indexes/"),
+    ("query performance", "docs/query/performance/"),
+    ("query limits and errors", "docs/query/errors/"),
+    ("detections", "docs/detections/"),
+    ("triage", "docs/triage/"),
+    ("alerts", "docs/triage/alerts/"),
+    ("compliance evidence", "docs/compliance/"),
+    ("built-in indexes", "docs/system-indexes/"),
+    ("what is the _usage index", "docs/system-indexes/usage/"),
+    ("what is the _detections index", "docs/system-indexes/detections/"),
+    ("operations", "docs/operations/"),
+    ("production checklist", "docs/operations/production-checklist/"),
+    ("server configuration", "docs/operations/configuration/"),
+    ("which search engines are supported", "docs/operations/search-engines/"),
+    ("logs", "docs/operations/logs/"),
+    ("usage and cost", "docs/operations/usage-and-cost/"),
+    ("mcp and ai security operations", "docs/ai/"),
+    ("tools", "docs/ai/tools/"),
+    ("skills", "docs/ai/skills/"),
+    ("safety", "docs/ai/safety/"),
+    ("api", "docs/api/"),
+    ("api authentication", "docs/api/authentication/"),
+    ("api errors", "docs/api/errors/"),
+    ("paging", "docs/api/paging/"),
+    ("rate limits", "docs/api/rate-limits/"),
+    ("idempotency and safe retries", "docs/api/idempotency/"),
+    ("rest api reference", "docs/api/reference/"),
+    ("command line", "docs/cli/"),
+    ("collect logs", "docs/cli/collect/"),
+    ("alerts, cases and sinks", "docs/cli/alerts/"),
+    ("lookup tables, users and api keys", "docs/cli/admin/"),
+    ("mcp, benchmarks and completion", "docs/cli/tools/"),
+    ("command reference", "docs/cli/reference/"),
+    ("sdk worked examples", "docs/sdk/examples/"),
+    ("detection engineering", "docs/use-cases/detection-engineering/"),
+    ("siem augmentation", "docs/use-cases/siem-augmentation/"),
+    ("primary siem for a small team", "docs/use-cases/primary-siem/"),
+    ("cloud audit and compliance evidence", "docs/use-cases/compliance-and-audit/"),
+    ("insider and saas activity review", "docs/use-cases/insider-and-saas-activity/"),
+    ("splunk offload", "docs/use-cases/splunk-offload/"),
+    ("ai agent investigations", "docs/use-cases/ai-agent-investigations/"),
+    ("send alerts to a webhook", "docs/detections/sinks/webhook/"),
+    ("send alerts to jira", "docs/detections/sinks/jira/"),
+    ("send alerts to microsoft teams", "docs/detections/sinks/teams/"),
+    ("send alerts by email", "docs/detections/sinks/email/"),
+    ("send alerts to opsgenie", "docs/detections/sinks/opsgenie/"),
+    ("send alerts to splunk hec", "docs/detections/sinks/splunk_hec/"),
+    ("send alerts to tines", "docs/detections/sinks/tines/"),
+    ("send alerts to torq", "docs/detections/sinks/torq/"),
+    ("open a github issue for an alert", "docs/detections/sinks/github/"),
+    ("send alerts to amazon sns", "docs/detections/sinks/sns/"),
+    ("write alerts to object storage", "docs/detections/sinks/objstore/"),
+    ("send alerts as syslog or cef", "docs/detections/sinks/syslog/"),
+    ("incident response for a suspected account takeover", "docs/siem/security-incident-response/"),
+    ("siem logging guide", "docs/siem/siem-logging/"),
+    ("build an open-source siem lab", "docs/siem/open-source-siem-lab/"),
+    ("siem detection engineering", "docs/siem/siem-detection-engineering/"),
+    ("cloud siem architecture", "docs/siem/cloud-siem-architecture/"),
+    ("which logs can a siem and an observability platform share",
+     "docs/siem/security-and-observability/"),
+    ("investigate a phishing email", "docs/siem/email-investigation/"),
+    ("investigate suspicious outbound traffic", "docs/siem/network-siem-investigation/"),
+    ("privileged access audit", "docs/siem/privileged-access-audit/"),
+    ("investigate s3 downloads with cloudtrail", "docs/siem/aws-siem-cloudtrail/"),
+    ("entra sign-ins missing in microsoft sentinel", "docs/siem/microsoft-sentinel-and-azure/"),
+    ("who created a service account key", "docs/siem/google-secops-audit/"),
+    ("verify ai soc triage", "docs/siem/ai-soc-triage/"),
+    ("evaluate ai soc triage against human review", "docs/siem/ai-soc-evaluation/"),
+    ("ai agent audit logs", "docs/siem/ai-agent-audit-logs/"),
+    ("trace a service account action to an ai agent", "docs/siem/ai-agent-identity/"),
+    ("mcp security checks", "docs/siem/mcp-security/"),
+    ("detect indirect prompt injection", "docs/siem/prompt-injection-detection/"),
+    ("ai incident response", "docs/siem/ai-incident-response/"),
+    ("shadow ai detection", "docs/siem/shadow-ai-detection/"),
+    ("llm data leakage", "docs/siem/llm-data-leakage/"),
+    ("rag security", "docs/siem/rag-security/"),
+    ("how to choose a siem", "docs/siem/choosing-a-siem/"),
+    ("event correlation in a next-gen siem", "docs/siem/next-gen-siem/"),
+    ("gartner magic quadrant for siem", "docs/siem/siem-magic-quadrant/"),
+    ("siem migration reconciliation", "docs/siem/siem-migration-reconciliation/"),
+    ("migrate a splunk spl search", "docs/siem/splunk-search-migration/"),
+    ("which github repositories can a coding agent read", "docs/siem/github-coding-agent-access/"),
+    ("gitlab pipeline changed by a coding agent", "docs/siem/gitlab-agent-pipeline/"),
+    ("did an ai agent open a kubernetes exec session", "docs/siem/kubernetes-agent-permissions/"),
+    ("lambda timeouts and cold starts", "docs/siem/lambda-agent-tools/"),
+    ("powershell launches by desktop ai agents", "docs/siem/windows-ai-agent-processes/"),
+    ("what can an ai app read in a private slack channel", "docs/siem/slack-ai-app-access/"),
+    ("notion ai connector access", "docs/siem/notion-ai-connector/"),
+    ("external google drive links in ai meeting notes", "docs/siem/google-drive-ai-sharing/"),
+    ("did a microsoft 365 agent send an email", "docs/siem/microsoft-365-agent-mail/"),
+    ("which snowflake columns did an ai assistant read", "docs/siem/snowflake-ai-query-audit/"),
+    ("ai app oauth grants in okta", "docs/siem/okta-ai-oauth-grants/"),
+    ("ai agent credential rotation in entra", "docs/siem/entra-agent-credentials/"),
+    ("ai agent access to 1password vault items", "docs/siem/1password-agent-vault/"),
+    ("ai agent ssh session in teleport", "docs/siem/teleport-ai-sessions/"),
+    ("isolate an ai agent host with tailscale", "docs/siem/tailscale-agent-network/"),
+    ("who changed the openai api key", "docs/siem/openai-agent-key-audit/"),
+    ("bedrock request appears twice in cloudtrail", "docs/siem/bedrock-agent-cloudtrail/"),
+    ("missing vertex ai audit logs", "docs/siem/vertex-ai-audit-logs/"),
+    ("guardduty flagged ec2 credentials", "docs/siem/guardduty-agent-credentials/"),
+    ("did an ai agent request get past cloudflare", "docs/siem/cloudflare-ai-agent-requests/"),
+    ("siem use cases", "docs/siem/siem-use-cases/"),
+    ("does a small business need a siem", "docs/siem/siem-for-small-business/"),
+    ("siem implementation plan", "docs/siem/siem-implementation-plan/"),
+    ("how do I calculate siem roi", "docs/siem/siem-roi/"),
+    ("threat hunting with a siem", "docs/siem/threat-hunting-with-siem/"),
+    ("siem correlation rules", "docs/siem/siem-correlation-rules/"),
+    ("test sigma rules after conversion", "docs/siem/sigma-rules-siem/"),
+    ("reduce siem false positives", "docs/siem/siem-false-positives/"),
+    ("reduce soc alert fatigue", "docs/siem/soc-alert-fatigue/"),
+    ("integrate threat intelligence into a siem", "docs/siem/threat-intelligence-integration/"),
+    ("retroactive threat hunting", "docs/siem/retroactive-threat-hunting/"),
+    ("soc metrics", "docs/siem/soc-metrics/"),
+    ("soc shift handoff template", "docs/siem/soc-shift-handoff/"),
+    ("siem alert triage", "docs/siem/siem-alert-triage/"),
+    ("write incident response playbooks", "docs/siem/incident-response-playbooks/"),
+    ("investigate an impossible travel alert", "docs/siem/impossible-travel-alerts/"),
+    ("password spraying detection", "docs/siem/password-spraying-detection/"),
+    ("mfa fatigue detection", "docs/siem/mfa-fatigue-detection/"),
+    ("business email compromise", "docs/siem/business-email-compromise/"),
+    ("insider threat checks during offboarding", "docs/siem/insider-threat-offboarding/"),
+    ("suspicious oauth consent grant", "docs/siem/oauth-consent-investigation/"),
+    ("ransomware early warning signs", "docs/siem/ransomware-early-warning/"),
+    ("dns tunneling detection", "docs/siem/dns-tunneling-detection/"),
+    ("data exfiltration detection", "docs/siem/data-exfiltration-detection/"),
+    ("windows event 4625", "docs/siem/windows-event-4625/"),
+    ("audit sudo commands on linux", "docs/siem/linux-sudo-audit/"),
+    ("cloudtrail log tampering", "docs/siem/cloudtrail-log-tampering/"),
+    ("audit an s3 bucket for public access", "docs/siem/s3-public-access-audit/"),
+    ("which siem log sources should I onboard first", "docs/siem/siem-log-sources/"),
+    ("size a siem for peak events per second", "docs/siem/siem-eps-sizing/"),
+    ("how much storage does siem retention need", "docs/siem/siem-storage-retention/"),
+    ("log normalization", "docs/siem/log-normalization/"),
+    ("send syslog to a siem", "docs/siem/syslog-to-siem/"),
+    ("redact sensitive logs", "docs/siem/sensitive-log-redaction/"),
+    ("verify log integrity", "docs/siem/log-integrity/"),
+    ("prepare siem audit evidence", "docs/siem/siem-audit-evidence/"),
+    ("siem high availability", "docs/siem/siem-high-availability/"),
+    ("test siem access control", "docs/siem/siem-access-control/"),
+    ("measure log ingestion latency", "docs/siem/log-ingestion-latency/"),
+    ("why did logs stop arriving in my siem", "docs/siem/siem-missing-logs/"),
+    ("siem disaster recovery test", "docs/siem/siem-disaster-recovery/"),
+]
+
 # Two pages answer these equally well, a guide and its reference or a guide and an article
 # on the same subject: the first result must be one of the two, and the other must follow
 # among the first three.
@@ -258,6 +556,35 @@ EITHER = [
     ("threat intelligence",
      ("docs/transform/threat-intelligence/", "docs/siem/threat-intelligence-integration/")),
     ("what are entities", ("docs/triage/entities/", "docs/api/reference/entities/")),
+    # Two pages that both answer the question were a few points apart, or level, and new
+    # text on either of them would have turned them round.
+    ("why is my search slow", ("docs/query/performance/", "docs/overview/fast-queries/")),
+    ("how are users and roles managed",
+     ("docs/admin/roles-and-permissions/", "docs/api/reference/admin/")),
+    ("how do I delete old data",
+     ("docs/operations/retention-and-deletion/", "docs/admin/data-lifecycle/")),
+    ("what is a rule pack", ("docs/detections/rule-packs/", "docs/api/reference/rulepacks/")),
+    ("how do I open a case", ("docs/triage/cases/", "docs/api/reference/cases/")),
+    ("ai analyst", ("docs/ai/ai-analyst/", "docs/api/reference/agent/")),
+    ("how do I load demo data", ("docs/getting-started/demo-data/", "docs/api/reference/demo/")),
+    ("how do I write a compliance pack",
+     ("docs/compliance/packs/", "docs/api/reference/compliance/")),
+    ("detection as code from a failing test",
+     ("docs/siem/detection-as-code/", "docs/detections/detection-as-code/")),
+    ("measure mitre att&ck coverage",
+     ("docs/siem/mitre-attack-coverage/", "docs/detections/attack-coverage/")),
+    ("response playbooks api endpoints", ("docs/api/reference/playbooks/", "docs/respond/")),
+    ("ai analyst api endpoints", ("docs/api/reference/agent/", "docs/ai/ai-analyst/")),
+    ("rule packs api endpoints", ("docs/api/reference/rulepacks/", "docs/detections/rule-packs/")),
+    ("demo data api endpoints", ("docs/api/reference/demo/", "docs/getting-started/demo-data/")),
+    ("administration api endpoints", ("docs/api/reference/admin/", "docs/admin/")),
+    ("scheduled reports api endpoints", ("docs/api/reference/reports/", "docs/reports/")),
+    ("lookup tables api endpoints",
+     ("docs/api/reference/lookups/", "docs/transform/lookup-tables/")),
+    ("open-source security data lake", ("", "docs/overview/security-data-lake/")),
+    ("response playbooks", ("docs/respond/", "docs/api/reference/playbooks/")),
+    ("administration", ("docs/admin/", "docs/api/reference/admin/")),
+    ("use cases", ("docs/use-cases/", "use-cases/")),
 ]
 
 # The name of an error, a setting, a variable or a metric, and a page that defines it. The
@@ -276,6 +603,22 @@ NAMES = [
 # The title of this page is the question itself, so its question words are not filler:
 # without them the question is the one word "siem", which the hub of the guides answers.
 THE_TITLE_IS_THE_QUESTION = ("what is a SIEM", "what is siem", "What is SIEM?")
+
+# Questions as a reader writes them: with the apostrophe of "what's", with a sign in the
+# middle of a name, and with the dashes or the underscore that a name has in a
+# configuration file. Each used to find nothing, or pages that only mention the name.
+AS_WRITTEN = [
+    ("what's a SIEM", "docs/siem/what-is-siem/"),
+    ("what\u2019s a SIEM?", "docs/siem/what-is-siem/"),
+    ("whats a siem", "docs/siem/what-is-siem/"),
+    ("ATT&CK coverage", "docs/detections/attack-coverage/"),
+    ("att&ck", "docs/detections/attack-coverage/"),
+    ("aws-cloudtrail", "docs/ingestion/sources/aws-cloudtrail/"),
+    ("okta-system", "docs/ingestion/sources/okta-system/"),
+    ("splunk_hec", "docs/detections/sinks/splunk_hec/"),
+    ("what-is-siem", "docs/siem/what-is-siem/"),
+    ("s3-compatible", "docs/ingestion/storage/s3-compatible/"),
+]
 
 EMPTY = ["", "   ", "?", "...", "\t\n", "!?", "-"]
 ONLY_FILLER = ["how do I", "what is the", "of the", "where", "the"]
@@ -307,8 +650,10 @@ def real_index(tmp_path_factory):
 @pytest.fixture(scope="module")
 def answers(real_index):
     queries = [question for question, _page in
-               FAILED_BEFORE + RIGHT_BEFORE + TERMS + FIRST + EITHER + NAMES]
+               FAILED_BEFORE + RIGHT_BEFORE + TERMS + FIRST + PAGES + EITHER + NAMES + AS_WRITTEN]
     queries += ["syntax zzzz", "zzzz", "legal zzzz", "restore backup zzzz", "zzzz qqqq backup"]
+    queries += ["script alert 1 script", "c trail", "a b", "I can't sign in", "sign in",
+                "I don't see my logs", "I see my logs"]
     queries += EMPTY + ONLY_FILLER + AWKWARD
     return run_node({"index": real_index, "queries": queries})["found"]
 
@@ -332,9 +677,30 @@ def test_the_article_on_cloudtrail_follows_the_page_named_for_it(answers):
     assert "docs/siem/aws-siem-cloudtrail/" in answers["cloudtrail"][:3], answers["cloudtrail"][:5]
 
 
-@pytest.mark.parametrize("question,page", FIRST)
+@pytest.mark.parametrize("question,page", FIRST + PAGES)
 def test_the_page_a_reader_wants_is_the_first_result(answers, question, page):
     assert answers[question][:1] == [page], (question, answers[question][:5])
+
+
+@pytest.mark.parametrize("question,page", AS_WRITTEN)
+def test_a_question_is_read_as_a_reader_writes_it(answers, question, page):
+    assert answers[question][:1] == [page], (question, answers[question][:5])
+
+
+def test_a_word_joined_with_an_apostrophe_is_read_without_its_ending(answers):
+    assert answers["I can't sign in"] == answers["sign in"], "\"can't\" is no word of its own"
+    assert answers["I don't see my logs"][:1] == answers["I see my logs"][:1] != []
+
+
+def test_every_page_has_a_question(real_index):
+    """A page is in the table when a question names it as the first result or as one of two
+    that answer equally well. A new page gets a row in PAGES: the question a reader would
+    type for it, taken from its title."""
+    named = set(page for _question, page in FIRST + PAGES)
+    named |= set(page for _question, pages in EITHER for page in pages)
+    site = set(page["u"] for page in real_index["pages"])
+    assert sorted(site - named) == [], "pages without a question in the table"
+    assert sorted(named - site) == [], "the table names pages that the site does not have"
 
 
 @pytest.mark.parametrize("question,pages", EITHER)
@@ -349,7 +715,7 @@ def test_a_name_finds_the_page_that_defines_it(answers, name, page):
 
 
 def test_the_table_has_sixty_questions_and_none_twice():
-    strict = [question for question, _page in FIRST + EITHER]
+    strict = [question for question, _page in FIRST + PAGES + EITHER]
     assert len(strict) >= 60, len(strict)
     assert len(set(question.lower() for question in strict)) == len(strict)
     kinds = {"what is": 0, "how do i": 0, " vs ": 0}
@@ -384,28 +750,40 @@ def test_a_question_asked_in_other_words_has_the_same_answer(real_index):
     assert len(queries) > 500, "the table is asked in several hundred ways"
 
 
-def test_the_words_in_another_order_keep_the_answer_among_the_first_three(real_index):
-    """The order of the words counts, a title that has them as they were typed comes first,
-    but it does not decide alone: the answer stays among the first three results, and it
-    stays first for nine questions in ten. "key api rotate" is one of the others: without
-    the words "api keys" in their order, a page with a heading on rotating comes first."""
-    table = [(question, (page,)) for question, page in FIRST
-             if question not in THE_TITLE_IS_THE_QUESTION] + EITHER
-    asked = run_node({"asked": [question for question, _pages in table]})["asked"]
+ORDER_SCRIPT = """
+const s = require('./site/assets/js/20-search.js');
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const out = Object.create(null);
+for (const q of input.queries) {
+  out[q] = s.search(input.index, q, 12).map(r => [r.page.u, r.score]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def test_the_order_of_the_words_changes_nothing(real_index):
+    """The same words in another order are the same question: every page gets the same
+    score, so the results are the same pages in the same order. Each question of the tables
+    is typed backwards and with its first word last, question words included. It used to
+    lose its answer to the second or third place in 7 of 132 cases."""
+    questions = [question for question, _page in FIRST + PAGES + EITHER]
     orders = {}
-    for question, _pages in table:
-        words = asked[question]
+    for question in questions:
+        words = question.split()
         if len(words) > 1:
             orders[question] = [" ".join(reversed(words)), " ".join(words[1:] + words[:1])]
-    queries = sorted(set(query for each in orders.values() for query in each))
-    found = run_node({"index": real_index, "queries": queries})["found"]
-    wrong = [(question, query, found[query][:3]) for question, pages in table
-             for query in orders.get(question, []) if not set(pages) & set(found[query][:3])]
-    assert wrong == [], wrong
-    first = sum(found[query][0] in pages for question, pages in table
-                for query in orders.get(question, []))
-    total = sum(len(each) for each in orders.values())
-    assert total > 100 and first * 10 >= total * 9, (first, total)
+    said = {"why is my search slow": "slow search why", "how do I set up alerts to slack":
+            "slack alerts set up how", "what is a SIEM": "SIEM what is"}
+    queries = sorted(set(orders) | set(query for each in orders.values() for query in each)
+                     | set(said) | set(said.values()))
+    found = run_node({"index": real_index, "queries": queries}, ORDER_SCRIPT)
+    wrong = [(question, query, found[question][:2], found[query][:2])
+             for question in sorted(orders) for query in orders[question]
+             if found[query] != found[question]]
+    assert wrong == [], wrong[:5]
+    assert sum(len(each) for each in orders.values()) > 700, "the tables in two other orders"
+    for question, other in sorted(said.items()):
+        assert found[other][:1] == found[question][:1] != [], (question, other)
 
 
 def other_number(word):
@@ -441,17 +819,21 @@ def test_one_or_many_of_the_last_word_has_the_same_answer(real_index):
 
 
 def test_every_page_is_the_first_answer_to_its_own_title(real_index):
-    """Typed in plain words, without the punctuation, and typed as a question."""
+    """Typed in plain words, without the punctuation, typed as a question, and typed as the
+    title is written: "ATT&CK coverage" used to find nothing."""
     count = {}
     for page in real_index["pages"]:
         count[page["t"].lower()] = count.get(page["t"].lower(), 0) + 1
     plain = {page["u"]: " ".join(re.findall(r"[a-z0-9]+", page["t"].lower()))
              for page in real_index["pages"] if count[page["t"].lower()] == 1}
     assert len(plain) > 300
-    queries = sorted(set(plain.values()) | set("how do I %s?" % title for title in plain.values()))
+    written = {page["u"]: page["t"] for page in real_index["pages"] if page["u"] in plain}
+    queries = sorted(set(plain.values()) | set("how do I %s?" % title for title in plain.values())
+                     | set(written.values()))
     found = run_node({"index": real_index, "queries": queries})["found"]
     wrong = [(query, found[query][:2]) for address, title in sorted(plain.items())
-             for query in (title, "how do I %s?" % title) if found[query][:1] != [address]]
+             for query in (title, "how do I %s?" % title, written[address])
+             if found[query][:1] != [address]]
     assert wrong == [], wrong[:10]
 
 
@@ -481,9 +863,10 @@ def test_filler_words_alone_are_searched_as_typed(answers):
 def test_characters_that_mean_something_elsewhere_are_only_text(answers):
     for query in AWKWARD:
         assert isinstance(answers[query], list) and len(answers[query]) <= 12, repr(query)
-    assert answers["<script>alert(1)</script>"] == []
+    assert answers["<script>alert(1)</script>"] == answers["script alert 1 script"]
     assert answers[".*"] == [] and answers["^$"] == [] and answers["\\"] == []
-    assert answers["c.*trail"] == [], "not a regular expression"
+    assert answers["c.*trail"] == answers["c trail"], "not a regular expression"
+    assert answers["a&b"] == answers["a b"], "a sign between two words parts them"
     for query in ("cloudtrail)", "(cloudtrail", "\"cloudtrail\"", "CloudTrail?!"):
         assert answers[query] == answers["cloudtrail"], query
     assert answers["useridentity.arn"], "a dotted name is a word"
@@ -493,7 +876,10 @@ def test_the_words_that_are_searched():
     out = run_node({"asked": ["how do I ingest cloudtrail logs", "where", "What is a segment?",
                               "stats by", "  ", "where can I find the legal hold",
                               "please show me the metrics", "difference between siem and soar",
-                              "constructor injection", "__proto__ hold"]})["asked"]
+                              "constructor injection", "__proto__ hold", "what's a SIEM",
+                              "what\u2019s a SIEM?", "I don't see my logs", "ATT&CK coverage",
+                              "users,roles", "index=main", "aws-cloudtrail", "s3://bucket/key",
+                              "na\u00efve", "the server's own TLS"]})["asked"]
     assert out["how do I ingest cloudtrail logs"] == ["ingest", "cloudtrail", "logs"]
     assert out["where"] == ["where"]
     assert out["What is a segment?"] == ["segment"]
@@ -504,6 +890,14 @@ def test_the_words_that_are_searched():
     assert out["difference between siem and soar"] == ["siem", "soar"]
     assert out["constructor injection"] == ["constructor", "injection"], "a word like any other"
     assert out["__proto__ hold"] == ["__proto__", "hold"]
+    assert out["what's a SIEM"] == ["siem"] and out["what\u2019s a SIEM?"] == ["siem"]
+    assert out["I don't see my logs"] == ["logs"]
+    assert out["ATT&CK coverage"] == ["att", "ck", "coverage"], "cut where a page is cut"
+    assert out["users,roles"] == ["users", "roles"] and out["index=main"] == ["index", "main"]
+    assert out["aws-cloudtrail"] == ["aws-cloudtrail"], "a name keeps its dashes"
+    assert out["s3://bucket/key"] == ["s3://bucket/key"]
+    assert out["na\u00efve"] == ["na\u00efve"], "not the letters around the one it does not know"
+    assert out["the server's own TLS"] == ["server", "own", "tls"]
 
 
 def test_other_forms_of_a_word():

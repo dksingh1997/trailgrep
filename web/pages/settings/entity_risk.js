@@ -92,13 +92,15 @@ export function render(ctx) {
   const write = ctx.can("settings:write");
   let view = null;
 
-  // Nothing stored is not a failure: the defaults apply.
+  // Nothing stored is not a failure: the defaults apply. `version` is what the save
+  // sends back, so that it is stored only while nobody else has saved since: the
+  // version of the stored setting, and 0 for nothing stored.
   async function load() {
     try {
       const setting = await ctx.api.getSetting("entity_risk");
-      return { stored: setting && setting.value && typeof setting.value === "object" ? setting.value : {}, set: true, updated_at: setting && setting.updated_at };
+      return { stored: setting && setting.value && typeof setting.value === "object" ? setting.value : {}, set: true, updated_at: setting && setting.updated_at, version: setting && setting.version };
     } catch (err) {
-      if (err && (err.status === 404 || err.code === "not_found")) return { stored: {}, set: false };
+      if (err && (err.status === 404 || err.code === "not_found")) return { stored: {}, set: false, version: 0 };
       throw err;
     }
   }
@@ -143,7 +145,15 @@ export function render(ctx) {
       onSubmit: async (values) => {
         const numbers = {};
         for (const field of FIELDS) numbers[field.path] = Number(String(values[field.path]).trim());
-        await placed(ctx.api.putSetting("entity_risk", { value: changedValue(numbers) }));
+        const body = { value: changedValue(numbers) };
+        if (typeof data.version === "number") body.version = data.version;
+        try {
+          await placed(ctx.api.putSetting("entity_risk", body));
+        } catch (err) {
+          if (!(err && err.code === "version_conflict")) throw err;
+          toast("Someone else changed the risk score while this page was open, so nothing was saved. These are the numbers as they are now. Make your change again if it is still wanted.", { kind: "error" });
+          return view.reload();
+        }
         toast("Saved the risk score. Scores are worked out anew the next time they are shown.");
         view.reload();
       },

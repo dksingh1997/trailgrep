@@ -360,7 +360,9 @@ def test_a_deletion_also_needs_to_search_and_to_see_what_it_removes(records):
     hidden = delete(tess, "team=b", reason="x", confirm=3)
     assert hidden.status == 403 and "does not show you every event" in error_message(hidden)
     mixed = delete(tess, "user.name=user0 or user.name=user1", dry_run=True)
-    assert mixed.status == 403 and "(1 of 2)" in error_message(mixed)
+    assert mixed.status == 403 and "does not show you every event" in error_message(mixed)
+    # and it gives no number: the two counts apart are the events hidden from the caller
+    assert not any(char.isdigit() for char in error_message(mixed))
     # the same caller may delete events it sees all of
     seen = delete(tess, "user.name=user0", dry_run=True)
     assert seen.status == 200 and seen.json_body()["count"] == 1
