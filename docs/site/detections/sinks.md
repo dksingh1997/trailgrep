@@ -457,6 +457,20 @@ alert. Machine destinations receive the record again with the event `alert.resol
 Chat, ticket and email sinks have no such notion and skip the notification, with the
 reason `resolve_not_supported`. Set `send_resolved: false` to turn it off for one sink.
 
+It does not matter how the alert is closed: with `PATCH /v1/alerts/{id}`, with several
+alerts in one `PATCH /v1/alerts`, by the `close_alert` step of a playbook, or by Trailgrep
+itself when the condition behind one of its own alerts ends. The request that closes the
+alert does not wait for the destination. The notification is queued and sent like the
+alert itself, with the retries of the sink, and the delivery log of the alert gets one
+record per sink with `action` set to `resolve`. A sink whose routing does not take the
+alert skips the notification with the same reason as the alert. A notification that
+waited when the server stopped or was killed is sent after the next start.
+
+A destination is told once for one alert. Closing an alert that is closed sends nothing.
+When an alert is reopened and closed again, a sink that was told the first time is not
+told again, and a sink whose notification failed the first time is tried again. Reopening
+an alert sends nothing.
+
 ## Test alerts
 
 **Send test alert** delivers a synthetic alert to one sink. It ignores routing, digests,
