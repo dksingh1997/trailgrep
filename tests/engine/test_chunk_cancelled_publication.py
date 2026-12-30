@@ -22,9 +22,8 @@ from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.query import execute, parse
 
 
-#: Whether the index is in a bucket. Only the folder is covered here: the same repair
-#: of a bucket is a change of `remote.py`.
-PLACES = [False]
+#: Whether the index is in a bucket: both places are held to the same answers.
+PLACES = [False, True]
 
 
 class Killed(BaseException):

@@ -1948,7 +1948,12 @@ def test_void_receipts_are_removed_when_they_are_old(bucket, monkeypatch):
         os.utime(path, (old, old))
     engine.ingest("t", [event(3)])
     engine.compact("t")
-    assert not void.exists() and ids(bucket.open()) == ["2", "3"]
+    assert void.exists(), "while the writer of the cancelled publication may still ask"
+    old = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    os.utime(str(void), (old, old))
+    engine.ingest("t", [event(4)])
+    engine.compact("t")
+    assert not void.exists() and ids(bucket.open()) == ["2", "3", "4"]
     assert late.kept, "the receipt never arrived"
 
 
@@ -2541,7 +2546,13 @@ def test_an_upload_that_failed_is_marked_and_goes_after_an_hour(bucket, monkeypa
     os.utime(path, (then, then))
     os.utime(str(void), (then, then))
     engine.compact("t")
-    assert bucket.segment_files() == {} and receipts(bucket) == []
+    # The segment goes with other leftovers after an hour. The void receipt stays while
+    # the writer of the cancelled publication may still ask, and goes after that.
+    assert bucket.segment_files() == {} and receipts(bucket) == [name]
+    then = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    os.utime(str(void), (then, then))
+    bucket.open().compact("t")
+    assert receipts(bucket) == []
 
 
 def test_the_days_a_segment_without_a_receipt_is_kept_are_a_setting(monkeypatch):
