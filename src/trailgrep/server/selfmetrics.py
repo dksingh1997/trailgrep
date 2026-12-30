@@ -232,6 +232,11 @@ def register_collectors(app: Any) -> None:
 
     metrics.add_collector(query_jobs, "query_jobs")
 
+    # The case events that wait in the store to be sent (`trailgrep.server.casenotify`).
+    from . import casenotify
+    case_events = _Cached(app, lambda: casenotify.figures(app))
+    metrics.add_collector(lambda: casenotify.samples(case_events()), "case_events")
+
     def delivery() -> List[Sample]:
         # The worker that sends alerts to the sinks (`trailgrep.detect.delivery`).
         found = getattr(app.services.get("detect"), "deliverer", None)

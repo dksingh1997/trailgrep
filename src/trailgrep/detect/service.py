@@ -797,6 +797,9 @@ class DetectService(object):
         for rule in rules:
             counts[rule.status] = counts.get(rule.status, 0) + 1
         matcher = self.matcher.stats()
+        # The case events are not on the deliverer's queue: they wait in the store,
+        # and the server says how they stand (`trailgrep.server.casenotify.figures`).
+        case_events = getattr(self.app, "case_events", None)
         return {
             "rules": dict(counts, total=len(rules), broken=len(self.problems),
                           stream=len(self.matcher.rule_ids)),
@@ -811,7 +814,8 @@ class DetectService(object):
                          "worker": self.deliverer.running,
                          # Meant to run and not running: its thread was refused.
                          "worker_expected": self.deliverer.expected,
-                         "worker_start_failures": self.deliverer.start_failures},
+                         "worker_start_failures": self.deliverer.start_failures,
+                         "case_events": case_events() if callable(case_events) else None},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
