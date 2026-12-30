@@ -56,9 +56,26 @@ _WRAPPER_NEXT = re.compile(r"[ \t\n\r]*([},])")
 _WRAPPER_OPENINGS: Dict[Tuple[str, ...], Any] = {}
 _COMPRESSED_SUFFIX = re.compile(r"\.(gz|gzip|zst|zstd)$")
 _ARRAY_OPEN = re.compile(r"\[[ \t\n\r]*[{\]]")
+_INFINITY = float("inf")
+
+
+def _finite(text: str, _float: Any = float, _most: float = _INFINITY) -> Optional[float]:
+    """The value of a JSON number that has a fraction or an exponent. One too large for
+    a float (`1e999`) reads as infinity, which is no more JSON than `Infinity` written
+    out: a search answer that holds it cannot be read by a browser, and one such value
+    turns every sum and average over its field into NaN. It becomes null as well."""
+    value = _float(text)
+    return None if value == _most or value == -_most else value
+
+
 # NaN and Infinity are not JSON; the engine would reject them, so they become null.
 # `strict=False` accepts raw control characters inside strings, which real logs contain.
-_DECODER = json.JSONDecoder(strict=False, parse_constant=lambda name: None)
+_DECODER = json.JSONDecoder(strict=False, parse_constant=lambda name: None,
+                            parse_float=_finite)
+#: `json.loads` for JSON that a record holds as text in one of its fields: the values
+#: that are not JSON become null there as they do in the record itself.
+decode_field_json = json.JSONDecoder(parse_constant=lambda name: None,
+                                     parse_float=_finite).decode
 _SCAN = _DECODER.scan_once
 _DECODE = _DECODER.decode
 _ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str)
@@ -414,9 +431,14 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
                 return
         try:
             value, end = scan(text, pos)
-        except (StopIteration, ValueError) as err:
+        except (StopIteration, ValueError, RecursionError) as err:
             if isinstance(err, StopIteration):
                 where, unterminated = err.value, False
+            elif isinstance(err, RecursionError):
+                # A value nested deeper than the decoder goes (it takes a hostile
+                # sender to make one). It is one bad record, like damaged JSON, and
+                # not the end of the object: the records after it are still read.
+                where, unterminated = pos, False
             else:
                 where = getattr(err, "pos", pos)
                 unterminated = getattr(err, "msg", "").startswith("Unterminated string")
@@ -566,7 +588,9 @@ def parse_jsonl(stream: BinaryIO, stats: ParseStats,
                 continue
             try:
                 record = decode(line)
-            except ValueError:
+            except (ValueError, RecursionError):
+                # RecursionError: a line nested deeper than the decoder goes. It is
+                # refused like a line that is not JSON; the lines after it are read.
                 if line.strip():
                     stats.bad_records += 1
                     if stats.on_reject is not None:
@@ -794,7 +818,7 @@ def detect_format(head: bytes, key: str = "") -> str:
             try:
                 _DECODE(line)
                 return "jsonl"
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         return "json_concat"
     return "text"

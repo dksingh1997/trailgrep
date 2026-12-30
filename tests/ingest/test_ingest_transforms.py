@@ -179,6 +179,18 @@ def test_parse_json_fields():
     assert run(steps, {"message": 5}) == {"message": 5}
 
 
+@pytest.mark.parametrize("fields", [["message"], "*"])
+def test_json_held_in_a_field_gives_null_for_what_is_not_a_json_number(fields):
+    # The same rule as for the record itself: NaN, Infinity and a number too large for a
+    # float are not JSON values, and one of them in an event breaks every answer it is in.
+    steps = [{"type": "parse_json_fields", "fields": fields}]
+    event = run(steps, {"message": '{"size": 1e999, "low": -1e999, "odd": NaN, '
+                                   '"far": [Infinity, -Infinity], "fine": 1.5, "big": 1e308}'})
+    assert event == {"message": {"size": None, "low": None, "odd": None, "far": [None, None],
+                                 "fine": 1.5, "big": 1e308}}
+    assert json.loads(json.dumps(event, allow_nan=False)) == event
+
+
 def test_unroll_array_fans_out_and_later_steps_see_each_event():
     steps = [{"type": "unroll_array", "field": "records"},
              {"type": "add_field", "field": "unrolled", "value": True}]

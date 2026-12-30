@@ -98,6 +98,8 @@ from trailgrep.enrich.timestamps import (  # noqa: F401
     parse_zone,
 )
 
+from .formats import decode_field_json
+
 Step = Callable[[Event, Dict[str, Any]], Any]
 
 _MISSING = object()
@@ -192,7 +194,7 @@ def _parse_json_everywhere(node: Dict[str, Any], top: bool, depth: int) -> None:
         if kind is str:
             if value.lstrip()[:1] in ("{", "[") and not (top and key[:1] == "_"):
                 try:
-                    node[key] = json.loads(value)
+                    node[key] = decode_field_json(value)
                 except (ValueError, RecursionError):
                     pass
         elif kind is dict and depth < 32:
@@ -215,7 +217,7 @@ def _parse_json_fields(spec: Dict[str, Any], context: StepContext) -> Step:
             if type(value) is not str or value.lstrip()[:1] not in ("{", "["):
                 continue
             try:
-                parsed = json.loads(value)
+                parsed = decode_field_json(value)
             except (ValueError, RecursionError):
                 continue
             set_path(event, parts, parsed)
