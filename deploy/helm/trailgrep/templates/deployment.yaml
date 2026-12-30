@@ -117,9 +117,12 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
+          # Ready is not alive: /readyz says 503 while the database does not open or
+          # the engine does not answer, so the Service sends the pod nothing meanwhile
+          # and the kubelet does not restart it for that.
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: http
             periodSeconds: 10
             timeoutSeconds: 5

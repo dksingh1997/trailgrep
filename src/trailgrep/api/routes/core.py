@@ -2,6 +2,7 @@
 docs/spec/api.md and docs/spec/product.md section 4.
 
     GET /healthz            no sign-in; says only that the process answers
+    GET /readyz             no sign-in; ready when the database and the engine answer
     GET /v1/status          engine, sources, rules, sinks and the server's own parts
     GET /v1/home            everything the Home page shows, for this caller
     GET /metrics            the server's measurements in the Prometheus text format
@@ -10,9 +11,12 @@ docs/spec/api.md and docs/spec/product.md section 4.
     POST /v1/admin/secrets/rotate   re-encrypt the stored secrets with the current key
 """
 
-from typing import Any
+import json
+import threading
+from typing import Any, Callable, Dict, List, Optional
 
 from trailgrep.api import ApiError, Request
+from trailgrep.api.http import Response
 from trailgrep.store import timestamp
 
 METRICS_PERMISSION = "settings:read"
@@ -21,8 +25,18 @@ METRICS_PERMISSION = "settings:read"
 SECRETS_PERMISSION = "settings:write"
 
 
+#: How long `GET /readyz` waits for the database and for the engine, each. These are
+#: not settings: the answer has to come well inside the timeout of the probe that asks.
+READY_DATABASE_SECONDS = 2.0
+READY_ENGINE_SECONDS = 2.0
+#: The setting `GET /readyz` reads to see that the database opens. Nothing writes it.
+READY_SETTING = "readyz"
+_READY_LOCK = threading.Lock()
+
+
 def register(router: Any) -> None:
     router.get("/healthz", healthz, auth=False)
+    router.get("/readyz", readyz, auth=False)
     router.get("/v1/status", status, permission="health:read")
     router.get("/v1/home", home)
     # A scraper that sends the metrics token instead is let in by the server before
@@ -45,6 +59,74 @@ def healthz(app: Any, request: Request) -> Any:
         from trailgrep.server.home import process_state
         answer["process"] = process_state(app)
     return answer
+
+
+class _Bounded(object):
+    """One check, made on a thread of its own and waited for no longer than `seconds`.
+
+    While a call has not come back no second one is started: every caller waits for the
+    one that runs. A hung engine therefore holds one thread, however often it is asked."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._answer: List[bool] = []
+
+    def ok(self, check: Callable[[], bool]) -> bool:
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._answer = []
+                self._thread = threading.Thread(target=self._run, args=(check, self._answer),
+                                                name="trailgrep-readyz", daemon=True)
+                self._thread.start()
+            thread, answer = self._thread, self._answer
+        thread.join(self.seconds)
+        return answer == [True]
+
+    @staticmethod
+    def _run(check: Callable[[], bool], answer: List[bool]) -> None:
+        try:
+            answer.append(check() is True)
+        except Exception:  # noqa: BLE001 - whatever went wrong, it did not answer
+            answer.append(False)
+
+
+def _ready_checks(app: Any) -> Dict[str, _Bounded]:
+    with _READY_LOCK:
+        checks = getattr(app, "_ready_checks", None)
+        if checks is None:
+            checks = {"database": _Bounded(READY_DATABASE_SECONDS),
+                      "engine": _Bounded(READY_ENGINE_SECONDS)}
+            app._ready_checks = checks
+    return checks
+
+
+def _database_answers(app: Any) -> bool:
+    """A read of one row on a connection of its own: each check runs on a new thread,
+    and the store opens the database once for every thread."""
+    app.store.get_setting(READY_SETTING, None)
+    return True
+
+
+def _engine_answers(app: Any) -> bool:
+    """The engine's own cheap health call. A server without an engine has none to ask."""
+    engine = getattr(app, "engine", None)
+    alive = getattr(engine, "health", None)
+    return engine is None or not callable(alive) or bool(alive())
+
+
+def readyz(app: Any, request: Request) -> Any:
+    """Readiness for load balancers and container probes. Ready when the database opens
+    and the search engine answers its health call, each within two seconds. Otherwise
+    the answer is 503 with one word, `database` or `engine`. It needs no sign-in and
+    says nothing else, and a hung engine holds it no longer than those two seconds."""
+    checks = _ready_checks(app)
+    for part, check in (("database", _database_answers), ("engine", _engine_answers)):
+        if not checks[part].ok(lambda check=check: check(app)):
+            body = {"status": "not ready", "reason": part}
+            return Response(503, json.dumps(body).encode("utf-8"))
+    return {"status": "ready"}
 
 
 def status(app: Any, request: Request) -> Any:

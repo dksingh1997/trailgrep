@@ -368,6 +368,7 @@ with the tag `system.platform`.
 | Probe | Call | Use it for |
 |---|---|---|
 | Liveness | `GET /healthz` | Load balancers and container probes. No sign-in. It touches neither the engine nor the database, so it answers while they are slow |
+| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds. Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. An engine that hangs holds the answer for those two seconds and no longer |
 | Health | `GET /v1/health` | Paging. Alert when `level` is `fail`, and open a ticket when it is `warn` for longer than you accept |
 | Status | `GET /v1/status` | A dashboard: the version, uptime, counts of sources, rules and sinks, the schema version, and every scheduler job with its runs and failures |
 

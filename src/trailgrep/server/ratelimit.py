@@ -40,7 +40,7 @@ MAX_CALLERS = 50000
 #: Paths the push receivers answer (docs/spec/server.md, section 3).
 PUSH_PREFIXES = ("/v1/collect/", "/services/collector")
 #: Never limited: a load balancer's probe must not be able to lock people out.
-EXEMPT_PATHS = ("/healthz",)
+EXEMPT_PATHS = ("/healthz", "/readyz")
 _OFF = ("off", "none", "false", "no", "0")
 
 

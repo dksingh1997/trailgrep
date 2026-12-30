@@ -33,7 +33,7 @@ _URL_BASE = re.compile(r"https?://[A-Za-z0-9.\-]+(?::\d+)?(?=/)|\$\{?[A-Z][A-Z0-
 _PATH = re.compile(
     r"(?:\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+)?"
     r"(?<![A-Za-z0-9_.{}<>$-])"
-    r"(/(?:v1|services/collector|scim/v2|healthz|metrics|mcp)(?![A-Za-z0-9_-])[^\s`\"'|)\],;<>\\]*)")
+    r"(/(?:v1|services/collector|scim/v2|healthz|readyz|metrics|mcp)(?![A-Za-z0-9_-])[^\s`\"'|)\],;<>\\]*)")
 _PLACEHOLDER = re.compile(r"\{[^}/]*\}|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _CURL_METHOD = re.compile(r"(?:-X\s*|--request\s+)([A-Z]+)")
 _CURL_BODY = re.compile(

@@ -6,7 +6,7 @@ order: 31
 
 # Status and Home
 
-This page lists the 7 endpoints that `trailgrep/api/routes/core.py` registers. It is generated from the router by `trailgrep.api.docgen`; do not edit it by hand.
+This page lists the 8 endpoints that `trailgrep/api/routes/core.py` registers. It is generated from the router by `trailgrep.api.docgen`; do not edit it by hand.
 
 What these endpoints are for is explained in [Health and self-monitoring](../../operations/health.md). [Authentication](../authentication.md), [errors](../errors.md) and [paging](../paging.md) work the same on every endpoint.
 
@@ -17,6 +17,7 @@ What these endpoints are for is explained in [Health and self-monitoring](../../
 | Method | Path | Permission | Summary |
 |---|---|---|---|
 | `GET` | `/healthz` | Public | Liveness for load balancers and container probes. |
+| `GET` | `/readyz` | Public | Readiness for load balancers and container probes. |
 | `GET` | `/v1/status` | `health:read` | The state of the engine, the sources, the rules, the sinks and the server's own parts, for the caller's permissions. |
 | `GET` | `/v1/home` | Any signed-in caller | One response with every Home panel the caller may see. |
 | `GET` | `/metrics` | `settings:read` | Requests by route and status, latency, ingest, queries, alerts, sink deliveries, scheduler lag and engine reachability, in the Prometheus text format. |
@@ -33,6 +34,17 @@ Liveness for load balancers and container probes. Without a sign-in it touches n
 ```bash
 curl \
   "http://127.0.0.1:8280/healthz"
+```
+
+## GET /readyz
+
+Readiness for load balancers and container probes. Ready when the database opens and the search engine answers its health call, each within two seconds. Otherwise the answer is 503 with one word, `database` or `engine`. It needs no sign-in and says nothing else, and a hung engine holds it no longer than those two seconds.
+
+- Permission: Public.
+
+```bash
+curl \
+  "http://127.0.0.1:8280/readyz"
 ```
 
 ## GET /v1/status
