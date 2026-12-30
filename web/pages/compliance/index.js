@@ -4,14 +4,15 @@
 //
 // The list carries no coverage (GET /v1/compliance/packs counts controls and items only),
 // so a card finds it on request: it builds the pack's evidence for the last 30 days and
-// says for how many controls something was collected.
+// says for how many controls something was collected, and how many items lack rows or
+// events that match (a table that was cut, a search that stopped early).
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
 import { badge, button, emptyState, notice } from "../../components/index.js";
 import { act, loadFailure, noAccess, pageHead, stateSlot } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { coverageText, evidenceBody, isInvalid, statement } from "./model.js";
+import { coverageText, evidenceBody, isInvalid, shortCount, shortText, statement } from "./model.js";
 
 function invalidCard(pack) {
   return h(
@@ -39,6 +40,8 @@ function coverageCheck(ctx, pack) {
         const parts = [coverageText(evidence) + " in the last 30 days, with your access to data."];
         if (s.no_source) parts.push(plural(s.no_source, "item has", "items have") + " no connected source: no logs, which is not the same as no events.");
         if (s.not_collected) parts.push(plural(s.not_collected, "item was", "items were") + " not collected because your role may not read what it needs.");
+        const short = shortCount(evidence.controls);
+        if (short) parts.push(shortText(short) + " Open the pack and build the evidence to see which.");
         out.textContent = parts.join(" ");
         out.hidden = false;
       }),

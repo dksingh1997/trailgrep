@@ -62,7 +62,7 @@ export function render(ctx) {
         sectionTitle("Retention"),
         h("p", { class: "muted" }, "The search engine removes events older than the period, once a day. An event can stay somewhat longer than the period, and never shorter."),
         retentionFacts(index),
-        write ? h("div", null, button({ label: "Change retention", onClick: () => retentionDialog(ctx, index, changed) })) : lacks("settings:write", "Changing retention"),
+        index.builtin ? null : write ? h("div", null, button({ label: "Change retention", onClick: () => retentionDialog(ctx, index, changed) })) : lacks("settings:write", "Changing retention"),
       ),
       h(
         "section",

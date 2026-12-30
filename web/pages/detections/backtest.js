@@ -271,7 +271,8 @@ export function backtestView(context, opts) {
           { key: "request", label: "What", width: 200, render: (job) => checkWords(job) },
           { key: "state", label: "State", width: 100, render: (job) => { const mark = STATE_BADGE[job.state] || { label: job.state, tone: "neutral" }; return badge(mark.label, { tone: mark.tone }); } },
           { key: "rules_done", label: "Rules", align: "right", width: 90, render: (job) => formatNumber(job.rules_done || 0) + " of " + formatNumber(job.rules_total || 0) },
-          { key: "would_raise", label: "Would raise", align: "right", width: 100, render: (job) => formatNumber(job.would_raise || 0) },
+          // `summary.partial`: a rule of the check could not read all of its events, so the sum is a lower bound.
+          { key: "would_raise", label: "Would raise", align: "right", width: 120, render: (job) => (job.summary && job.summary.partial ? "At least " : "") + formatNumber(job.would_raise || 0) },
           {
             key: "actions",
             label: "Actions",

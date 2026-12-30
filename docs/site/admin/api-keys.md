@@ -73,6 +73,8 @@ The roles on a key are a ceiling, checked against the owner on every request:
   that was being created at that moment is not created: the request is answered 400 for
   a disabled owner and 404 for a deleted one, and nothing comes back when the owner is
   enabled again.
+- If a role is deleted, its name is taken off the key. A role that is created later
+  with the same name is not on the key, also when the owner is given that role.
 
 For automation, create a [service account](service-accounts.md) and give it exactly the
 roles the job needs:

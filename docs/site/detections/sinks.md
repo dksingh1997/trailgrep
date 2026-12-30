@@ -340,6 +340,18 @@ Trailgrep also tells the sinks when a case is opened, when its status changes an
 gets an owner. A case message is routed, retried, held for a digest and recorded like an
 alert. Its delivery records have the rule id `trailgrep.case`.
 
+A merge of two cases sends one message. It is about the case that was merged in:
+"Case resolved", with the resolution "Merged into" and the title and id of the case that
+was kept. If the merged case was resolved before, the message says "Case merged", so its
+closing is told once. The case that was kept takes over the history of the other case,
+and nothing of that history is told again.
+
+A text in a case message (title, description, resolution, owner, tags) is at most 4,000
+characters. A longer text is cut and ends with "…". The case keeps the whole text. If
+the whole message would still be larger than the store takes for one message (256 KiB),
+every text is cut to half as many characters until it fits. A long text in any script
+never keeps a case message from being written.
+
 A case message does not go through the queue of alerts. It is written to the metadata
 store in the same transaction as the change of the case, and it stays there until a
 delivery record is written for every sink. The process that does the background work
@@ -370,6 +382,34 @@ never looks stuck.
 At most 10,000 case messages wait. If more than that wait, the oldest are removed and the
 server log says how many. If no sink is configured there is nobody to tell, and a case
 message is removed without a delivery record.
+
+Trailgrep shows how the case messages stand, so that you see when they pile up:
+
+| Figure | In `GET /v1/status`, under `case_events` | On the metrics page |
+|---|---|---|
+| Messages that wait to be sent | `waiting` | `trailgrep_case_events_waiting` |
+| Of those, messages whose delivery began and is not finished | `begun` | `trailgrep_case_events_begun` |
+| Seconds the oldest of them has waited | `oldest_seconds` | `trailgrep_case_events_oldest_seconds` |
+| Messages sent | `sent` | `trailgrep_case_events_sent_total` |
+| Messages that a sink did not get | `failed` | `trailgrep_case_events_failed_total` |
+| Messages removed because more than 10,000 waited | `removed` | `trailgrep_case_events_removed_total` |
+
+The first three and the last are read from the metadata store. Every process on a data
+directory shows the same numbers for them, and `removed` keeps its count across restarts.
+`sent` and `failed` are counted by one process since it started, and only the process that
+does the background work counts any. A message counts as failed when a sink did not get
+it: its delivery record says `failed` or `circuit_open`. Every other message that went
+through delivery counts as sent, also one that a sink holds for a digest. The delivery
+record of the digest says what became of that one.
+
+`begun` is 1 while a message is being sent. If it stays above 0, a run ended before it
+finished: the process was killed, or the store refused a write. The next run takes the
+message up.
+
+If the oldest message has waited longer than 15 minutes, `late` is `true` under
+`case_events`, and the health check of the alert destinations warns and says how many
+messages wait and for how long. `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from
+30 to 86400 seconds. See [Health and self-monitoring](../operations/health.md).
 
 ## With more than one process
 
@@ -416,6 +456,20 @@ resolves the incident and Opsgenie closes the alert, both by the deduplication k
 alert. Machine destinations receive the record again with the event `alert.resolved`.
 Chat, ticket and email sinks have no such notion and skip the notification, with the
 reason `resolve_not_supported`. Set `send_resolved: false` to turn it off for one sink.
+
+It does not matter how the alert is closed: with `PATCH /v1/alerts/{id}`, with several
+alerts in one `PATCH /v1/alerts`, by the `close_alert` step of a playbook, or by Trailgrep
+itself when the condition behind one of its own alerts ends. The request that closes the
+alert does not wait for the destination. The notification is queued and sent like the
+alert itself, with the retries of the sink, and the delivery log of the alert gets one
+record per sink with `action` set to `resolve`. A sink whose routing does not take the
+alert skips the notification with the same reason as the alert. A notification that
+waited when the server stopped or was killed is sent after the next start.
+
+A destination is told once for one alert. Closing an alert that is closed sends nothing.
+When an alert is reopened and closed again, a sink that was told the first time is not
+told again, and a sink whose notification failed the first time is tried again. Reopening
+an alert sends nothing.
 
 ## Test alerts
 

@@ -61,8 +61,8 @@ with `x`.
 drawn as `line` and `bar`.
 
 A panel whose result does not fit its chart is not an error. The result comes back as a
-table with a `note` that says what the chart needs. A bar chart over a query without
-`stats` returned:
+table with a `note` that says what the chart needs. The console prints the note under
+the table. A bar chart over a query without `stats` returned:
 
 ```json
 {
@@ -113,6 +113,14 @@ A query that ends in `stats ... by field` returns a row for each group. The numb
 then the first row's, and `total_rows` says how many rows there are. Sort the query so
 that the row you mean comes first, or leave `by` out.
 
+A `timechart ... by field` has several series. The number is then the value over all of
+them: counts and sums are added, and a maximum or a minimum is taken over the series.
+The trend line has one point for each bucket. An average, a distinct count or a
+percentile cannot be made into one value across series. The number is then one series,
+the one of the last row. `label` names it, `shown_series` says which of how many, for
+example `{"name": "web-1", "of": 3}`, and `note` says the same in a sentence. Filter the
+query to choose the series, or leave `by` out.
+
 | Option | Meaning |
 |---|---|
 | `value` | The column to show, when the result has several numbers |
@@ -161,6 +169,14 @@ One bar for each named thing. With two `by` fields, the first gives the bars and
 second splits each bar into series. Over a `timechart` the bars follow time and the
 data has `x` and `"time": true` in place of `categories`.
 
+Every row of the result is drawn. `x` and `series` choose which field gives the bars
+and which splits them; a `by` field that neither names is joined to the name of the
+series, as in `failed / alice`. Two rows can still fall on one bar, for example when a
+later stage removed a `by` field. Counts and sums are then added, and of maxima and
+minima the largest and the smallest is kept. Any other aggregate has no value for two
+rows together: the result is shown as a table and `note` says why. The same holds for
+`line`, `area` and `heatmap`.
+
 ```query
 _type=okta:system outcome.result=FAILURE | stats count() as failures by actor.alternateId | sort -failures | head 10
 ```
@@ -198,6 +214,13 @@ aggregates they are left out and `truncated` is `true`.
 
 A bucket without events holds 0 for `count`, `sum` and `dc`, and null for other
 aggregates, because an average of nothing is not 0.
+
+A row whose `_time` cannot be read as a time has no place on the axis. This happens
+when a later stage writes something else into `_time`, such as
+`eval _time=strftime(_time, "%d %b")`. Such rows are counted in `untimed_rows`,
+`truncated` is `true` and `note` says how many were not drawn. When no row has a time
+that can be read, the result is shown as a table. Times that do not lie on the buckets
+of the span are all drawn: the axis is then made of the times the result has.
 
 | Option | Meaning |
 |---|---|
@@ -256,7 +279,9 @@ _type=okta:system | stats count() by actor.alternateId, outcome.result
 | `series_limit` | How many rows: 25 when not set, at most 100. The rows with the largest totals are kept |
 
 `truncated` is `true` when the result has more columns or more rows than the grid
-keeps. The cells of those columns and rows are not in `cells`.
+keeps. The cells of those columns and rows are not in `cells`. With a third `by` field,
+the second and the third are joined into the name of a row, so every row of the result
+has a cell of its own.
 
 ### map-table
 
@@ -278,6 +303,10 @@ The example events had no country, so the run returned no rows:
 
 With data, each row is `{"code": "DE", "value": 12, "share": 0.4}`. This row is an
 illustration and not the output of a run.
+
+Events whose country field is empty or null count too. They are one row,
+`{"code": null, "name": "Unknown", ...}`, ranked with the others, and `total` and every
+`share` are made with it. Rows of one country, such as `de` and `DE`, are one row.
 
 | Option | Meaning |
 |---|---|
@@ -330,6 +359,9 @@ The grid has 12 columns.
   unreadable anyway.
 - A chart draws at most 5,000 rows of a table the query returns (`stats ... by`). With
   more, `truncated` is `true`. A number and `total_rows` are made from every row.
+- Both numbers are settings of the server. The section "Limits" of
+  [Building a dashboard](building.md) has their variables and ranges.
+- The console draws every row, slice, bar and series that the data of a panel holds.
 - A time chart has at most 2,000 buckets. With more, only the buckets that hold events
   are returned.
 - There is no scatter plot, gauge or geographic map. `map-table` is a table.

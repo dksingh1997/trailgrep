@@ -35,9 +35,29 @@ BYTES_PER_GB = 1000000000
 EXPIRY_DAYS = 14
 ALERT_DAYS = 14
 ENTITY_DAYS = 7
-ALERT_SCAN = 5000
 CONNECTION_ROWS = 50
 FAILED = "This panel could not be loaded. The error was logged."
+
+
+def _whole_number(variable: str, default: int, least: int, most: int) -> int:
+    """A whole number from the environment, read once when the program starts: the
+    default when the variable is not set or is no whole number, and never outside
+    `least` to `most`."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    return max(least, min(found, most))
+
+
+#: The most alerts Home reads, newest first, for the alerts of the last 14 days and for
+#: the top entities of the last 7: `TRAILGREP_HOME_ALERT_SCAN`, from 1,000 to
+#: 10,000,000. A panel whose reading stopped there says so (`truncated`).
+ALERT_SCAN_VARIABLE = "TRAILGREP_HOME_ALERT_SCAN"
+DEFAULT_ALERT_SCAN = 5000
+ALERT_SCAN_RANGE = (1000, 10000000)
+ALERT_SCAN: int = _whole_number(ALERT_SCAN_VARIABLE, DEFAULT_ALERT_SCAN, *ALERT_SCAN_RANGE)
 
 
 class Unavailable(Exception):
@@ -91,12 +111,7 @@ def _open_scan() -> int:
     """`TRAILGREP_HOME_OPEN_ALERT_SCAN`, read once when the program starts: from 1,000
     to 10,000,000 open alerts; the default (100,000) when it is not set or is no whole
     number."""
-    text = os.environ.get(OPEN_SCAN_VARIABLE, "").strip()
-    try:
-        found = int(text) if text else DEFAULT_OPEN_SCAN
-    except ValueError:
-        found = DEFAULT_OPEN_SCAN
-    return max(OPEN_SCAN_RANGE[0], min(found, OPEN_SCAN_RANGE[1]))
+    return _whole_number(OPEN_SCAN_VARIABLE, DEFAULT_OPEN_SCAN, *OPEN_SCAN_RANGE)
 
 
 OPEN_SCAN: int = _open_scan()
@@ -187,7 +202,7 @@ def _alerts(app: Any, request: Any) -> Dict[str, Any]:
     first = parse_timestamp(_day_start(next(iter(days))))
     filters = {"created_at": {"gte": timestamp(first)}}
     while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+        page = store.list("alerts", filters, min(1000, ALERT_SCAN - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             if not view.unrestricted and view.alert(record.body) is None:
@@ -357,7 +372,7 @@ def _top_entities(app: Any, request: Any) -> Dict[str, Any]:
     seen = 0
     cursor = None
     while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+        page = store.list("alerts", filters, min(1000, ALERT_SCAN - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             body = view.alert(record.body)   # hidden alerts and hidden values do not count
@@ -658,6 +673,7 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     not (`services.failed`) or runs without something it needs (`services.impaired`),
     or stored secrets cannot be read with the key the server has
     (`store.secrets_unreadable`). `reasons` says which, in words."""
+    from . import casenotify
     from .app import VERSION
     from .main import secret_key_set
     from trailgrep.api.services import SERVICE_MODULES
@@ -681,6 +697,12 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
             app.log("status: rule health failed: %s: %s" % (type(err).__name__, err))
     else:
         reasons["rules.errors"] = "The health service is not running."
+    try:
+        case_events = casenotify.figures(app)  # type: Optional[Dict[str, Any]]
+    except Exception as err:  # noqa: BLE001 - status must answer
+        app.log("status: the case events could not be read: %s: %s"
+                % (type(err).__name__, err))
+        case_events, reasons["case_events"] = None, FAILED
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
@@ -704,6 +726,7 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
                   "audit_backlog": app.store.audit_backlog(),
                   "secret_key_set": secret_key_set(app),
                   "secrets_unreadable": unreadable},
+        "case_events": case_events,
         "services": {"running": sorted(app.services),
                      "missing": [name for name in planned if name not in app.services],
                      "failed": failed, "impaired": impaired},

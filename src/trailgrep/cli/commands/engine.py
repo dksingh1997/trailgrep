@@ -137,7 +137,9 @@ def register(commands: Any, common: Any) -> None:
                         help="when the record of an index is gone or cannot be read, "
                              "write one from the segments that are stored. This can "
                              "bring back events that were deleted, and have events "
-                             "of an unfinished merge there twice")
+                             "of an unfinished merge there twice. A segment of new "
+                             "events that has no receipt is kept in the index and "
+                             "counted: the lost record may have named it")
     repair.add_argument("--unacknowledged", choices=("adopt", "drop"), default=None,
                         help="what to do with segments of new events that have no "
                              "receipt: adopt applies deletions and retention before "
@@ -210,9 +212,13 @@ def _open_target(ctx: Context, package: Any, provider: str, url: str) -> Any:
 
 
 def _answers(engine: Any) -> bool:
+    """Whether the engine answers its health check, waited for no longer than
+    `TRAILGREP_HEALTH_ENGINE_SECONDS`: one that hangs does not answer."""
+    from trailgrep.health import probe
     try:
-        return bool(engine.health())
-    except Exception:  # noqa: BLE001 - an engine that fails its health check is down
+        return bool(probe.alone("cli-engine", engine.health, probe.ENGINE_SECONDS,
+                                "its health check"))
+    except Exception:  # noqa: BLE001 - an engine that fails or hangs in its check is down
         return False
 
 
@@ -416,8 +422,13 @@ def engine_verify(ctx: Context) -> int:
     if not callable(verify):
         raise UsageError("This engine does not provide segment verification.")
     rows = []
-    names = _names(ctx) or list(engine.list_indexes())
-    for name in names:
+    names = _names(ctx)
+    # With every index asked for: what is stored of an index that is not listed,
+    # because its settings are gone. It is looked for before the indexes are read
+    # and again after, so that an index that is being deleted meanwhile is not one.
+    unlisted = getattr(engine, "unlisted_indexes", None) if names is None else None
+    before = set(unlisted()) if callable(unlisted) else set()
+    for name in names if names is not None else list(engine.list_indexes()):
         try:
             result = verify(name, deep=ctx.args.deep)
             rows.append(dict(result, index=name, ok=not result["unresolved"]))
@@ -434,6 +445,11 @@ def engine_verify(ctx: Context) -> int:
                 reason = "Index verification failed. Check the snapshot before repair."
             rows.append({"index": name, "ok": False, "error": type(err).__name__,
                          "diagnostic": reason})
+    for name in sorted(before.intersection(unlisted())) if before else ():
+        # Short, as the other diagnostics are: the table cuts a long one.
+        rows.append({"index": name, "ok": False, "error": "SettingsMissing",
+                     "diagnostic": "Segments are stored without settings. Restore "
+                                   "index.json."})
     # A successful listing of an empty deployment is a valid empty inventory.
     ok = all(row["ok"] for row in rows)
     columns = [("index", "index"), ("events", "events"), ("segments", "segments"),
@@ -528,6 +544,8 @@ def engine_repair(ctx: Context) -> int:
             row["unacknowledged_action"] = done.get("unacknowledged_action")
             if done.get("excluded_events"):
                 row["excluded_events"] = int(done["excluded_events"])
+            if done.get("assumed"):
+                row["assumed"] = list(done["assumed"])
         except package.EngineError as err:
             row["error"] = output.one_line(err)
     lines = [output.table(rows, REPAIR_COLUMNS)]
@@ -551,6 +569,14 @@ def engine_repair(ctx: Context) -> int:
                 lines.append("%s: %s stored without a receipt, and not part of the index. "
                              "Take them in with --unacknowledged adopt, or remove them "
                              "with --unacknowledged drop" % (row["index"], what))
+        taken = row.get("assumed") or []
+        if taken:
+            lines.append("%s: kept in the index %s segment%s of new events (%s events) "
+                         "that have no receipt. The lost record may have named them. If "
+                         "it did not, their writer was not told that they are stored, "
+                         "and events that were sent again are there twice"
+                         % (row["index"], _number(len(taken)), "" if len(taken) == 1 else "s",
+                            _number(sum(int(item.get("events") or 0) for item in taken))))
         if row.get("error"):
             # In full: the table cuts it short, and it says how to go on.
             lines.append("%s: %s" % (row["index"], row["error"]))

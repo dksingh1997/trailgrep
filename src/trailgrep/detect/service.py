@@ -797,6 +797,9 @@ class DetectService(object):
         for rule in rules:
             counts[rule.status] = counts.get(rule.status, 0) + 1
         matcher = self.matcher.stats()
+        # The case events are not on the deliverer's queue: they wait in the store,
+        # and the server says how they stand (`trailgrep.server.casenotify.figures`).
+        case_events = getattr(self.app, "case_events", None)
         return {
             "rules": dict(counts, total=len(rules), broken=len(self.problems),
                           stream=len(self.matcher.rule_ids)),
@@ -811,7 +814,8 @@ class DetectService(object):
                          "worker": self.deliverer.running,
                          # Meant to run and not running: its thread was refused.
                          "worker_expected": self.deliverer.expected,
-                         "worker_start_failures": self.deliverer.start_failures},
+                         "worker_start_failures": self.deliverer.start_failures,
+                         "case_events": case_events() if callable(case_events) else None},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
@@ -1092,11 +1096,81 @@ class DetectService(object):
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
                      ) -> Optional[Dict[str, Any]]:
-        return self.detections.update_alert(alert_id, changes, actor, self.now())
+        """Apply a triage change to an alert. None when there is no such alert.
+
+        `case_id` is not a field of the alert alone: the alert's case and the case's
+        list of alerts are one fact. A change of it goes through the cases service
+        (`CaseManager.move_alert`), in one store transaction with the rest of the
+        change: the alert names a case that exists, that case lists the alert, and a
+        case it leaves no longer lists it. What the cases refuse comes back as an
+        `AlertError` on `case_id`: 400 for a case that does not exist, 409 for an alert
+        that is in another case. Nothing of the change is kept then.
+
+        This is the one place where an alert is closed (the routes for one alert and
+        for several, a playbook step, and the server itself in `clear_system` all come
+        here), so it is where the sinks are told: a change that closes an alert that
+        was not closed hands it to the delivery queue as a resolve (`_resolved`), after
+        the change is written. Closing a closed alert changes no status and tells
+        nobody."""
+        closing = isinstance(changes, dict) and changes.get("status") == "closed"
+        before = self.detections.get_alert(alert_id) if closing else None
+        alert = self._change_alert(alert_id, changes, actor)
+        if alert is not None and before is not None and before.get("status") != "closed" \
+                and alert.get("status") == "closed":
+            self._resolved(alert)
+        return alert
+
+    def _change_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
+                      ) -> Optional[Dict[str, Any]]:
+        """The change of `update_alert` itself: the alert alone, or the alert and its
+        case in one store transaction."""
+        cases = getattr(self.app, "services", None) or {}
+        move = getattr(cases.get("cases"), "move_alert", None)
+        if not isinstance(changes, dict) or "case_id" not in changes or not callable(move):
+            return self.detections.update_alert(alert_id, changes, actor, self.now())
+        from trailgrep.store.errors import StoreError
+        from .store import AlertError
+        case_id = changes["case_id"]
+        if case_id is not None and (not isinstance(case_id, str) or not case_id.strip()):
+            raise AlertError("`case_id` must be a case id, or null to unlink.", "case_id")
+        rest = {key: value for key, value in changes.items() if key != "case_id"}
+        with self.store.transaction():
+            if self.detections.get_alert(alert_id) is None:
+                return None
+            try:
+                move(alert_id, case_id, actor=actor)
+            except StoreError as err:
+                if err.status not in (400, 409):
+                    raise
+                raise AlertError(err.message, "case_id", err.status)
+            if rest:
+                return self.detections.update_alert(alert_id, rest, actor, self.now())
+            return self.detections.get_alert(alert_id)
+
+    def _resolved(self, alert: Dict[str, Any]) -> None:
+        """An alert was closed: hand its detection to the delivery queue once more, with
+        the action `resolve`, the way it was handed over when the alert was opened. The
+        worker sends it to the sinks that have such a notion, with their retries, and
+        writes a delivery record for each sink; nothing is sent on the caller's thread.
+        The change of the alert stands whatever happens here."""
+        try:
+            detection = self.detections.get_detection(str(alert.get("detection_id") or ""))
+            if not detection:
+                return                  # nothing was sent for it when it was opened either
+            rule = self.evaluator.rules.get(str(detection.get("rule_id") or ""))
+            self.deliverer.submit(dict(detection, alert_id=alert.get("id")),
+                                  rule.to_dict() if rule is not None else None,
+                                  alert.get("id"), action="resolve")
+        except Exception as err:  # noqa: BLE001 - the alert is closed; say what was not told
+            self._say("the sinks were not told that alert %s was closed: %s: %s"
+                      % (alert.get("id"), type(err).__name__, err))
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
-        """Link an alert to a case, or unlink it with None. Used by the cases service."""
-        if self.update_alert(alert_id, {"case_id": case_id}, actor) is None:
+        """Write the case of an alert on the alert, or none with None. The cases service
+        calls this inside the transaction in which it changes the case; nothing else
+        should, because it changes the alert alone (`update_alert` changes both)."""
+        if self.detections.update_alert(alert_id, {"case_id": case_id}, actor,
+                                        self.now()) is None:
             from trailgrep.store import NotFoundError
             raise NotFoundError("no alert with id %r" % alert_id)
 
@@ -1134,8 +1208,8 @@ class DetectService(object):
                                                 rule_id=rule_id):
             if (alert.get("group") or {}) != dict(group or {}):
                 continue
-            if self.detections.update_alert(
+            if self.update_alert(
                     alert["id"], {"status": "closed", "note": "The condition ended."},
-                    None, self.now()) is not None:
+                    None) is not None:
                 closed += 1
         return closed

@@ -8,8 +8,10 @@ segment that is part of nothing.
 
 The void receipt is the proof that the publication was cancelled: only one of
 "publish" and "cancel" can replace a pending receipt. It has to stand, and to be
-enough, for as long as a writer may still ask. A writer that asked after both sweeps
-used to get "cannot be told" for ever, and its part of the job never went on.
+enough, for as long as a writer may still ask, and a writer may ask at any time: an
+old void receipt is put away into the record of the index, never dropped
+(`test_chunk_cancellation_kept.py`). A writer that asked after both sweeps used to
+get "cannot be told" for ever, and its part of the job never went on.
 """
 
 import os
@@ -128,7 +130,7 @@ def test_the_proof_of_a_cancellation_outlives_many_passes(tmp_path, bucket):
 
 
 @pytest.mark.parametrize("bucket", PLACES)
-def test_the_proof_goes_when_no_writer_can_need_it_any_more(tmp_path, monkeypatch, bucket):
+def test_the_proof_stays_when_its_receipt_is_put_away(tmp_path, monkeypatch, bucket):
     other, token = interrupted(tmp_path, bucket)
     age(tmp_path, 2 * store.STALE_SECONDS)
     maintain(other)
@@ -137,9 +139,12 @@ def test_the_proof_goes_when_no_writer_can_need_it_any_more(tmp_path, monkeypatc
     assert left(tmp_path, token)
     age(tmp_path, store.VOID_SECONDS + store.STALE_SECONDS)
     maintain(other)
+    # The void receipt is no file of its own any more: its name is in the record of
+    # the cancelled publications of the index, and the answer is what it was. It
+    # used to be dropped here, and the writer was told "it cannot be told" for ever.
     assert left(tmp_path, token) == []
-    # Nothing says any more what became of it, and nothing is made up.
-    assert other.resolve("t", token) is None
+    assert other.resolve("t", token) is False
+    assert other.resolve("t", token) is False
 
 
 @pytest.mark.parametrize("bucket", PLACES)
