@@ -199,6 +199,32 @@ def _source_item(row: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def check_sources(app: Any, now: float) -> Dict[str, Any]:
+    """The sources: every connection's status, and what the intake service says is
+    wrong with the syslog listeners that feed them (`IntakeService.trouble()`). A
+    listener that is `failed` takes nothing in and a flusher that is not there stores
+    late; no connection reports either, so they are said here and the check is at
+    least `warn` while they last."""
+    found = _connection_sources(app, now)
+    report = getattr(app.services.get("intake"), "trouble", None)
+    wrong = list(report()) if callable(report) else []
+    if not wrong:
+        return found
+    fixes = [entry["fix"] for entry in wrong]
+    headlines = [entry["headline"] for entry in wrong]
+    if found["level"] != "ok":      # what the sources say is wrong comes first
+        fixes.insert(0, found["fix"])
+        headlines.insert(0, found["headline"])
+    if _RANK[found["level"]] < _RANK["warn"]:
+        found["level"], found["status"] = "warn", STATUS_WORDS["warn"]
+    found["summary"] = "; ".join([str(found["summary"]).rstrip(".")]
+                                 + [entry["summary"] for entry in wrong])
+    found["detail"] = found["summary"]
+    found["fix"] = " ".join(text for text in fixes if text)
+    found["headline"] = ", ".join(text for text in headlines if text)
+    return found
+
+
+def _connection_sources(app: Any, now: float) -> Dict[str, Any]:
     """Every connection's status, from the connections service."""
     name, path = "Sources", "/connections"
     service = app.services.get("connections")
