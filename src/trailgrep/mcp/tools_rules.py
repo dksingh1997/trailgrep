@@ -506,6 +506,12 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         "note": "Nothing was written. `days` and `top_groups` list [name, alerts, "
                 "suppressed]; days without a detection are left out.",
     }  # type: Dict[str, Any]
+    if len(fired) > len(out["days"]):
+        # The days listed are the last ones that fired, not every day of the range.
+        out["days_not_listed"] = len(fired) - len(out["days"])
+        out["note"] += (" `days` lists the last %d days with a detection; "
+                        "`days_not_listed` earlier ones are left out, and `alerts` and "
+                        "`suppressed` count them too." % len(out["days"]))
     if report.get("events_read") is not None:
         out["events_read"] = report["events_read"]
     warnings = list(report.get("warnings") or []) + notes

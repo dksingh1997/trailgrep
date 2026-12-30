@@ -140,7 +140,9 @@ def test_an_answer_the_meter_cannot_read_is_still_the_answer():
     inner, told = Odd(), []
     engine = MeteredEngine(inner, told.append)
     assert engine.ingest("trail", list(EVENTS)) == {"ingested": 3, "rejected": "none"}
-    assert inner.count() == 3 and engine.failures == 1
+    # The ingest runner takes such an answer for a failed request and sends the events
+    # again; they are counted then. So this is nothing the meter failed to count.
+    assert inner.count() == 3 and told == [] and engine.failures == 0
 
 
 def test_the_error_of_the_engine_is_the_one_raised_when_the_meter_cannot_keep_it():
