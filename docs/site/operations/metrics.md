@@ -52,6 +52,12 @@ The page is never open. A request needs one of two things:
 | The metrics token | `Authorization: Bearer` and the value of `TRAILGREP_METRICS_TOKEN` | A scraper. The token opens this one page and nothing else |
 | An API key or a session with `settings:read` | The usual `Authorization: Bearer tgk_...` header or the session cookie | A person, or a scraper when you prefer keys that expire and are audited by name |
 
+A person who signs in also needs a [data scope](../admin/data-scope.md) that hides
+nothing. The page is one for the whole server: it counts the alerts and the events of
+every index. A role that reads a part of the data is refused with status 403 and
+`"reason": "data_scope"`, whatever its permissions. The metrics token is not tied
+to a role and reads the page as before.
+
 Without either, the answer is the usual refusal:
 
 ```json
