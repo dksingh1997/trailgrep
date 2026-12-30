@@ -298,6 +298,10 @@ resuming clear the error streak, a pushed request counts what it received, a can
 marks a backfill. Each such change is one transaction that changes only its own fields,
 so a request answered by one process does not undo the cursor that the other process
 saved at the same moment, and no event is read from a vendor twice because of it.
+The health of a connection is checked by the process that runs the connections and
+by every request that pauses, resumes or rotates one. A system detection
+(`system.source.*`) is raised once for each episode whichever of them looks, and
+resolved once; see [Source health](../ingestion/source-health.md).
 
 Two processes that start at the same moment on a new data directory, on one of an
 earlier release that has to be brought up to date, or on one that a restore brought
