@@ -63,7 +63,7 @@ The baseline is `fix-ci` at `1dd32782`. This checklist maps each production requ
 | 38 | Measure contention | Histogram planner and reader queue waits, storage permit waits, SQLite and local/bucket rewrite lock waits and hold times. |
 | 39 | Measure recovery | Record uptime, replacement counts and recovery time for failed reader work and writer restarts. Use Docker or host monitoring for whole-node restarts. |
 | 40 | Identify missing nodes | Preserve static target inventory. Use scrape success and per-role availability alerts. Do not delete failed nodes from discovery before diagnosing them. |
-| 41 | Supply dashboards and alerts | The monitoring directory includes 18 Grafana panels, 17 main rules and three optional canary rules. Promtool exercises failure and healthy cases. External notification delivery needs deployment testing. |
+| 41 | Supply dashboards and alerts | The monitoring directory holds 24 Grafana panels, 19 main alert rules and four optional canary rules. The historical validation counted 18 panels, 17 main rules and three canary rules. Promtool exercises failure and healthy cases. External notification delivery needs deployment testing. |
 
 ## Security, leaks and validation
 

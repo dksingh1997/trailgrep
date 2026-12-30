@@ -98,7 +98,7 @@ The source inventory and event ordinals detect omissions and duplicates even whe
 | Standard, first | 33 | 3,646 | 2.45 s | 639.2 s | 2.210 GB |
 | Standard, repeat | 33 | 3,891 | 2.71 s | 882.4 s | 2.208 GB |
 
-All 11,629 measured answers were successful, exact and complete. There were no skipped drills, logged tracebacks or reprocessed events on idle restart. Each run passed an independent audit of every event after ingestion, after compaction and after sweep. All 12 audits reported zero missing, extra or changed records in the checked fields. The standard runs interrupted two merges each. One extra verified request started after the first standard run's end marker. It is excluded from the table and timings.
+All 11,629 measured answers were successful, exact and complete. There were no skipped drills, logged tracebacks or reprocessed events on idle restart. Four writer reports name an error, and each of those writers still ended with `ok: true`. In each automatic run one writer (`writer3` in the first, `writer4` in the repeat) reported `ValueError: the state of an ingest job cannot be read` for one part. In each standard run `writer4` reported a lost lease (`the lease of part N was lost`). The standard plan disconnects that writer for 50 seconds and pauses it for 55, longer than its 30-second lease. The historical verdicts passed with these reports in the logs. The current judge counts a lost-lease notice and fails a run on any other writer error, so it fails both automatic runs. Each run passed an independent audit of every event after ingestion, after compaction and after sweep. All 12 audits reported zero missing, extra or changed records in the checked fields. The standard runs interrupted two merges each. One extra verified request started after the first standard run's end marker. It is excluded from the table and timings.
 
 The automatic plan killed the application processes in one reader and one writer together, then repeated on a different pair. Across the two runs all eight container restart counts advanced exactly once. From the first signal until both roles were ready took **4.48, 4.18, 7.11 and 6.92 seconds**. The largest gap between signals in a pair was 201 ms. Both planners returned verified results before, during and after each fault. These runs used Docker restart policies with no manual restart or editing of leases, receipts or checkpoints.
 
@@ -141,7 +141,7 @@ These are in-process native engine measurements on macOS. The latest window pred
 | Web and site, each configuration | 145 Python, 662 web JavaScript and 11 site JavaScript tests passed |
 | Native Rust | 60 tests passed |
 | Revised soak configuration | All 10 focused tests passed, including the eight-hour default and override |
-| Monitoring | Prometheus configuration, 17 main rules, three optional canary rules and alert test fixtures passed promtool |
+| Monitoring | Historical figures: Prometheus configuration, 17 main rules, three optional canary rules and alert test fixtures passed promtool. The monitoring directory now holds 19 main rules, four canary rules and 24 Grafana panels |
 | Disk pressure | The historical 32 MiB drill did not measure ENOSPC inside a writer. Zero events while paused, 100 after space returned, 200 final, zero replay and zero held leases |
 | Offline restore | Restored 96 snapshot events, resumed 47 pending and accepted 11 new events. Rejected injected damage to metadata, segment and checkpoint copies |
 
