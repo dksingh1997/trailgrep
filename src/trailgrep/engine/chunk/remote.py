@@ -2198,11 +2198,12 @@ class IndexBucket(IndexFolder):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
         """Write the settings, with the lease held. The write is done only on the
         settings `meta` read under this lease (`objstore.put_if_match`), and the first
         settings of an index (`new`) only when there are none
-        (`objstore.put_if_absent`): the condition goes with the request, so a request
+        (`objstore.put_if_absent`; False when another creator's are there, and
+        nothing was written): the condition goes with the request, so a request
         that the bucket finishes late, after its sender gave up and someone else
         changed the settings, is refused there and does not put the old settings back.
         When the settings are no longer what was read this raises, and nothing was
@@ -2232,17 +2233,28 @@ class IndexBucket(IndexFolder):
             # Not this request done twice either: someone else wrote first.
             self.refresh()
             if new:
-                raise EngineError("chunk engine: an index named %s was created by another "
-                                  "writer at the same moment. Nothing of this call is part "
-                                  "of it." % (self.name,), status=409)
+                # Another creator at the same moment: its index is the index, and
+                # the caller takes it (`ChunkEngine.create_index`). No error.
+                return False
             raise EngineError("chunk engine: the settings of the index %s were changed by "
                               "another writer after this one read them, so this change "
                               "was not written. Run it again: it starts from the settings "
                               "as they are now." % (self.name,), status=409)
         if done is None:
+            if new:
+                # A store that cannot write on a condition: a look, then the write.
+                # A check and not a guarantee, as the lease is on such a store.
+                try:
+                    there = self.bucket.get(key)
+                except (FileNotFoundError, EngineError):
+                    there = b""
+                if there and there != data and not is_gone(there):
+                    self.refresh()
+                    return False
             self.bucket.put(key, data)
         self._settings = (time.monotonic(), text, "")
         self._forget()
+        return True
 
     # -- the lock ----------------------------------------------------------------
 
