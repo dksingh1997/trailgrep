@@ -444,7 +444,11 @@ only.
 
 When the playbook asks for more than one approval, each must come from a different
 person. A second approval by someone who already approved, or through a key that leads
-back to them, is refused with 403 and `"reason": "already_approved"`.
+back to them, is refused with 403 and `"reason": "already_approved"`. This also holds
+when the two arrive at the same moment: the same click sent twice, a session and a key
+of one person, or two server processes that share the data directory. Who has approved
+is looked at again in the write that counts the approval, so one of the two is counted
+and the other is refused, and the run keeps waiting for someone else.
 
 A run that waited longer than the approval expiry cannot be approved. The call answers
 409 `run_expired`, and the run is `expired` from then on, even when the timer had not
