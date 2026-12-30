@@ -50,6 +50,7 @@ is recognized by its first bytes, so an index may hold both.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -76,8 +77,10 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "VOID_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP",
-           "LISTING_TRIES", "LOOKS",
+           "UNACKED_SECONDS", "VOID_VARIABLE", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
+           "ADOPT", "DROP", "LISTING_TRIES", "LOOKS", "RECEIPT_WAIT_VARIABLE",
+           "DEFAULT_RECEIPT_WAIT_SECONDS", "RECEIPT_WAIT_MOST", "RECEIPT_WAIT_SECONDS",
+           "RECEIPT_FIRST_PAUSE", "RECEIPT_LONGEST_PAUSE",
            "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST",
            "WRITE_THREADS_VARIABLE", "WRITE_THREADS_MOST", "WRITE_AUTO_THREADS_VARIABLE",
            "WRITE_AUTO_THREADS", "WRITE_THREAD_BYTES_VARIABLE", "WRITE_THREAD_BYTES",
@@ -171,6 +174,8 @@ RECEIPTS: bool = _receipts()
 #: lost: so it is kept much longer than other leftovers, for `repair` to look at.
 UNACKED_VARIABLE = "TRAILGREP_CHUNK_UNACKED_SECONDS"
 DEFAULT_UNACKED_SECONDS = 7 * 86400.0
+#: The longest a segment without a receipt, or a void receipt, is kept: ten years.
+KEPT_MOST = 3650 * 86400.0
 #: A segment without a receipt that is younger than this is being written: its receipt
 #: is on its way, and `repair` leaves it alone.
 UNACKED_AFTER = 120.0
@@ -188,15 +193,65 @@ def _unacked_seconds() -> float:
         found = DEFAULT_UNACKED_SECONDS
     if found != found:
         found = DEFAULT_UNACKED_SECONDS
-    return max(STALE_SECONDS, min(found, 3650 * 86400.0))
+    return max(STALE_SECONDS, min(found, KEPT_MOST))
 
 
 UNACKED_SECONDS: float = _unacked_seconds()
 #: A void receipt is the proof that a publication was cancelled (`receipt.py`). It is
 #: kept this long after it was written, so that the writer of the publication, or
-#: whoever took its work, can still be told what became of it: as long as a segment
-#: without a receipt is kept. It is not a setting of its own.
-VOID_SECONDS: float = UNACKED_SECONDS
+#: whoever took its work, can still be told what became of it: by default as long as
+#: a segment without a receipt is kept, and never shorter than that. Once it is gone,
+#: nothing that is stored tells a cancelled publication from one that was published,
+#: merged and merged again, so whoever asks then is told that it cannot be told
+#: (`IndexFolder.acknowledged`), and an operator settles it.
+VOID_VARIABLE = "TRAILGREP_CHUNK_VOID_SECONDS"
+
+
+def _void_seconds() -> float:
+    """`TRAILGREP_CHUNK_VOID_SECONDS`, read once when the program starts: from
+    `UNACKED_SECONDS` to ten years; `UNACKED_SECONDS` when it is not set or is no
+    number."""
+    text = os.environ.get(VOID_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else UNACKED_SECONDS
+    except ValueError:
+        found = UNACKED_SECONDS
+    if found != found:
+        found = UNACKED_SECONDS
+    return max(UNACKED_SECONDS, min(found, KEPT_MOST))
+
+
+VOID_SECONDS: float = _void_seconds()
+#: How long a writer goes on looking for the reservation of a receipt it has just
+#: made, when the folder says the file is not there (`IndexFolder._publish_receipt`).
+#: A shared or a network folder can say so for a moment of a file this process linked
+#: into it a few milliseconds before: the shared folders of Docker Desktop do, about
+#: once in 1,500 publications. A writer that took the answer at its word went on to
+#: ask what had become of its publication, and that question settles a publication
+#: nobody finishes by cancelling it: the writer cancelled its own. `0` looks once.
+RECEIPT_WAIT_VARIABLE = "TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS"
+DEFAULT_RECEIPT_WAIT_SECONDS = 1.0
+RECEIPT_WAIT_MOST = 60.0
+#: The pause before the second look, and the longest pause between two looks: each
+#: pause is twice the one before it.
+RECEIPT_FIRST_PAUSE = 0.001
+RECEIPT_LONGEST_PAUSE = 0.05
+
+
+def _receipt_wait_seconds() -> float:
+    """`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS`, read once when the program starts: from
+    0 to `RECEIPT_WAIT_MOST`; the default when it is not set or is no number."""
+    text = os.environ.get(RECEIPT_WAIT_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_RECEIPT_WAIT_SECONDS
+    except ValueError:
+        found = DEFAULT_RECEIPT_WAIT_SECONDS
+    if found != found:
+        found = DEFAULT_RECEIPT_WAIT_SECONDS
+    return max(0.0, min(found, RECEIPT_WAIT_MOST))
+
+
+RECEIPT_WAIT_SECONDS: float = _receipt_wait_seconds()
 
 
 def COMMITS() -> int:  # noqa: N802 - reads as the constant it stands for
@@ -1219,7 +1274,7 @@ class IndexFolder(object):
             if fcntl is None:  # no conditional replacement, keep exclusive creation
                 done = self._create_receipt(name, b"")
             else:
-                done = self._finish_receipt(name, b"")
+                done = self._publish_receipt(name)
         except (OSError, ValueError) as err:
             error = EngineError("chunk engine: cannot confirm receipt %s: %s" % (segment_id, err))
             error.unknown = True
@@ -1228,6 +1283,66 @@ class IndexFolder(object):
             raise error
         if not done:
             self._check_prior_receipt(segment_id, size, uid)
+
+    def _publish_receipt(self, name: str) -> bool:
+        """Turn the reservation this writer made into the receipt of its segment
+        (`_finish_receipt`), and look again while the reservation cannot be found.
+
+        A shared or a network folder can answer "no such file" for a moment for a
+        file this process linked into it a few milliseconds before. The writer that
+        took that answer at its word asked next what had become of its publication
+        (`acknowledged`), and that question settles a publication nobody finishes by
+        cancelling it: the writer cancelled its own, and the call that had stored
+        the events failed with "cancelled during recovery".
+
+        So the reservation is looked for again, after pauses that grow, for
+        `RECEIPT_WAIT_SECONDS` at most (`_receipt_looks`). The looking ends at once
+        when the receipt is there and is no reservation any more
+        (`_receipt_settled`): somebody published or cancelled it, and waiting
+        changes nothing. False when it was not published here; what became of it is
+        then asked as before (`_check_prior_receipt`). Only the writer waits: whoever
+        settles a publication of another (`acknowledged`) takes a reservation that is
+        not there for what it is."""
+        looks = self._receipt_looks()
+        while True:
+            try:
+                if self._finish_receipt(name, b""):
+                    return True
+            except OSError as err:
+                # A stale handle: the folder has forgotten the file behind a name it
+                # gave out a moment ago, as a network folder can. It is looked for
+                # again like one that is not there.
+                if err.errno != errno.ESTALE:
+                    raise
+            if self._receipt_settled(name) or not next(looks, False):
+                return False
+
+    def _receipt_looks(self) -> Iterator[bool]:
+        """When a writer looks again for the reservation it made: each time this is
+        asked for the next look it pauses first, twice as long as the time before,
+        from `RECEIPT_FIRST_PAUSE` to `RECEIPT_LONGEST_PAUSE`, and it ends when
+        `RECEIPT_WAIT_SECONDS` have gone by since the first look."""
+        pause, until = RECEIPT_FIRST_PAUSE, time.monotonic() + RECEIPT_WAIT_SECONDS
+        while True:
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(pause, left))
+            pause = min(pause * 2, RECEIPT_LONGEST_PAUSE)
+            yield True
+
+    def _receipt_settled(self, name: str) -> bool:
+        """Whether the receipt under this name is there and is no reservation: it was
+        published (it is empty) or cancelled (it is void). False when it is not
+        there, or cannot be looked at just now, or is the reservation still."""
+        try:
+            return os.stat(os.path.join(self.path, name)).st_size != len(PENDING)
+        except FileNotFoundError:
+            return False
+        except OSError as err:
+            if err.errno != errno.ESTALE:
+                raise
+            return False
 
     def _check_prior_receipt(self, segment_id: str, size: int, uid: Optional[str]) -> None:
         """A worker resolving a checkpoint can win the race to this name with a
