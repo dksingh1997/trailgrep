@@ -27,7 +27,7 @@ from trailgrep.query import parse
 from . import schedule as schedules
 from .model import iso, section_kind
 
-__all__ = ["Runner", "Skipped", "table_of", "failures", "first_failure", "skipped"]
+__all__ = ["Runner", "Skipped", "table_of", "kept", "failures", "first_failure", "skipped"]
 
 _META = ("exact", "approximate", "partial", "matched", "scanned", "notes")
 #: Series kept apart in a chart before the rest are added up as "Other".
@@ -74,6 +74,19 @@ def table_of(data: Mapping[str, Any]) -> Dict[str, Any]:
     return {"columns": [first] + [item.get("name") for item in series], "rows": rows}
 
 
+def kept(table: Mapping[str, Any], limit: int) -> Dict[str, Any]:
+    """The rows of a table that a section keeps: its `limit` at most, the first in the
+    order the query gave them. `limit` on a query caps the events it returns and not the
+    rows of a table (`stats ... by`, `fields`, `sort`), so the cut is made here. A table
+    that had more rows says so (`truncated`) and how many it had (`total_rows`), so that
+    no format gives a part of the rows as all of them."""
+    out = dict(table)
+    rows = list(table.get("rows") or [])
+    if len(rows) > limit:
+        out.update(rows=rows[:limit], total_rows=len(rows), truncated=True)
+    return out
+
+
 class Skipped(Exception):
     """A section that is left out on purpose. The message is the note printed in its
     place."""
@@ -102,11 +115,12 @@ class Runner(object):
                  "status": "ok", "error": None, "data": None, "table": None,
                  "meta": None}  # type: Dict[str, Any]
         try:
+            limit = int(section.get("limit") or 100)
             parsed = parse(section["query"])
             result = self.app.query(request, section["query"], start=start, end=end,
-                                    limit=int(section.get("limit") or 100), source="report")
+                                    limit=limit, source="report")
             options = dict(section.get("options") or {})
-            options.setdefault("rows", int(section.get("limit") or 100))
+            options.setdefault("rows", limit)
             if kind in ("line", "area", "bar"):
                 options.setdefault("limit", _SERIES)
             block["data"] = shape(kind, result, parsed, options, start, end)
@@ -115,6 +129,7 @@ class Runner(object):
                                   "rows": [list(row) for row in (result.rows or [])]}
             else:
                 block["table"] = table_of(shape("table", result, parsed, options, start, end))
+            block["table"] = kept(block["table"], limit)
             meta = getattr(result, "meta", None) or {}
             block["meta"] = {key: meta.get(key) for key in _META}
         except Exception as err:  # noqa: BLE001 - the reason goes into the report

@@ -137,7 +137,11 @@ def _is_number(value: Any) -> bool:
 # ------------------------------------------------------------------------------- HTML
 
 def _table(columns: Sequence[Any], rows: Sequence[Sequence[Any]], limit: int = TABLE_ROWS,
-           total: Optional[int] = None) -> str:
+           total: Optional[int] = None, held: Optional[int] = None) -> str:
+    """`rows` as an HTML table, `limit` of them at most. `total` is how many rows the
+    query returned when that is more than `rows`, and `held` how many of them the CSV
+    and JSON formats hold (every row given here, unless said): the note under a table
+    that is cut says where the other rows are, and does not promise rows no format has."""
     names = [item["name"] if isinstance(item, Mapping) else item for item in columns]
     numeric = [bool(rows) and all(_is_number(row[place]) or row[place] is None
                                   for row in rows if place < len(row))
@@ -157,11 +161,20 @@ def _table(columns: Sequence[Any], rows: Sequence[Sequence[Any]], limit: int = T
                 out.append("<td>%s</td>" % esc(cell(value)))
         out.append("</tr>")
     out.append("</tbody></table>")
-    count = len(rows) if total is None else total
-    if count > min(limit, len(rows)) or len(rows) > limit:
-        out.append('<p class="note">Showing %s of %s rows. The CSV and JSON formats hold '
-                   'every row the query returned.</p>'
-                   % (svg.number(min(limit, len(rows))), svg.number(count)))
+    count = len(rows) if total is None else max(total, len(rows))
+    shown = min(limit, len(rows))
+    others = len(rows) if held is None else held
+    if count > shown:
+        if others >= count:
+            where = "The CSV and JSON formats hold every row the query returned."
+        elif others > shown:
+            where = ("The CSV and JSON formats hold the first %s. This part keeps no more "
+                     "rows than its limit, in any format." % svg.number(others))
+        else:
+            where = ("This part keeps no more rows than its limit, in any format. Raise the "
+                     "limit, or sort the query so that the rows that matter come first.")
+        out.append('<p class="note">Showing %s of %s rows. %s</p>'
+                   % (svg.number(shown), svg.number(count), where))
     if not rows:
         out.append(NO_ROWS)
     return "".join(out)
@@ -224,8 +237,10 @@ def _chart(block: Mapping[str, Any], label: Any = None) -> str:
                                     esc(" " + data["unit"]) if data.get("unit") else "",
                                     esc(data.get("label") or "")))
     if kind == "table":
+        other = block.get("table")
         return _table(data.get("columns") or [], data.get("rows") or [],
-                      len(data.get("rows") or []) or 1, data.get("total_rows"))
+                      len(data.get("rows") or []) or 1, data.get("total_rows"),
+                      len(other.get("rows") or []) if isinstance(other, Mapping) else None)
     if kind == "pie":
         slices = data.get("slices") or []
         if not slices:
@@ -281,7 +296,8 @@ def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> 
     table = block.get("table")
     if table and data.get("kind") not in ("table", "stat", "map-table"):
         out.append("<details><summary>Data</summary>%s</details>"
-                   % _table(table.get("columns") or [], table.get("rows") or []))
+                   % _table(table.get("columns") or [], table.get("rows") or [],
+                            total=_whole(table.get("total_rows"))))
     return "".join(out)
 
 
@@ -387,6 +403,12 @@ def _safe(value: Any) -> Any:
     return "'" + text if text.startswith(_FORMULA) else text
 
 
+def _whole(value: Any) -> Optional[int]:
+    """A count as a document gives it, or None when it gives none that can be used."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 \
+        else None
+
+
 def csv_bytes(columns: Sequence[Any], rows: Sequence[Sequence[Any]]) -> bytes:
     handle = io.StringIO()
     writer = csv.writer(handle, lineterminator="\r\n")
@@ -399,7 +421,9 @@ def csv_bytes(columns: Sequence[Any], rows: Sequence[Sequence[Any]]) -> bytes:
 
 def render_csv(document: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """One CSV file per block, numbered in report order. A block that failed gets a
-    file with one `error` column, so a missing file never hides a failure."""
+    file with one `error` column, so a missing file never hides a failure. A block that
+    kept fewer rows than its query returned is followed by a file that says how many,
+    so a file that is cut is never taken for the whole result."""
     files = []  # type: List[Dict[str, Any]]
 
     def add(title: Any, data: bytes) -> None:
@@ -428,7 +452,13 @@ def render_csv(document: Mapping[str, Any]) -> List[Dict[str, Any]]:
                 add(title, csv_bytes(["error"], [[(block.get("error") or {}).get("message")]]))
                 continue
             table = block.get("table") or {}
-            add(title, csv_bytes(table.get("columns") or [], table.get("rows") or []))
+            rows = table.get("rows") or []
+            add(title, csv_bytes(table.get("columns") or [], rows))
+            total = _whole(table.get("total_rows"))
+            if total is not None and total > len(rows):
+                add("%s rows left out" % (title,),
+                    csv_bytes(["rows_kept", "rows_returned", "rows_left_out"],
+                              [[len(rows), total, total - len(rows)]]))
     return files
 
 
