@@ -948,7 +948,7 @@ class ChunkEngine(object):
                 # Deleted and created again: what was written names an index that is
                 # gone, and nothing reads it.
                 if pending["kind"] == "index":
-                    folder.discard([str(item) for item in pending.get("segments") or []])
+                    folder.take_back([str(item) for item in pending.get("segments") or []])
                 return False
             if pending["kind"] == "index":
                 # A generation match is necessary but cannot prove that this
@@ -987,6 +987,8 @@ class ChunkEngine(object):
                 gone, what = folder.uid() != uid, "deleted and created again"
             except EngineError as err:
                 if err.status == 404:
+                    # No settings, each time they were asked for and in no listing
+                    # (`store.asked`): one such answer is not taken for it.
                     gone, what = True, "deleted"
                 last = err
             except Exception as err:  # noqa: BLE001 - whatever kept the store from answering
@@ -1009,8 +1011,24 @@ class ChunkEngine(object):
             raise error
         if not gone:
             return
-        folder.discard(written)
+        left = folder.take_back(written)
         self._folders.pop(name, None)
+        if left and what == "deleted":
+            # No settings, and this call did not take back what it wrote: a commit
+            # record names it, somebody else took it away (a merge takes segments
+            # in), or the store did not answer. The index took the events, or may
+            # have. That is no "send them again". An index that was created again is
+            # another index, whatever is left of this one.
+            error = EngineError(
+                "chunk engine: the index %r looked %s after events were written to it, "
+                "and what this call wrote was not taken back: a commit record names it, "
+                "it is no longer where it was written, or the store did not answer. "
+                "Whether the events are stored cannot be told now. Sending them again "
+                "stores them a second time if they are." % (name, what), status=503)
+            error.unknown = True
+            error.pending = {"kind": "index", "segments": list(written)}
+            _settled(error, 0, 0)
+            raise error
         error = EngineError("chunk engine: the index %r was %s while events were written "
                             "to it: the events of this call are not in it. Send them again."
                             % (name, what), status=409)

@@ -146,11 +146,23 @@ def _moment(app: Any, value: Any, name: str) -> Optional[float]:
                                    % name, field=name)
 
 
-def _rule_page(service: Any, rule: Any, record: Any, notes: Optional[List[str]] = None) -> Any:
+def _counted(request: Any) -> Any:
+    """What a count of alerts made for this caller counts: None for a caller whose data
+    scope is not limited (every alert), else `Visibility.alert`, which gives an alert
+    only when the caller may see it. The numbers a rule carries (the rule list, a rule's
+    page, the noise and health reports) are counts of alerts, and so never say more
+    than the caller's alert list does."""
+    view = _view(request)
+    return None if view.unrestricted else view.alert
+
+
+def _rule_page(request: Any, service: Any, rule: Any, record: Any,
+               notes: Optional[List[str]] = None) -> Any:
     from trailgrep.detect.views import rule_view
     history = service.rulebook.history
     versions = history.state.versions(rule.id) if history is not None else []
-    view = rule_view(rule, record, service.alert_stats().get(rule.id),
+    view = rule_view(rule, record,
+                     service.alert_stats(visible=_counted(request)).get(rule.id),
                      len(service.rulebook.exceptions(rule.id)), service.health_of(rule.id),
                      service.tuning_of(rule), versions[0]["version"] if versions else None)
     if notes:
@@ -184,7 +196,7 @@ def list_rules(app: Any, request: Any) -> Any:
     statuses, severities = request.list_query("status"), request.list_query("severity")
     kinds, tags = request.list_query("type"), request.list_query("tag")
     text = (request.str_query("q") or "").lower()
-    stats = service.alert_stats()
+    stats = service.alert_stats(visible=_counted(request))
     counts: Dict[str, int] = {}
     for record in service.rulebook.exceptions():
         rule_id = record.body.get("rule_id")
@@ -215,21 +227,21 @@ def create_rule(app: Any, request: Any) -> Any:
     service = _detect(app)
     rule, record, notes = service.rulebook.create(request.json(), request.principal,
                                                   _can_promote(request))
-    return Response.created(_rule_page(service, rule, record, notes),
+    return Response.created(_rule_page(request, service, rule, record, notes),
                             "/v1/rules/%s" % rule.id)
 
 
 def get_rule(app: Any, request: Any) -> Any:
     service = _detect(app)
     rule, record = service.rulebook.get(request.params["id"])
-    return _rule_page(service, rule, record)
+    return _rule_page(request, service, rule, record)
 
 
 def update_rule(app: Any, request: Any) -> Any:
     service = _detect(app)
     rule, record, notes = service.rulebook.update(request.params["id"], request.json(),
                                                   request.principal, _can_promote(request))
-    return _rule_page(service, rule, record, notes)
+    return _rule_page(request, service, rule, record, notes)
 
 
 def delete_rule(app: Any, request: Any) -> Any:
@@ -258,7 +270,7 @@ def test_rule(app: Any, request: Any) -> Any:
 def promote_rule(app: Any, request: Any) -> Any:
     service = _detect(app)
     rule, record, report = service.rulebook.promote(request.params["id"], request.principal)
-    view = _rule_page(service, rule, record)
+    view = _rule_page(request, service, rule, record)
     view["tests_passed"] = report.passed if report is not None else None
     return view
 
@@ -270,15 +282,17 @@ def get_coverage(app: Any, request: Any) -> Any:
 def get_noise(app: Any, request: Any) -> Any:
     return _detect(app).noise(_moment(app, request.str_query("start"), "start"),
                               _moment(app, request.str_query("end"), "end"),
-                              request.int_query("limit", 100, minimum=1, maximum=1000))
+                              request.int_query("limit", 100, minimum=1, maximum=1000),
+                              visible=_counted(request))
 
 
 def get_rule_health(app: Any, request: Any) -> Any:
     """One row per rule that is evaluated: when it last ran and failed, how noisy it is
     (alerts per day and the share judged or closed as false positives, over 7 days),
     whether it is muted, and what its last catch-up did. Rules with problems come first,
-    then noisy ones. `?noisy=true` keeps the noisy rules only."""
-    rows = _detect(app).rule_health()
+    then noisy ones. `?noisy=true` keeps the noisy rules only. The alerts counted are the
+    ones the caller may see."""
+    rows = _detect(app).rule_health(visible=_counted(request))
     if request.bool_query("noisy"):
         rows = [row for row in rows if row.get("noisy")]
     rows.sort(key=lambda row: (not row.get("last_error"), not row.get("noisy"),
@@ -685,7 +699,7 @@ def revert_rule(app: Any, request: Any) -> Any:
     number = request.json_object().get("version")
     rule, record, notes = service.rulebook.revert(rule_id, number, request.principal,
                                                   _can_promote(request))
-    view = _rule_page(service, rule, record, notes)
+    view = _rule_page(request, service, rule, record, notes)
     _audit(app, request, "rule.revert", rule_id,
            {"reverted_to": number, "version": view.get("history_version"),
             "status": rule.status})

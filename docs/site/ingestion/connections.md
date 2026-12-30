@@ -327,6 +327,13 @@ and proposes a prefix:
 }
 ```
 
+`scanned.truncated` is `true` when discovery did not see everything: the budget of list
+calls ran out, the folders go deeper than eight levels, or one level holds more than one
+read of it returns. Amazon S3 returns 1,000 entries of a level. A store that cannot list
+one level at a time, such as Azure Blob Storage, is read for its first 2,000 keys, so a
+folder that sorts after them is not in the answer. When `truncated` is `true`, a prefix
+that is missing from the answer may still exist: enter it yourself.
+
 `POST /v1/connections/preview` parses the newest files, or the first events of a pull
 source, with the same code that ingest uses. For a push or stream source, put one event
 in `samples` to see how it parses. For each sample event it returns the raw record, the
@@ -444,6 +451,7 @@ A delete without the confirmation. `expected` is the body to send:
 | `start` | `s3` | `"now"`: skip the file that is already there and read only new ones |
 | `backfill` | `s3` | `true`, `{"last": "7d"}` or `{"since": ..., "until": ...}`, to start a [backfill](backfill.md) at once |
 | `keep_rejects` | all, on create and change | `false`: never keep the text of a record the connection could not use. See [Rejected records](rejected-records.md) |
+| `state` | all, on create | `"paused"`: create the connection paused. It collects nothing, not even once, until `POST /v1/connections/{id}/resume`. Without it, or with `"active"`, the connection starts at once |
 | `connection_id` | test, discover, preview, estimate | Start from a saved connection, secrets included, so an edit page can test without asking for the secret again |
 
 Secrets are stored encrypted and never returned. A read shows which secret fields are
@@ -464,6 +472,17 @@ the answer to the create request shows once. See [Secrets](../admin/secrets.md).
 
 Rotating a push connection makes a new token. Both tokens work until the first event
 arrives with the new one. Send `{"revoke_old": true}` to drop the old token at once.
+
+A connection never runs twice at the same time. That also holds when you change, pause,
+resume or rotate it while a run is under way: the run finishes with the settings it
+started with, the connection is skipped until then, and the next run uses the new ones.
+So a change in the middle of a poll does not store the events of that poll twice.
+
+The runs go on a few threads beside the server's own. When the system has no thread to
+give (the log says "can't start new thread"), the connections are not stopped: the runs
+wait for the threads that are there, and when there is none yet they are made at the
+next tick, ten seconds later. A backfill that could not get its thread stays pending
+and starts at the next tick. The health checks of the connections go on meanwhile.
 
 Deleting a connection keeps the events:
 
