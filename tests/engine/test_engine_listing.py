@@ -554,6 +554,42 @@ def test_a_commit_whose_listing_leaves_out_a_segment_it_takes_away_looks_again(
 # -- a commit record that is not listed -------------------------------------------------
 
 
+def merged_with_both_records(tmp_path, monkeypatch, kind):
+    """An index of twelve events in one merged segment, with the commit record that
+    names it and the one before, which could not be removed: `(the engine that merged,
+    the names before the merge)`."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 4)
+    before = set(names_of(writer))
+    with monkeypatch.context() as patch:
+        patch.setattr(writer._folder("t"), "_drop_records", lambda names: None)
+        assert writer.compact("t") == 1
+    assert len(records_of(writer)) == 2
+    return writer, before
+
+
+def test_a_sweep_keeps_a_rewrite_when_the_record_that_names_it_is_not_listed(
+        tmp_path, monkeypatch, kind):
+    writer, before = merged_with_both_records(tmp_path, monkeypatch, kind)
+    merged, = new_segments(names_of(writer), before)
+    newest = records_of(writer)[-1]
+    path = os.path.join(files_of(writer), merged)
+    then = time.time() - 2 * store.STALE_SECONDS
+    os.utime(path, (then, then))
+    other = open_at(tmp_path, kind, "other")
+    asked = lists(monkeypatch, other,
+                  lambda names, number: [name for name in names if name != newest])
+    folder = other._folder("t")
+    with folder.locked():
+        folder.sweep()
+    assert asked
+    monkeypatch.undo()
+    assert os.path.exists(path)
+    whole(tmp_path, kind, 12)
+
+
 def test_a_rewrite_read_from_a_listing_of_the_index_as_it_was_is_not_committed(
         tmp_path, monkeypatch, kind):
     """One step earlier than the commit: the listing a second round of a forced merge
@@ -664,3 +700,41 @@ def test_a_segment_that_is_taken_away_again_is_not_a_look_that_is_behind(
     assert len(segments_of(writer)) == 1
     reader = open_at(tmp_path, kind, "reader")
     assert len(ids(reader)) == 3 and count(reader) == (3, True)
+
+
+# -- segments that are removed without asking what the index holds --------------------
+
+
+def test_a_receipt_a_discard_did_not_list_stands_for_nothing(tmp_path, monkeypatch):
+    """Segments written for an index that was deleted meanwhile are removed by their
+    ids, their receipts by one listing. A receipt that listing leaves out stays: it
+    names the index that is gone, counts for nothing in the one that took its name,
+    and the next sweep removes it."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "folder", "writer")
+    other = open_at(tmp_path, "folder", "other")
+    writer.create_index("t")
+    folder = writer._folder("t")
+    identity = folder.identity
+
+    def replaced():
+        found = identity()
+        other.delete_index("t")
+        other.create_index("t")
+        return found
+
+    monkeypatch.setattr(folder, "identity", replaced)
+    lists(monkeypatch, writer, without_receipts)
+    with pytest.raises(EngineError, match="created again") as failed:
+        writer.ingest("t", [event(0)])
+    assert failed.value.status == 409
+    monkeypatch.undo()
+    left = receipts_of(other)
+    assert len(left) == 1 and not segments_of(other)
+    reader = open_at(tmp_path, "folder", "reader")
+    assert ids(reader) == [] and count(reader) == (0, True)
+    fill(reader, 1)
+    assert ids(reader) == [0, 1, 2]
+    reader.compact("t")
+    assert left[0] not in names_of(reader)
+    whole(tmp_path, "folder", 3)

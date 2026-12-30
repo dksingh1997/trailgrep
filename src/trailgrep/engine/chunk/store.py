@@ -2058,7 +2058,14 @@ class IndexFolder(object):
     def _abandoned(self, looked: Survey) -> List[Segment]:
         # Pending markers can become real receipts after listing. A sweep must
         # fence the writer first, then remove data on a later, fresh look.
-        return self._stale([item for item in looked.loose if item.id not in looked.publishing])
+        old = self._stale([item for item in looked.loose if item.id not in looked.publishing])
+        # A segment is nobody's only by the newest commit record. A look that may
+        # have been read across a commit, or that a listing left the newest record
+        # out of, took a segment the record names for one nothing names: such a
+        # look removes none. The records are asked for by their names (`_crossed`).
+        if old and (looked.doubted or self._crossed(looked)):
+            return []
+        return old
 
     def _void_age(self) -> float:
         """How long a void receipt is kept after it was written (`VOID_SECONDS`)."""
