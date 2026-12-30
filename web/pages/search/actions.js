@@ -7,7 +7,7 @@
 
 import { h } from "../../lib/dom.js";
 import { button, checkbox, codeBlock, copyText, form, icon, input, menuButton, modal, notice, select, skeleton, textarea, toast, errorPanel } from "../../components/index.js";
-import { dashboardPanel, exportFileName, queryText, resultKind, ruleDraftQuery, shareHash } from "./model.js";
+import { dashboardPanel, exportFileName, exportRows, exportVerdict, queryText, resultKind, ruleDraftQuery, shareHash } from "./model.js";
 
 export function saveQuery(ctx, state) {
   let dialog = null;
@@ -74,13 +74,25 @@ export async function exportResult(ctx, state, format) {
   try {
     const body = { query: queryText(state.text), start: state.range.start, end: state.range.end, format };
     if (resultKind(state.result) === "events" && format === "csv") body.columns = state.columns;
-    const text = await ctx.api.exportQuery(body, { raw: true, cancelKey: "search-export" });
+    const found = await ctx.api.exportQuery(body, { raw: "response", cancelKey: "search-export" });
+    // A stand-in for the API may answer with the text alone, and then says nothing more.
+    const text = typeof found === "string" ? found : found.text;
+    const header = found && typeof found.header === "function" ? found.header : () => null;
     downloadText(exportFileName(format), text, format === "jsonl" ? "application/x-ndjson" : "text/csv");
     working.dismiss();
-    toast("Export downloaded");
+    // The server said before the first row whether the file holds every match. A file
+    // that is cut says so until the message is dismissed: it must not pass for the result.
+    const verdict = exportVerdict(header("X-Trailgrep-More"), header("X-Trailgrep-Note"), header("X-Trailgrep-Row-Cap"), exportRows(text, format));
+    toast(verdict.message, verdict.cut ? { timeout: 0 } : undefined);
   } catch (err) {
     working.dismiss();
     if (err && err.cancelled) return;
+    if (err && err.code === "incomplete_response") {
+      // The server ends a download it cannot finish without finishing it, so that half
+      // a file is never taken for the file. Nothing was handed to the browser.
+      toast("Could not export: the download broke off before the file was whole, so no file was saved. The server could not read every matching event. Narrow the time range or add a filter, then export again.", { kind: "error" });
+      return;
+    }
     toast("Could not export: " + err.message, { kind: "error" });
   }
 }

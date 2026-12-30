@@ -62,6 +62,31 @@ def test_query_iter_pages_a_background_job(client):
     assert len(rows) == 3 and {row["team"] for row in rows} == {"b"}
 
 
+def test_query_iter_says_when_a_job_holds_fewer_rows_than_match(client):
+    whole = client.query_iter("team=b", start="-1h", poll=0.01)
+    assert len(list(whole)) == 3 and whole.more is False
+    first = client.query_iter("team=b", start="-1h", max_rows=2, poll=0.01)
+    assert len(list(first)) == 2                 # the caller asked for two: no error
+    assert first.more is True and first.notes
+
+
+def test_audit_iter_reads_through_a_second_that_holds_more_events_than_a_page(client, app):
+    app.engine.add("audit", [
+        {"_time": "2026-12-24T09:50:00.%03d000Z" % (number + 1),
+         "event_id": "aud_probe_%05d" % number, "action": "probe.make", "outcome": "success",
+         "actor": {"id": "usr_probe", "name": "probe@example.com", "type": "user"}}
+        for number in range(120)])
+    wanted = ["aud_probe_%05d" % number for number in range(119, -1, -1)]
+    read = [item["id"] for item in client.audit.iter(action="probe.*", page_size=50)]
+    assert read == wanted
+    some = [item["id"] for item in client.audit.iter(action="probe.*", page_size=50, limit=70)]
+    assert some == wanted[:70]
+    page = client.audit.list(action="probe.*", limit=50)
+    assert page["truncated"] is True
+    after = client.audit.list(action="probe.*", limit=50, cursor=page["next"])
+    assert after["items"][0]["id"] == wanted[50]
+
+
 def test_indexes_create_describe_fields_delete(client, app):
     made = client.indexes.create("cloudtrail", profile="lean", retention_days=30)
     assert made["name"] == "cloudtrail" and made["profile"] == "lean"

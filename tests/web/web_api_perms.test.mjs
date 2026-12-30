@@ -251,6 +251,32 @@ test("raw gives text, 204 gives null", async () => {
   assert.equal(await api.logout(), null);
 });
 
+test("raw \"response\" gives the text with what the answer's headers say", async () => {
+  const api = createApi({
+    fetch: fakeFetch(() => ({ status: 200, body: "a,b\n1,2\n", headers: { "content-type": "text/csv", "x-trailgrep-more": "true", "x-trailgrep-note": "Only the first row is in the file." } })),
+  });
+  const found = await api.exportQuery({ query: "*", format: "csv" }, { raw: "response" });
+  assert.equal(found.text, "a,b\n1,2\n");
+  assert.equal(found.header("X-Trailgrep-More"), "true");
+  assert.equal(found.header("X-Trailgrep-Note"), "Only the first row is in the file.");
+  assert.equal(found.header("X-Trailgrep-Row-Cap"), null);
+});
+
+test("a body that breaks off is not a server that cannot be reached, and none of it is handed on", async () => {
+  // The server ends a download it cannot finish without finishing it: the answer has
+  // begun (status and headers arrived) and reading its body fails.
+  const reads = [];
+  const cut = () => Promise.resolve({ ok: true, status: 200, headers: { get: () => "text/csv" }, text: () => { reads.push(1); return Promise.reject(new TypeError("network error")); } });
+  const api = createApi({ fetch: cut });
+  for (const raw of [true, "response", undefined]) {
+    const err = await api.exportQuery({ query: "*", format: "csv" }, { raw }).catch((e) => e);
+    assert.deepEqual([err.name, err.code, err.status, err.cancelled], ["ApiError", "incomplete_response", 200, false]);
+    assert.match(err.message, /ended before it was whole, so none of it is kept/);
+    assert.doesNotMatch(err.message, /Could not reach the server/);
+  }
+  assert.equal(reads.length, 3);
+});
+
 test("permissions: exact, wildcard and any-of", () => {
   assert.equal(holds(["query:run"], "query:run"), true);
   assert.equal(holds(["query:run"], "rules:write"), false);

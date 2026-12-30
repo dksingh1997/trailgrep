@@ -102,7 +102,13 @@ index the key may read.
 
 For a result too large for one response, `client.query_iter(text, start, end)` runs the
 query as a background job and yields rows page by page. If you stop iterating early, the
-job is cancelled.
+job is cancelled. A job keeps a limited number of rows and a search can stop early. When
+the job does not hold every row that matches, the iterator yields the rows it holds and
+then raises `ApiError` with the code `incomplete_result`, so a loop never takes a cut
+result for a whole one. Pass `max_rows` to ask for the first rows only: that many rows
+then end the loop without an error. Keep the object `query_iter` returns to read, after
+its last row, `.more` (whether rows that match are missing), `.notes` (what the server
+said about the result) and `.job_id`.
 
 ```python
 from trailgrep.sdk import Client
