@@ -102,7 +102,11 @@ then reserves capacity for the declared number of bytes before reading the body.
 It compares the received body to that digest before decoding it or accessing the
 reply cache. Readers reject a POST without this header. Requests with `X-Trailgrep-Budget-Ms` or
 `X-Trailgrep-Reuse` use version `v2` and cover both header values. Requests
-without either header use `v1`. Upgrade the planner and readers together. A node refuses a request whose time is more
+without either header use `v1`. Upgrade the planner first and the readers after it. A
+reader of this release refuses a planner of an earlier one, which sends no digest
+header. That planner then reads every chunk itself: answers stay complete and
+searches are slower. A planner of this release works with readers of an earlier
+one. To go back, take the readers back first and the planner last. A node refuses a request whose time is more
 than 300 seconds from its own clock. The answer is signed over the signature of the
 request and its own body, and the server refuses an answer whose signature is wrong, so
 a process that does not know the key can neither ask nor answer. Enable TLS for confidentiality. Set `TRAILGREP_CLUSTER_TLS_CERT` and
@@ -426,7 +430,8 @@ smaller than half of it. `trailgrep engine compact` merges what is there at once
 ## 7. Limits
 
 - Signing authenticates requests. Use HTTPS and strict cluster TLS for encryption.
-  Deploy planners and readers together when upgrading the signed budget and reuse headers.
+  Upgrade the planner before its readers, and take the readers back before the
+  planner (section 2.3).
 - A reader admits up to `TRAILGREP_READER_MAX_INFLIGHT` active requests and
   `TRAILGREP_READER_QUEUE_SIZE` waiting requests. A saturated reader may reject
   work before either count is reached if the byte allowance is exhausted.

@@ -339,7 +339,8 @@ on the next service discovery refresh. Scaling uses a fixed host capacity.
 
 Keep the reader port (8291) private. Allow only the planner and trusted probes
 and scrapers to connect. TLS and request authentication complement this network
-restriction. Upgrade planners and readers together for the signed body digest.
+restriction. For the signed body digest, upgrade the planner first and the readers
+after it. To go back, take the readers back first.
 
 The following override was checked locally on 29 December 2026. It has not been
 deployed to a cloud. Keep the files outside the checkout and set `CLUSTER_TLS_DIR`
@@ -384,8 +385,11 @@ capacity. A search makes the looks, so run one query before reading the gauge.
 `trailgrep_search_readers_look_age_seconds` is the age of that look. Without the
 TLS file the same command prints one line for each address behind `search`.
 
-Use these same two files on every subsequent Compose invocation. Upgrade readers
-and the planner together so their signed request headers agree. This protects
+Use these same two files on every subsequent Compose invocation. Upgrade the
+planner before the readers so their signed request headers agree, and take the
+readers back first when you go back. A reader of this release refuses a planner
+of an earlier one. That planner reads every chunk itself: answers stay complete,
+searches are slower and `TrailgrepPlannerReadsChunks` warns. This protects
 private node traffic. Protect the public API separately with a TLS proxy.
 Each container starts with a 4 GiB memory limit. Adjust `SERVER_MEMORY`,
 `SEARCH_MEMORY` and `INGEST_MEMORY` for the actual worker counts and available RAM.

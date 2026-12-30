@@ -30,6 +30,33 @@ First public version. Everything below is new.
   normalized fields or wrapped JSON.
 - 29 source types that had only a built-in pull also accept files in a bucket, so an
   open-source collector can deliver them.
+- `trailgrep node ingest` ties what a job has written down to the index it wrote into.
+  With the built-in engine each part keeps a record inside the index of what it last
+  published, next to its checkpoint in the job. A node compares the two when it takes
+  a part. When the job folder or the index was put back from a copy that is older than
+  the other, the node ingests nothing for that part. The command prints `The node
+  stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the
+  job and index from the same snapshot.` and ends with status 1. Under
+  `Restart=on-failure` the unit starts again every 5 seconds and stops the same way.
+  Stop it, restore the job and the index from the same snapshot, and start the nodes
+  again. `--forget` is not the way back: every event in the index would be stored a
+  second time.
+- Each holder of a part writes its own record in the index before its first
+  checkpoint. A write of the holder before it that arrives late can no longer speak
+  for the part.
+- The writer state is version 3 since 30 December 2026. A node of this release goes on
+  with a job that an earlier release started and makes it one of version 3. A node of
+  an earlier release refuses such a job and says that it was written by another
+  release of Trailgrep. Stop every node of a job before you upgrade them, and do not
+  start an earlier release on the job again.
+- A part that an earlier release has ingested is bound to its index the first time a
+  node of this release opens it, before anything more is ingested. Upgrade while the
+  job folder is intact: one that is lost before that first start looks like a new job.
+- A node of an earlier release that was still running during the upgrade can write to
+  a part afterwards. The nodes of this release then stop at that part, and nothing was
+  lost. With the writers stopped, delete the part's `*.checkpoint.*` objects and the
+  job's `ingested.*` records together. Either alone is still refused, and `--forget`
+  would store every event twice.
 
 ### Search
 
@@ -46,6 +73,22 @@ First public version. Everything below is new.
   Scheduled rules, feed hunts and stream checks wait in arrival order for a
   permit. Up to 64 searches may wait. The deadline covers waiting and execution.
   A busy or timed-out scheduled window is retried on the next scheduler tick.
+- Readers require the signed body digest. On a POST the planner sends the SHA-256 of
+  the body as `X-Trailgrep-Content-SHA256`, covered by the signature. A reader checks
+  the signature and the declared size before it reads the body, and refuses a POST
+  without the header. Upgrade the planner first and the readers after it. A reader of
+  this release refuses a planner of an earlier one, and that planner then reads every
+  chunk itself: answers stay complete and searches are slower. To go back, take the
+  readers back first and the planner last.
+- A reader limits what a caller can hold before it is authenticated. The request line
+  and the headers share 32 KiB and a deadline of three seconds, or the reader task
+  timeout when that is shorter. A reused connection has one second for its next
+  request. Connections that wait for TLS or for their first headers are capped for
+  each source address and in total, and under pressure the oldest unfinished one is
+  closed. Keep the reader port (8291) on a private network: allow only the planner and
+  trusted probes and scrapers.
+- `trailgrep engine show` lists every search node the planner is told of, asked at that
+  moment: its worker count, `at capacity` or `does not answer`.
 
 - A piped query language compiled to the engine, with aggregations pushed down where the
   engine can answer them and a row verifier where it cannot. Results say when they are
@@ -96,6 +139,29 @@ First public version. Everything below is new.
   leaves.
 - Backup and restore, health checks, metrics, structured logs, rate limits, TLS, rotation
   of the secrets key, and configuration as code (`config export`, `diff`, `apply`).
+- Fleet alert rules in `deploy/monitoring`. `TrailgrepRoleUnavailable` pages when every
+  target of a scraped role is down, and when the planner job has no target. A fleet
+  that runs no ingest nodes is not paged for a writer role it does not have. The
+  alert carries the `job` label.
+- `TrailgrepPlannerReadsChunks` is a warning: the planner read chunks that no reader
+  took. It also shows a planner that was upgraded after its readers.
+- `TrailgrepCanaryCleanup` is a warning of its own for a probe object that could not
+  be removed after a good search. Give it a route in Alertmanager. Such a run reports
+  `trailgrep_canary_ok 1` and its timing, and exits 1. The canary reports a 200 answer
+  that ends before its declared length as `unavailable` and asks again until its
+  deadline.
+- Series for a fleet monitor: `trailgrep_storage_rejected_total` counts storage
+  requests that got no slot in time, on every role.
+  `trailgrep_writer_checkpoint_rechecks_total` counts checkpoint reads a writer
+  discarded before it took the lease. A planner with search nodes reports
+  `trailgrep_search_reader_addresses`, `trailgrep_search_readers_known` by `state` and
+  `trailgrep_search_readers_look_age_seconds`. The planner reports
+  `trailgrep_search_local_fallback_chunks_total` as zero from its start.
+- The health check of the container image reads its role from the container's
+  command: `trailgrep node search` is a reader, `trailgrep node ingest` a writer and
+  any other command the planner. A reader started from the image with the node
+  certificate and key is probed over HTTPS. `healthcheck.py` also takes `planner`,
+  `reader` or `writer` as its argument.
 - A standby process on the same host takes over the background work when the primary
   stops.
 

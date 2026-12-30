@@ -224,6 +224,10 @@ workers survive worker replacement while the parent lives. Worker rows are
 sampled without stopping active processes. They are operational measurements,
 never a substitute for auditing the durable receipts and index.
 
+`trailgrep_storage_rejected_total` counts storage requests that got no slot in
+time. The slots are `TRAILGREP_STORAGE_MAX_READS`, `TRAILGREP_STORAGE_MAX_WRITES`
+and `TRAILGREP_STORAGE_MAX_CONTROL`. Every role reports it, from zero.
+
 `trailgrep_writer_checkpoint_rechecks_total` counts inconclusive checkpoint reads
 before the writer takes a partition lease. The writer discards this read and must
 obtain the lease and read fresh state before it can ingest. A busy partition
@@ -345,6 +349,8 @@ monitor and the writer must see the same files.
    replacing the target with that proxy. Verify the job is up and
    `trailgrep_canary_last_attempt_timestamp_seconds` advances. Then add
    `canary.rules.yml` to `rule_files`, check the configuration and reload.
+   `TrailgrepCanaryCleanup` is a warning of its own: give it a route in
+   Alertmanager, or it follows your default route.
    A failed source deletion after a successful check raises a cleanup warning.
    That run still writes `trailgrep_canary_ok 1` and the measured time, so the
    slow-search warning keeps working.

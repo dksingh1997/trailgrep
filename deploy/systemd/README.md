@@ -266,8 +266,15 @@ traffic to the planner and monitoring host, and set the writer's listener to
 its private address for a direct scrape. Use a unique port per writer on a host.
 On the planner configure the HTTPS reader list, strict TLS and the CA bundle
 in `trailgrep.env`. Keep public roots in the bundle for cloud storage.
-Roll out readers and planner together. Restart the services after changing
-their environment files.
+Roll out the planner first and the readers after it. To go back, take the
+readers back first. Restart the services after changing their environment files.
+
+An ingest node that finds its checkpoint and its index apart prints
+`The node stopped: ingest checkpoint does not match the index for ...` and ends
+with status 1. `Restart=on-failure` starts it again every 5 seconds, and it stops
+the same way each time. Stop the unit, restore the job and the index from the
+same snapshot, then start it again. The table under "When a node fails" in
+`docs/site/operations/several-machines.md` has the row.
 
 Set a memory budget per service before a load test. For example, for a reader
 that fits in 4 GiB run `systemctl edit trailgrep-search-node.service` and add
