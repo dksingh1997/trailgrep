@@ -287,6 +287,20 @@ def test_saved_checkpoint_before_receipt_does_not_leave_a_permanent_gap(
         os.utime(path, (then, then))
     other.compact("t")
     assert ids(writer) == ["1"]
+    left = [path.name for path in (tmp_path / "data").rglob("*" + token["segment"] + "*")]
+    if bucket:
+        assert not left
+        return
+    # In a folder the segment that is part of nothing is removed. Its void receipt
+    # stays: it is what answers a writer that asks only now.
+    assert len(left) == 1 and left[0].startswith("added.")
+    assert other.resolve("t", token) is False
+    then = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    for path in (tmp_path / "data").rglob("*" + token["segment"] + "*"):
+        os.utime(path, (then, then))
+    other.ingest("t", [event(2)])
+    other.compact("t")
+    assert ids(writer) == ["1", "2"]
     assert not list((tmp_path / "data").rglob("*" + token["segment"] + "*"))
 
 
