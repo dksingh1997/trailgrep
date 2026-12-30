@@ -94,7 +94,7 @@ variable is read once, when the server starts.
 |---|---|---|---|
 | Search engine | `GET /v1/health/engine` | Never | The engine does not answer |
 | Ingest | `GET /v1/health/ingest` | A source indexed its live data later than is normal for it in two measured windows in a row | Never |
-| Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing` | Every source that is not paused is `failing` |
+| Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing`; a syslog listener is `failed`; or the thread that stores syslog lines is not running | Every source that is not paused is `failing` |
 | Detection rules | `GET /v1/health/rules` | A rule has errors or is slow | Every rule has errors |
 | Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed | Every destination that delivered anything is failing |
 | Storage | `GET /v1/health/storage` | Less than 10% or 5 GB is free | Less than 3% or 1 GB is free |
@@ -200,6 +200,24 @@ check is `unknown` when the connections service is not running.
 
 One item for each connection, the troubled ones first. The statuses and their
 thresholds are described in [Source health](../ingestion/source-health.md).
+
+The check also says two things that no connection reports. A
+[syslog listener](../ingestion/forwarders/syslog.md) that is `failed` takes nothing in:
+its port is closed. And when the server has no thread to store the lines the listeners
+have buffered, they are stored every five seconds and not every second. While either
+lasts the check is at least `degraded`. Its summary counts the listeners and names the
+first three, its `fix` carries the first one's own `status_reason`, and the summary of
+the whole system says it in a few words:
+
+```text
+1 healthy; 1 syslog listener is not listening and takes nothing in: "edge" (tcp port 5514)
+```
+
+The server tries the listener and the thread again by itself, and the check goes back
+when they are there. Every process of an install says the same: one that does not open
+the ports goes by what the one that does last reported, as
+`GET /v1/intake/listeners` does. The same two are counted on the
+[metrics page](metrics.md) of the process that opens the ports.
 
 ### Detection rules
 
@@ -423,7 +441,7 @@ with the tag `system.platform`.
 | Probe | Call | Use it for |
 |---|---|---|
 | Liveness | `GET /healthz` | Load balancers and container probes. No sign-in. It touches neither the engine nor the database, so it answers while they are slow |
-| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds (`TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`, from 0.05 to 30, read when the server starts; keep their sum below the timeout of the probe, which is 5 seconds in the Helm chart). Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. An engine that hangs holds the answer for its bound and no longer. A process of every role answers it, a `worker` process too, so one probe fits every process |
+| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds (`TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`, from 0.05 to 30, read when the server starts; keep their sum below the timeout of the probe, which is 5 seconds in the Helm chart). Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. A process that is out of threads and cannot make a check answers 503 with the reason `"threads"`, and the next probe tries again. An engine that hangs holds the answer for its bound and no longer. A process of every role answers it, a `worker` process too, so one probe fits every process |
 | Health | `GET /v1/health` | Paging. Alert when `level` is `fail`, and open a ticket when it is `warn` for longer than you accept |
 | Status | `GET /v1/status` | A dashboard: the version, uptime, counts of sources, rules and sinks, the schema version, and every scheduler job with its runs and failures |
 

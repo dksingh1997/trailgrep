@@ -192,21 +192,32 @@ class DashboardService(object):
 
     def take_ownership(self, dashboard_id: str, actor: Any, viewer: Any = None) -> Any:
         """Make `actor` the owner. They must be able to see the dashboard. The audit log
-        keeps who took it and from whom."""
-        record = self.get(dashboard_id, actor if viewer is None else viewer)
-        previous = {"owner": record.body.get("owner"), "owner_id": record.body.get("owner_id")}
+        keeps who took it and from whom.
 
+        One transaction, which holds the store's write lock from the look at the
+        dashboard to the write: the caller sees the dashboard as it is stored at that
+        moment, and the owner before is the one it is taken from. Read before the
+        write, both could be a moment old: of two people who took it at the same
+        moment the audit log said that each took it from the first owner, and one
+        that had just been made private could still be taken."""
         def change(body: Dict[str, Any]) -> None:
             body.update(sharing.owner_fields(actor))
             body.setdefault("visibility", sharing.visibility_of(body))
-        return self.store.mutate("dashboards", dashboard_id, change, actor=actor,
-                                 detail={"reason": "ownership taken",
-                                         "previous_owner": previous["owner"],
-                                         "previous_owner_id": previous["owner_id"]})
+
+        with self.store.transaction():
+            record = self.get(dashboard_id, actor if viewer is None else viewer)
+            return self.store.mutate(
+                "dashboards", dashboard_id, change, actor=actor,
+                detail={"reason": "ownership taken",
+                        "previous_owner": record.body.get("owner"),
+                        "previous_owner_id": record.body.get("owner_id")})
 
     def delete(self, dashboard_id: str, actor: Any = None, viewer: Any = None) -> None:
-        self._editable(dashboard_id, viewer, "delete")
-        self.store.delete("dashboards", dashboard_id, actor=actor)
+        # One transaction: the viewer may delete the dashboard as it is stored now, not
+        # as it was before someone else took ownership of it.
+        with self.store.transaction():
+            self._editable(dashboard_id, viewer, "delete")
+            self.store.delete("dashboards", dashboard_id, actor=actor)
 
     def clone(self, dashboard_id: str, name: Optional[str] = None, actor: Any = None,
               viewer: Any = None) -> Any:

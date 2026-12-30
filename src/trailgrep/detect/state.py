@@ -42,6 +42,8 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from trailgrep.sqlitefile import wal_mode
+
 __all__ = ["DetectState", "MAX_VERSIONS", "FILE_NAME", "open_state"]
 
 FILE_NAME = "detect.db"
@@ -115,7 +117,7 @@ class DetectState(object):
         self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
                                    check_same_thread=False)
         if self.persistent:
-            self._db.execute("PRAGMA journal_mode=WAL")
+            wal_mode(self._db)
             self._db.execute("PRAGMA synchronous=NORMAL")
         for statement in _SCHEMA:
             self._db.execute(statement)

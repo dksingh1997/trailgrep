@@ -83,8 +83,10 @@ class Auth:
 
     def setup_required(self) -> bool:
         """True while no person can sign in: no active human account with a password and
-        no single sign-on connection that could admit someone. Service accounts and
-        accounts without a password do not count. See `trailgrep.auth.firstrun`."""
+        no single sign-on connection that could admit someone. Accounts without a
+        password do not count. Service accounts do not count either, with one exception
+        when `TRAILGREP_ADMIN_API_KEY` is not configured: an administrator service
+        account with a key that works keeps setup closed. See `trailgrep.auth.firstrun`."""
         return self.firstrun.required()
 
     def settings(self) -> Dict[str, Any]:

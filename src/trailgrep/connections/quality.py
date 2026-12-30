@@ -4,8 +4,13 @@ A connection can index events without an error and still deliver data nobody can
 The live reader counts four such things for every object it settles
 (`trailgrep.ingest.pipeline.ObjectStats`, `trailgrep.ingest.runner.ObjectResult`), the
 run adds them to the hourly history of the connection, and `problems` turns them into
-the sentences its health shows. Any of them makes a connection `warning`:
+the sentences its health shows. Any of them makes a connection `warning`, and so does
+what a stream connection writes down about records it never read:
 
+    stream_gap       records of a stream were never read, or never indexed: the stream
+                     dropped them before they were read, they could not be decoded, or
+                     a buffer file was lost and the stream did not give its events
+                     again. Said for 24 hours after the last time it happened.
     failed_objects   an object was given up on after the last attempt to read it.
                      One in the last 24 hours is enough.
     wrapped_json     events of a JSON source type still carry their JSON document as
@@ -43,6 +48,9 @@ FAILED_WINDOW_SECONDS = 24 * HOUR   # how long an object that was given up on co
 SHARED = ("wrapped_json", "empty_ecs", "time_fallbacks")   # the most telling first
 COUNTERS = ("checked", "time_fallbacks", "empty_ecs", "wrapped_json", "failed_objects")
 STATE_KEY = "quality_examples"
+#: Where the state of a stream connection keeps what its stream left unread, written by
+#: `trailgrep.streams.connection`: `{"at", "records", "unknown", "text"}`.
+STREAM_LOSS_KEY = "stream_loss"
 FILE_CHARS = 200
 FIELD_CHARS = 24
 FIELDS_SHOWN = 6
@@ -179,6 +187,16 @@ def problems(body: Mapping[str, Any], state: Mapping[str, Any],
                    if example.get("file") else ""))
         found.append({"kind": "failed_objects", "count": failed, "of": None, "share": None,
                       "window": "24h", "text": text, "example": example})
+    unread = state.get(STREAM_LOSS_KEY)
+    if isinstance(unread, dict) and unread.get("text") \
+            and now - float(unread.get("at") or 0) < FAILED_WINDOW_SECONDS:
+        # Records of a stream that were never read, or never indexed (written down by
+        # `trailgrep.streams.connection`). Nothing brings them back, so it is said first.
+        found.insert(0, {"kind": "stream_gap", "count": int(unread.get("records") or 0),
+                         "of": None, "share": None, "window": "24h",
+                         "text": str(unread["text"]),
+                         "example": {"at": rfc3339(float(unread.get("at") or 0)),
+                                     "file": None, "fields": []}})
     checked = _sum(rows, "checked", now - WINDOW_SECONDS)
     if checked < MIN_EVENTS:
         return found

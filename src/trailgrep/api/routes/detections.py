@@ -354,9 +354,12 @@ def backtest_rule(app: Any, request: Any) -> Any:
             raise ApiError.bad_request("`days` must be a number above zero.", field="days")
         start = end - float(days) * 86400
 
-    def run(query: Any, low: float, high: float, limit: int) -> Any:
+    def run(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        # `after`: the cursor of an earlier result, to read a window on that holds
+        # more matching events than one query returns (`query_max_limit`).
+        on = {} if after is None else {"after": after}
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=getattr(request, "source", "api"))
+                         max_scan=2000000, source=getattr(request, "source", "api"), **on)
 
     options: Dict[str, Any] = {}
     if body.get("step") is not None:
@@ -470,9 +473,10 @@ def backtest_rules(app: Any, request: Any) -> Any:
     opening = threading.Lock()
     left = [MAX_OPENED]
 
-    def search(query: Any, low: float, high: float, limit: int) -> Any:
+    def search(query: Any, low: float, high: float, limit: int, after: Any = None) -> Any:
+        on = {} if after is None else {"after": after}   # as in `backtest_rule`
         return app.query(request, format_query(query), low, high, limit=limit,
-                         max_scan=2000000, source=source)
+                         max_scan=2000000, source=source, **on)
 
     # What the rules of this check raise, kept in memory for its correlation rules. It
     # is made from searches run as the caller, so it is inside their data scope.
@@ -786,7 +790,39 @@ def delete_window(app: Any, request: Any) -> Any:
 
 
 def _alert_error(err: Any) -> ApiError:
+    if getattr(err, "status", 400) == 409:      # the alert is in another case
+        return ApiError(409, "conflict", err.message, field=err.field)
     return ApiError.bad_request(err.message, "invalid_alert_change", field=err.field)
+
+
+def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any],
+                 alert_ids: Any) -> None:
+    """A change of `case_id` changes a case as well: the alert joins or leaves its list.
+    So the caller needs the right to change cases, a case they may not see does not
+    exist for them, and they take no alert out of a case they may not see."""
+    if "case_id" not in changes:
+        return
+    access = getattr(request, "access", None)
+    if access is not None and not access.allowed("cases:write"):
+        raise ApiError.forbidden("Linking an alert to a case, or unlinking it, changes "
+                                 "the case. Your role does not allow changing cases.")
+    case_id = changes["case_id"]
+    if view.unrestricted:
+        return
+    if isinstance(case_id, str):
+        record = app.store.find("cases", case_id)
+        if record is not None and not view.case(app.store, record):
+            raise ApiError.bad_request("there is no case with id %s" % case_id,
+                                       "invalid_alert_change", field="case_id")
+    elif case_id is None:
+        for alert_id in alert_ids:
+            alert = app.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
+            held = alert.body.get("case_id") if alert is not None else None
+            record = app.store.find("cases", held) if isinstance(held, str) else None
+            if record is not None and not view.case(app.store, record):
+                raise ApiError.forbidden(
+                    "The alert %s is in a case that holds more than you may see, so it "
+                    "cannot be taken out of that case here." % alert_id)
 
 
 def _view(request: Any) -> Any:
@@ -924,17 +960,22 @@ def alert_metrics(app: Any, request: Any) -> Any:
 
 
 def get_alert_sla(app: Any, request: Any) -> Any:
-    """The response targets in force, per severity, and the defaults."""
+    """The response targets in force, per severity, and the defaults. `version` is the
+    version of the stored setting (0: nothing is stored), for the `PUT` that follows."""
     from trailgrep.detect import sla
+    version = app.store.setting_version(sla.SETTING)        # before the value is read
     found, problems = sla.targets_of(app)
     return {"targets": sla.targets_view(found), "defaults": sla.targets_view(sla.validate(None)),
-            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems}
+            "at_risk_share": sla.AT_RISK_SHARE, "problems": problems, "version": version}
 
 
 def put_alert_sla(app: Any, request: Any) -> Any:
     """Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`.
     What is not named keeps its default; `null` for a severity or a target means none.
-    The value is checked before it is stored (the setting `alert_sla`)."""
+    The value is checked before it is stored (the setting `alert_sla`). With `version`
+    (the one `GET` gave) the targets are stored only while the setting is still at
+    that version; otherwise the answer is 409 `version_conflict` and nothing is
+    stored. Without `version` they replace whatever is there."""
     from trailgrep.detect import sla
     body = request.json_object()
     if "value" not in body:
@@ -943,7 +984,8 @@ def put_alert_sla(app: Any, request: Any) -> Any:
         sla.validate(body["value"])
     except sla.SlaError as err:
         raise ApiError.bad_request(err.message, "invalid_alert_sla", field=err.field)
-    app.store.set_setting(sla.SETTING, body["value"], request.principal)
+    app.store.set_setting(sla.SETTING, body["value"], request.principal,
+                          version=body.get("version"))
     return get_alert_sla(app, request)
 
 
@@ -972,9 +1014,10 @@ def update_alert(app: Any, request: Any) -> Any:
     service = _detect(app)
     view = _view(request)
     _visible_alert(service, view, request.params["id"])   # 404 before anything changes
+    changes = _changes(request.json_object())
+    _case_change(app, request, view, changes, [request.params["id"]])
     try:
-        alert = service.update_alert(request.params["id"], _changes(request.json_object()),
-                                     request.principal)
+        alert = service.update_alert(request.params["id"], changes, request.principal)
     except AlertError as err:
         raise _alert_error(err)
     alert = view.alert(alert)
@@ -996,6 +1039,7 @@ def update_alerts(app: Any, request: Any) -> Any:
     if len(ids) > 500:
         raise ApiError.bad_request("Change at most 500 alerts at once.", field="ids")
     changes = _changes(body)
+    _case_change(app, request, view, changes, ids)
     sla = _Sla(app)
     updated, failed = [], []
     for alert_id in dict.fromkeys(ids):
@@ -1006,7 +1050,8 @@ def update_alerts(app: Any, request: Any) -> Any:
         try:
             alert = service.update_alert(alert_id, changes, request.principal)
         except AlertError as err:
-            if not updated and not failed:
+            # A 409 is about this alert (it is in another case), not about the change.
+            if not updated and not failed and getattr(err, "status", 400) != 409:
                 raise _alert_error(err)           # the change itself is wrong: nothing done
             failed.append({"id": alert_id, "error": err.message})
             continue
