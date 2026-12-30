@@ -16,16 +16,34 @@ places are used:
 
 `at_the_write_lock` is for a second request that does wait: it runs on a thread of its
 own, and the event says that it has asked for the write lock.
+
+Two requests that are sent at the same moment and take turns as the machine gives it
+(`together`, `both`): each runs on a thread of its own and is held at the door of the
+store transaction its handler opens, until both stand there. Each was let in on what
+was stored before, neither has the write lock, and then both go on. Which one is first
+is not forced; the test asserts what must hold whichever it is.
+
+The same with two real server processes on one data directory (`in_a_process`): each
+process builds its own server, is held at the same door until the test has heard from
+both, and is then let on. What takes turns there is the write lock of the database
+file, between processes.
 """
 
+import json
+import os
+import pathlib
+import subprocess
+import sys
 import threading
 
 import auth_flowlib as flow
-from server_testlib import SECRET_KEY
+from server_testlib import SECRET_KEY, Clock
 
+import trailgrep
 from trailgrep.store import Store
 
 WAIT = 30
+AT_THE_DOOR = "at the door"
 
 
 def inside(monkeypatch, owner, name, gap, after=False, when=None):
@@ -109,6 +127,169 @@ def on_a_thread(name, call):
 def ended(thread):
     thread.join(WAIT)
     assert not thread.is_alive()
+
+
+def _below(names):
+    """True when the function that asked runs somewhere below one with these names."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_name in names:
+            return True
+        frame = frame.f_back
+    return False
+
+
+def together(monkeypatch, store, handler, parties=2):
+    """Hold the first `parties` threads at the door of the first waiting store
+    transaction each opens below a function named `handler` (the handler of a route,
+    or several names), until all of them stand there. What comes later goes straight
+    through. Returns the list of the names of the threads that met; a test asserts it,
+    so that it cannot pass because the place was never reached."""
+    names = (handler,) if isinstance(handler, str) else tuple(handler)
+    door = threading.Barrier(parties)
+    came, met = [], []
+    held = threading.local()
+    real = store.transaction
+
+    def transaction(wait=True):
+        if wait and len(came) < parties and not getattr(held, "once", False) \
+                and _below(names):
+            held.once = True
+            came.append(threading.current_thread().name)
+            door.wait(WAIT)
+            met.append(threading.current_thread().name)
+        return real(wait)
+
+    monkeypatch.setattr(store, "transaction", transaction)
+    return met
+
+
+def both(calls):
+    """Run every `calls[name]()` on a thread named `name`, all started together.
+    Returns the answers by name, once every thread has ended."""
+    answers = {}
+
+    def run(name, call):
+        answers[name] = call()
+
+    threads = [threading.Thread(name=name, target=run, args=(name, call))
+               for name, call in sorted(calls.items())]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        ended(thread)
+    assert sorted(answers) == sorted(calls), "a request did not come back: %r" % (answers,)
+    return answers
+
+
+class Answer(object):
+    """What a request sent from another process was answered."""
+
+    def __init__(self, status, code, body):
+        self.status = status
+        self.code = code
+        self.body = body
+
+    def __repr__(self):
+        return "Answer(%r, %r, %r)" % (self.status, self.code, self.body)
+
+
+class Process(object):
+    """A real server process that sends one request and waits at the door of its
+    handler's store transaction."""
+
+    def __init__(self, started):
+        self.started = started
+        self._guard = threading.Timer(4 * WAIT, started.kill)   # never hang the suite
+        self._guard.daemon = True
+        self._guard.start()
+
+    def at_the_door(self):
+        """Returns when the request stands at the door, let in and without the lock."""
+        line = self.started.stdout.readline().strip()
+        if line != AT_THE_DOOR:
+            rest, errors = self.started.communicate()
+            self._guard.cancel()
+            raise AssertionError("the request never reached the door: %r %r %r"
+                                 % (line, rest, errors[-2000:]))
+        return self
+
+    def go(self):
+        self.started.stdin.write("go\n")
+        self.started.stdin.flush()
+        return self
+
+    def answer(self):
+        told, errors = self.started.communicate()
+        self._guard.cancel()
+        lines = [line for line in told.splitlines() if line.strip()]
+        assert self.started.returncode == 0 and lines, (told, errors[-2000:])
+        found = json.loads(lines[-1])
+        return Answer(found["status"], found["code"], found["body"])
+
+
+def in_a_process(app, tmp_path, client, method, url, body=None, handler=None,
+                 headers=None):
+    """Start a real second server process on the data directory of `app` and let it
+    send one request as `client` (the same session or key). The process holds the
+    request at the door of the first waiting store transaction below a function named
+    `handler`. Returns a `Process`: `at_the_door()`, `go()`, `answer()`."""
+    names = (handler,) if isinstance(handler, str) else tuple(handler or ())
+    spec = {"tmp": str(tmp_path), "now": app.store.clock(), "env": dict(app.store.env),
+            "handler": names,
+            "request": {"method": method, "url": url, "body": body,
+                        "headers": headers or {}, "key": client.key, "ip": client.ip,
+                        "cookies": dict(client.cookies), "csrf": client.csrf}}
+    here = os.path.dirname(os.path.abspath(__file__))
+    source = os.path.dirname(os.path.dirname(os.path.abspath(trailgrep.__file__)))
+    paths = [source, here, os.path.join(os.path.dirname(here), "server")]
+    started = subprocess.Popen(
+        [sys.executable, "-B", "-c", "import auth_racelib; auth_racelib.process_main()",
+         json.dumps(spec)],
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join(paths),
+                 PYTHONDONTWRITEBYTECODE="1"),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        universal_newlines=True)
+    return Process(started)
+
+
+def process_main():
+    """What the process started by `in_a_process` runs."""
+    spec = json.loads(sys.argv[1])
+    app = flow.make_app(pathlib.Path(spec["tmp"]), clock=Clock(spec["now"]),
+                        env=spec["env"])
+    names = tuple(spec["handler"])
+    real = app.store.transaction
+    state = {"held": False}
+
+    def transaction(wait=True):
+        if wait and not state["held"] and _below(names):
+            state["held"] = True
+            sys.stdout.write(AT_THE_DOOR + "\n")
+            sys.stdout.flush()
+            sys.stdin.readline()            # until the test says go
+        return real(wait)
+
+    app.store.transaction = transaction
+    sent = spec["request"]
+    client = flow.Client(app, key=sent["key"], ip=sent["ip"])
+    client.cookies = dict(sent["cookies"])
+    client.csrf = sent["csrf"]
+    answer = client.send(sent["method"], sent["url"], sent["body"],
+                         headers=sent["headers"])
+    sys.stdout.write(json.dumps({"status": answer.status, "body": answer.json_body(),
+                                 "code": flow.error_code(answer)}) + "\n")
+    sys.stdout.flush()
+    app.close()
+
+
+def both_processes(first, second):
+    """Wait until both processes stand at the door, let both on, return both answers."""
+    first.at_the_door()
+    second.at_the_door()
+    first.go()
+    second.go()
+    return first.answer(), second.answer()
 
 
 def administrators(app):

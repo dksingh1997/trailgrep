@@ -110,6 +110,12 @@ class MemoryFileState(object):
         with self._lock:
             self._rows[(record.rule_id, record.key, record.etag)] = record
 
+    def versions(self, rule_id: str, key: str) -> List[FileRecord]:
+        """The records of one object under every etag it was seen with."""
+        with self._lock:
+            return [record for (rule, name, _etag), record in self._rows.items()
+                    if rule == rule_id and name == key]
+
     def __len__(self) -> int:
         return len(self._rows)
 
@@ -207,6 +213,16 @@ class SqliteFileState(object):
         if row is None:
             return None
         return FileRecord(*row[:-1], pending=json.loads(row[-1]) if row[-1] is not None else None)
+
+    def versions(self, rule_id: str, key: str) -> List[FileRecord]:
+        """The records of one object under every etag it was seen with."""
+        query = "SELECT %s FROM %s WHERE rule_id = ? AND key = ?" % (
+            ", ".join(_COLUMNS), self._table)
+        with self._lock:
+            rows = self._db.execute(query, (rule_id, key)).fetchall()
+        return [FileRecord(*row[:-1],
+                           pending=json.loads(row[-1]) if row[-1] is not None else None)
+                for row in rows]
 
     @staticmethod
     def _values(record: FileRecord) -> Tuple[Any, ...]:

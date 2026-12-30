@@ -351,6 +351,12 @@ def test_evidence_is_built_for_each_new_pack_and_no_item_fails(site):
         for control in built["controls"]:
             for entry in control["items"]:
                 where = (name, control["id"], entry["id"], entry["note"])
+                if entry["source"] == "rule_changes":
+                    # Installing the rules wrote audit events that nothing indexes in
+                    # this site, so the table of rule changes says that it lacks them.
+                    assert entry["status"] == "partial", where
+                    assert "still wait to be indexed" in entry["note"], where
+                    continue
                 assert entry["status"] in ("collected", "empty"), where
                 if entry["source"] == "rule_coverage" or entry["id"] not in earlier:
                     # Every rule is enabled, and the events hold what each item that came
