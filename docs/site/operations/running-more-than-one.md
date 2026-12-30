@@ -277,6 +277,12 @@ the refusals, `GET /v1/status` answers `degraded` and gives the reason under
 thread could not be started. Giving up the lease, stopping the server and a scheduler
 that is turned off end the asking.
 
+The platform watchdog of the health service has a thread of its own, started at the
+same moment, and it is asked for again in the same way when the system refused it.
+While it does not run, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
+retry setting.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
@@ -302,6 +308,16 @@ A deletion request is in the store as well, and the events it names are hidden f
 every query at once in the process that took the request. Another process reads the
 list of pending deletions again every five seconds, so for up to five seconds it can
 still show those events.
+
+The list of deletions is one stored value that every process changes: the one that
+takes a request adds a deletion, and the holder of the worker lease ends a deletion
+when the engine has removed its events. Each change reads the list and writes it in
+one transaction of the store, which lets one writer work at a time among all the
+processes. A request that comes in while another process is ending a deletion waits
+for that change, a fraction of a second, and both are in the list afterwards. The
+limit of 20 pending deletions per index counts what every process took. If two
+processes check the deletions at the same moment, the deletion is ended once and
+`events.delete_applied` is written once.
 
 When more than one process shares the data directory, `GET /v1/health` says so in
 words. From the same two server objects as above:
