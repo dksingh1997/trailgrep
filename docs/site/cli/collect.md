@@ -105,6 +105,10 @@ deleted and created again gets every file again. A search engine that cannot tel
 index from an earlier one of the same name is trusted for as long as the index
 exists: delete the index and let the command create it, and every file is read again.
 
+What it remembers is kept for each index apart. A folder that is ingested into two
+search engines in turn, with `--engine-url`, is read once for each of them, and a run
+that goes back to an engine reads only the files that are new to that one.
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |

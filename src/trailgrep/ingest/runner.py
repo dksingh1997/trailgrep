@@ -996,31 +996,46 @@ class IngestRunner(object):
 
         The records of a rule are true of the index they were written for. They are
         kept as they are for as long as the index is that one. For a new index (it
-        is created now, or the engine says it is another one than the one written
-        down) they do not count: the rule starts over, and every object is read
-        again. An engine that cannot tell one creation of a name from another is
+        is created now, or the engine says it is one the rule has not been bound to
+        before) they do not count: the rule starts over, and every object is read
+        again. The records of every index the rule was bound to are kept apart, each
+        set under the text the engine gave for its index: a rule that goes back to
+        an index it was bound to before (one folder ingested into two engines in
+        turn) finds what it wrote down for that one, and reads only what is new to
+        it. An engine that cannot tell one creation of a name from another is
         trusted for as long as an index of that name exists; so are the records of a
         rule that was never bound, when its index exists.
 
-        Returns True when records that were written for another index were set
-        aside. Raises what the state raises when the binding cannot be written; no
-        object is read then.
+        Returns True when the index is new to the rule and records that were written
+        for another index were set aside. Raises what the state raises when the
+        binding cannot be written; no object is read then.
         """
         marker = self.state.get(rule_id, BINDING_KEY, "")
         known = marker.pending if marker is not None and isinstance(marker.pending, dict) \
             else None
         generation = (_whole(known.get("generation")) or 0) if known else 0
         recorded = known.get("index_uid") if known else None
+        seen = known.get("indexes") if known else None    # index text -> generation
+        seen = {str(uid): _whole(number) or 0 for uid, number in seen.items()} \
+            if isinstance(seen, dict) else {}
+        if recorded is not None:
+            seen[str(recorded)] = generation
         other = created or (recorded is not None and index_uid is not None
                             and str(recorded) != str(index_uid))
-        if other:
-            generation += 1
+        back = other and not created and str(index_uid) in seen
+        if back:
+            generation = seen[str(index_uid)]
+        elif other:
+            generation = max([generation] + list(seen.values())) + 1
+        if index_uid is not None:
+            seen[str(index_uid)] = generation
         if known is None or other or (recorded is None and index_uid is not None):
             self.state.put(FileRecord(
                 rule_id=rule_id, key=BINDING_KEY, etag="", status=DONE,
-                pending={"index_uid": index_uid, "generation": generation}))
+                pending={"index_uid": index_uid, "generation": generation,
+                         "indexes": seen}))
         self._kept_under[rule_id] = "%s@%d" % (rule_id, generation) if generation else rule_id
-        return other and known is not None
+        return other and known is not None and not back
 
     def _kept(self, plan: CompiledRule) -> str:
         """The id the file records of a rule are kept under: see `bind`."""
