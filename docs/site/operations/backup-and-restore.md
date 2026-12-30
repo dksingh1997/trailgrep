@@ -57,6 +57,10 @@ that holds it, as the user the server runs as. It refuses to work through
 - It finds every SQLite database in the data directory, in sub-folders too, by the
   first bytes of the file and not by its name. A database a later version adds is
   therefore included without a change to the command.
+- It stops, names the file or the folder and writes nothing when it cannot read one in
+  the data directory: such a file may be a database, and a backup without it would
+  still pass its check. Make it readable to the user that runs the backup, or move it
+  out of the data directory. The `lost+found` folder of a volume is passed over.
 - It copies each one with SQLite's online backup. The server may keep running, and
   each copy is the database as it was at one moment.
 - It runs SQLite's integrity check on each copy. A copy that fails stops the backup
