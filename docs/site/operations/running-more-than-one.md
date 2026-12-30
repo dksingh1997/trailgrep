@@ -207,6 +207,20 @@ next time it looks, within 10 seconds. A case notification waits in the store un
 the holder sends it. A test message to a destination is sent at once, by the process
 that answered.
 
+Changes that two processes make to the same thing at the same moment take turns. For a
+lookup table that is every change: an upload, added rows, a change of its options, a
+rollback, a deletion, and the holder's scheduled refresh. Each waits for the one before
+it and then works on what that one left, so rows added through two processes at once
+are all in the table. A request waits for its turn for up to 30 seconds. Then it
+answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
+`TRAILGREP_LOOKUP_GATE_WAIT_SECONDS` (0 to 3600; 0 does not wait) where the upload of a
+very large table takes longer than that. 409 `lookup_table_changed` means that the
+table's record was changed by something that does not take turns, for example a server
+of an older version during an upgrade, while the request was being carried out: read
+the table again and repeat the request if it is still wanted. The turns are kept with
+a lock file for each table in `lookups/.gates/` of the data directory; the files are
+empty and stay there.
+
 One kind of work is not taken up by the holder at once: alert deliveries that a request
 asks for, which today means the alerts opened from a backtest with `notify`. They are
 written to the store and wait in the process that answered. They are sent once that
