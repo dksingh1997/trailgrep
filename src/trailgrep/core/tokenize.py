@@ -1,8 +1,8 @@
 """Tokenisation that agrees with Quickwit's `default` tokenizer.
 
 See docs/spec/event-model.md, section 3. A token is a maximal run of alphanumeric
-characters, lowercased. Tokens over 255 UTF-8 bytes are dropped, because the engine
-drops them too and search and detection must agree.
+characters, lowercased. A token of 255 UTF-8 bytes or more is dropped, because the engine
+drops it too and search and detection must agree.
 """
 
 from __future__ import annotations
@@ -10,6 +10,10 @@ from __future__ import annotations
 import re
 from typing import List
 
+#: A token of this many UTF-8 bytes or more is no token. The engines keep one of 254
+#: bytes and drop one of 255 (Quickwit's `default` tokenizer, measured on 0.9.3, and the
+#: chunk engine, which repeats it), so the row check has to drop it as well: a token it
+#: kept would be one that no index holds.
 MAX_TOKEN_BYTES = 255
 WILDCARDS = "*?"
 
@@ -24,7 +28,8 @@ def tokenize(text: str) -> List[str]:
     out = []
     for raw in _TOKEN.findall(text):
         token = raw.lower()
-        if len(token) > 63 and len(token.encode("utf-8")) > MAX_TOKEN_BYTES:
+        # 63 characters are at most 252 bytes: only a longer token is measured.
+        if len(token) > 63 and len(token.encode("utf-8")) >= MAX_TOKEN_BYTES:
             continue
         out.append(token)
     return out

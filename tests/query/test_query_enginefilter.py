@@ -624,7 +624,7 @@ def test_numbers_and_booleans_are_not_text_in_the_engine(engine):
 
 
 def test_long_tokens(engine):
-    # A bare term that is one token over 255 bytes: found by its first 200-byte chunk.
+    # A bare term that is one token of 255 bytes or more: found by its first 200-byte chunk.
     query, exact, ids = run(engine, T("note", ":", V("apart " + LONG_TOKEN)))
     assert query == {"match_phrase": {"note": "apart"}} and not exact
     compiled = compile_base(T(None, ":", V(LONG_TOKEN)))
@@ -1247,16 +1247,32 @@ def test_kinds_make_terms_exact_that_numbers_and_booleans_would_spoil():
 
 
 def test_a_token_of_255_bytes_is_not_indexed():
+    """The engine keeps a token of 254 bytes and drops one of 255, and the row check
+    does the same. While the row check kept the one of 255 bytes it knew a token that
+    no index holds: `edge:k*` is answered from the index and called exact, and the event
+    whose value is that one token was not returned."""
+    from trailgrep.query.predicate import compile_predicate
     events = [stamp("k254", edge="k" * 254), stamp("k255", edge="k" * 255), stamp("k256", edge="k" * 256),
-              stamp("mix", edge="head %s tail" % ("k" * 255))]
+              stamp("mix", edge="head %s tail" % ("k" * 255)), stamp("mix6", edge="head %s tail" % ("k" * 256)),
+              stamp("short", edge="kk head")]
     assert compile_engine_filter(T("edge", ":", V("k" * 254))).exact
     assert not compile_engine_filter(T("edge", ":", V("k" * 255))).exact
-    # (The predicate refuses a term whose only token is over 255 bytes, so 256 is not asked.)
-    nodes = [T("edge", ":", V("k" * size)) for size in (254, 255)]
-    nodes += [T(None, ":", V("k" * size)) for size in (254, 255)]
+    # The row check refuses a term whose only token is that long, at 255 bytes as at 256.
+    for size in (255, 256):
+        for field in ("edge", None):
+            with pytest.raises(QueryError):
+                compile_predicate(T(field, ":", V("k" * size)))
+    assert compile_predicate(T("edge", ":", V("k" * 254)))(events[0])
+    nodes = [T("edge", ":", V("k" * 254)), T(None, ":", V("k" * 254)), T("edge", ":", V("head")), ast.Exists("edge")]
     nodes += [T("edge", "=", V("k" * size)) for size in (254, 255, 256)]
-    nodes += [T("edge", ":", V("head")), T("edge", ":", V("head %s" % ("k" * 255))), ast.Exists("edge")]
-    all_hold(events, nodes)
+    # In a phrase the long token is dropped and its neighbours are what is asked for.
+    nodes += [T("edge", ":", V("head %s" % ("k" * size))) for size in (255, 256)]
+    # A wildcard in the field meets the tokens that the index holds and no other.
+    wildcards = [T("edge", ":", V("k*")), T("edge", ":", V("kkkk*")), T("edge", ":", V("head k*"))]
+    all_hold(events, nodes + wildcards)
+    stored = stored_events(events)
+    found = [sorted(event["_id"] for event in stored if compile_predicate(node)(event)) for node in wildcards]
+    assert found == [["k254", "short"], ["k254"], []]
 
 
 def test_a_field_of_whole_numbers_answers_a_token_from_its_value_column():
