@@ -150,8 +150,11 @@ def page(ctx: Context, current: str, title: str, description: str, main: str,
     if description:
         head.append('<meta property="og:description" content="%s">' % esc(description))
     head.append('<meta property="og:type" content="website">')
+    head.append('<meta name="twitter:card" content="summary">')
     if urls.origin and not urls.relative:
+        # A link preview wants the page's full address, which only a known host gives.
         head.append('<link rel="canonical" href="%s">' % esc(urls.absolute(current)))
+        head.append('<meta property="og:url" content="%s">' % esc(urls.absolute(current)))
     head.append('<link rel="icon" href="%s" type="image/svg+xml">'
                 % esc(urls.href("assets/favicon.svg", current)))
     head.append('<link rel="stylesheet" href="%s">' % esc(urls.href("assets/site.css", current)))

@@ -2,9 +2,12 @@
 
 from typing import List, Optional
 
-from . import layout
+from . import brand, layout
 from .docs import DOCS_PREFIX, NavNode, Page
 from .layout import Context, esc
+
+# About how many characters of a page's title a search result shows.
+TITLE_LENGTH = 65
 
 
 def _nav_link(ctx: Context, node_title: str, page: Page, current: Optional[Page]) -> str:
@@ -120,7 +123,11 @@ def render_page(ctx: Context, page: Page) -> str:
            source_line(ctx, page), pager(ctx, page)))
     title = page.title
     if page.section_title and page.section_title != page.title:
-        title = "%s · %s" % (page.title, page.section_title)
+        with_section = "%s · %s" % (page.title, page.section_title)
+        # Past the length a search result shows, the section's name would push the product's
+        # name, or the end of the page's own, out of sight. The page's name matters more.
+        if len("%s · %s" % (with_section, brand.PRODUCT)) <= TITLE_LENGTH:
+            title = with_section
     return layout.page(ctx, page.url_path, title, page.description,
                        _frame(ctx, page, article, toc(page)), body_class="is-docs")
 
