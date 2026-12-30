@@ -794,7 +794,8 @@ class CaseManager(object):
             gone["status"] = "resolved"
             gone["resolution"] = "Merged into %s (%s)" % (into.get("title"), target_id)
             self._act(gone, "merged_into", actor, {"into_case": target_id,
-                                                   "title": into.get("title")})
+                                                   "title": into.get("title"),
+                                                   "from": source.body.get("status", "open")})
             self.store.update("cases", source_id, gone, actor=actor)
             return self.store.update("cases", target_id, into, actor=actor)
 

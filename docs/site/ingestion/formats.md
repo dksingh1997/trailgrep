@@ -108,6 +108,12 @@ A record that is too deep is skipped alone when it nests no more than 512 levels
 records beside it are read, also when they are on the same line. A deeper one is
 handled like damaged JSON, and reading resumes on the next line.
 
+A file that opens with a JSON array is read to its end, not to the `]` that closes the
+array. What follows is read the same way: another array (the pages of an API saved one
+after another, or a second file appended to the first), objects on lines of their own,
+or text that is neither, which is counted as bad records. A file is never marked done
+while a part of it was neither ingested nor counted.
+
 Three more rules apply to every format:
 
 - `NaN` and `Infinity` are not JSON. They are stored as `null`. So is a number too
