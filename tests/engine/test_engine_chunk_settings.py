@@ -374,7 +374,10 @@ def test_create_index_leaves_an_index_alone_whose_settings_cannot_be_looked_at(
                 assert times == 99 and err.status != 404
             else:
                 assert times == 2
-        assert fault.fired == min(times, store.SETTINGS_LOOKS)
+        # "No such file" for a file that the last look lists is asked once more
+        # (`store.asked`): the file may have been made during that look.
+        most = store.SETTINGS_LOOKS + (1 if make is no_such_file else 0)
+        assert fault.fired == min(times, most)
         reader = folder.open()
         assert (reader.index_uid("t"), ids(reader)) == (uid, EVERY), \
             "create_index of an index that holds 12 events left another one"
@@ -488,13 +491,21 @@ def test_the_looks_are_as_many_as_the_setting_says_and_wait_only_in_doubt(
             assert held.uid() == writer.index_uid("t")      # the last look settles it
         assert fault.fired == looks - 1 and slept == [0.25] * (looks - 1)
         del slept[:]
+        # The file is listed at the last look and was not there: one look more, which
+        # settles it here and does not in the block after this one.
         with monkeypatch.context() as patch:
             fault = Odd(patch, "open", settings_of(folder), no_such_file, times=looks)
+            assert held.uid() == writer.index_uid("t")
+        assert fault.fired == looks and slept == [0.25] * looks
+        del slept[:]
+        with monkeypatch.context() as patch:
+            fault = Odd(patch, "open", settings_of(folder), no_such_file, times=looks + 1)
             with pytest.raises(EngineError) as failed:
                 held.meta()
-        assert fault.fired == looks and slept == [0.25] * (looks - 1), \
+        assert fault.fired == looks + 1 and slept == [0.25] * looks, \
             "no pause after the last look"
-        assert failed.value.status is None and "asked %d times" % looks in str(failed.value)
+        assert failed.value.status is None
+        assert "asked %d times" % (looks + 1) in str(failed.value)
 
 
 @pytest.mark.parametrize("variable, reader, default, low, high", [
@@ -635,3 +646,72 @@ def test_a_lock_that_is_not_there_because_the_index_is_gone_is_still_a_404(folde
         with held.locked():
             pass
     assert caught.value.status == 404
+
+
+#: Operations that take the lock of the index `t`: what each does, what it leaves of
+#: the twelve events, and the retention the index has afterwards.
+LOCKING = {
+    "compact": (lambda engine: engine.compact("t"), EVERY, 3650),
+    "repair": (lambda engine: engine.repair("t"), EVERY, 3650),
+    "set_retention": (lambda engine: engine.set_retention("t", 30), EVERY, 30),
+    "apply_retention": (lambda engine: engine.apply_retention("t"), EVERY, 3650),
+    "delete_matching": (lambda engine: engine.delete_matching("t", '_id:"1"'),
+                        [key for key in EVERY if key != "1"], 3650),
+}
+
+
+@pytest.mark.parametrize("make", [no_such_file, io_error], ids=["no-such-file", "error"])
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("name", sorted(LOCKING))
+def test_a_lock_that_is_answered_wrongly_is_asked_again(folder, monkeypatch, name, times,
+                                                        make):
+    """One "no such file" for the lock, or one error, is the answer of a moment, as it
+    is for the settings. It failed the operation, with a 503 where the settings were
+    there. The lock is asked for as many times as the settings are, and the operation
+    is carried out when it answers."""
+    act, left, retention = LOCKING[name]
+    writer, _ = filled(folder)
+    assert writer.set_retention("t", 3650) == 3650
+    lock = str(folder.root / "chunks" / "trailgrep-t" / "lock")
+    with monkeypatch.context() as patch:
+        fault = Odd(patch, "open", lambda path: path == lock, make, times=times,
+                    modes=("a+",))
+        act(writer)
+    assert fault.fired == times
+    reader = folder.open()
+    assert ids(reader) == left and reader.retention("t") == retention
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_deletion_asks_again_for_a_lock_that_is_answered_not_there(folder, monkeypatch,
+                                                                     times):
+    writer, _ = filled(folder)
+    lock = str(folder.root / "chunks" / "trailgrep-t" / "lock")
+    with monkeypatch.context() as patch:
+        fault = Odd(patch, "open", lambda path: path == lock, no_such_file, times=times,
+                    modes=("a+",))
+        writer.delete_index("t")
+    assert fault.fired == times and not folder.open().index_exists("t")
+
+
+def test_a_lock_that_is_never_there_is_asked_for_a_set_number_of_times(folder, monkeypatch):
+    """Not for ever: as many times as the settings are asked for. Here the folder of
+    the engine does not list the folder of the index either, and the settings are
+    there: the call fails, with an error that is no 404, and changes nothing."""
+    writer, _ = filled(folder)
+    root = str(folder.root / "chunks")
+    lock = os.path.join(root, "trailgrep-t", "lock")
+    listdir = os.listdir
+
+    def without_the_folder(path="."):
+        return [name for name in listdir(path)
+                if not (os.fspath(path) == root and name == "trailgrep-t")]
+
+    with monkeypatch.context() as patch:
+        fault = Odd(patch, "open", lambda path: path == lock, no_such_file, times=99,
+                    modes=("a+",))
+        patch.setattr(os, "listdir", without_the_folder)
+        with pytest.raises(EngineError) as caught:
+            writer.compact("t")
+    assert fault.fired == store.SETTINGS_LOOKS and caught.value.status == 503
+    assert ids(folder.open()) == EVERY

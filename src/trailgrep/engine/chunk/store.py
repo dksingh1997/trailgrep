@@ -251,7 +251,9 @@ RECEIPT_WAIT_SECONDS: float = _receipt_wait_seconds()
 
 #: How many times the file system is asked for the settings of an index, for its
 #: folder or for the folder of the engine before the engine believes that there is none,
-#: or gives up on an error (`asked`).
+#: or gives up on an error (`asked`). The lock of an index is asked for as often
+#: (`IndexFolder._lock_file`), and a creation that is overtaken starts as many times
+#: (`ChunkEngine.create_index`).
 SETTINGS_LOOKS_VARIABLE = "TRAILGREP_CHUNK_SETTINGS_LOOKS"
 DEFAULT_SETTINGS_LOOKS = 3
 #: Seconds before it is asked again after an answer that settled nothing: an error, or
@@ -301,9 +303,9 @@ def _in_listing(path: str) -> bool:
 def asked(path: str, ask: Callable[[str], Any], failing: str,
           lists: Callable[[str], bool] = _in_listing) -> Any:
     """What `ask(path)` returns, for a file or folder that says whether there is an
-    index: its settings, its folder, the folder of the engine. `FileNotFoundError`
-    when there is none. `lists(path)` says whether a listing shows it; in a bucket
-    both are requests (`IndexBucket._settings_text`).
+    index: its settings, its folder, the lock in it, the folder of the engine.
+    `FileNotFoundError` when there is none. `lists(path)` says whether a listing
+    shows it; in a bucket both are requests (`IndexBucket._settings_text`).
 
     "No such file" is the answer of one moment. A shared file system gives it now and
     then for a file that is there (a name it looked up before the file was made, a
@@ -319,15 +321,25 @@ def asked(path: str, ask: Callable[[str], Any], failing: str,
     either, any of those times. Anything else settles nothing, and is asked again
     `SETTINGS_PAUSE` seconds later. When the last look has not settled it this raises
     an `EngineError` that is no 404, which starts with `failing`: the caller fails,
-    and concludes nothing about the index."""
-    doubt = ""
-    for left in range(SETTINGS_LOOKS - 1, -1, -1):
-        unsure = ""
+    and concludes nothing about the index.
+
+    A file that is made between the question of the last look and its listing is
+    listed and was not there: that look is asked once more. Without that, one of six
+    processes that created an index at the same moment failed with "could not be
+    found out" for the settings another one linked into place just then."""
+    doubt, looks, came = "", SETTINGS_LOOKS, False
+    for left in range(SETTINGS_LOOKS, -1, -1):
+        if not left:
+            if not came:
+                break
+            looks += 1                   # listed at the last look, and not there before
+        unsure, came = "", False
         try:
             return ask(path)
         except (FileNotFoundError, NotADirectoryError) as err:
             try:
                 if lists(path):
+                    came = left == 1
                     unsure = "%s, and a listing shows it" % (err,)
             except OSError as other:
                 unsure = "%s, and what holds it cannot be listed: %s" % (err, other)
@@ -335,14 +347,14 @@ def asked(path: str, ask: Callable[[str], Any], failing: str,
             unsure = str(err)
         if unsure:
             doubt = unsure
-            if left and SETTINGS_PAUSE > 0:
+            if (left > 1 or came) and SETTINGS_PAUSE > 0:
                 time.sleep(SETTINGS_PAUSE)
     if not doubt:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
     raise EngineError("chunk engine: %s: %s. It was asked %d times; whether it is there "
                       "could not be found out, so nothing was concluded from it and "
                       "nothing was changed. Run the call again."
-                      % (failing, doubt, SETTINGS_LOOKS))
+                      % (failing, doubt, looks))
 
 
 def settings_text(path: str) -> str:
@@ -966,7 +978,12 @@ class IndexFolder(object):
         path = os.path.join(self.path, LOCK_FILE)
         while True:
             try:
-                handle = open(path, "a+")
+                # Opening it makes it, so "no such file" says that the folder is not
+                # there. That is asked as the settings are (`asked`): as many times,
+                # and it is the answer only when the folder of the engine does not
+                # list the folder of the index either.
+                handle = asked(path, lambda name: open(name, "a+"), "cannot lock the "
+                               "index %s" % (self.name,), lambda name: _in_listing(self.path))
             except FileNotFoundError:
                 # No folder: the index was deleted, perhaps while this waited. That
                 # is taken from the settings and from nothing else: when they are
@@ -2666,9 +2683,18 @@ class IndexFolder(object):
         Those are what an index of the name that is gone left, or the records of
         another creator that is at work at the same moment: which, the first settings
         decide (`write_meta`). They were once removed here, and a creator that then
-        found the settings of the other one in place had taken its record away."""
+        found the settings of the other one in place had taken its record away.
+
+        The record has the number of the newest one that is stored, and 1 when there
+        is none: its name carries the identity of this creation, so it takes no name
+        from another record. It once had the number after the newest. Where that was
+        a record of the index another creator had made, this one stood for a moment
+        with the next number of that index: a commit of the index at that moment took
+        the number after it, and the numbers of the index had a gap (`commit`,
+        `_crossed` and `IndexBucket._unchanged` take a record for the newest when
+        the next number is not stored)."""
         records = self._records()
-        record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
+        record = Commit(records[-1][0] if records else 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
