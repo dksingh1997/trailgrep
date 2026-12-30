@@ -379,6 +379,13 @@ The [production checklist](production-checklist.md) and the
 - Some parts of the product read further environment variables that are not in this
   table and that the server does not validate at start. This page lists what
   `src/trailgrep/server/config.py` defines.
+- An ingest node (`trailgrep node ingest`) reads its own variables from its
+  environment and refuses to start on one that is malformed. Among them are
+  `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` (5, from 1 to 3,600) and
+  `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` (300, from 1 to 86,400): how long a
+  file waits before it is read again after the store failed, first and at most.
+  [Run on several machines](several-machines.md) has the table of them, under
+  "Writer readiness and resource limits".
 - There is no setting for the number of worker threads.
 - A wait counted in seconds (`request_timeout`, `search_timeout_seconds`,
   `commit_timeout_secs`, `lease_timeout`) cannot be more than 31536000, a year. A longer

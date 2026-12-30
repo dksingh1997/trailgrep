@@ -433,6 +433,8 @@ def node_status(ctx: Context) -> None:
     ctx.emit_record(status, [
         ("job", status["job"]), ("files", status["objects"]), ("done", status["done"]),
         ("in work", status["partial"]), ("failed", status["failed"]),
+        # Of the failed ones, those that are read again: they are among `left` too.
+        ("to retry", status["retrying"]),
         ("left", status["left"]), ("events", status["events"]),
         ("read", output.human_bytes(status["raw_bytes"])),
         ("parts", status["partitions"]), ("parts held", status["held"]),

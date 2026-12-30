@@ -262,6 +262,8 @@ Set the following environment variables before starting the writer.
 | `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest individual listing page, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
 | `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
 | `TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS` | 60 | One-shot pressure wait from 0 to 3600 seconds |
+| `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` | 5 | How long a file waits before it is read again after a read that failed because of the store, from 1 to 3,600 seconds. The wait doubles with each such failure in a row |
+| `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` | 300 | The longest such wait, from 1 to 86,400 seconds and not less than the first. A file the store keeps failing on is read once in this time for as long as that lasts |
 | `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
 | `TRAILGREP_MERGE_MEMORY_FACTOR` | 6 | How many times the bytes it reads an automatic merge is taken to need in memory, from 0 to 1024. A merge reads no more segments than fit in what the writer may still use below `TRAILGREP_PRESSURE_MEMORY_PERCENT` of its memory limit, and several smaller merges are made where more have gathered. The segment count above does not override it. Zero sizes no merge by memory |
 | `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input, and take it from the engine's cache of the bucket when that holds enough. Zero disables the fixed reserve only |
@@ -275,6 +277,10 @@ An idle writer between successful polls is ready. For monitoring use the
 and pending-receipt gauges cover currently owned partitions. The pending bytes
 count the listed sizes of unfinished objects, including any prefixes already
 read. Check the whole job with `trailgrep node status` before declaring it done.
+A file that waits for a store that failed is no reason for a writer to be not ready:
+the writer goes on with every other file. `trailgrep node status` shows such files
+under `to retry`, and `trailgrep_writer_source_failures_total` rises with every read
+of them that fails.
 A process crash can interrupt metric updates. The persisted receipts and
 checkpoints are the authoritative record for recovery.
 
@@ -419,7 +425,8 @@ index would be stored a second time.
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter. Startup and incompatible job errors still stop the worker |
 | A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
-| A file cannot be read | It is tried three times, marked failed and left. `trailgrep node status` counts it, and the node ends with status 1 |
+| A file cannot be read because what it holds cannot be decoded | It is tried three times, marked failed and left. `trailgrep node status` counts it under `failed`, and the node ends with status 1 |
+| A file cannot be read because the store failed: it could not be opened, or its bytes stopped coming | None of the three attempts is used up. A node that watches reads the file again after `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` (5), then after twice as long each time, up to `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` (300), and goes on from the events that were already sent. The wait is written down with the job, so another node and a node that was started again keep to it. Until the file is read, `trailgrep node status` counts it under `failed`, `to retry` and `left`, and the writer counts each such read in `trailgrep_writer_source_failures_total`. A node without `--watch` reads the file three times and ends with status 1; the next run reads it again |
 | The server stops | Searches and detections stop until it runs again. Ingest nodes go on |
 
 On a chunk index with receipts, the node saves each file’s position and the

@@ -614,6 +614,20 @@ searches. The ninth round, on the tree with everything below, has no failure.
   the thread look ended. Five of six writers of the first round stopped that way.
 - An ingest node that lost a worker process went on with one worker fewer for as long
   as it ran.
+- An ingest node gave a file up for good after three reads that failed, whatever had
+  failed: also a store that was away for some seconds or a connection that broke off.
+  No node read the file again, not after a restart, and `trailgrep node status` said
+  nothing was left. A read that failed because of the store (the file could not be
+  opened, or its bytes stopped coming) now uses up none of the three attempts. A node
+  that watches reads the file again after 5 seconds, then after twice as long each
+  time up to 300 (`TRAILGREP_INGEST_OBJECT_RETRY_SECONDS`,
+  `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS`), and goes on after the events that
+  were sent; the wait is written down with the job, so another node and a node that
+  was started again keep to it. A node without `--watch` reads the file three times
+  and ends with status 1, and the next run reads it again. Until it is read the
+  status counts the file under `failed`, `to retry` and `left`, and the writer counts
+  the reads in `trailgrep_writer_source_failures_total`. A file whose bytes cannot be
+  decoded is given up after three reads, as before.
 - An ingest node that was told to stop left with status 1 and said it had failed when
   it had been held up for longer than its lease shortly before, and no pass had gone
   through since. The seventh round of the drills froze a writer for 55 seconds half a

@@ -29,7 +29,7 @@ from trailgrep.core import (
     to_rfc3339,
 )
 from trailgrep.core.flatten import all_values_and_long
-from trailgrep.objstore import ObjectChanged, ObjectInfo, ObjectStore, open_listed
+from trailgrep.objstore import InvalidKey, ObjectChanged, ObjectInfo, ObjectStore, open_listed
 from trailgrep.sources import get_source
 
 from .formats import COMPRESSIONS, FORMATS, FormatError, ParseStats, read_records
@@ -59,7 +59,18 @@ Reject = Tuple[str, Optional[str], Optional[int], Optional[int], Optional[str], 
 
 
 class ObjectError(Exception):
-    """An object could not be read to its end (unreadable, damaged, or badly configured)."""
+    """An object could not be read to its end (unreadable, damaged, or badly configured).
+
+    store: True when the store, or the way to it, failed and not what the object
+    holds: the object could not be opened, its bytes stopped coming, or the store
+    could not be asked about it after the read. Such a failure can pass by itself,
+    and says nothing about the object. False for everything else: bytes that did
+    arrive and cannot be decoded or parsed, a key the store does not take.
+    """
+
+    def __init__(self, message: str = "", store: bool = False) -> None:
+        Exception.__init__(self, message)
+        self.store = store
 
 
 class ObjectReplaced(ObjectError):
@@ -383,6 +394,38 @@ def _changed(err: BaseException, confirm: Optional[Callable[[], None]],
     return None
 
 
+class _Watched(object):
+    """The stream of an object as the store handed it out, which notes whether a read
+    of it failed (`broke`). A reader above it raises for two reasons that look alike
+    from outside: the bytes stopped coming, or the bytes that came cannot be decoded.
+    Only the first is a failure of the store (`ObjectError.store`)."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self.broke = False
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._stream.read(size)
+        except Exception:
+            self.broke = True
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._stream, name)
+        if not name.startswith("read") or not callable(found):
+            return found
+
+        def guarded(*args: Any, **options: Any) -> Any:
+            try:
+                return found(*args, **options)
+            except Exception:
+                self.broke = True
+                raise
+
+        return guarded
+
+
 def process_object(store: ObjectStore, info: ObjectInfo, rule: Union[IndexRule, CompiledRule],
                    now: Optional[datetime] = None,
                    stats: Optional[ObjectStats] = None) -> Iterator[Dict[str, Any]]:
@@ -397,7 +440,9 @@ def process_object(store: ObjectStore, info: ObjectInfo, rule: Union[IndexRule, 
     object yields, so reading the same object again gives the same ids.
 
     Raises ObjectError when the object cannot be read to its end. Events yielded before
-    that are complete and valid.
+    that are complete and valid. The error says whether it was the store that failed
+    (`ObjectError.store`) or what the object holds: a caller that gives an object up
+    after some attempts counts the second kind only, if it can.
 
     The object is read as the one `info` describes, not as whatever is under its key
     by now (`trailgrep.objstore.open_listed`). One that was replaced or written to
@@ -433,7 +478,12 @@ def process_object(store: ObjectStore, info: ObjectInfo, rule: Union[IndexRule, 
     except ObjectChanged as err:
         raise ObjectReplaced(str(err))
     except Exception as err:
-        raise ObjectError("cannot open %s: %s: %s" % (key, type(err).__name__, err))
+        # The store did not hand the object out. Only a key it does not take is a
+        # matter of the object: asking again gives the same.
+        raise ObjectError("cannot open %s: %s: %s" % (key, type(err).__name__, err),
+                          store=not isinstance(err, InvalidKey))
+    raw = _Watched(raw)
+    asked = False   # the store is being asked about the object after the read
     try:
         records = object_records(raw, plan, key, stats)
         for record in records:
@@ -482,6 +532,7 @@ def process_object(store: ObjectStore, info: ObjectInfo, rule: Union[IndexRule, 
                 stats.events = ordinal
                 yield event
         if confirm is not None:
+            asked = True
             confirm()
     except ObjectError:
         raise
@@ -490,7 +541,8 @@ def process_object(store: ObjectStore, info: ObjectInfo, rule: Union[IndexRule, 
         if changed is not None:
             raise ObjectReplaced(str(changed))
         stats.error = "%s: %s" % (type(err).__name__, err)
-        raise ObjectError("cannot read %s: %s" % (key, stats.error))
+        raise ObjectError("cannot read %s: %s" % (key, stats.error),
+                          store=raw.broke or asked)
     finally:
         close = getattr(raw, "close", None)
         if close is not None:

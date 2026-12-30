@@ -235,6 +235,15 @@ stays with its owner. Invalid state under lease increments
 `trailgrep_writer_checkpoint_failures_total` and stops that attempt without
 advancing the checkpoint. Investigate repeated rechecks even when a retry succeeds.
 
+`trailgrep_writer_source_failures_total` counts reads of a file of the source that
+failed because of the store: the file could not be opened, or its bytes stopped
+coming. The writer reads such a file again after a wait that doubles up to
+`TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS`, so the counter keeps rising, at least
+once in that time, for as long as a file cannot be read. A writer that reads every
+other file stays ready meanwhile. `trailgrep node status` counts the files that
+wait under `to retry`. Reads that failed because a file is damaged are not counted
+here; such a file is given up after three reads and stays under `failed`.
+
 A timed-out writer probe can disconnect before the node sends its reply.
 `trailgrep_node_scrape_disconnects_total` counts these broken or reset
 connections. Compare the counter with scrape failures and node pressure.

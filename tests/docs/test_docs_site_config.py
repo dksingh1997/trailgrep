@@ -41,6 +41,8 @@ READ_ELSEWHERE = {
     "TRAILGREP_NODE_METRICS_LISTEN": "trailgrep/cluster/telemetry.py",
     "TRAILGREP_INGEST_MIN_FREE_BYTES": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_INGEST_STALL_SECONDS": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_INGEST_OBJECT_RETRY_SECONDS": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_STORAGE_MAX_READS": "trailgrep/aws/capacity.py",
     "TRAILGREP_STORAGE_MAX_WRITES": "trailgrep/aws/capacity.py",

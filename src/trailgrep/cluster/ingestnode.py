@@ -35,6 +35,20 @@ What happens when a claimer stops:
   A holder whose lease expires during that checkpoint cannot publish the segment.
   Engines without this capability can repeat one request per interrupted worker.
 
+What happens when a file cannot be read to its end depends on what failed:
+
+- What the file holds cannot be decoded. Reading it again gives the same, so it is
+  tried `MAX_ATTEMPTS` times and then left; the status counts it as failed.
+- The store failed: the file could not be opened, or its bytes stopped coming
+  (`ingest.ObjectResult.store_failed`). That says nothing about the file and uses
+  up none of its attempts. The state of the part notes the failure (`waits`), and
+  the file is read again after a wait that doubles with every such failure in a row
+  up to a longest one (`writerlimits.object_retry_wait`), by whichever node holds
+  the part then and also after every node was started again. Until then the status
+  counts the file as failed and as left. A run that ends when nothing is left
+  (`once`) does not wait for a store: it reads such a file as often as a damaged
+  one and ends, and the next run, or a node that watches, reads it again.
+
 What the holder of a part writes down is not taken back by a holder before it.
 Each holder writes a state object of its own, named with its lease number or,
 when a restore reset lease numbering, one above the last generation that a state
@@ -228,6 +242,7 @@ class NodeSettings:
         writerlimits.stall_seconds()
         writerlimits.pressure_wait()
         writerlimits.check_merge_settings()
+        writerlimits.check_retry_settings()
 
 
 def partition_of(key: str, partitions: int) -> int:
@@ -410,6 +425,11 @@ class _PartState(object):
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
+        #: The files whose last read failed because of the store, and not because of
+        #: what they hold: key to `(etag, such failures in a row, when the last one
+        #: was)`. Only a file that is recorded as failed has an entry. It decides when
+        #: the file is read again (`waiting`), never whether.
+        self.waits: Dict[str, Tuple[str, int, float]] = {}
 
     def names(self) -> List[str]:
         """The state objects of the part that are in the store now."""
@@ -446,6 +466,7 @@ class _PartState(object):
                         self.own = "%s%010d%s" % (prefix, int(number) + 1, _STATE)
             self.files, self._others, gone = {}, [], False
             loaded = set()
+            waits: Dict[str, Tuple[str, int, float]] = {}
             self._publication = self._publishing = None
             for name in listed:
                 if self.monitor:
@@ -497,6 +518,15 @@ class _PartState(object):
                         raise ValueError("cannot read ingest progress in %s" % name) from err
                     before = self.files.get(key)
                     self.files[key] = record if before is None else _further(before, record)
+                for key, wait in self._waits(found).items():
+                    if key not in waits or wait[2] >= waits[key][2]:
+                        waits[key] = wait       # of two holders, the later failure
+            # A wait belongs to the failed read of one version of a file. Whatever
+            # else the holders say of the file by now, it is read without waiting.
+            self.waits = dict(
+                (key, wait) for key, wait in waits.items()
+                if key in self.files and self.files[key].status == FAILED
+                and self.files[key].etag == wait[0])
             if not gone or names is not None:
                 # Only the fresh, leased listing is authoritative. Preliminary
                 # listings can race compaction by the previous holder.
@@ -518,6 +548,31 @@ class _PartState(object):
         if isinstance(request, dict) and request.get("kind") == "receipt":
             return request.get("segment")
         return None
+
+    @staticmethod
+    def _waits(found: Dict[str, Any]) -> Dict[str, Tuple[str, int, float]]:
+        """What a state object says of the files the store failed on (`waits`).
+
+        Read leniently, unlike the progress of a file: an entry only says when a
+        file is read again. One that cannot be read is left out, and its file is
+        read without waiting. A state object of a release before these entries has
+        none."""
+        out: Dict[str, Tuple[str, int, float]] = {}
+        said = found.get("waits")
+        if not isinstance(said, dict):
+            return out
+        for key, item in said.items():
+            if not isinstance(item, list) or len(item) != 3:
+                continue
+            etag, count, at = item
+            try:
+                when = float(at) if type(at) in (int, float) else math.nan
+            except OverflowError:
+                continue
+            if isinstance(etag, str) and type(count) is int and count >= 1 \
+                    and math.isfinite(when):
+                out[key] = (etag, count, when)
+        return out
 
     def _mark(self, segment: str) -> bytes:
         return (self.epoch + "/" + segment).encode()
@@ -698,6 +753,8 @@ class _PartState(object):
         if record.status == DONE:
             self._todo.pop(record.key, None)
             self._modified.pop(record.key, None)
+        if record.status != FAILED:
+            self.waits.pop(record.key, None)
         self._dirty = True
 
     def checkpoint(self, records: List[FileRecord]) -> None:
@@ -762,11 +819,30 @@ class _PartState(object):
                 rule_id=self.rule_id, key=key, etag=etag, status=PARTIAL, events=events,
                 attempts=before.attempts if before else 0,
                 rejected=before.rejected if before else 0, updated_at=self.clock())
+            # It got further than the read the store failed: the waits start again.
+            self.waits.pop(key, None)
             self._dirty = True
         self.flush()
         if self.monitor and self._staged_bytes:
             self.monitor.inc("index_bytes_total", self._staged_bytes)
             self._staged_bytes = 0
+
+    def settled(self, result: Any) -> None:
+        """`IngestRunner.on_object`: the outcome of one file was recorded (`put`).
+
+        A read that failed because of the store is noted with the time, and counted
+        on top of the ones before it when nothing went through in between; any other
+        outcome ends the waits of the file. Written with the next flush, as the
+        record is: a holder that dies before it leaves a file that is read at once."""
+        if result.status == FAILED and getattr(result, "store_failed", False):
+            before = self.waits.get(result.key)
+            count = before[1] + 1 if before is not None and before[0] == result.etag else 1
+            self.waits[result.key] = (result.etag, count, self.clock())
+            if self.monitor:
+                self.monitor.inc("source_failures_total")
+        elif self.waits.pop(result.key, None) is None:
+            return
+        self._dirty = True
 
     def flush(self) -> None:
         """Write what this holder knows into its own object, and then remove the
@@ -790,6 +866,10 @@ class _PartState(object):
         pending = {key: r.pending for key, r in self.files.items() if r.pending is not None}
         if pending:
             data["pending"] = pending
+        if self.waits:
+            # Beside the files and not in their lists: a release before these entries
+            # reads a list of nine and nothing else, and reads such a file at once.
+            data["waits"] = dict((key, list(wait)) for key, wait in self.waits.items())
         try:
             # The last receipt is settled before its offsets become durable.
             # Never infer this from the segment ID alone: the same ID was
@@ -838,7 +918,9 @@ class _PartState(object):
                 pass
 
     def pending(self, infos: List[ObjectInfo]) -> List[ObjectInfo]:
-        """The objects that still have to be read, as `IngestRunner` sees it."""
+        """The objects that still have to be read, as `IngestRunner` sees it. One
+        whose read failed because of the store is among them for as long as that
+        lasts: such a failure uses up no attempt."""
         out = []
         for info in infos:
             seen = self.get(self.rule_id, info.key, info.etag)
@@ -847,22 +929,56 @@ class _PartState(object):
                 out.append(info)
         return out
 
+    def waiting(self, infos: List[ObjectInfo]
+                ) -> Tuple[List[ObjectInfo], Optional[float]]:
+        """Of objects that still have to be read: `(those to read now, when the first
+        of the others is due)`; None when none of them waits.
+
+        An object whose last read failed because of the store is due a while after
+        that failure: `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS`, twice as long after
+        each further failure in a row, `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` at
+        most (`writerlimits.object_retry_wait`). A failure that another machine noted
+        with a clock further ahead of this one than clocks may differ
+        (`MARGIN_SECONDS`) is no reason to wait here: when it was is not known."""
+        now = self.clock()
+        ready: List[ObjectInfo] = []
+        first: Optional[float] = None
+        for info in infos:
+            wait = self.waits.get(info.key)
+            if wait is not None and wait[0] == info.etag and wait[2] <= now + MARGIN_SECONDS:
+                due = min(wait[2], now) + writerlimits.object_retry_wait(wait[1])
+                if due > now:
+                    first = due if first is None else min(first, due)
+                    continue
+            ready.append(info)
+        return ready, first
+
 
 class _Subset(object):
     """The source store as the runner of one part sees it: only the objects of the
-    part, from the listing the claimer has, and none after `halt` says to stop."""
+    part, from the listing the claimer has, and none after `halt` says to stop.
+
+    moving: called before each object is handed out. A claimer that goes from one
+    object to the next is at work, also when none of them can be read and no request
+    is sent meanwhile: a store that fails for a while must not make it look stuck
+    (`writerwatch.Progress.advancing`). One read that never ends still does.
+    """
 
     def __init__(self, store: Any, infos: List[ObjectInfo],
-                 halt: Callable[[], bool]) -> None:
+                 halt: Callable[[], bool],
+                 moving: Optional[Callable[[], Any]] = None) -> None:
         self.store = store
         self.infos = infos
         self.halt = halt
+        self.moving = moving
 
     def list(self, prefix: str = "") -> Iterator[ObjectInfo]:
         for info in self.infos:
             if self.halt():
                 return
             if info.key.startswith(prefix):
+                if self.moving is not None:
+                    self.moving()
                 yield info
 
     def open(self, key: str) -> Any:
@@ -1003,6 +1119,12 @@ class Claimer(object):
         #: Per part, what it looked like when it had nothing left to do.
         self._known: Dict[int, Tuple[Any, int]] = {}
         self._busy: Dict[int, Tuple[float, Any]] = {}
+        #: When the first file is due that waits for a store which failed, as the last
+        #: pass saw it; None: none waits. A node that watches looks again then.
+        self._wake: Optional[float] = None
+        #: A run that ends when nothing is left (`once`): how often it has read each
+        #: file, by key and etag, that the store failed on (`_due`).
+        self._tries: Dict[Tuple[str, str], int] = {}
         #: The files of the last listing, and those of them whose names the rule takes.
         self.files_seen = 0
         self.files_matching = 0
@@ -1256,10 +1378,29 @@ class Claimer(object):
         return writerlimits.disk_full(self.engine, self.state_store,
                                       self.batch_bytes * self.settings.workers)
 
+    def _due(self, state: _PartState, infos: List[ObjectInfo]
+             ) -> Tuple[List[ObjectInfo], Optional[float]]:
+        """Of the files of a part that still have to be read (`_PartState.pending`):
+        `(those this claimer reads now, when the first of the others is due)`; None
+        when it waits for none.
+
+        A file whose last read failed because of the store waits before it is read
+        again (`_PartState.waiting`). A node that watches its source keeps to that,
+        whoever noted the failure: another node, or this one before it was started
+        again. A run that ends when nothing is left (`once`) does not wait for a
+        store. It reads such a file `MAX_ATTEMPTS` times, as it reads a damaged one,
+        and then leaves it: to the next run or to a node that watches, for which the
+        file is still to be read."""
+        if not self.settings.once:
+            return state.waiting(infos)
+        return [info for info in infos
+                if self._tries.get((info.key, info.etag), 0) < MAX_ATTEMPTS], None
+
     def _pass(self, report: Dict[str, Any]) -> str:
         """Look at every part once and work on the first that can be taken."""
         # Never hold a part while waiting for capacity. Unstarted objects
         # stay at their replayable source and a different node may claim them.
+        self._wake = None
         if telemetry.pressure() or self._full():
             return "paused"
         parts, marks = self._parts()
@@ -1310,8 +1451,14 @@ class Claimer(object):
                 # if some files parsed, and require _work's fresh leased read.
                 self.monitor.inc("checkpoint_rechecks_total")
             else:
-                if not state.pending(parts[number]) and state.matches(self.index_progress):
-                    self._known[number] = sign
+                ready, wake = self._due(state, state.pending(parts[number]))
+                if not ready and state.matches(self.index_progress):
+                    if wake is None:
+                        self._known[number] = sign
+                    else:
+                        # All that is left of the part waits for a store that
+                        # failed: it is not taken, and looked at again each pass.
+                        self._wake = wake if self._wake is None else min(self._wake, wake)
                     continue
             lease = Lease(self.state_store, self._part(number), self.owner,
                           seconds=self.settings.lease_seconds, clock=self.clock,
@@ -1365,12 +1512,15 @@ class Claimer(object):
             if not state.matches(self.index_progress):
                 raise StaleJob("ingest checkpoint does not match the index for %s; "
                                "restore the job and index from the same snapshot" % state.base)
-            todo = state.pending(infos)
-            state._todo = {item.key: int(item.size or 0) for item in todo}
-            state._modified = {item.key: item.last_modified.timestamp() for item in todo
+            # What is left of the part, for the gauges, and what of it is read now:
+            # a file the store failed on waits its turn (`_due`).
+            left = state.pending(infos)
+            todo, _ = self._due(state, left)
+            state._todo = {item.key: int(item.size or 0) for item in left}
+            state._modified = {item.key: item.last_modified.timestamp() for item in left
                                if item.last_modified is not None}
             self.monitor.set("oldest_pending", min(state._modified.values(), default=0))
-            self.monitor.set("pending_objects", len(todo))
+            self.monitor.set("pending_objects", len(left))
             self.monitor.set("pending_bytes", sum(state._todo.values()))
             self.monitor.set("pending_receipts", _receipt_count(
                 r.pending for r in state.files.values() if r.pending is not None))
@@ -1398,16 +1548,27 @@ class Claimer(object):
             if not todo:
                 return _WORKED
             subset = _Subset(self.source, todo,
-                             lambda: bool(not held() or self.stop.is_set()))
+                             lambda: bool(not held() or self.stop.is_set()),
+                             self.monitor.advancing)
             guarded = _Guarded(self.engine,
                                lambda: bool(state.writable() and not self.stop.is_set()
                                             and not self._full()))
             guarded.monitor = self.monitor
+            # A read that the store failed is none of the attempts of its file: the
+            # file stays one to read, and `_due` says when.
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
                                   batch_bytes=self.batch_bytes,
-                                  max_attempts=MAX_ATTEMPTS)
+                                  max_attempts=MAX_ATTEMPTS, retry_store_failures=True)
             runner.on_progress = state.progress
+
+            def settled(result: Any) -> None:
+                state.settled(result)
+                if settings.once and result.status == FAILED and result.store_failed:
+                    slot = (result.key, result.etag)
+                    self._tries[slot] = self._tries.get(slot, 0) + 1
+
+            runner.on_object = settled
             changed: List[Tuple[str, str]] = []
             runner.on_changed = lambda result: changed.append((result.key, result.etag))
             failure = None
@@ -1540,8 +1701,13 @@ class Claimer(object):
                 break
             else:
                 failures = unsettled = 0
-                self.monitor.touch(self.settings.interval)
-                self.stop.wait(self.settings.interval)
+                wait = self.settings.interval
+                if self._wake is not None:
+                    # Files wait for a store that failed: the next look is when the
+                    # first of them is due, and not a whole interval later.
+                    wait = min(wait, max(WAIT_SECONDS, self._wake - self.clock()))
+                self.monitor.touch(wait)
+                self.stop.wait(wait)
         del report["errors"][:-20]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
         # Not ok: it gave up, or it was sent away with a failure it had not got past.
@@ -1892,7 +2058,10 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
     """Where a job stands, read from the store it is kept in: nothing is taken or
     written. `objects` are those of the source now; `done`, `failed` and `partial`
     count them by what the state says, `left` is what a claimer would still read,
-    `held` the parts someone works on right now and `holders` who."""
+    `held` the parts someone works on right now and `holders` who. `retrying` are
+    those of the failed ones that are read again: the store failed when they were
+    read, or they have attempts left. They are among `left` as well; a failed file
+    that is not among them was given up."""
     from ..objstore import open_store
 
     settings.check()
@@ -1919,8 +2088,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
                             claimer.state_store.list(claimer.prefix + "parts/")),
                      claimer.prefix)
     out = {"job": settings.job, "partitions": int(settings.partitions), "objects": 0,
-           "done": 0, "failed": 0, "partial": 0, "left": 0, "events": 0, "raw_bytes": 0,
-           "held": 0, "holders": []}
+           "done": 0, "failed": 0, "retrying": 0, "partial": 0, "left": 0, "events": 0,
+           "raw_bytes": 0, "held": 0, "holders": []}
     holders: Dict[str, int] = {}
     for number in sorted(parts):
         infos = parts[number]
@@ -1941,6 +2110,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
                 out["done"] += 1
             elif seen.status == FAILED:
                 out["failed"] += 1
+                if seen.attempts < MAX_ATTEMPTS:
+                    out["retrying"] += 1
             else:
                 out["partial"] += 1
         held = Lease(claimer.state_store, key, "status", seconds=settings.lease_seconds,

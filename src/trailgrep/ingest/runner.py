@@ -27,6 +27,12 @@ requests of its own. Delivery rules:
 - When the object itself cannot be read to its end, the events before the damage are
   sent, the object is recorded `failed`, and later runs retry it up to `max_attempts`
   times, again skipping what was already sent.
+- A read can also fail because of the store and not of the object: it could not be
+  opened, or its bytes stopped coming (`ObjectResult.store_failed`). Such a failure
+  is counted like the other, unless the caller asks for it not to be
+  (`retry_store_failures`): then it uses up none of the attempts, the object stays
+  one that is still to be read, and the caller decides when it is read again. A
+  store that was away must not leave objects behind that nobody reads any more.
 - With chunk receipts, the runner checkpoints the per-file offsets and the
   receipt before the engine publishes each segment. With persistent file state
   a new process can verify that receipt after a crash. Without such checkpoints,
@@ -186,6 +192,9 @@ class ObjectResult:
     # How many times reading the object has failed, this outcome included. Set when the
     # outcome is recorded.
     attempts: int = field(default=0, compare=False)
+    # With the status `failed`: it was the store that failed, or the way to it, and
+    # not what the object holds (`pipeline.ObjectError.store`).
+    store_failed: bool = field(default=False, compare=False)
     # With `max_rejects`: the first records the format reader refused (see
     # `pipeline.Reject`), and how many more it refused, by reason. An object that is
     # read again reports the same ones again.
@@ -408,6 +417,7 @@ class _Batcher(object):
         except ObjectError as err:
             result.status = FAILED
             result.error = str(err)
+            result.store_failed = bool(getattr(err, "store", False))
         finally:
             self._raw += stats.raw_bytes - counted
             result.raw_bytes = stats.raw_bytes
@@ -892,12 +902,21 @@ class IngestRunner(object):
         count of the others), for `on_object` to look at. Their text has been through
         the rule's privacy steps as far as that is possible (`transforms.TextMask`).
         0, the default, keeps none: such records are only counted, in `bad_records`.
+    retry_store_failures: False, the default: every failed read of an object is one of
+        its `max_attempts`, and after that many the object is left. True: a read that
+        failed because of the store (`ObjectResult.store_failed`) is recorded `failed`
+        and counted in the totals, and is none of the attempts. The object is then one
+        the runner reads again whenever it is asked to, for as long as the store
+        fails: whoever sets this decides how long to wait between two tries
+        (`cluster.ingestnode` does). Reads that failed for what the object holds are
+        counted as before.
     """
 
     def __init__(self, store: ObjectStore, engine: Any, rules: Iterable[IndexRule],
                  state: FileState, on_event: Optional[OnEvent] = None,
                  batch_events: int = BATCH_EVENTS, batch_bytes: int = BATCH_BYTES,
-                 max_attempts: int = MAX_ATTEMPTS, now: Any = None, max_rejects: int = 0):
+                 max_attempts: int = MAX_ATTEMPTS, now: Any = None, max_rejects: int = 0,
+                 retry_store_failures: bool = False):
         self.store = store
         self.engine = engine
         self.state = state
@@ -907,6 +926,7 @@ class IngestRunner(object):
         self.batch_events = batch_events
         self.batch_bytes = batch_bytes
         self.max_attempts = max_attempts
+        self.retry_store_failures = retry_store_failures
         self.on_object: Optional[Callable[[ObjectResult], Any]] = None
         self.on_changed: Optional[Callable[[ObjectResult], Any]] = None
         #: Set it to a callable to be told, in `run_once`, how far the objects that
@@ -1003,7 +1023,8 @@ class IngestRunner(object):
         rule_id = plan.rule.id
         before = self.state.get(rule_id, result.key, result.etag)
         attempts = before.attempts if before else 0
-        if result.status == FAILED:
+        if result.status == FAILED and not (result.store_failed
+                                            and self.retry_store_failures):
             attempts += 1
         result.attempts = attempts
         self.state.put(FileRecord(
