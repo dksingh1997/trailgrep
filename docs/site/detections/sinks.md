@@ -326,7 +326,10 @@ After the restart a destination that fails is handled as before: the retries of
 `failed` delivery record and is not sent later.
 
 Alerts that waited for a sink that was deleted in the meantime are not sent. Each gets a
-delivery record with the status `failed` and the reason `unknown_sink`.
+delivery record with the status `failed` and the reason `unknown_sink`. That holds for a
+sink that is deleted while the server runs as well: the process that does the delivery
+work writes those records when it next looks at what is due, a few seconds later, and
+whichever process deleted the sink.
 
 What is written survives the kill of the process. It is a row of the metadata store like
 an alert or a delivery record, and is in every backup of that store.

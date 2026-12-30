@@ -176,17 +176,27 @@ class DeliveryState(object):
         return "half_open" if breaker.get("half_open") else "open"
 
     def reset(self, sink_id: Optional[str] = None) -> None:
+        """Forget everything, or what is known of one sink (it was deleted).
+
+        What one sink holds, alerts for its digest or its summary, is not forgotten
+        here: nothing would say what became of them, and they would be "queued" for
+        ever. Whoever sends from this state settles them. `Deliverer._orphans` records
+        every alert that waited in a digest of a sink that is gone as a failed delivery
+        (`unknown_sink`) and takes it out of the journal, in this process or in the one
+        that holds it."""
         with self.lock:
+            if sink_id is not None:
+                self.breakers.pop(sink_id, None)
+                rate = self.rates.get(sink_id)
+                if rate is not None and not rate.get("held_count"):
+                    del self.rates[sink_id]
+                return
             for table in (self.breakers, self.rates, self.digests, self.interrupted):
-                if sink_id is None:
-                    table.clear()
-                else:
-                    table.pop(sink_id, None)
-            if sink_id is None:
-                self.delivered.clear()
+                table.clear()
+            self.delivered.clear()
             if self.journal is not None:
                 try:
-                    self.journal.forget(sink_id)
+                    self.journal.forget(None)
                 except Exception:  # what is left is seen at the next start
                     pass
 
