@@ -398,44 +398,28 @@ class Scheduler(object):
 
 
 def _each(service: Any, kind: str) -> Optional[Callable[[Dict[str, Any]], Any]]:
-    """The sysindex method that takes one event of a kind: `write_audit(event)` or
-    `write_usage(event)`."""
+    """The sysindex method that takes one event of a kind: `write_usage(event)`."""
     method = getattr(service, "write_" + kind, None) if service is not None else None
     return method if callable(method) else None
 
 
-def drain_audit(app: Any, batch: int = DRAIN_BATCH, rounds: int = DRAIN_ROUNDS) -> int:
+def drain_audit(app: Any) -> int:
     """Move audit events from the store's outbox to the `_audit` index.
 
     The `sysindex` service drains the outbox in its own tick (`drain_outbox`), so when it
     ticks this does nothing: two drains at once would index every event twice. A service
-    without a tick is drained here, through `drain_outbox(now)` or one `write_audit(event)`
-    per event. Events are acknowledged only after the service took them, so a failure
-    leaves them in the outbox. Returns how many were moved; 0 without the service.
+    without a tick is drained here through its `drain_outbox(now)`, which writes a
+    request down before the engine stores it and removes the events together with that
+    record. Nothing else is drained: one `write_audit(event)` per event with an
+    acknowledgement after it stored a batch twice when the process ended between the
+    two, so a service that has no `drain_outbox` gets nothing and the events wait in
+    the outbox. Returns how many were moved; 0 without the service.
     """
     service = app.services.get("sysindex")
-    if service is None:
-        return 0
     own = getattr(service, "drain_outbox", None)
-    if callable(own):
-        if callable(getattr(service, "tick", None)):
-            return 0
-        return int(own(app.now()) or 0)
-    write = _each(service, "audit")
-    if write is None:
+    if not callable(own) or callable(getattr(service, "tick", None)):
         return 0
-    moved = 0
-    for _ in range(rounds):
-        events = app.store.drain_audit(batch)
-        if not events:
-            break
-        for event in events:
-            write({key: value for key, value in event.items() if key != "id"})
-        app.store.ack_audit([event["id"] for event in events])
-        moved += len(events)
-        if len(events) < batch:
-            break
-    return moved
+    return int(own(app.now()) or 0)
 
 
 def drain_cases(app: Any) -> int:
