@@ -484,6 +484,11 @@ def _needs_attention(app: Any, request: Any) -> Dict[str, Any]:
                 "detail": "Rotate it before it stops working", "count": 1,
                 "since": record.body["expires_at"], "link": _link("/settings/api-keys"),
                 "action": "Rotate key"})
+    if _can(request, "settings:write"):
+        from . import restoreaccess
+        waiting = restoreaccess.attention_item(store)
+        if waiting is not None:
+            items.append(waiting)
     extra = getattr(app.services.get("health"), "home_panel", None)
     if callable(extra):
         more = extra("needs_attention", request)
@@ -646,6 +651,24 @@ def _stored_secrets(app: Any, reasons: Dict[str, str]) -> Optional[int]:
     return unreadable
 
 
+def _restored_access(app: Any, reasons: Dict[str, str]) -> None:
+    """Keys, users and roles that are as of a backup and that no administrator has
+    looked at since the restore (`trailgrep.server.restoreaccess.waiting`): a reason of
+    the status until it is acknowledged. It is the part `credentials` of the note of
+    the restore, which health lists too."""
+    from . import restoreaccess
+    try:
+        found = restoreaccess.waiting(app.store)
+    except Exception as err:  # noqa: BLE001 - status must answer, and must not say ok
+        app.log("status: the state of the last restore could not be read: %s: %s"
+                % (type(err).__name__, err))
+        reasons["restore.access"] = ("Whether keys, users and roles are as of a backup "
+                                     "could not be checked. The error was logged.")
+        return
+    if found is not None:
+        reasons["restore.access"] = found["reason"]
+
+
 def _watchdog(app: Any, reasons: Dict[str, str]) -> Optional[Dict[str, Any]]:
     """The platform watchdog of the health service (`trailgrep.health.platform`):
     whether it is meant to run in this process, whether it runs, and how many starts
@@ -672,7 +695,9 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     the platform watchdog is meant to run and does not, a service that was to start did
     not (`services.failed`) or runs without something it needs (`services.impaired`),
     or stored secrets cannot be read with the key the server has
-    (`store.secrets_unreadable`). `reasons` says which, in words."""
+    (`store.secrets_unreadable`), or the keys, users and roles are as of a backup
+    that was restored and nobody has acknowledged it (`reasons["restore.access"]`).
+    `reasons` says which, in words."""
     from . import casenotify
     from .app import VERSION
     from .main import secret_key_set
@@ -714,10 +739,11 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
                                 "not: no scheduled job runs. The server keeps trying to "
                                 "start it.")
     watchdog = _watchdog(app, reasons)
+    _restored_access(app, reasons)
     overall = "down" if engine["status"] != "ok" else \
         "degraded" if skipped or stalled or any(job["last_error"] for job in jobs) \
         or failed or impaired or unreadable or "store.secrets" in reasons \
-        or "watchdog" in reasons else "ok"
+        or "watchdog" in reasons or "restore.access" in reasons else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),

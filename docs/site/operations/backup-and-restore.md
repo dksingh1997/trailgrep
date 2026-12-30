@@ -181,8 +181,15 @@ trailgrep --data-dir /srv/new-data restore /srv/backups/trailgrep-backup.tar.gz
 ```text
 Restored 1 database into /srv/new-data from a backup written 2026-12-24T07:14:21Z.
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+Keys, users and roles are as of the backup's time, 2026-12-24T07:14:21Z: 4 API keys and 6 users.
+The data directory held no store, so nothing says what was taken away since then: an API key that was revoked or a user that was removed after the backup is valid again.
+Look through them (trailgrep keys list, trailgrep users list), then acknowledge it: trailgrep admin acknowledge-restore. Until then the status of the server is degraded.
+Every session of the backup was ended (3): people sign in again.
 Start the server with the same TRAILGREP_SECRET_KEY as the server the backup came from.
 ```
+
+The lines about keys, users and sessions are explained under "Keys, users and
+sessions after a restore" below.
 
 It refuses, and changes nothing, when:
 
@@ -226,6 +233,8 @@ never written over:
 Restored 1 database into /srv/data from a backup written 2026-12-24T07:14:21Z.
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
 What was there before is in /srv/data/replaced-20261224T071421Z. Delete it when the restore is confirmed.
+Nothing took access away since the backup: no API key, user, role or group of it was revoked, removed or narrowed in the store that was there.
+Every session of the backup was ended (3): people sign in again.
 Start the server with the same TRAILGREP_SECRET_KEY as the server the backup came from.
 ```
 
@@ -304,6 +313,99 @@ Nothing waits on such a store and health says nothing: the server cannot tell it
 one that was never restored. If no server was started on it yet, restore it again with
 this release.
 
+### Keys, users and sessions after a restore
+
+The store of a backup holds every API key, user, role and session as they were when
+the backup was written. What was taken away since is not in it: a key that was revoked
+because it leaked, a colleague who left and was deleted. The command does not let them
+back in without a word. It does the following in the copy of the store, in one
+transaction with the note, before the copy gets its place.
+
+**Over a data directory that still holds the store of the workspace** (`--force`),
+what took access away since the backup stays taken away, and the command lists it one
+line each:
+
+```text
+Restored 1 database into /srv/data from a backup written 2026-12-24T07:14:21Z.
+  trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+What was there before is in /srv/data/replaced-20261224T071421Z. Delete it when the restore is confirmed.
+What took access away since the backup stays taken away (2):
+  API key ci-sync (key_01makqwh80vpyt4a1veysj62ws) of ann@example.com: revoked since the backup; it stays revoked.
+  User bo@example.com (usr_01makqwh80n80tn3hb3zddsx10): deleted since the backup; the account stays deleted.
+To get these back, restore again with --credentials-as-of-backup.
+Made since the backup and not in it, so gone: 1 API key.
+Every session of the backup was ended (3): people sign in again.
+Start the server with the same TRAILGREP_SECRET_KEY as the server the backup came from.
+```
+
+This covers an API key, a user, a role, a group, a SCIM token and a single sign-on
+connection that was deleted; a user that was disabled; a role that a user, a group or
+a key lost; a role or the data scope of a service account that was narrowed; a key
+whose expiry was moved earlier or whose address ranges were narrowed; a password that
+was changed; and two-step sign-in that was set up or changed. The restore only takes
+away: a role that was given since the backup, like a key that was made since, is not
+in the backup and is gone. Each removal is a change of the store with its own audit
+event, under the actor `restore`.
+
+The store that is in the data directory is only compared with when it is the
+workspace of the backup at a later time. A store of another workspace, or an earlier
+state of this one (it was itself restored from an older backup), lacks keys of the
+backup because it never had them, and nothing is taken away on its word. The command
+says why it did not compare.
+
+**With `--credentials-as-of-backup`** the keys, users and roles are left exactly as
+the backup has them, for someone who restores in order to get a deleted user back.
+The command lists what came back:
+
+```text
+Keys, users and roles are exactly as the backup has them, as of 2026-12-24T07:14:21Z (--credentials-as-of-backup): 4 API keys and 6 users.
+What was taken away since the backup is back (1):
+  User bo@example.com (usr_01makqwh80n80tn3hb3zddsx10): deleted since the backup; the account is back.
+Look through them, then acknowledge it: trailgrep admin acknowledge-restore. Until then the status of the server is degraded.
+```
+
+**Into an empty data directory**, or over one whose store cannot be read or is not
+compared with, nothing says what was taken away since the backup:
+
+```text
+Keys, users and roles are as of the backup's time, 2026-12-24T07:14:21Z: 4 API keys and 6 users.
+The data directory held no store, so nothing says what was taken away since then: an API key that was revoked or a user that was removed after the backup is valid again.
+Look through them (trailgrep keys list, trailgrep users list), then acknowledge it: trailgrep admin acknowledge-restore. Until then the status of the server is degraded.
+```
+
+In these two cases the part `credentials` of the note stays open. `GET /v1/status`
+answers `degraded` with the reason `restore.access`, Home lists it for an
+administrator and `GET /v1/health` names the part, until an administrator has looked
+through the keys, users and roles and says so:
+
+```bash
+trailgrep admin acknowledge-restore
+```
+
+```bash
+curl -X POST http://127.0.0.1:8280/v1/admin/restore/acknowledge -H "Authorization: Bearer $API_KEY"
+```
+
+The route needs the permission `settings:write` and answers `acknowledged` (false,
+with nothing changed, when nothing waited) and `restore`: what the last restore did
+with access. When the keys, users and roles were compared and carried over, the part
+is settled by the restore itself and nothing waits.
+
+**Every session of the backup is ended at restore, always.** People sign in again.
+
+**The restore is in the audit log**: one event `workspace.restored`, written into the
+restored store by the command, with the name of the backup and when it was made, who
+ran the command, how many keys, users and roles the store holds, what was carried
+over or brought back, and whether `--credentials-as-of-backup` was given. It is
+written once, whatever happens to the server at its first start. See
+[The audit log](../admin/audit.md).
+
+`trailgrep restore --json` prints all of this as `access`.
+
+The sign-in settings (the setting `auth`), the role mapping of SCIM and what a single
+sign-on connection gives are instructions an administrator wrote. They are as of the
+backup and are not compared: look at them after a restore.
+
 ## What holds state
 
 | What | Where | Holds | If lost |
@@ -369,13 +471,23 @@ backup is the only copy.
    A status of `degraded` names the fault under `reasons`: a service that did not
    start or runs without its state file (`services.failed`, `services.impaired`), or
    stored secrets that the secret key of step 3 cannot read
-   (`store.secrets_unreadable`). `trailgrep doctor` fails on the same faults.
+   (`store.secrets_unreadable`). `trailgrep doctor` fails on the same faults. The
+   status is also `degraded`, with the reason `restore.access`, while keys, users and
+   roles are as of the backup and wait for an administrator; see "Keys, users and
+   sessions after a restore" above.
 5. Check `GET /v1/health`. Under `lifecycle.items` it names the parts that have not
    settled since the restore (`restore_unsettled`), until the last one has.
 
 What to expect afterwards:
 
 - Alerts, cases and edits made after the backup are gone.
+- Everyone signs in again: every session of the backup is ended.
+- API keys, users and roles that were revoked, removed or narrowed after the backup
+  stay so when the restore replaced the store of the workspace, and the command lists
+  them. Restored into an empty folder, or with `--credentials-as-of-backup`, they are
+  as of the backup and the status is `degraded` until an administrator has
+  acknowledged it. Keys and users made after the backup are gone.
+- The audit log holds one event `workspace.restored` for the restore.
 - Files that were ingested after the backup are ingested **again**, because the
   restored `connections.db` does not know them. The index then holds those events
   twice. To avoid it, back up often, or accept duplicates for that span.
@@ -557,6 +669,11 @@ page says about that case follows from how ingested files are recorded.
   (`TRAILGREP_BACKUP_LEFTOVER_SECONDS`, from 60 seconds to 30 days).
 - Each database is consistent in itself. Two databases are copied one after the other,
   not at the same instant.
+- A restore over a store that an older release restored from an older backup, and that
+  was used more since than the workspace of the newer backup, cannot tell that store
+  from a later state of the workspace, and takes away what it lacks. The command lists
+  every removal, the store it replaced is kept in `replaced-<time>`, and
+  `--credentials-as-of-backup` brings everything back.
 - A backup is not encrypted. It holds password hashes, hashes of API keys and encrypted
   secrets. `detect.db` in it holds sample events of streaming rules, up to five for each
   rule, group value and minute, and the group values of checks of past data. Store it

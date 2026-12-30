@@ -1118,6 +1118,16 @@ trailgrep admin rotate-secrets [--status]
 
 To change TRAILGREP_SECRET_KEY: set the new key as TRAILGREP_SECRET_KEY and the key before as TRAILGREP_SECRET_KEY_OLD, restart the server, run this command, then remove TRAILGREP_SECRET_KEY_OLD. Secrets kept as references (env:NAME, file:/path) are not stored and are not touched. No key and no secret is sent or printed.
 
+### trailgrep admin acknowledge-restore
+
+Say that the API keys, users and roles were looked at after a restore.
+
+```text
+trailgrep admin acknowledge-restore
+```
+
+After `trailgrep restore` into a data directory that did not hold the store of the workspace, or with --credentials-as-of-backup, keys, users and roles are as of the backup: what was revoked or removed since is valid again, and the status of the server is degraded. Look through them (trailgrep keys list, trailgrep users list), take away what should not be there, then run this command.
+
 ## trailgrep auth
 
 Passwords, sessions and two-step sign-in.
@@ -1296,7 +1306,7 @@ The backup holds every SQLite database of the data directory, copied with SQLite
 Restore the data directory from a backup file.
 
 ```text
-trailgrep restore <file> [--force] [--check]
+trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
 ```
 
 | Argument or option | Meaning |
@@ -1304,8 +1314,9 @@ trailgrep restore <file> [--force] [--check]
 | `<file>` | A file `trailgrep backup` wrote |
 | `--force` | Restore into a data directory that is not empty (what is replaced is kept in a replaced-<time> folder inside it), and restore a backup that was made under another index prefix |
 | `--check` | Only check the backup file; write nothing |
+| `--credentials-as-of-backup` | Leave API keys, users and roles exactly as the backup has them: what was revoked, removed or narrowed since comes back and is listed (to get a deleted user back) |
 
-Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given.
+Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given. An API key that was revoked, a user that was removed or disabled and a role that was narrowed since the backup stay so when the data directory still holds the store they were taken away in; the command lists them. Every session of the backup is ended.
 
 ## trailgrep engine
 

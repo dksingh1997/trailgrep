@@ -90,6 +90,14 @@ def register(commands: Any, common: Any) -> None:
     rotate.add_argument("--status", action="store_true",
                         help="show which key each stored secret is under and change "
                              "nothing")
+    leaf(admin, common, "acknowledge-restore", acknowledge_restore,
+         "Say that the API keys, users and roles were looked at after a restore",
+         epilog="After `trailgrep restore` into a data directory that did not hold the "
+                "store of the workspace, or with --credentials-as-of-backup, keys, users "
+                "and roles are as of the backup: what was revoked or removed since is "
+                "valid again, and the status of the server is degraded. Look through "
+                "them (trailgrep keys list, trailgrep users list), take away what should "
+                "not be there, then run this command.")
 
 
 # -- lookup tables -----------------------------------------------------------------------
@@ -310,6 +318,23 @@ def _secret_status(ctx: Context, found: Dict[str, Any]) -> None:
         ctx.note("%s stored secret%s under a key the server was not started with. Put "
                  "that key in TRAILGREP_SECRET_KEY_OLD and restart, or save the secret again."
                  % (found["unreadable"], " is" if found["unreadable"] == 1 else "s are"))
+
+
+def acknowledge_restore(ctx: Context) -> None:
+    done = ctx.client().post("/v1/admin/restore/acknowledge", {})
+    found = done.get("restore") or {}
+    if done.get("acknowledged"):
+        text = ("Acknowledged: the keys, users and roles of the backup made %s, restored "
+                "%s, were looked at." % (found.get("backup_made_at") or "at an unknown time",
+                                         found.get("restored_at") or "at an unknown time"))
+    elif found:
+        text = ("Nothing waits: what the restore of %s did with keys, users and roles "
+                "needed no acknowledgement, or was acknowledged %s."
+                % (found.get("restored_at") or "an unknown time",
+                   found.get("acknowledged_at") or "before"))
+    else:
+        text = "Nothing waits: this workspace was not restored from a backup."
+    ctx.emit(done, text)
 
 
 def rotate_secrets(ctx: Context) -> None:

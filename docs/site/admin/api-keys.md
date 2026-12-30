@@ -193,6 +193,14 @@ A revoked key is deleted and stops working on the next request. There is no way 
 restore it. To rotate a key, create a new one, move the program to it, then revoke the
 old one.
 
+A backup that was made before the revocation still holds the key. `trailgrep restore`
+of that backup over the data directory keeps the key revoked, and names it, as long as
+the data directory still holds the store the key was revoked in. Restored into an
+empty data directory, or with `--credentials-as-of-backup`, the keys are as of the
+backup: the command says so, and the status of the server is `degraded` until an
+administrator has looked through the keys and acknowledged it. See
+"Keys, users and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).
+
 ## Who may manage keys
 
 - A signed-in user may create and revoke their own keys. Turn this off with

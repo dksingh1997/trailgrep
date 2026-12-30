@@ -874,6 +874,15 @@ def _problems(target: str, known: Optional[int]) -> List[str]:
                         newer = _newer_text(target, schema, known, True)
                         if newer not in problems:
                             problems.append(newer)
+                    elif known is not None and entry["path"] == STORE_FILE:
+                        # Opened as `restore` opens it, to make it ready for its place.
+                        from . import restoreaccess
+                        closed = restoreaccess.unopenable(copy)
+                        if closed is not None:
+                            problems.append(
+                                "%s holds a store that this build of Trailgrep cannot "
+                                "open: %s. A restore with this build refuses it."
+                                % (target, closed))
                 except BackupError as err:
                     problems.append(str(err))
                 except sqlite3.Error as err:
@@ -898,20 +907,24 @@ def verify(target: str) -> List[str]:
 
 def check(target: str, known_version: Optional[Callable[[], int]] = None) -> List[str]:
     """Why `restore` would refuse the backup file, whatever the data directory: the
-    problems `verify` finds, and a store schema newer than this build knows, by the
-    manifest or by the database in the file. An empty list is a file that `restore`
-    takes into an empty data directory, under the index prefix it was made with."""
+    problems `verify` finds, a store schema newer than this build knows, by the
+    manifest or by the database in the file, and a store this build cannot open. An
+    empty list is a file that `restore` takes into an empty data directory, under the
+    index prefix it was made with."""
     return _problems(target, (known_version or known_schema_version)())
 
 
 def restore(target: str, data_dir: str, force: bool = False, now: Optional[float] = None,
             known_version: Optional[Callable[[], int]] = None,
-            index_prefix: Optional[str] = None, by: Optional[str] = None) -> Dict[str, Any]:
+            index_prefix: Optional[str] = None, by: Optional[str] = None,
+            credentials_as_of_backup: bool = False) -> Dict[str, Any]:
     """Put the databases of the backup `target` into `data_dir`; returns the manifest
     with `restored` (the paths written), `replaced_into` (where what was there went, or
     None), `set_aside` (the paths that went there), `not_in_backup` (those of them the
     backup holds no database for), `index_prefix_differs` (`prefix_difference`, or
-    None) and `note` (the note left in the restored store, or None).
+    None), `note` (the note left in the restored store, or None) and `access` (what was
+    done with the keys, users, roles and sessions of the backup, or None when the
+    backup's `trailgrep.db` is not a store).
 
     The restored store is older than the events, the keys and the buffers around it, so
     it gets a note that says so before it gets its place (`trailgrep.server.restored`):
@@ -923,6 +936,14 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
     opens a restored store that has no note. A database under the store's name that is
     not a store gets none.
 
+    The store of a backup also holds every key, user, role and session as they were
+    when the backup was written. In the transaction of the note the copy is made ready
+    in that matter (`trailgrep.server.restoreaccess`): what took access away since the
+    backup, by the word of the store that is in the data directory now, stays taken
+    away; every session is ended; the audit event `workspace.restored` is written.
+    `credentials_as_of_backup` leaves the keys, users and roles as the backup has
+    them. A store that cannot be made ready is not restored.
+
     With `force`, every database of the data directory is moved into a new
     `replaced-<time>` folder inside it, with its `-wal`, `-shm` and `-journal` files:
     the ones the backup replaces, and the ones it does not hold, which the restored
@@ -931,7 +952,8 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
 
     Raises `BackupError`, with the data directory untouched, when the backup is damaged
     or does not agree with itself (`_disagreements`), when its store schema is newer
-    than this build knows, when another restore is at work in the data directory, and,
+    than this build knows or its store cannot be opened by this build, when another
+    restore is at work in the data directory, and,
     unless `force` is given, when the data directory holds anything or the backup is
     from a deployment with another index prefix than this process has (`index_prefix`,
     default its own). With `force` it is also raised, and nothing is touched, when
@@ -998,12 +1020,15 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
                             and schema > known:
                         raise _newer(target, schema, known)
                     staged.append((entry["path"], copy))
-                # Before anything of the data directory is touched: a store that cannot
-                # take its note is not restored.
-                noted = None  # type: Optional[Dict[str, Any]]
+                # Before anything of the data directory is touched, and while the store
+                # that is there can still be read where it is: a store that cannot take
+                # its note, or cannot be made ready, is not restored.
+                noted = access = None  # type: Optional[Dict[str, Any]]
                 for name, copy in staged:
                     if name == STORE_FILE:
-                        noted = _leave_note(copy, manifest, target, moment, by)
+                        noted, access = _leave_note(
+                            copy, manifest, target, moment, by,
+                            _inside(data_dir, STORE_FILE), credentials_as_of_backup)
                 replaced_into, moved = _set_aside(data_dir, aside, moment)
                 for name, copy in staged:
                     final = os.path.join(data_dir, *name.split("/"))
@@ -1027,6 +1052,7 @@ def restore(target: str, data_dir: str, force: bool = False, now: Optional[float
         if name.endswith(end) and (name[:-len(end)] in names or name[:-len(end)] in moved)]]
     found["index_prefix_differs"] = differs
     found["note"] = noted
+    found["access"] = access
     return found
 
 
@@ -1044,10 +1070,21 @@ def _is_store(path: str) -> bool:
 
 
 def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
-                by: Optional[str]) -> Optional[Dict[str, Any]]:
+                by: Optional[str], present: Optional[str] = None,
+                as_of_backup: bool = False
+                ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """Write the note of this restore (`trailgrep.server.restored`) into `copy`, the
-    copy of the store that is about to get its place, and return the note. None, with
-    the file untouched, when the database is not a store.
+    copy of the store that is about to get its place, and return `(the note, what was
+    done with access)`. `(None, None)`, with the file untouched, when the database is
+    not a store.
+
+    In the transaction of the note the copy is made ready in the matter of access
+    (`trailgrep.server.restoreaccess`): what the store at `present`, the one that is in
+    the data directory now and is only read, took away since the backup stays taken
+    away (or, with `as_of_backup`, is left as the backup has it), every session is
+    ended, the audit event of the restore is written, and the part `credentials` of the
+    note is settled when there was something to compare with. The note that is returned
+    is the note as it is in the file then.
 
     The copy is opened as the store it is, which brings it to the schema of this build,
     under the tenant it is bound to and without a secret key: the note holds no secret.
@@ -1058,11 +1095,15 @@ def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
     """
     try:
         if not _is_store(copy):
-            return None
+            return None, None
         from trailgrep.core.tenancy import TENANT_ID
         from trailgrep.store import Store, StoreError
         from trailgrep.store.schema import database_tenant
-        from . import restored
+        from . import restoreaccess, restored
+        made_at, name = manifest.get("created_at"), os.path.basename(target)
+        # Both files are read before the copy is opened as a store: nothing is written.
+        seen = restoreaccess.look(copy, present, backup_made_at=made_at,
+                                  as_of_backup=as_of_backup)
         try:
             conn = sqlite3.connect(copy, timeout=30.0)
             try:
@@ -1073,10 +1114,13 @@ def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
                           clock=lambda: moment)
             try:
                 with store.transaction():
-                    noted = restored.note(store, backup_made_at=manifest.get("created_at"),
-                                          backup=os.path.basename(target), by=by)
+                    restored.note(store, backup_made_at=made_at, backup=name, by=by)
+                    access = restoreaccess.carry(store, seen, backup=name, by=by)
+                    noted = restored.pending(store)
             finally:
                 store.close()
+        except restoreaccess.RestoreAccessError as err:
+            raise BackupError("%s: %s Nothing was restored." % (target, err))
         except StoreError as err:
             raise BackupError(
                 "The store of %s could not be opened to leave the note of this restore "
@@ -1103,7 +1147,7 @@ def _leave_note(copy: str, manifest: Dict[str, Any], target: str, moment: float,
                "" if kept is not None else ", the note is not in the file"))
     # Some builds of SQLite leave the index of the log behind. It holds nothing.
     _remove(copy + "-shm")
-    return noted
+    return noted, access
 
 
 def _occupied(data_dir: str, force: bool) -> List[str]:

@@ -9,6 +9,8 @@ docs/spec/api.md and docs/spec/product.md section 4.
     GET /v1/openapi.json    this API as an OpenAPI 3 document, built from the router
     GET /v1/admin/secrets           which key each stored secret is encrypted with
     POST /v1/admin/secrets/rotate   re-encrypt the stored secrets with the current key
+    POST /v1/admin/restore/acknowledge   the keys, users and roles a restore gave back
+                                         were looked at
 """
 
 import json
@@ -68,6 +70,9 @@ def register(router: Any) -> None:
     router.get("/v1/admin/secrets", secrets_status, permission=SECRETS_PERMISSION)
     router.post("/v1/admin/secrets/rotate", secrets_rotate, permission=SECRETS_PERMISSION,
                 audit="secrets.rotate", max_body=4096)
+    router.post("/v1/admin/restore/acknowledge", restore_acknowledge,
+                permission=SECRETS_PERMISSION, audit="workspace.restore_acknowledged",
+                max_body=4096)
 
 
 def healthz(app: Any, request: Request) -> Any:
@@ -229,6 +234,23 @@ def secrets_status(app: Any, request: Request) -> Any:
     `limit`, 500 unless given). A key id is a fingerprint of a key. No secret and no key
     is in the answer."""
     return app.store.secret_status(_secret_limit(request))
+
+
+def restore_acknowledge(app: Any, request: Request) -> Any:
+    """Say that the API keys, users and roles of this workspace were looked at after a
+    restore that left them as of the backup (`trailgrep restore` into a data directory
+    without the store of that workspace, or with `--credentials-as-of-backup`). Until
+    then `GET /v1/status` is `degraded` with the reason `restore.access`, and health
+    lists the part `credentials` as not settled. The body is empty. Answers
+    `acknowledged` (false, with nothing changed, when nothing waited, so the call is
+    safe to repeat) and `restore`: what the last restore did with access, or null on a
+    workspace that was not restored. The audit log gets
+    `workspace.restore_acknowledged`."""
+    from trailgrep.server import restoreaccess
+    done = restoreaccess.acknowledge(app.store, request.principal)
+    if not done["acknowledged"]:
+        request.audited = True  # type: ignore[attr-defined]  # nothing happened
+    return done
 
 
 def secrets_rotate(app: Any, request: Request) -> Any:
