@@ -2,13 +2,24 @@
 // result, turn the query into a detection rule, add it to a dashboard.
 //
 // Each function takes the page context and the current state
-// ({text, range, view, display, columns, result}) and shows only what the caller's role
-// allows; the API refuses anything else regardless.
+// ({text, range, view, display, columns, result, resultText, resultRange}) and shows only
+// what the caller's role allows; the API refuses anything else regardless.
+//
+// `text` and `range` are what the editor and the time picker hold now; `result` is the
+// result on screen (null when none is there: before the first answer, after a search
+// that failed, while the live tail is shown), and `resultText` and `resultRange` are the
+// query and the time range that gave it. Saving, sharing and a new rule are about the
+// editor's query. An export and a dashboard panel are made from the result, so they use
+// the query that gave it (`resultQuery`) and say so when the editor holds another one.
 
 import { h } from "../../lib/dom.js";
 import { everyPage } from "../../lib/listing.js";
 import { button, checkbox, codeBlock, copyText, form, icon, input, menuButton, modal, notice, select, skeleton, textarea, toast, errorPanel } from "../../components/index.js";
-import { dashboardPanel, exportFileName, exportRows, exportVerdict, queryText, resultKind, ruleDraftQuery, shareHash } from "./model.js";
+import { dashboardPanel, editorMoved, exportFileName, exportRows, exportVerdict, queryText, resultKind, resultQuery, ruleDraftQuery, shareHash } from "./model.js";
+
+// Said where something is made from the result on screen while the editor holds another
+// query: one that was typed since and not run, or one whose search is still on its way.
+const NOT_RUN = "the editor holds a different query now, and that one has no result yet";
 
 export function saveQuery(ctx, state) {
   let dialog = null;
@@ -70,10 +81,13 @@ export function downloadText(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// The file is the result on screen in full: the query and the time range that gave it,
+// not a text that was typed into the editor since and never run.
 export async function exportResult(ctx, state, format) {
   const working = toast("Preparing the export\u2026", { timeout: 0 });
   try {
-    const body = { query: queryText(state.text), start: state.range.start, end: state.range.end, format };
+    const asked = resultQuery(state);
+    const body = { query: asked.text, start: asked.range.start, end: asked.range.end, format };
     if (resultKind(state.result) === "events" && format === "csv") body.columns = state.columns;
     const found = await ctx.api.exportQuery(body, { raw: "response", cancelKey: "search-export" });
     // A stand-in for the API may answer with the text alone, and then says nothing more.
@@ -84,7 +98,8 @@ export async function exportResult(ctx, state, format) {
     // The server said before the first row whether the file holds every match. A file
     // that is cut says so until the message is dismissed: it must not pass for the result.
     const verdict = exportVerdict(header("X-Trailgrep-More"), header("X-Trailgrep-Note"), header("X-Trailgrep-Row-Cap"), exportRows(text, format), header("X-Trailgrep-Partial"));
-    toast(verdict.message, verdict.cut ? { timeout: 0 } : undefined);
+    const which = editorMoved(state) ? (/[.!?]$/.test(verdict.message) ? " " : ". ") + "The file is the result on screen: " + NOT_RUN + "." : "";
+    toast(verdict.message + which, verdict.cut ? { timeout: 0 } : undefined);
   } catch (err) {
     working.dismiss();
     if (err && err.cancelled) return;
@@ -102,9 +117,17 @@ export function createRule(ctx, state) {
   ctx.navigate("/detections/new", ruleDraftQuery(state.text, state.range));
 }
 
+// The panel is made from the result on screen: its chart follows the shape of that
+// result, so its query is the one that gave the result. The dialog shows that query, and
+// says so when the editor holds another one.
 export function addToDashboard(ctx, state) {
   const slot = h("div", null, skeleton({ lines: 3, label: "Loading dashboards" }));
   const dialog = modal({ title: "Add to a dashboard", body: slot, size: "md" });
+  // Taken when the dialog opens: what the reader saw then is what the panel is made of.
+  const result = state.result;
+  const asked = resultQuery(state).text;
+  const named = asked === "*" ? "" : asked;
+  const moved = editorMoved(state);
 
   async function load() {
     try {
@@ -116,7 +139,12 @@ export function addToDashboard(ctx, state) {
       const body = form({
         submitLabel: "Add panel",
         failLabel: "Could not add the panel",
-        fields: [input({ label: "Panel title", name: "title", required: true, value: state.text.length > 60 ? state.text.slice(0, 57) + "\u2026" : state.text || "All events" }), choice, newName],
+        fields: [
+          input({ label: "Panel title", name: "title", required: true, value: named.length > 60 ? named.slice(0, 57) + "\u2026" : named || "All events" }),
+          choice,
+          newName,
+          h("div", null, h("p", { class: "field-label" }, "Query"), codeBlock(asked, { label: "Query", wrap: true })),
+        ],
         validate: (values) => {
           if (values.title.trim() === "") return { title: "Give the panel a title." };
           if (values.dashboard === NEW && values.new_name.trim() === "") return { new_name: "Name the new dashboard." };
@@ -125,10 +153,10 @@ export function addToDashboard(ctx, state) {
         onSubmit: async (values) => {
           let dashboard;
           if (values.dashboard === NEW) {
-            dashboard = await ctx.api.createDashboard({ name: values.new_name.trim(), description: "", panels: [dashboardPanel(values.title.trim(), state.text, state.result, [])] });
+            dashboard = await ctx.api.createDashboard({ name: values.new_name.trim(), description: "", panels: [dashboardPanel(values.title.trim(), asked, result, [])] });
           } else {
             const current = await ctx.api.getDashboard(values.dashboard);
-            const panels = (current.panels || []).concat([dashboardPanel(values.title.trim(), state.text, state.result, current.panels)]);
+            const panels = (current.panels || []).concat([dashboardPanel(values.title.trim(), asked, result, current.panels)]);
             dashboard = await ctx.api.updateDashboard(values.dashboard, Object.assign({}, current, { panels, panel_count: panels.length }));
           }
           dialog.close();
@@ -136,7 +164,8 @@ export function addToDashboard(ctx, state) {
         },
         secondary: { label: "Cancel", onClick: () => dialog.close() },
       });
-      slot.replaceChildren(notice("The panel runs this query over the dashboard's time range.", { tone: "info" }), body);
+      const other = moved ? notice("The panel is made from the result on screen: " + NOT_RUN + ". To add that query, close this, run it, and add it then.", { tone: "warn" }) : null;
+      slot.replaceChildren(...[notice("The panel runs this query over the dashboard's time range.", { tone: "info" }), other, body].filter(Boolean));
     } catch (err) {
       if (err && err.cancelled) return;
       slot.replaceChildren(errorPanel({ what: "Could not load dashboards", error: err, onRetry: load }));

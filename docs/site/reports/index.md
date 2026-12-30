@@ -496,7 +496,10 @@ of the report and after "Run now": **Incomplete result** with the parts of `inco
 and their reasons, **Rows left out** with the numbers of `cut` ("10 of 250 rows"),
 **Section left out** for `skipped`, and **Not complete** for a run that says
 `complete: false` and names no part. A preview says it in its notice. A run without
-any of these marks holds everything the report asks for.
+any of these marks holds everything the report asks for. The list of reports puts the
+same marks beside the last run of each report. It has no runs to read there, so it goes
+by what the report says of its last run, and it shows no mark for a report that does
+not say: open the report to see its runs.
 
 To get a complete run, narrow the period or the filter of the query, or count in the
 query (`| count`, `| stats count() by ...`) where you listed events.
