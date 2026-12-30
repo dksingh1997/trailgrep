@@ -200,7 +200,7 @@ A key that is not a field. The message offers the likely spelling:
 | `unsupported_encoding` | 415 | `Content-Encoding` is something other than gzip |
 | `rate_limited` | 429 | The caller sent more requests in a minute than its class allows. `retry_after`, `limit` and `bucket` are in the body; `Retry-After` is in the headers. See [Rate limits](rate-limits.md) |
 | `account_locked` | 429 | Too many failed sign-ins. `retry_after` and the `Retry-After` header say how long to wait |
-| `too_many_jobs` | 429 | The caller already has 10 query jobs queued or running |
+| `too_many_jobs` | 429 | The caller already has as many query jobs queued or running as the server setting `query_jobs_max_per_owner` allows: 10 by default |
 
 ### 500, 502 and 503
 

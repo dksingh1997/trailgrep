@@ -78,7 +78,7 @@ number is in the body as `error.retry_after`.
 | Limit | Value | When it is reached |
 |---|---|---|
 | Failed password sign-ins in a row, for each account | 5, then locked for 900 seconds. Both can be changed in the auth settings | 429 `account_locked` with `Retry-After` |
-| Query jobs queued or running, for each caller | 10 | 429 `too_many_jobs`. Wait for one to finish or cancel one |
+| Query jobs queued or running, for each caller | `query_jobs_max_per_owner`, 10 | 429 `too_many_jobs`. Wait for one to finish or cancel one |
 | Runs of one response playbook in an hour | The playbook's own `max_runs_per_hour` | 429 `rate_limited` |
 | Request body | `max_body_bytes`, 32 MiB by default. Some routes have their own limit | 413 `body_too_large` |
 | Idle time while a request is read or an answer is written | `request_timeout`, 30 seconds by default | The connection is closed |

@@ -726,7 +726,9 @@ What to know before you rely on jobs:
 - **A job is yours.** It belongs to the user or API key that created it. Anyone else
   gets 404, whatever their role.
 - **Ten at a time.** You may have ten jobs queued or running. The eleventh is refused
-  with the code `too_many_jobs`.
+  with status 429 and the code `too_many_jobs`, also when many requests arrive at the
+  same moment. A job that ended or that you cancelled no longer counts. The server
+  setting `query_jobs_max_per_owner` changes the number.
 - **Rows are kept in memory.** They are gone when the server restarts. A job that lost
   its rows shows the status `failed` with the code `job_lost`. Run it again.
 - **Rows expire.** A job and its rows are removed one hour after it ends.
@@ -797,7 +799,7 @@ HTTP/1.1 200 OK
 | Rows in one export | 100,000 | The workspace setting `query`, key `export_max_rows` |
 | Rows kept by one job | 10,000 by default, at most 100,000 | The workspace setting `query`, key `job_max_rows` |
 | Time a finished job is kept | One hour | The workspace setting `query`, key `job_ttl_seconds` |
-| Jobs queued or running for one owner | 10 | Nobody |
+| Jobs queued or running for one owner | 10 | The server setting `query_jobs_max_per_owner` |
 | History entries for one person | 200 | The workspace setting `query`, key `history_per_user` |
 
 The errors these endpoints return are listed in [Limits and errors](errors.md). To follow

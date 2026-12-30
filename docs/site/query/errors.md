@@ -66,7 +66,7 @@ against the server application and check the code and the status.
 | `method_not_allowed` | 405 | The endpoint exists, but not for this method | Use the method named in the message |
 | `version_conflict` | 409 | You sent a `version` with a change to a saved query, and somebody changed the query since you read it | Read the saved query again, apply your change and send it with the new `version` |
 | `rate_limited` | 429 | You called live tail more often than a tail needs: more than 30 calls at once, or more than five a second after that | Wait for the number of seconds in the `Retry-After` header. Wait `poll_after_ms` between two calls |
-| `too_many_jobs` | 429 | You already have ten jobs queued or running | Wait for a job to end, or cancel one |
+| `too_many_jobs` | 429 | You already have ten jobs queued or running. The server setting `query_jobs_max_per_owner` changes the number | Wait for a job to end, or cancel one |
 | `internal_error` | 500 | Something went wrong in the server. The details are in the server log, not in the response | Try again. Report it with the time of the request if it happens again |
 | `engine_error` | 502 | The search engine did not answer, or refused the request. `message` starts with "The search engine did not answer:" and goes on with the engine's own message | Try again. If it keeps failing, check that the search engine is running. For an index that is damaged, trying again does not help: see below |
 | `unavailable` | 503 | The server is shutting down and takes no new jobs | Send the request again after the restart |
@@ -458,7 +458,7 @@ More of the same kind, each shown on the page that covers it:
 | Events read by the gateway | 200,000 by default, 5,000,000 at most | `meta.partial` and `meta.more` are `true`, `meta.exact` is `false`, and a note says how many events were read. In a subquery, the query fails |
 | Rows in an export | 100,000 | The file ends there. The header `X-Trailgrep-More` says whether rows are missing |
 | Rows kept by a job | 10,000 by default, 100,000 at most | The job keeps the first rows, and its `more` is `true` |
-| Jobs queued or running for one owner | 10 | `too_many_jobs` |
+| Jobs queued or running for one owner | 10, or the server setting `query_jobs_max_per_owner` | `too_many_jobs` |
 | Time a finished job is kept | 1 hour | `not_found` |
 | Events one call of live tail returns | 50 by default, 500 at most | `more` is `true`, and the next call returns the next events. See [Live tail](live-tail.md#limits) |
 | History entries for one person | 200 | The oldest are removed |

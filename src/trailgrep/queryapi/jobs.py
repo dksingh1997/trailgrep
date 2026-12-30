@@ -19,6 +19,11 @@ returns, and a cancel discards its result when it does.
 Ownership. A job belongs to the principal that created it (the API key, or the user's
 sessions). Anyone else gets "no such job", whatever their role.
 
+Limits. One caller may have `query_jobs_max_per_owner` jobs queued or running (a server
+setting; ten when it is not set). The next one is refused with 429 `too_many_jobs`. The
+count and the new job are one step under the manager's lock, so requests that arrive at
+the same moment cannot all be let in.
+
 A job as the API shows it: `job_id`, `status`, `progress` (0 to 1), `query`, `start`,
 `end`, `max_rows` (the most rows it keeps), `total_rows` (rows it holds now), `more`,
 `error`, `created_at`, `started_at`, `finished_at`, `expires_at`.
@@ -57,12 +62,26 @@ DEFAULT_PAGE = 100
 MAX_PAGE = 10000
 MAX_SLICES = 16
 MIN_SLICE_SECONDS = 60
+#: The server setting `query_jobs_max_per_owner` when the app has none.
 MAX_ACTIVE_PER_OWNER = 10
 SWEEP_SECONDS = 60
 FULL_NOTE = ("Only the first %d %s are kept; narrow the time range, add a filter or raise "
              "`limit`.")
 _GAP = "part of the time range matched more events than one query may return"
 GAP_NOTE = _GAP + " (%d), so its oldest events were left out; use a shorter time range"
+
+
+def _setting(app: Any, name: str, default: int) -> int:
+    """A server setting that is a whole number above zero, or `default` when the app has
+    none. The server checks its settings when it starts; an app made by hand may hold
+    anything."""
+    try:
+        value = (getattr(app, "config", None) or {}).get(name)
+    except Exception:  # noqa: BLE001 - a stand-in app whose settings cannot be read
+        value = None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return default
 
 
 def time_slices(start: int, end: int) -> List[Tuple[int, int]]:
@@ -98,6 +117,8 @@ class JobManager(object):
         self.app = app
         self.workers = max(int(workers), 1)
         self._runs = {}  # type: Dict[str, _Run]
+        #: The jobs of this process that are queued or running, and whose each is.
+        self._active = {}  # type: Dict[str, str]
         self._lock = threading.Lock()
         self._queue = queue.Queue()  # type: queue.Queue
         self._threads = []  # type: List[threading.Thread]
@@ -121,13 +142,7 @@ class JobManager(object):
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise bad_request("`limit` must be a whole number from 1 to %d." % cap, "limit")
         owner = principal.id
-        active = [record for record in self.app.store.list_all(
-            KIND, {"record": "job", "owner": owner, "status": list(ACTIVE)})
-            if not self._lost(record)]
-        if len(active) >= MAX_ACTIVE_PER_OWNER:
-            raise QueryApiError(429, "too_many_jobs", "You already have %d query jobs queued or "
-                                "running. Wait for one to finish or cancel one."
-                                % MAX_ACTIVE_PER_OWNER)
+        most = _setting(self.app, "query_jobs_max_per_owner", MAX_ACTIVE_PER_OWNER)
         now = self.app.now()
         body = {
             "record": "job", "owner": owner, "owner_name": getattr(principal, "username", None),
@@ -136,11 +151,21 @@ class JobManager(object):
             "rows": 0, "more": False, "error": None, "created_at": now, "started_at": None,
             "finished_at": None, "expires_at": None,
         }
-        # The record and its run appear together: `_lost` looks under the same lock, so it
+        # One step under the lock: the count, the record and its run. Counted apart from
+        # the creating, requests that arrive together would each count before any had
+        # made its job, and all be let in. And `_lost` looks under the same lock, so it
         # never sees a new job as one whose rows are gone.
         with self._lock:
+            if self._stopped:
+                raise QueryApiError(503, "unavailable", "The server is shutting down.")
+            mine = sum(1 for holder in self._active.values() if holder == owner)
+            if mine >= most:
+                raise QueryApiError(429, "too_many_jobs", "You already have %d query jobs "
+                                    "queued or running. Wait for one to finish or cancel "
+                                    "one." % mine)
             record = self.app.store.create(KIND, body, actor=principal)
             self._runs[record.id] = _Run(principal)
+            self._active[record.id] = owner
             self._start_workers()
         self._queue.put(record.id)
         return self._view(record)
@@ -182,6 +207,8 @@ class JobManager(object):
             self._forget(job_id)  # it ended on its own a moment earlier
             return {"cancelled": False, "job_id": job_id, "removed": True,
                     "status": ended.body.get("status") if ended is not None else status}
+        with self._lock:
+            self._active.pop(job_id, None)  # it no longer counts, whatever its worker does
         if run is not None:
             run.drop()
         return {"cancelled": True, "job_id": job_id, "status": "cancelled", "removed": False}
@@ -287,6 +314,7 @@ class JobManager(object):
         from ..store import NotFoundError
         with self._lock:
             run = self._runs.pop(job_id, None)
+            self._active.pop(job_id, None)
         if run is not None:
             run.cancel.set()
             run.drop()
@@ -342,6 +370,8 @@ class JobManager(object):
             try:
                 self._execute(job_id, run)
             finally:
+                with self._lock:
+                    self._active.pop(job_id, None)
                 run.finished.set()
 
     def _execute(self, job_id: str, run: _Run) -> None:
