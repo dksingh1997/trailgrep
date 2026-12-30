@@ -15,8 +15,22 @@ from .common import END, START, bounded
 from .context import iso
 from .registry import ToolError, tool
 from .render import clip
+from .tools_partial import env_int
 
 STAGING = "staging"
+#: The environment variable for `RULE_SCAN`.
+RULE_SCAN_VARIABLE = "TRAILGREP_MCP_RULE_SCAN"
+
+
+def _rule_scan() -> int:
+    """`TRAILGREP_MCP_RULE_SCAN`, read once when the program starts: from 200 to
+    1,000,000 rules; 20,000 when it is not set or is no number."""
+    return env_int(RULE_SCAN_VARIABLE, 20000, 200, 1000000)
+
+
+#: The most matching rules one call of `list_rules` counts. A call that stops here says
+#: that `matching` is a lower bound.
+RULE_SCAN = _rule_scan()
 MAX_RULE_BYTES = 64 * 1024
 _STATUSES = ["active", "staging", "paused"]
 _REQUIRED = ("id", "name", "severity", "query")
@@ -64,7 +78,9 @@ def _has_tag(body: Dict[str, Any], wanted: str) -> bool:
     Filter by status (active, staging, paused) and by tag. Tags follow the ATT&CK
     convention: `attack.t1098` (a technique, which also matches its sub-techniques such
     as attack.t1098.001) or `attack.persistence` (a tactic); the `attack.` prefix may be
-    left out. Use it to see what is already detected before you write a rule or hunt.""",
+    left out. `matching` is the number of rules that match, unless the result says
+    `matching_exact: false`: then the count stopped early and it is a lower bound. Use
+    it to see what is already detected before you write a rule or hunt.""",
     permission="rules:read",
     input_schema={
         "properties": {
@@ -94,11 +110,18 @@ def list_rules(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             if len(found) < limit:
                 found.append(_rule_row(body, record.id))
         cursor = page.next_cursor
-        if cursor is None or total >= 20000:
+        if cursor is None or total >= RULE_SCAN:
             break
         ctx.check_cancelled()
     out = {"rules": found, "returned": len(found), "matching": total}  # type: Dict[str, Any]
-    if not found:
+    if cursor is not None:
+        # The count ended at its bound with rules unread: it is not the number that match.
+        out["matching_exact"] = False
+        out["partial"] = True
+        out["note"] = ("Not all rules were looked at: the count stopped at %d matching "
+                       "rules, the most one call counts, so `matching` is a lower bound. "
+                       "Filter by tag or status." % total)
+    elif not found:
         out["note"] = "No rule matches these filters."
     return out
 
@@ -340,13 +363,18 @@ def _group_text(group: Any) -> str:
 
 
 def _stored_exceptions(ctx: Any, rule_id: str) -> List[Dict[str, Any]]:
-    """The rule's stored exceptions, so the backtest counts what the live rule would."""
+    """Every stored exception of the rule, so the backtest counts what the live rule
+    would. The live evaluator reads them all (`trailgrep.detect.rulebook`), and so does
+    this: a backtest that applied only some of them would report alerts the rule never
+    raises. Only a store that has no such kind gives none; any other failure of the
+    read stops the backtest, because a result without the exceptions is not the rule's."""
+    from trailgrep.store.errors import UnknownKindError
     try:
-        page = _store(ctx).list("rule_exceptions", {"rule_id": rule_id}, limit=200)
-    except Exception:  # noqa: BLE001 - a store without that kind
+        records = _store(ctx).list_all("rule_exceptions", {"rule_id": rule_id})
+    except UnknownKindError:
         return []
     found = []
-    for record in page.items:
+    for record in records:
         body = dict(record.body or {})
         body.setdefault("id", record.id)
         found.append(body)
@@ -436,8 +464,12 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             notes.append(_SCAN_NOTE)
         matched = meta.get("matched")
         shown = len(result.events or [])
-        if not getattr(result, "is_table", False) and isinstance(matched, int) \
-                and shown < int(limit) and matched > shown and _ROWS_NOTE not in notes:
+        # Fewer events than were asked for, and more match: the server says so (`more`),
+        # or its count does. The count alone is not enough: under a filter that is
+        # checked event by event it is the number read, which is never above `shown`.
+        behind = bool(meta.get("more")) or (isinstance(matched, int) and matched > shown)
+        if not getattr(result, "is_table", False) and shown < int(limit) and behind \
+                and not meta.get("partial") and _ROWS_NOTE not in notes:
             notes.append(_ROWS_NOTE)
         return result
 
@@ -481,6 +513,14 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["warnings"] = warnings
     if report.get("approximate") or notes:
         out["approximate"] = True
+    # The report's own marks of a result made from part of the range, beside the
+    # warnings that explain them: the counts are then lower bounds.
+    if report.get("partial") or notes:
+        out["partial"] = True
+    if report.get("lower_bound") or notes:
+        out["lower_bound"] = True
+    if report.get("complete_from"):
+        out["complete_from"] = report["complete_from"]
     return out
 
 

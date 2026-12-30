@@ -622,7 +622,31 @@ def add_sink(app: Any, created: Dict[str, List[str]]) -> str:
 def remove(app: Any, created: Dict[str, List[str]], bulk: Dict[str, List[str]],
            root: Optional[str]) -> Dict[str, int]:
     """Delete what the lists name, then the indexes and the log files. Things that are
-    already gone are skipped. Returns how many of each kind were removed."""
+    already gone are skipped. Returns how many of each kind were removed.
+
+    The demo's own indexes are deleted, so this is a deletion of an index and keeps
+    what every one of those keeps (`trailgrep.lifecycle.holds`): the gates of all the
+    indexes that are going to be deleted are taken before anything is removed, their
+    legal holds are looked at with the gates held, and the gates are kept until the
+    indexes are gone. So either the demo is removed, or the removal is refused and
+    nothing of the demo was touched: 409 `legal_hold` while one of its indexes is held,
+    503 `index_busy` while one of them is being decided about for too long. A hold that
+    is asked for while the removal runs waits for it and then finds no index."""
+    from trailgrep.lifecycle import holds
+    from trailgrep.queryapi.indexes import public_name
+    names = list(created.get("indexes") or ())
+    with holds.gates(app, names):
+        for name in names:
+            holds.require_none(holds.held(app, name), public_name(name),
+                               "the demo data cannot be removed")
+        return _remove(app, created, bulk, root)
+
+
+def _remove(app: Any, created: Dict[str, List[str]], bulk: Dict[str, List[str]],
+            root: Optional[str]) -> Dict[str, int]:
+    """`remove`, with the gates of the demo's indexes held and none of them on hold."""
+    from trailgrep.lifecycle import holds
+
     from .workspace import ACTOR
     store = app.store
     counts: Dict[str, int] = {}
@@ -676,10 +700,14 @@ def remove(app: Any, created: Dict[str, List[str]], bulk: Dict[str, List[str]],
                 runtime.close()
     counts["indexes"] = 0
     for name in created.get("indexes") or ():
+        # Counted when there was something to remove: a second removal that waited for
+        # this one finds the indexes gone and says so.
+        gone = holds.exists(app, name)
         app.engine.delete_index(name, missing_ok=True)
         if name in (created.get("index_records") or ()) and store.exists("indexes", name):
             store.delete("indexes", name, actor=ACTOR)
-        counts["indexes"] += 1
+            gone = True
+        counts["indexes"] += 1 if gone else 0
     counts["files"] = _remove_files(root)
     return counts
 

@@ -96,6 +96,10 @@ elif mode == "hold":
     slow(engine, "set_retention")       # it tells the engine, then writes the hold
     answer = call(app, router, "POST", "/v1/indexes/main/legal-hold",
                   {"reason": "Litigation notice 2026-17", "reference": "MATTER-17"})
+elif mode == "release":
+    slow(engine, "set_retention")       # it read the record and tells the engine
+    answer = call(app, router, "DELETE", "/v1/indexes/main/legal-hold",
+                  {"reason": "Matter closed"})
 else:
     slow(app.store, "update", "indexes")    # it read the record and writes it back
     slow(app.store, "mutate", "indexes")
@@ -252,6 +256,23 @@ def test_a_change_of_the_description_in_another_process_keeps_a_hold_placed_here
         "the other process wrote its copy of the record over the hold"
     assert body["description"] == "After" and not early
     assert api("DELETE", INDEX).status == 409
+
+
+def test_a_period_saved_here_is_kept_when_another_process_releases_the_hold(
+        api, shared, other):
+    """The release wrote back the record it had read, without the period that was
+    saved in between, and the engine got the old, shorter one."""
+    assert api("PATCH", INDEX, {"retention_days": 30, "confirm": "main"}).status == 200
+    assert api("POST", HOLD, REASON).status == 200
+    releasing = other("release")
+    changing = Sent(api, "PATCH", INDEX, {"retention_days": 365})
+    early = changing.answered_within(EARLY)
+    assert releasing.go_on() == 200
+    assert changing.done().status == 200
+    body = shared.store.get("indexes", "main").body
+    assert body["retention_days"] == 365, "the release wrote its copy over the period"
+    assert shared.engine.retention("main") == 365
+    assert not held(shared) and not early
 
 
 def test_a_hold_says_that_the_index_is_busy_when_another_process_keeps_it(

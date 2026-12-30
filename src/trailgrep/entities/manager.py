@@ -54,6 +54,7 @@ import base64
 import hashlib
 import json
 import math
+import os
 import threading
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -111,6 +112,26 @@ MAX_NOTES = 500
 MAX_TAGS = 50
 #: How many of the newest alerts and cases a page looks through for mentions.
 RELATED_RECORDS = 500
+#: The most stored entity records (the ones with a note, a tag or the watch flag) one
+#: call of the entity list reads, newest first: `TRAILGREP_ENTITIES_STORED_SCAN`, from
+#: 1,000 to 1,000,000. When there are more, the list says so (`capped` names `stored`).
+#: The watchlist is not held to it: the store picks the watched records, all of them.
+STORED_SCAN_VARIABLE = "TRAILGREP_ENTITIES_STORED_SCAN"
+DEFAULT_STORED_SCAN = 20000
+
+
+def _stored_scan() -> int:
+    """`TRAILGREP_ENTITIES_STORED_SCAN`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 1,000 to 1,000,000."""
+    text = os.environ.get(STORED_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_STORED_SCAN
+    except ValueError:
+        found = DEFAULT_STORED_SCAN
+    return max(1000, min(found, 1000000))
+
+
+STORED_SCAN = _stored_scan()
 #: The look back over the time before the window gets this long, then the page goes
 #: out without it.
 HISTORY_SECONDS = 5.0
@@ -311,6 +332,8 @@ class EntityService(object):
         #: The most alerts one pass over the alert store reads for the risk scores and
         #: `alerts_7d` (`risk.MAX_ALERTS`).
         self.risk_alerts = risk_score.MAX_ALERTS
+        #: The most stored records one call of the list reads (`STORED_SCAN`).
+        self.stored_records = STORED_SCAN
 
     # -- stored part: notes, tags, watchlist ----------------------------------------
 
@@ -424,7 +447,7 @@ class EntityService(object):
         known, and not 0: the list said of an entity with a hundred events that it
         had none. The page of the entity counts them."""
         items = [dict(_blank(item["kind"], item["value"]), events=None, events_7d=None, **item)
-                 for item in self._stored(kind, "") if item["watched"]]
+                 for item in self._stored(kind, "", watched=True)[0]]
         if with_alerts and items:
             seen = self.alert_pass(view)
             for item in items:
@@ -433,20 +456,38 @@ class EntityService(object):
                 item["risk"] = seen.of(item["kind"], item["value"], watched=True)
         return items
 
-    def _stored(self, kind: Optional[str], needle: str) -> List[Dict[str, Any]]:
-        filters = {"kind": check_kind(kind)} if kind else None
-        page = self.store.list("entities", filters, limit=1000, order="desc")
-        found = []
-        for record in page.items:
-            body = record.body
-            value = body.get("value")
-            if not isinstance(value, str) or needle not in value.lower():
-                continue
-            found.append({"kind": body.get("kind"), "value": value,
-                          "watched": bool(body.get("watched")),
-                          "tags": list(body.get("tags") or []),
-                          "notes": len(body.get("notes") or [])})
-        return found
+    def _stored(self, kind: Optional[str], needle: str, watched: bool = False
+                ) -> Tuple[List[Dict[str, Any]], bool]:
+        """`(records, cut)`: the stored records, newest first, read page by page.
+
+        With `watched` the store picks the watched ones and every one of them is read:
+        the watchlist is what people put on it, and it is answered whole. Without, at
+        most `stored_records` are read, and `cut` says that there are more."""
+        filters = {}  # type: Dict[str, Any]
+        if kind:
+            filters["kind"] = check_kind(kind)
+        if watched:
+            filters["watched"] = True
+        most = None if watched else max(1, int(self.stored_records))
+        found = []  # type: List[Dict[str, Any]]
+        cursor, read = None, 0
+        while True:
+            size = 1000 if most is None else max(1, min(1000, most - read))
+            page = self.store.list("entities", filters or None, limit=size, cursor=cursor,
+                                   order="desc")
+            for record in page.items:
+                body = record.body
+                value = body.get("value")
+                if not isinstance(value, str) or needle not in value.lower():
+                    continue
+                found.append({"kind": body.get("kind"), "value": value,
+                              "watched": bool(body.get("watched")),
+                              "tags": list(body.get("tags") or []),
+                              "notes": len(body.get("notes") or [])})
+            read += len(page.items)
+            cursor = page.next_cursor
+            if cursor is None or (most is not None and read >= most):
+                return found, cursor is not None
 
     # -- search -------------------------------------------------------------------------
 
@@ -503,7 +544,9 @@ class EntityService(object):
         those of its last seven days; both are exact. `partial` is true only when
         something was cut short, and `capped` says what: a field with more distinct
         values than the engine lists (`listing.VALUES_PER_FIELD`), a field that could
-        not be aggregated, more alerts in the week than are looked through, or more
+        not be aggregated, more alerts in the week than are looked through, more
+        stored records than one call reads (`stored`, see `STORED_SCAN`; the watched
+        ones are read whole all the same), or more
         entities on the page whose events had to be counted again than `LIST_RECOUNTS`
         (their `events_exact` is false and `events` is an upper bound).
 
@@ -557,7 +600,25 @@ class EntityService(object):
                     notes.append(note)
             return found
 
-        kept = self._stored(kind, "") if with_stored else []
+        kept, kept_cut = self._stored(kind, "") if with_stored else ([], False)
+        if kept_cut:
+            # More stored records than one call reads. The watch flag is part of the
+            # score, so the watched ones are read on their own, all of them: a row and
+            # the page of its entity still agree. What the rest of the old records
+            # would add (tags, a count of notes, a row without events) is said to be
+            # missing.
+            have = set((item["kind"], item["value"]) for item in kept)
+            kept.extend(item for item in self._stored(kind, "", watched=True)[0]
+                        if (item["kind"], item["value"]) not in have)
+            capped.append({"what": "stored", "kind": None, "field": None,
+                           "limit": self.stored_records})
+            notes.append("More than %s entities have a note, a tag or the watch flag; the "
+                         "newest %s of those records were read, and every watched one. An "
+                         "entity whose record is older is listed without its tags and "
+                         "notes, or not at all when it has no event in the time range; "
+                         "its page shows them."
+                         % (format(self.stored_records, ","),
+                            format(self.stored_records, ",")))
         # One pass over the alert store for every row: `alerts_7d` and the risk scores.
         seen = self.alert_pass(view) if with_alerts else None
         universe = None  # type: Optional[Dict[Tuple[str, str], str]]
