@@ -312,8 +312,29 @@ What the engine does about it:
   is removed once it is an hour old. A sweep whose listing left out the newest
   commit record took the segment that record names for such a leftover. Now it asks
   for the record after the one it went by, by its name, before it removes one.
+- **No look goes by a commit record that is not the newest.** A commit writes its
+  record and then removes the one before it. That removal can fail, and the writer
+  can be stopped between the two: both records are then stored until the next
+  commit or sweep. An engine whose listing left the newer one out went by the older
+  one, and nothing in that look was odd: by the older record the segment of a merge
+  is a rewrite nobody committed, and what it replaced is gone with its receipts.
+  Until 30 December 2026 a search then answered with no event of an index that
+  held them all and called that exact, `trailgrep engine verify` counted no event
+  and reported nothing, and a deletion that found nothing to delete said it was
+  done. Now every look asks, by their names, for the record after the one it went
+  by and for that record itself. When the next one is stored the look is taken
+  again: at once the first time, which is what a commit made during the look
+  needs, and then with the pauses and for the time a writer looks for its
+  reservation (`TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS`). After that the call fails
+  with `does not list ... of the files that are stored in it` and names the record;
+  nothing is changed. A search, `trailgrep engine verify`, `trailgrep engine
+  repair`, a merge, a deletion and a sweep end that way alike. An engine that stays
+  also does not go back below a record it has read: shown a lower number, it asks
+  for the record it read and the 16 after it by their names, and fails the same
+  way when one is stored. When none is, the index was put back from a copy or
+  repaired after it lost its record, and it is read as it is.
 
-The last four hold for an index in a bucket as well, whose listing can show an
+The last five hold for an index in a bucket as well, whose listing can show an
 object late or as it was a moment before: there the receipt, the commit record and
 the size of a segment its writer has just stored are asked for by their keys or
 known from the write. The listing of a bucket gives a size with every key. A key
@@ -651,8 +672,11 @@ works.
 
 ### What a search asks of the bucket
 
-1. One listing of the index names and one listing of the index. That is all a search
-   asks when everything it reads is in the cache.
+1. One listing of the index names and one listing of the index, and after it two
+   small requests by key, sent side by side: for the commit record after the one the
+   listing shows as the newest, and for that record. A listing can leave the newest
+   record out, and the search would answer by the one before it. That is all a
+   search asks when everything it reads is in the cache.
 2. For an index this process has not read before, its settings and its commit record:
    two requests, sent side by side. They are read again only when a listing shows
    that they changed.
@@ -674,7 +698,7 @@ ahead when you page on. A count of everything in a time range reads no chunk: th
 footers hold the counts.
 
 A server keeps what it knows about an index between searches, so on a filled cache it
-asks for the two listings alone. A `trailgrep query` command is a new process each
+asks for the two listings and the two keys alone. A `trailgrep query` command is a new process each
 time: for the query of the shortest example it asked for three listings and the
 settings object on a filled cache, 8 KB in all. That was measured before there were
 commit records. A new process now asks for the commit record as well, one request

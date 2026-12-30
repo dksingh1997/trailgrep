@@ -327,22 +327,25 @@ def test_a_commit_after_the_look_was_judged_loses_nothing(tmp_path, monkeypatch,
 # -- a listing that stays behind the commit ----------------------------------------------
 
 
-def test_a_search_by_a_listing_that_stays_behind_a_commit_says_partial(
+def test_a_search_by_a_listing_that_stays_behind_a_commit_is_refused(
         tmp_path, monkeypatch, kind):
     """The limit. Every listing of the searching engine leaves the receipt out and
     shows the commit records as they were before the commit, whose writer has not
-    removed the record before its own yet. The look is taken a bounded number of
-    times, and the answer says that it is not whole; so does a count, and a
-    verification says that a segment is unresolved."""
+    removed the record before its own yet. The record after the one the look is
+    shown is stored: the look is taken again for the time of a reservation, and
+    then the search, a count and a verification fail and name that record. (They
+    said "partial" and "unresolved" before every look asked for the next record;
+    a search for a time range without the segment was exact by the older record.)"""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
     writer, receipt = published_by_receipt(tmp_path, monkeypatch, kind)
     reader = open_at(tmp_path, kind, "reader")
     asked = lists(monkeypatch, reader, behind(receipt, records_of(writer)))
     sealed_by(open_at(tmp_path, kind, "other"), stopped=True)
-    says_partial(search(reader))
-    assert len(asked) == store.LOOKS                    # and not for ever
-    assert count(reader) == (1, False)
-    verified = reader.verify_index("t")
-    assert (verified["events"], verified["unresolved"]) == (1, 1)
+    for call in (lambda: search(reader), lambda: count(reader),
+                 lambda: reader.verify_index("t")):
+        with pytest.raises(EngineError, match="does not (list|name) 1 of the"):
+            call()
+    assert 2 <= len(asked) < 400                        # and not for ever
     monkeypatch.undo()
     whole(search(open_at(tmp_path, kind, "after")))
 
@@ -373,7 +376,8 @@ def test_a_receipt_that_is_listed_and_gone_does_not_keep_its_segment_out_in_sile
     bucket as a reservation, which is the one state a listing may show late. The
     receipt is not there when it is asked for, and the commit record that names the
     segment is not listed. The segment is not left out as one that is still being
-    written: the answer says that it is not whole."""
+    written: the search fails and names the record that is not listed."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
     writer, receipt = published_by_receipt(tmp_path, monkeypatch, kind)
     reader = open_at(tmp_path, kind, "reader")
     records = records_of(writer)
@@ -386,10 +390,10 @@ def test_a_receipt_that_is_listed_and_gone_does_not_keep_its_segment_out_in_sile
     whole(search(reader))                           # the receipt is there, and is read
     sealed_by(open_at(tmp_path, kind, "other"), stopped=True)
     assert receipt not in names_of(writer)
-    says_partial(search(reader))
-    assert count(reader) == (1, False)
-    verified = reader.verify_index("t")
-    assert (verified["events"], verified["unresolved"]) == (1, 1)
+    for call in (lambda: search(reader), lambda: count(reader),
+                 lambda: reader.verify_index("t")):
+        with pytest.raises(EngineError, match="does not (list|name) 1 of the"):
+            call()
     assert asked
     monkeypatch.undo()
     whole(search(open_at(tmp_path, kind, "after")))
@@ -407,9 +411,11 @@ def test_a_sweep_by_a_listing_that_stays_behind_a_commit_removes_nothing(
     lists(monkeypatch, reader, behind(receipt, before))
     monkeypatch.setattr(store, "UNACKED_SECONDS", 0.0)
     monkeypatch.setattr(store, "STALE_SECONDS", 0.0)
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
     folder = reader._folder("t")
-    with folder.locked():
-        folder.sweep()
+    with pytest.raises(EngineError, match="does not (list|name) 1 of the"):
+        with folder.locked():
+            folder.sweep()
     monkeypatch.undo()
     assert [name for name in names_of(writer) if name.endswith(SUFFIX)] \
         == [name for name in stored if name.endswith(SUFFIX)]
@@ -457,7 +463,11 @@ def test_a_record_written_by_a_listing_that_is_behind_does_not_replace_the_newes
                         lambda key, data: None if key.endswith(newest) else real(key, data))
     assert reader.ingest("t", [event(3)]) == {"ingested": 1, "rejected": 0}
     folder = reader._folder("t")
-    with pytest.raises(EngineError, match="rewritten by another writer"):
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.05, raising=False)
+    # The look of the seal asks for that record by its name now, before the write
+    # does: whichever of the two questions stops it, the record is not written over.
+    with pytest.raises(EngineError,
+                       match="rewritten by another writer|does not name 1 of the"):
         with folder.locked():
             folder.seal(force=True)
     monkeypatch.undo()
@@ -471,10 +481,11 @@ def test_a_record_written_by_a_listing_that_is_behind_does_not_replace_the_newes
 # -- what is not asked -------------------------------------------------------------------
 
 
-def test_a_look_at_an_index_whose_receipts_are_listed_asks_for_nothing_by_its_key(
+def test_a_look_at_an_index_whose_receipts_are_listed_asks_for_its_records_alone(
         tmp_path, monkeypatch):
     """An index in a bucket where every segment has its receipt or is named by the
-    commit record: the look asks whether no object is there."""
+    commit record: the look asks for the commit record it went by and for the one
+    after it, and whether no other object is there."""
     published_by_receipt(tmp_path, monkeypatch, "bucket")
     reader = open_at(tmp_path, "bucket", "reader")
     real, asked = reader.bucket.exists, []
@@ -486,7 +497,7 @@ def test_a_look_at_an_index_whose_receipts_are_listed_asks_for_nothing_by_its_ke
     monkeypatch.setattr(reader.bucket, "exists", exists)
     whole(search(reader))
     assert reader.verify_index("t")["events"] == 2
-    assert asked == []
+    assert asked and all(number_of(key.rsplit("/", 1)[-1]) is not None for key in asked)
 
 
 # -- the commit is made by another process -----------------------------------------------
