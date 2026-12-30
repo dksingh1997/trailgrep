@@ -179,10 +179,18 @@ class IndexScope:
             for globs in self.mask_sets)
 
     def mask_event(self, event: Any) -> Any:
-        """A copy of an event (nested or flattened) without the masked fields."""
+        """A copy of an event (nested or flattened) without the masked fields.
+
+        An object or a list that is left empty because of what was removed goes with
+        it: an event whose `user` held nothing but masked fields reads like one that
+        has no `user`. A `{}` left behind would say that something is hidden there.
+        What was stored empty stays as it was stored."""
         if not self.mask_sets:
             return event
-        return _strip(event, "", self)
+        kept = _strip(event, "", self)
+        if kept is _GONE:               # every field of it is masked
+            return [] if isinstance(event, list) else {}
+        return kept
 
     def to_dict(self) -> Dict[str, Any]:
         return {"index": self.index, "allowed": self.allowed,
@@ -190,17 +198,26 @@ class IndexScope:
                 "masked_fields": self.masked_fields, "masks_exact": self.masks_exact}
 
 
+_GONE = object()    # what `_strip` answers for a value of which nothing is left
+
+
 def _strip(node: Any, prefix: str, scope: IndexScope) -> Any:
+    """`node` without the masked fields, or `_GONE` when it is an object or a list that
+    held something and holds nothing now."""
     if isinstance(node, dict):
         kept = {}
         for key, value in node.items():
             path = "%s.%s" % (prefix, key) if prefix else str(key)
             if scope.is_masked(path):
                 continue
-            kept[key] = _strip(value, path, scope)
-        return kept
+            value = _strip(value, path, scope)
+            if value is not _GONE:
+                kept[key] = value
+        return _GONE if node and not kept else kept
     if isinstance(node, list):
-        return [_strip(item, prefix, scope) for item in node]
+        items = [item for item in (_strip(item, prefix, scope) for item in node)
+                 if item is not _GONE]
+        return _GONE if node and not items else items
     return node
 
 

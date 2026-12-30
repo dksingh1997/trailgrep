@@ -208,7 +208,9 @@ An alert keeps copies of events, so a role that limits what you may search also 
 the alerts you see:
 
 - You see an alert only when you may read every index its events came from and every
-  sample event passes your role's filter. Any other alert answers 404 and is left out of
+  event it was made from passes your role's filter: the sample events it keeps, and the
+  events it only counted. An alert with more events than it keeps shows that through
+  its rule's filter or its group values. Any other alert answers 404 and is left out of
   lists and counts. The alert names every index its events came from, not only those
   of the five sample events it keeps; where that is not known, it names every index
   its rule names.

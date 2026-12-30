@@ -148,7 +148,8 @@ def test_a_title_made_from_a_masked_field_becomes_the_rule_name(env):
     page = env.ok("GET", "/v1/alerts/" + seen["alice"]["id"], role="no-params")
     assert page["title"] == RULE_NAME and seen["alice"]["title"] == RULE_NAME
     assert "deploy-bot" not in json.dumps(page)
-    assert page["sample_events"][0]["requestParameters"] == {}
+    # An object that held only masked fields goes with them: `{}` would say so.
+    assert "requestParameters" not in page["sample_events"][0]
     assert page["fields"] == [{"label": "Source IP", "value": "198.51.100.4"}]
     assert page["redacted"] == ["sample_events", "title"]
     assert page["group_value"] == arn("alice"), "the group field is not masked"

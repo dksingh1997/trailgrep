@@ -309,7 +309,7 @@ and playbook routes, Home, the MCP tools, the AI analyst and compliance evidence
 | Part | Rule for an alert |
 |---|---|
 | Indexes | Shown only when the caller may read every index its events came from (`provenance.indexes` and the `_index` of each sample). `provenance.indexes` is taken from what was read, never from the samples: the indexes a search went over and those its subqueries name, the index of every event counted at ingest or held by a replay, the indexes of the member detections of a correlation rule (`provenance.indexes_from: "read"`). Where the read does not say it, it is every index the rule names (`"rule"`), `*` when it names none. A record without `indexes_from` was made before 30 Dec 2026 and is given the indexes of its rule when the detect service starts |
-| Restriction filter | Shown only when every sample event passes the caller's filter for its index |
+| Restriction filter | Shown only when every event the alert was made from passes the caller's filter for its index: each sample event is judged, and the alert has to show the same for the events it only counted (`provenance.events`, below) |
 | Masked fields | Masked fields are removed from the sample events, with the normalised values computed from them (7.3). The title, summary fields, group values and runbook link are shown only when none of the event fields they were made from is masked. A withheld title becomes the rule's name |
 | Masked fields, text made from `ecs.*` | An alert keeps a few sample events, not the events its text came from, so text made from a normalised field cannot be traced. For a caller with masks, a group value or a summary field made from exactly one normalised field is shown only when a sample event the caller sees carries that value in that field; a title, a runbook link or any text made from several fields of which one is normalised is withheld |
 
@@ -326,6 +326,21 @@ When it cannot be said, or the alert has no such record and was not made at inge
 the samples are withheld from a caller with masks and the alert is not shown to a
 caller with a filter.
 
+A count and a text are made from every event of a group, and an alert keeps five. So an
+alert also records what holds for every event it was made from (`provenance.events`,
+written by `trailgrep.detect.alerting.events_made`): `all`, true when the alert is
+made from its samples alone (for a rule that returns events, every record of the group
+is a sample and the count is their number; for a table, the rule's stages run over the
+samples alone give the rows of the group again, so a count is never taken on trust);
+`where`, the and-ed parts of the rule's filter, each as a text
+that is the same wherever the same part is written; `same`, the group fields whose
+group value is the field's own value in each of those events. A caller with a
+restriction filter is shown the alert when `all` is true, or when each and-ed part of
+their filter is one of `where` or is `field=value` with `field` in `same` and the
+alert's group value equal to `value` (an `or` needs one side). A rule that reads rows
+through another query, a correlation rule and an alert without the record show
+nothing, and are not shown to such a caller. A first-seen rule never says `all`.
+
 An alert that lost something carries `redacted` (a list of `sample_events`, `title`,
 `fields`, `group`, `runbook_url`) and `redacted_note`. An alert outside the scope is
 answered exactly like one that does not exist (404), is left out of lists and totals, and
@@ -333,7 +348,7 @@ is listed under `failed` in a bulk change.
 
 | Reader | Rule |
 |---|---|
-| Cases | A case is shown only when the caller may see every linked alert and every pinned event in full (nothing withheld). Otherwise 404, and left out of lists and counts. Linking an alert needs the alert in full |
+| Cases | A case is shown only when the caller may see every linked alert and every pinned event in full (nothing withheld). Otherwise 404, and left out of lists and counts. Linking an alert needs the alert in full. A pinned event counts as seen in full only when the server read it from an index itself (by `event_id`, or an `event` that is the same as the stored one) and recorded that on the pin (`stored`: the index, whether the copy is whole, the mark of the scope it was read under); any other pinned event hides the case from a caller with a limited scope, and such a caller is refused an `event` that cannot be checked |
 | Home | Alert counts and top entities are counted alert by alert |
 | Entity pages | Events through `App.query`; related alerts and cases through the rules above |
 | MCP tools, AI analyst | Events through `App.query`; alerts and cases through the rules above; triage of a hidden alert is a 404. The hosted agent backend calls the tools with its own API key, so that key's role is the limit |

@@ -661,8 +661,8 @@ class CaseManager(object):
     # -- pins ---------------------------------------------------------------------------
 
     def add_pin(self, case_id: str, pin: Any, actor: Any = None,
-                saved_query: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None
-                ) -> Dict[str, Any]:
+                saved_query: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+                stored: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Pin evidence to the case.
 
         `{"kind": "event", "event": {...}, "origin": {"index", "query", "start", "end"}}`
@@ -679,6 +679,11 @@ class CaseManager(object):
         the saved query as the one who pins may see it (`name`, `query`), or None when
         there is none they may see (`pins.saved_query_for`). Without it no saved query
         can be pinned.
+
+        `stored` says that the event is a stored one that the server read from an index
+        itself, and under which scope (`Visibility.read_from`): `{"index", "whole",
+        "scope"}`. It is kept on the pin and is what lets a reader with a limited data
+        scope see the case. It is never taken from `pin`, which is what a client sent.
         """
         kind = pin_kind(pin)
         item = {"id": new_id("pin", self.now()), "kind": kind, "pinned_at": self._stamp(),
@@ -708,6 +713,10 @@ class CaseManager(object):
             for name, source in (("event_id", "_id"), ("file", "_file")):
                 if name not in kept and isinstance(event.get(source), str):
                     kept[name] = event[source]
+            if isinstance(stored, dict) and isinstance(stored.get("index"), str):
+                item["stored"] = {"index": stored["index"], "whole": stored.get("whole") is True,
+                                  "scope": str(stored.get("scope") or "")}
+                kept["index"] = stored["index"]     # where it was read, whatever was said
             item["origin"] = kept
         elif kind == "query":
             item["query"] = _text(pin.get("query"), "query", 20000)

@@ -7,9 +7,17 @@ data scope has three parts, and each has one rule here:
 - **Indexes.** An alert is shown only when the caller may read every index its events
   came from. An alert that does not say where its events came from is not shown to a
   caller whose scope is limited.
-- **Restriction filter.** An alert is shown only when every sample event it keeps passes
-  the filter of the caller's roles for the index it came from. An alert with no sample
-  event cannot be checked, and is not shown to a caller with a filter.
+- **Restriction filter.** An alert is shown only when every event it was made from
+  passes the filter of the caller's roles for the index it came from: a row the filter
+  hides does not exist for the caller, and a count or a title made from it would say
+  that it does. Every sample event the alert keeps is judged by the filter. The events
+  it only counted are no longer there to be asked, so the alert has to show that they
+  pass too (`provenance.events`, written by `trailgrep.detect.alerting.events_made`):
+  it is made from its samples alone; or each part of the caller's filter is a part of
+  the rule's own filter, word for word; or a part asks for the value that the alert is
+  grouped by (`account=7` and an alert for the group `account` = 7). An alert that
+  shows none of these, or that kept no sample event, is not shown to a caller with a
+  filter.
 - **Masked fields.** Masked fields are removed from the sample events, together with the
   normalised (`ecs.*`) values that were computed from them (`trailgrep.server.derived`). Text
   the rule made from events (the title, the summary fields, the group values, the runbook
@@ -53,7 +61,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from . import derived, related
 
-__all__ = ["Visibility", "REDACTED_NOTE", "OPEN"]
+__all__ = ["Visibility", "REDACTED_NOTE", "OPEN", "scope_mark"]
 
 #: The fingerprint of a caller whose data scope is not limited.
 OPEN = "open"
@@ -61,6 +69,15 @@ OPEN = "open"
 _UNKNOWN = object()
 REDACTED_NOTE = ("Some details of this alert are hidden because your role hides fields the "
                  "rule uses.")
+
+
+def scope_mark(index_scope: Any) -> str:
+    """A text that two scopes of one index share exactly when they hide the same rows
+    and the same fields of it: a digest of its filters and its mask sets
+    (`trailgrep.auth.scope.IndexScope`, which keeps both in one order)."""
+    text = json.dumps([[str(text) for text in index_scope.restriction_filters],
+                       [[str(glob) for glob in globs] for globs in index_scope.mask_sets]])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _plain_in(samples: List[Dict[str, Any]], path: str) -> bool:
@@ -182,17 +199,68 @@ def _made_sample(entry: "_Entry", sample: Dict[str, Any], changed: List[str],
     return shown
 
 
-class _Entry(object):
-    """The caller's scope for one index: the scope object, the compiled filter and the
-    fields the filter reads (None when it reads any field: a bare word, a field glob)."""
+def _proven(node: Any, where: Any, held: Dict[str, Any]) -> bool:
+    """True when every event that passed the filter parts `where` (their `part_text`)
+    and holds the values `held` (field -> text) passes the filter `node`: the node is
+    one of those parts, or it asks for one of those values, or it is an `and` of nodes
+    that are proven, or an `or` with one that is."""
+    from trailgrep.query import ast
+    from trailgrep.query.provenance import equal_to, part_text
+    text = part_text(node)
+    if text is not None and text in where:
+        return True
+    asked = equal_to(node)
+    if asked is not None:
+        value = held.get(asked[0])
+        if isinstance(value, str) and value and value == asked[1]:
+            return True
+    if isinstance(node, ast.And):
+        return bool(node.children) and all(_proven(child, where, held)
+                                           for child in node.children)
+    if isinstance(node, ast.Or):
+        return any(_proven(child, where, held) for child in node.children)
+    return False
 
-    __slots__ = ("scope", "passes", "reads")
+
+class _Entry(object):
+    """The caller's scope for one index: the scope object, the compiled filter, the
+    fields the filter reads (None when it reads any field: a bare word, a field glob)
+    and the filter as it was parsed."""
+
+    __slots__ = ("scope", "passes", "reads", "filter")
 
     def __init__(self, scope: Any, passes: Optional[Callable[[Dict[str, Any]], bool]],
-                 reads: Optional[List[str]] = None):
+                 reads: Optional[List[str]] = None, node: Any = None):
         self.scope = scope
         self.passes = passes
         self.reads = reads
+        self.filter = node
+
+    def covers(self, group: Any, facts: Any) -> bool:
+        """True when every event an alert was made from passes the filter, as far as the
+        alert shows it. `facts` is its `provenance.events`, `group` its group values.
+
+        The samples it kept are judged one by one elsewhere. This is about the events
+        it only counted: they pass when it is made from its samples alone (`all`), or
+        when the filter follows from what every one of its events passed (`where`: parts
+        of the rule's own filter) and holds (`same`: group fields whose group value is
+        the field's own value). An alert that does not say is not covered."""
+        if self.passes is None:
+            return True
+        if not isinstance(facts, dict):
+            return False                # made before this was recorded
+        if facts.get("all") is True:
+            return True
+        where, same = facts.get("where"), facts.get("same")
+        if self.filter is None or not isinstance(where, list) or not isinstance(same, list):
+            return False
+        group = group if isinstance(group, dict) else {}
+        try:
+            return _proven(self.filter, set(part for part in where if isinstance(part, str)),
+                           dict((name, group.get(name)) for name in same
+                                if isinstance(name, str)))
+        except Exception:  # noqa: BLE001 - a filter that cannot be compared proves nothing
+            return False
 
     def judges(self, changed: List[str]) -> bool:
         """True when the filter says the same of an event whose paths `changed` a query
@@ -378,11 +446,12 @@ class Visibility(object):
         return entry
 
     def _compiled(self, text: Optional[str]) -> Any:
-        """`(the filter as a test of one event, the fields it reads)` for a restriction
-        filter; `(None, None)` for no filter. The fields are None when the filter reads
-        any field of an event: it holds a bare word or a field glob."""
+        """`(the filter as a test of one event, the fields it reads, the filter as it
+        was parsed)` for a restriction filter; `(None, None, None)` for no filter. The
+        fields are None when the filter reads any field of an event: it holds a bare
+        word or a field glob."""
         if not text:
-            return None, None
+            return None, None, None
         from trailgrep.query import ast, compile_predicate
         from trailgrep.query.provenance import referenced_fields, walk
         parse = self._parse
@@ -393,13 +462,13 @@ class Visibility(object):
         if parsed.stages or parsed.indexes or getattr(parsed, "lets", ()):
             raise ValueError("a restriction filter is a filter, not a whole query")
         if isinstance(parsed.filter, ast.MatchAll):
-            return None, None
+            return None, None, None
         reads = [str(name).replace("`", "") for name in referenced_fields(parsed.filter)]
         if any("*" in name for name in reads) or any(
                 isinstance(node, ast.Term) and node.field is None
                 for node in walk(parsed.filter)):
             reads = None                    # type: ignore[assignment]
-        return compile_predicate(parsed.filter), reads
+        return compile_predicate(parsed.filter), reads, parsed.filter
 
     def reads(self, index: str) -> bool:
         """True when the caller may read this index at all."""
@@ -466,6 +535,12 @@ class Visibility(object):
         # samples are stored events, and if not, what the rule's query did to them.
         made = _samples_made(alert, origin)
         if filtered and made is _UNKNOWN:
+            return None
+        # The count and the text of an alert are made from every event of its group,
+        # also from those it did not keep. A filter hides rows, so it has to hold for
+        # each of them, not for the kept ones alone.
+        if filtered and not all(entry.covers(alert.get("group"), origin.get("events"))
+                                for entry in entries):
             return None
         # `_index` on a sample says which index's filter and masks are its own, when the
         # query did not write it (`eval _index = "lab"`). Else every index the alert
@@ -591,8 +666,8 @@ class Visibility(object):
 
         A case keeps copies of things made from events: its linked alerts and its pinned
         events. A caller with a limited scope sees the case only when they may see every
-        one of those in full; notes and tasks are written by people, and the permission
-        `cases:read` is what grants them."""
+        one of those in full (`_pinned` for an event); notes and tasks are written by
+        people, and the permission `cases:read` is what grants them."""
         if self.unrestricted:
             return True
         body = getattr(record, "body", None) or {}
@@ -601,11 +676,55 @@ class Visibility(object):
                 return False
         for pin in body.get("pins") or []:
             event = pin.get("event") if isinstance(pin, dict) else None
-            if isinstance(event, dict):
-                origin = pin.get("origin") if isinstance(pin.get("origin"), dict) else {}
-                if self.event(origin.get("index"), event) != event:
-                    return False
+            if isinstance(event, dict) and not self._pinned(pin, event):
+                return False
         return True
+
+    def read_from(self, index: Any) -> Optional[Dict[str, Any]]:
+        """What is written beside a copy of an event that the server itself read from
+        `index` as this caller (`stored` on a pinned event): the index, whether the copy
+        is the whole stored event (the caller's roles mask nothing there) and the mark
+        of the caller's scope for that index. None when the caller may not read it."""
+        if not isinstance(index, str) or not index:
+            return None
+        if self.scope is None:          # the system principal: nothing is hidden from it
+            return {"index": index, "whole": True, "scope": OPEN}
+        try:
+            scope = self.scope.for_index(index)
+            if not scope.allowed:
+                return None
+            return {"index": index, "whole": not scope.mask_sets, "scope": scope_mark(scope)}
+        except Exception:  # noqa: BLE001 - a scope that cannot be read has read nothing
+            return None
+
+    def _pinned(self, pin: Dict[str, Any], event: Dict[str, Any]) -> bool:
+        """True when the caller may see the pinned event `event` in full.
+
+        A mask is a path in the stored event and a filter reads its fields, so the copy
+        is judged only when the server read it from an index itself and wrote down which
+        (`stored`, from `read_from`). A copy that was sent in may be a row that a query
+        changed (`rename userIdentity as actor`, `eval team = "a"`), and it may name an
+        index it did not come from: nothing can be said about it, and the case is not
+        shown. A copy read by someone whose role masks fields lacks those fields, so a
+        filter cannot be asked of it: a caller with a filter sees it only when their
+        scope for that index is the one it was read under, where the stored event
+        passed that same filter."""
+        read = pin.get("stored")
+        if not isinstance(read, dict):
+            return False
+        try:
+            index = read.get("index")
+            entry = self._for(index) if isinstance(index, str) and index else None
+            if entry is None:
+                return False
+            if read.get("whole") is True:
+                return self.event(index, event) == event
+            if entry.passes is not None and read.get("scope") != scope_mark(entry.scope):
+                return False
+            return related.strip(derived.mask_event(entry.scope, event),
+                                 related.hidden(entry.scope)) == event
+        except Exception:  # noqa: BLE001 - a pin that cannot be judged is not shown
+            return False
 
     def alerts(self, alerts: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """The alerts of `alerts` the caller may see, each as they may see it."""

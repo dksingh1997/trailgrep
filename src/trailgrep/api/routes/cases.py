@@ -34,6 +34,13 @@ or send `event_id` (and `index`) and the server looks it up as the caller and co
 `kind` may be left out: `event` or `event_id` means an event, `query` a query,
 `saved_query_id` a saved query.
 
+The pin records whether the server read the event from an index itself (`stored`, never
+shown and never taken from the request): it did for `event_id`, and for an `event` that
+is the same as the event it finds under that event's `_id`. Only such a pin is judged
+as a stored event for a reader with a limited data scope; a case with any other pinned
+event is not there for them (`Visibility.case`). A caller with a limited data scope is
+refused an `event` that cannot be found like that.
+
 A saved query is pinned only by someone who may see it: one that is private to somebody
 else, or shared with roles the caller does not hold, answers 404 like the saved-query
 routes do. Everywhere a case is read (the page, the timeline, the export) a pinned saved
@@ -55,12 +62,13 @@ import re
 from typing import Any, Dict
 
 from trailgrep.api import ApiError, Response
-from trailgrep.cases import case_metrics, export_json, export_markdown
+from trailgrep.cases import canonical_json, case_metrics, export_json, export_markdown
 from trailgrep.cases.manager import note_view, pin_kind, pin_view, task_view
 from trailgrep.cases.pins import hidden_pins, saved_query_for
 from trailgrep.core.timeutil import TimeError, parse_duration
 from trailgrep.entities.manager import resolve_window
 from trailgrep.entities.quoting import quote
+from trailgrep.query.errors import QueryError
 
 _INDEX = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,254}\Z")
 
@@ -436,14 +444,21 @@ def delete_task(app: Any, request: Any) -> Any:
 
 
 def _event_pin(app: Any, request: Any, body: Any) -> Any:
-    """A pin as the case manager takes it, with its kind worked out when the body does
-    not name it. For an event that is the event itself and where it came from: a pin
-    that names only `event_id` gets the event looked up as the caller."""
+    """`(pin, stored)`: a pin as the case manager takes it, with its kind worked out
+    when the body does not name it, and for an event what the server itself read of it.
+
+    For an event the pin is the event itself and where it came from: a pin that names
+    only `event_id` gets the event looked up as the caller. `stored` is None unless the
+    server read the event from an index as the caller (`Visibility.read_from`): by its
+    id, or, for an event that was sent in, by finding the same event under its id. A
+    copy that cannot be found is pinned as it was sent, and a reader with a limited
+    data scope will not see the case. From a caller with a limited data scope it is
+    refused: the case would be gone for them too."""
     if not isinstance(body, dict):
-        return body
+        return body, None
     body = dict(body, kind=pin_kind(body))
     if body["kind"] != "event":
-        return body
+        return body, None
     pin = {key: value for key, value in body.items() if key not in ("event_id", "index")}
     origin = dict(body["origin"]) if isinstance(body.get("origin"), dict) else {}
     event_id, index = body.get("event_id"), body.get("index")
@@ -456,22 +471,61 @@ def _event_pin(app: Any, request: Any, body: Any) -> Any:
             raise ApiError.bad_request("`event_id` must be the `_id` of an event.",
                                        field="event_id")
         origin.setdefault("event_id", event_id)
-    if not isinstance(pin.get("event"), dict) and event_id is not None:
-        text = "_id=%s" % quote(event_id)
-        if index is not None:
-            text = "_index=%s %s" % (index, text)
-        result = app.query(request, text, limit=1, source=getattr(request, "source", "api"))
-        events = getattr(result, "events", None) or []
-        if not events:
+    sent = pin.get("event") if isinstance(pin.get("event"), dict) else None
+    view, found, looked_in = _view(request), [], index
+    if sent is None and event_id is not None:
+        found = _stored_events(app, request, event_id, index, limit=1)
+        if not found:
             raise ApiError.bad_request(
                 "No event with that id was found%s. It may be past its retention, or "
                 "outside what your role may read. Send the event itself under `event` to "
                 "pin it anyway." % (" in the index %s" % index if index else ""),
                 field="event_id")
-        pin["event"] = {key: value for key, value in events[0].items() if key != "_all"}
+    elif sent is not None:
+        claimed = [name for name in (index, origin.get("index"), sent.get("_index"))
+                   if isinstance(name, str) and _INDEX.match(name)]
+        looked_in = claimed[0] if claimed else None
+        same = canonical_json({key: value for key, value in sent.items() if key != "_all"})
+        try:
+            found = _stored_events(app, request,
+                                   sent.get("_id") if event_id is None else event_id, looked_in)
+        except QueryError:
+            found = []                  # an index that is not there holds no such event
+        except ApiError as error:
+            if error.status >= 500:
+                raise
+            found = []                  # a search that is refused found nothing
+        found = [event for event in found if canonical_json(event) == same]
+    stored = None
+    if found:
+        # The copy that is kept is the one the server read, not the one that was sent:
+        # they are the same but for `_all`, which is not compared.
+        pin["event"] = found[0]
+        real = found[0].get("_index")
+        stored = view.read_from(real if isinstance(real, str) and real else looked_in)
+    if stored is None and not view.unrestricted and (sent is not None or found):
+        raise ApiError.bad_request(
+            "This event cannot be checked against an index: no event with its `_id` that "
+            "is the same was found in an index your role reads. With a role that limits "
+            "indexes, rows or fields, pin an event by `event_id` and `index`.",
+            field="event")
     if origin:
         pin["origin"] = origin
-    return pin
+    return pin, stored
+
+
+def _stored_events(app: Any, request: Any, event_id: Any, index: Any, **limit: int) -> Any:
+    """The stored events with this `_id` (in this index), read as the caller and without
+    `_all`: one with `limit=1`, else as many as one search returns. There is none for
+    something that is not an id."""
+    if not isinstance(event_id, str) or not event_id or len(event_id) > 512:
+        return []
+    text = "_id=%s" % quote(event_id)
+    if index is not None:
+        text = "_index=%s %s" % (index, text)
+    result = app.query(request, text, source=getattr(request, "source", "api"), **limit)
+    return [{key: value for key, value in event.items() if key != "_all"}
+            for event in getattr(result, "events", None) or [] if isinstance(event, dict)]
 
 
 def _saved_query(app: Any, request: Any, saved_id: str) -> Any:
@@ -485,10 +539,10 @@ def _saved_query(app: Any, request: Any, saved_id: str) -> Any:
 
 def add_pin(app: Any, request: Any) -> Any:
     _only_query(request)
-    body = _event_pin(app, request, _only_body(request, *_PIN_FIELDS))
+    body, stored = _event_pin(app, request, _only_body(request, *_PIN_FIELDS))
     pin = app.service("cases").add_pin(
         request.params["id"], body, actor=request.principal,
-        saved_query=lambda saved_id: _saved_query(app, request, saved_id))
+        saved_query=lambda saved_id: _saved_query(app, request, saved_id), stored=stored)
     return 201, pin_view(pin)
 
 

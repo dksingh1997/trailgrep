@@ -122,6 +122,8 @@ def test_seeded_events_alerts_and_cases_use_only_reserved_identifiers(served):
     for origin, document in _documents(served["app"]):
         scanned += 1
         for path, text in _strings(document):
+            if origin == "alerts" and path.startswith("provenance.events."):
+                continue        # the rule's own filter, as the rule pack has it: no data
             for fault in _faults(text):
                 found.setdefault(fault, "%s %s: %s" % (origin, path, text[:120]))
     assert scanned > 3000

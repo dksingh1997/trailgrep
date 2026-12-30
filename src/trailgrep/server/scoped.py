@@ -20,8 +20,10 @@ Two cases need more care than one call to the executor, and are run in memory in
 
 - the indexes a query reads are restricted or masked differently by the caller's roles;
 - the caller has masked fields and the query holds a free-text term. A free-text term
-  searches every field, so the engine would also match it inside a masked field. Events
-  are therefore checked again after masking, and only those that still match are kept.
+  searches every field, so the engine would also match it inside a masked field. The
+  engine is asked the query without it (`_for_engine`), and the events are matched
+  against the whole filter after masking; only those that match are kept. The same
+  for `field=*` on a field that a masked field can lie below.
 - the caller has masked fields and the query names a normalised field (`ecs.*`), or a
   field glob that can match one. A normalised value is computed from the vendor's own
   fields, so it may be a copy of a masked one; `trailgrep.server.derived` removes those
@@ -52,11 +54,12 @@ import fnmatch
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from trailgrep import searchguard
 from trailgrep.api import ApiError
 from trailgrep.query import ast
 from trailgrep.query.provenance import referenced_fields, walk
 from trailgrep.query.result import Result, new_meta
-from trailgrep.query.stages import newest_first_key
+from trailgrep.query.stages import LOOK_EVERY, newest_first_key
 
 from . import derived, related
 from .visibility import Visibility
@@ -122,6 +125,64 @@ def _names_normalised(query: Any) -> bool:
     """True when the query names a field of the normalised copy, or a field glob that
     can match one."""
     return any(derived.names_normalised(field) for field in referenced_fields(query))
+
+
+def _asks_below(query: Any, scopes: Sequence[Any]) -> bool:
+    """True when the query asks whether a field holds anything (`user=*`) and one of
+    `scopes` masks a field that can lie below it. The question is answered by any value
+    at or below the field, so the answer of the engine would count the hidden ones."""
+    return any(isinstance(node, ast.Exists) and _reads_hidden(node, scopes)
+               for node in walk(query))
+
+
+def _reads_hidden(part: Any, scopes: Sequence[Any]) -> bool:
+    """True when what one part of a filter says about an event can depend on a field
+    that one of `scopes` masks, though the part names no masked field (that is refused):
+
+    - a free-text term: it is looked for in every field;
+    - a normalised field: `ecs.source.ip` is computed from the vendor's field, which
+      may be the masked one;
+    - `field=*` on a field that a masked one can lie below: it asks whether anything
+      is there.
+
+    A part that is not known here reads hidden data until it is known not to."""
+    field = getattr(part, "field", None)
+    if not isinstance(field, str) or derived.names_normalised(field):
+        return True
+    if isinstance(part, ast.Exists):
+        return any(not scope.may_reference(field + ".**") for scope in scopes)
+    return not isinstance(part, (ast.Term, ast.InValues))
+
+
+def _for_engine(node: Any, scopes: Sequence[Any], wanted: bool = True) -> Any:
+    """The filter `node` as the engine is asked it for a caller with masks: without the
+    parts that read hidden data (`_reads_hidden`). The engine answers on the stored
+    event. Asked such a part, what it returns, how much it reads and how long it takes
+    would all follow from the hidden values: `NOT s3cr3t` drops the events that hold
+    the word in a masked field, and that an event is missing says what its masked
+    field holds.
+
+    The answer is a filter that every event passes which passes `node` once its masked
+    fields are gone (the events are then checked against `node` itself, masked), and
+    that asks nothing about a hidden value. A part that reads hidden data is taken for
+    true where it can only add events and for false below a `NOT` (`wanted` says which
+    side this is). The answer is a filter node, or True or False for a filter that says
+    nothing any more."""
+    if isinstance(node, ast.MatchAll):
+        return True
+    if isinstance(node, ast.Not):
+        inner = _for_engine(node.child, scopes, not wanted)
+        return (not inner) if isinstance(inner, bool) else ast.Not(inner)
+    if isinstance(node, (ast.And, ast.Or)):
+        both = isinstance(node, ast.And)
+        parts = [_for_engine(child, scopes, wanted) for child in node.children]
+        if any(part is (not both) for part in parts):
+            return not both             # `and` with a false part, `or` with a true one
+        parts = [part for part in parts if not isinstance(part, bool)]
+        if not parts:
+            return both
+        return parts[0] if len(parts) == 1 else type(node)(tuple(parts))
+    return wanted if _reads_hidden(node, scopes) else node
 
 
 def _is_simple(query: ast.Query) -> bool:
@@ -418,16 +479,23 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
     groups = list(buckets.values())
     _check_fields(query, groups)
 
-    masked = any(index_scope.mask_sets for _, index_scope in groups)
-    # Two kinds of query can match on a value the caller may not see: a free-text term
-    # (it searches every field) and a normalised field (`ecs.source.ip` is computed from
-    # the vendor's field, which may be the masked one). Both are answered from the
-    # events as the caller sees them, not by the engine. See `trailgrep.server.derived`.
-    recheck = masked and (_has_free_text(query) or _names_normalised(query))
+    hiding = [index_scope for _, index_scope in groups if index_scope.mask_sets]
+    # Three kinds of query can match on a value the caller may not see: a free-text term
+    # (it searches every field), a normalised field (`ecs.source.ip` is computed from
+    # the vendor's field, which may be the masked one) and `field=*` on an object that a
+    # masked field can lie below. They are answered from the events as the caller sees
+    # them, not by the engine. See `trailgrep.server.derived`.
+    recheck = bool(hiding) and (_has_free_text(query) or _names_normalised(query)
+                                or _asks_below(query, hiding))
     # Everything above looked at the query as the caller wrote it. From here on it also
     # leaves out the events of pending deletions; `own` is the caller's filter, which is
     # what gets checked again against the masked events.
     own = query.filter
+    if recheck:
+        # The engine is not asked the parts that read hidden data: see `_for_engine`.
+        seen = _for_engine(own, hiding)
+        query = dataclasses.replace(
+            query, filter=ast.MatchAll() if isinstance(seen, bool) else seen)
     query, apart = hide_pending(query, exclusions, parse)
     split = None  # type: Optional[List[Tuple[List[str], List[Any]]]]
     if apart:
@@ -478,7 +546,8 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
             "Your role hides some fields, so a free-text term or a normalised field "
             "(ecs.*) cannot be combined with subqueries or let bindings. Name the field "
             "to search, for example message:error, and use the vendor's own field in "
-            "place of an ecs.* one, for example eventName=ConsoleLogin.", "scope_conflict")
+            "place of an ecs.* one, for example eventName=ConsoleLogin. The same holds "
+            "for field=* on a field that a hidden field lies below.", "scope_conflict")
     parts = []  # type: List[Tuple[List[str], Any, List[Any]]]
     for names, index_scope in groups:
         if split is None:
@@ -585,7 +654,9 @@ def _run_in_memory(query: ast.Query, engine: Any,
         restrict = _restriction(index_scope, parse)
         scan = dataclasses.replace(query, stages=(), lets=(), indexes=tuple(names),
                                    filter=_without(query.filter, leave_out))
-        verify = matches if index_scope.mask_sets else None
+        # With `recheck` the engine was asked less than the caller wrote (`_for_engine`),
+        # for every group of indexes: what it returns is checked whatever the group masks.
+        verify = matches
         lists = related.hidden(index_scope)
         need = want + 1 if (verify is not None and limited) else want
         ask = budget if not event_only else min(budget, need + (max(50, want // 2)
@@ -595,9 +666,13 @@ def _run_in_memory(query: ast.Query, engine: Any,
                             lookups=lookups, now=now, restrict=restrict,
                             allowed_indexes=list(names))
             raw = found.events or []
-            kept = [mask_event(index_scope, event, lists) for event in raw]
-            if verify is not None:
-                kept = [event for event in kept if verify(event)]
+            kept = []
+            for place, event in enumerate(raw):
+                if not place % LOOK_EVERY:
+                    searchguard.check()         # the deadline of the search holds here too
+                event = mask_event(index_scope, event, lists)
+                if verify is None or verify(event):
+                    kept.append(event)
             if found.meta.get("unacknowledged"):
                 meta["unacknowledged"] = True
             stopped = bool(found.meta.get("partial"))
