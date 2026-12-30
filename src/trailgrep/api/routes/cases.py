@@ -50,6 +50,7 @@ A query parameter or a body field that a route does not know is refused: 400
 `invalid_request` with the name in `field` and the names the route takes in `accepted`.
 """
 
+import os
 import re
 from typing import Any, Dict
 
@@ -146,7 +147,26 @@ def _owner(body: Dict[str, Any]) -> Dict[str, Any]:
 # is left out of lists and counts. Notes and tasks are written by people; `cases:read`
 # is what grants them.
 
-CASE_SCAN = 5000
+#: For a caller with a limited data scope, the most cases one call of the list reads to
+#: fill its page, and the most it reads to count `total`:
+#: `TRAILGREP_CASES_SCOPE_SCAN`, from 100 to 1,000,000. A page that is not full after
+#: that many is short and its `next` goes on; a `total` that stopped there says so.
+CASE_SCAN_VARIABLE = "TRAILGREP_CASES_SCOPE_SCAN"
+DEFAULT_CASE_SCAN = 5000
+
+
+def _case_scan() -> int:
+    """`TRAILGREP_CASES_SCOPE_SCAN`, read once when the program starts: the default when
+    it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(CASE_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_CASE_SCAN
+    except ValueError:
+        found = DEFAULT_CASE_SCAN
+    return max(100, min(found, 1000000))
+
+
+CASE_SCAN = _case_scan()
 #: How many of the newest cases the metrics read. More than this and the answer says so.
 METRICS_SCAN = 20000
 
@@ -222,22 +242,26 @@ def list_cases(app: Any, request: Any) -> Any:
                                    **criteria)
         return {"items": [cases.brief(record) for record in items],
                 "total": cases.count(**criteria), "next": cursor}
-    # A limited data scope decides case by case: read the matching cases, keep the ones
-    # the caller may see, and page over those. The cursor is the id of the last one shown.
-    visible, cursor, read = [], None, 0
-    while read < CASE_SCAN:
-        items, cursor = cases.list(limit=500, cursor=cursor, **criteria)
-        read += len(items)
-        visible.extend(record for record in items if _visible(app, view, record))
-        if cursor is None:
-            break
-    after = request.str_query("cursor")
-    ids = [record.id for record in visible]
-    start = ids.index(after) + 1 if after in ids else 0
-    page = visible[start:start + limit]
-    more = start + limit < len(visible)
-    return {"items": [cases.brief(record) for record in page], "total": len(visible),
-            "next": page[-1].id if more and page else None}
+    # A limited data scope decides case by case. The page is read on from the cursor,
+    # which is the same position in the order of the store as for anyone else, until it
+    # is full of cases the caller may see or `CASE_SCAN` cases were read: then it is
+    # short and `next` goes on, so following `next` reaches every case. `total` counts
+    # the cases they may see among the newest `CASE_SCAN` that match, and the answer
+    # says when there are more than those.
+    def seen(record: Any) -> bool:
+        return _visible(app, view, record)
+
+    items, cursor = cases.list(limit=limit, cursor=request.str_query("cursor"), only=seen,
+                               scan=CASE_SCAN, **criteria)
+    total, whole = cases.count_seen(seen, CASE_SCAN, **criteria)
+    out = {"items": [cases.brief(record) for record in items], "total": total,
+           "next": cursor}
+    if not whole:
+        out["partial"] = True
+        out["note"] = ("total counts the cases you may see among the newest %s that match; "
+                       "there are more cases than that. Follow next to read them all."
+                       % format(CASE_SCAN, ","))
+    return out
 
 
 def get_metrics(app: Any, request: Any) -> Any:

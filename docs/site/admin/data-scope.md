@@ -626,8 +626,12 @@ code and its tests; the calls were not made for this page.
   the whole case.
 - For a caller with a limited scope, lists of alerts, cases and playbook runs are
   filtered record by record. The alert list is read on until a page is full, and its
-  `total` counts every alert the caller may see. For cases and playbook runs
-  Trailgrep reads up to 5,000 of them to fill a page.
+  `total` counts every alert the caller may see. For cases, one call reads up to 5,000
+  cases to fill its page (`TRAILGREP_CASES_SCOPE_SCAN`): a page can be short, or empty,
+  and still have a `next`, and following `next` reaches every case. The `total` of the
+  case list covers the newest 5,000 matching cases; when there are more, the answer
+  says `"partial": true` with a `note`. For playbook runs Trailgrep reads up to 5,000
+  runs to fill a page.
 - An alert made before Trailgrep recorded which index its events came from is hidden from
   every caller with a limited scope.
 - There is no explicit deny. To take access away, remove or replace the role that

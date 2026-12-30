@@ -769,27 +769,59 @@ class CaseManager(object):
             return self.store.count("cases", filters)
         return sum(1 for record in self.store.list_all("cases", filters) if keep(record))
 
+    def count_seen(self, only: Callable[[Any], bool], scan: int,
+                   status: Sequence[str] = (), severity: Sequence[str] = (),
+                   owner: Optional[str] = None, tag: Optional[str] = None,
+                   q: Optional[str] = None, alert_id: Optional[str] = None
+                   ) -> Tuple[int, bool]:
+        """`(count, whole)`: how many of the matching cases pass `only`, a test the
+        store cannot make (what a caller's data scope lets them see), read newest first.
+        At most `scan` matching cases are read; `whole` is False when there are more,
+        and the count is then of the ones read and no more than that."""
+        filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
+        count, cursor, read = 0, None, 0
+        while True:
+            page = self.store.list("cases", filters, max(1, min(1000, scan - read)), cursor,
+                                   order="desc")
+            count += sum(1 for record in page.items
+                         if (keep is None or keep(record)) and only(record))
+            read += len(page.items)
+            cursor = page.next_cursor
+            if cursor is None or read >= scan:
+                return count, cursor is None
+
     def list(self, status: Sequence[str] = (), severity: Sequence[str] = (),
              owner: Optional[str] = None, tag: Optional[str] = None,
              q: Optional[str] = None, alert_id: Optional[str] = None, limit: int = 50,
-             cursor: Optional[str] = None) -> Tuple[List[Any], Optional[str]]:
+             cursor: Optional[str] = None, only: Optional[Callable[[Any], bool]] = None,
+             scan: Optional[int] = None) -> Tuple[List[Any], Optional[str]]:
         """Case records, newest first, and the cursor of the next page (or None).
 
         status, severity: any of these values. owner: exactly this owner. tag: has this
         tag. q: the title or description contains this text. alert_id: holds this alert.
+
+        only: a further test, case by case, that the store cannot make (what a caller's
+        data scope lets them see). scan: the most records one call reads to fill its
+        page. When that is not enough the page is short, or empty, and its cursor goes
+        on from the last record read: only a cursor of None says that the list was read
+        to its end. The cursor is a position in the order of the store, so a case that
+        is deleted or leaves the filter between two pages moves no other.
         """
         filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
-        if keep is None:
+        if keep is None and only is None:
             page = self.store.list("cases", filters, limit, cursor, order="desc")
             return page.items, page.next_cursor
         # The store cannot test these in SQL, so pages are read and filtered here. The
         # cursor handed back must point just after the last record returned.
         found = []  # type: List[Any]
         step = min(max(limit * 2, 100), 1000)
+        read = 0
         while True:
-            page = self.store.list("cases", filters, step, cursor, order="desc")
+            size = step if scan is None else max(1, min(step, scan - read))
+            page = self.store.list("cases", filters, size, cursor, order="desc")
             for position, record in enumerate(page.items):
-                if not keep(record):
+                if (keep is not None and not keep(record)) \
+                        or (only is not None and not only(record)):
                     continue
                 found.append(record)
                 if len(found) == limit:
@@ -798,9 +830,10 @@ class CaseManager(object):
                     exact = self.store.list("cases", filters, position + 1, cursor,
                                             order="desc")
                     return found, exact.next_cursor
+            read += len(page.items)
             cursor = page.next_cursor
-            if cursor is None:
-                return found, None
+            if cursor is None or (scan is not None and read >= scan):
+                return found, cursor
 
     def _alerts(self, body: Dict[str, Any]) -> Dict[str, Any]:
         found = {}
