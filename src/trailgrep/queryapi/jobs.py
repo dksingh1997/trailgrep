@@ -78,6 +78,13 @@ each query reported (`meta.more`), and, for a job that filled up before it reach
 start of its range, from one count of what is left; it is never a guess from row counts.
 `more` is false while the job has not finished.
 
+How many match? `result.meta.matched` is what matches in the whole time range when
+`result.meta.exact` is true, as for `POST /v1/query`. A job that stops before the start
+of its range (it is full, or the memory for rows is) adds that one count of what is
+left to what its slices reported, so the number is not the count of the part it read.
+When the count is none (the engine cannot answer the filter by itself, or a limit
+stopped the count), `exact` is false and `matched` is what was counted.
+
 When the store or a worker fails. What a job is (queued, running, done) is a record in
 the store, and a worker reads and writes it. Nothing a job does ends its worker: a read
 or a write of the record that fails is tried again for `STORE_PATIENCE_SECONDS`, and
@@ -1339,17 +1346,24 @@ class JobManager(object):
             if isinstance(found.get("indexes"), list):  # the indexes the executor read
                 seen = meta.setdefault("indexes", [])
                 seen.extend(name for name in found["indexes"] if name not in seen)
+            if (full or crowded) and lower > start:
+                # The job reads no further back, and it has not reached the start of
+                # its range. One count of what is before this slice says whether
+                # anything is left, and how much: `matched` is then what matches in the
+                # whole range, as it is for the same query run at once, and not what
+                # the slices that were read hold.
+                rest = self._ask(run, text, start, lower, 0, options)
+                left = rest.meta or {}
+                beyond = beyond or bool(left.get("more"))
+                for name in ("matched", "scanned", "engine_queries", "engine_ms", "total_ms"):
+                    meta[name] += left.get(name) or 0
+                # A count that is not one, or that a limit stopped, is no total.
+                meta["exact"] = meta["exact"] and bool(left.get("exact", True)) \
+                    and not left.get("partial")
             if crowded:
                 meta["more"] = True
                 meta["notes"].append(CROWDED_NOTE % (len(run.rows), "events"))
             elif full:
-                if not beyond and lower > start:
-                    # Full before the start of the range: is anything left? One count says.
-                    rest = self._ask(run, text, start, lower, 0, options)
-                    left = rest.meta or {}
-                    beyond = bool(left.get("more"))
-                    for name in ("engine_queries", "engine_ms", "total_ms"):
-                        meta[name] += left.get(name) or 0
                 if beyond:
                     meta["more"] = True
                     meta["notes"].append(FULL_NOTE % (len(run.rows), "events"))

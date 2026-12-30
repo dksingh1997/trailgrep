@@ -708,6 +708,12 @@ HTTP/1.1 200 OK
 | `expires_at` | When the job and its rows are removed: one hour after it ended |
 | `offset`, `limit` | The page of rows in `result`. `limit` is 100 by default, at most 10,000 |
 
+`result.meta.matched` and `result.meta.exact` mean what they mean for `POST /v1/query`:
+when `exact` is `true`, `matched` is the number of events that match in the whole time
+range. That is also so for a job that kept only its newest `max_rows` events, or the
+events its memory had room for: it counts what it did not read, once, without reading
+it. When that count is not exact, `exact` is `false` and `matched` is what was counted.
+
 Read the next page with `offset`:
 
 ```http
