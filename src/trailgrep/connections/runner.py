@@ -166,6 +166,8 @@ class Live(object):
         self.quality: Optional[Dict[str, Any]] = None
         # While a run goes on: the files it could not read because the store failed.
         self.away: Optional[List[Any]] = None
+        # How many of them `_count` has still to leave out of the files that failed.
+        self.spared = 0
 
 
 class _Named(object):
@@ -343,6 +345,7 @@ class Worker(object):
         if result.status == FAILED and getattr(result, "store_failed", False) \
                 and not Worker._not_there(live, result) and live.away is not None:
             live.away.append(result)
+            live.spared += 1
         if live.finished is not None:
             live.finished.append((result, time.time()))
         if live.quality is not None:
@@ -445,9 +448,13 @@ class Worker(object):
         if totals.bad_records or totals.objects:
             self.svc.state.add_hour(connection_id, now, bad_records=totals.bad_records,
                                     files=totals.objects)
-        if totals.failed:
+        # A file that the store did not hand out is not a file that failed: none of
+        # its attempts is used up, and the run says what happened (`_store_answered`).
+        live = self.live(connection_id)
+        failed, live.spared = totals.failed - live.spared, 0
+        if failed > 0:
             self.svc.state.mutate(connection_id, lambda state: state.update(
-                failed_objects=int(state.get("failed_objects") or 0) + totals.failed))
+                failed_objects=int(state.get("failed_objects") or 0) + failed))
 
     # -- one run -------------------------------------------------------------------------
 
@@ -465,6 +472,7 @@ class Worker(object):
             live.arrived = False
             live.quality = quality.new()
             live.away = []
+            live.spared = 0
             stage = [""]
             try:
                 self._build(record, live)
@@ -505,8 +513,9 @@ class Worker(object):
         everything else of the run was done. Nothing of such a file is given up: the
         read was none of its attempts, it is still on the list of what waits (the
         cursor of a pull stays, a notification is not acknowledged, the listing shows
-        it again), and it is read again by the next runs, which come later and later
-        while the store keeps failing."""
+        it again), and it is read again by the next runs. Those come later and later
+        while the store hands nothing out; a run that did index other files is
+        followed by the next one at the usual time (`_failed`)."""
         away, live.away = live.away, None
         if not away:
             return
@@ -544,6 +553,10 @@ class Worker(object):
                     state["auth_failures"] = int(state.get("auth_failures") or 0) + 1
                 state["next_run_at"] = now + min(
                     MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** min(streak - 1, 10))
+                if isinstance(err, StoreAway) and live.arrived:
+                    # The store handed other files out in this run, so it is not away:
+                    # the files that do come must not wait for one that does not.
+                    state.pop("next_run_at", None)
             state["last_error"] = {"at": rfc3339(now), "kind": why["kind"],
                                    "message": why["message"], "fix": why["fix"]}
         self.svc.state.mutate(record.id, change)

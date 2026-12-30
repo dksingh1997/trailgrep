@@ -281,9 +281,11 @@ connection and for the files of a bucket connection:
 - The run fails with an error that names the file and what the store said, after
   everything else of the run was done. The connection is `delayed`, and `failing`
   after 3 such runs in a row; see [Source health](source-health.md).
-- The next runs come later and later: after 10 seconds, then 20, doubling up to 15
-  minutes. When the store answers again the file is indexed, every event once, and
-  the connection is `healthy` again.
+- The next runs come later and later while the store hands nothing out: after 10
+  seconds, then 20, doubling up to 15 minutes. A run that did index other files is
+  followed by the next one at the usual time, so one file that the store refuses does
+  not hold the others back. When the store answers again the file is indexed, every
+  event once, and the connection is `healthy` again.
 
 A file that cannot be read for what it holds (cut short, damaged compression) is given
 up after 3 attempts as before, and so is a file that the store says is not there any

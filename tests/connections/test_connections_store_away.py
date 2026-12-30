@@ -144,6 +144,7 @@ def test_the_connection_says_which_file_the_store_did_not_hand_out_and_waits_lon
     assert "Input/output error" in error["message"]
     assert "Nothing is lost" in error["fix"]
     assert health["quality"]["failed_objects_24h"] == 0   # tried again, not given up
+    assert health["failed_objects"] == 0                  # nor counted as a file that failed
     assert away.refused == 4                              # one read a run, no more
 
 
@@ -174,12 +175,21 @@ def test_one_file_the_store_does_not_hand_out_neither_holds_nor_repeats_the_othe
     away.away = True
     svc.tick(clock.advance(1000))
     assert ids(app, made["index"]) == sorted(record["eventID"] for record in fine)
+    # The store is not away: it handed the other file out. The run failed for the one
+    # it did not hand out, and the next run comes at the usual time, not later.
+    state = svc.state.get(made["id"])
+    assert state["last_error"] and not state.get("next_run_at")
     write_trail(bucket, "20261220T1113Z_late", late)      # arrives while one is stuck
-    for _ in range(3):
-        svc.tick(clock.advance(1000))
+    svc.tick(clock.advance(1))
     assert ids(app, made["index"]) == sorted(
         record["eventID"] for record in fine + late)      # each once, the stuck one waits
-    assert health_of(api, made["id"])["errors"]["last_error"] is not None
+    assert not svc.state.get(made["id"]).get("next_run_at")
+    for _ in range(2):                    # nothing else comes: now the connection waits
+        svc.tick(clock.advance(1000))
+    state = svc.state.get(made["id"])
+    assert state["next_run_at"] - clock() == 80.0 and state["consecutive_errors"] == 4
+    assert ids(app, made["index"]) == sorted(record["eventID"] for record in fine + late)
+    assert health_of(api, made["id"])["status"] == "failing"
     away.away = False
     for _ in range(2):
         svc.tick(clock.advance(1000))
@@ -219,6 +229,7 @@ def test_a_damaged_file_is_given_up_after_three_attempts_as_before(
     health = health_of(api, made["id"])
     assert health["errors"]["last_error"] is None
     assert health["quality"]["failed_objects_24h"] == 1 and health["status"] == "warning"
+    assert health["failed_objects"] == 3                  # its three attempts, no more
     read = away.refused
     svc.tick(clock.advance(1000))
     assert attempts() == 3 and away.refused == read       # it is not read a fourth time
@@ -350,6 +361,7 @@ def test_a_notification_stays_on_the_queue_until_its_file_can_be_read(
     assert aws.deleted == ["receipt-1"] and aws.messages == []
     health = health_of(api, made["id"])
     assert health["status"] == "healthy" and health["quality"]["failed_objects_24h"] == 0
+    assert health["failed_objects"] == 0                  # five deliveries, none counted
 
 
 def test_a_notification_for_a_removed_file_is_given_up_after_three_attempts_as_before(
@@ -372,6 +384,7 @@ def test_a_notification_for_a_removed_file_is_given_up_after_three_attempts_as_b
     health = health_of(api, made["id"])
     assert health["errors"]["last_error"] is None
     assert health["quality"]["failed_objects_24h"] == 1   # and said, as a file given up
+    assert health["failed_objects"] == 3                  # each attempt, as before
     announced(api, aws, "20261220T1134Z_kept", kept, "receipt-2")
     svc.tick(clock.advance(1000))
     assert ids(app, "aws-cloudtrail") == sorted(record["eventID"] for record in kept)

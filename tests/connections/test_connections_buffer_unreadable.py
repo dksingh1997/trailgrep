@@ -158,6 +158,7 @@ def test_the_run_that_could_not_read_fails_and_the_connection_waits_longer(
     assert key in error["message"] and "Trailgrep's own store did not answer" in error["message"]
     assert "Input/output error" in error["message"] and "Nothing is lost" in error["fix"]
     assert health["quality"]["failed_objects_24h"] == 0   # tried again, not given up
+    assert health["failed_objects"] == 0                  # nor counted as a file that failed
     assert store.refused == 5                             # one read a run
 
     store.away = False
@@ -229,6 +230,7 @@ def test_a_pushed_file_that_could_not_be_read_stays_on_the_list(app, api, svc, c
     assert svc.state.pending(made["id"]) == keys and app.engine.events("custom-json") == []
     health = health_of(api, made["id"])
     assert health["pending_objects"] == 2 and health["quality"]["failed_objects_24h"] == 0
+    assert health["failed_objects"] == 0
     assert "2 file(s) could not be read" in health["errors"]["last_error"]["message"]
 
     store.away = False
@@ -259,7 +261,8 @@ def test_a_streamed_file_that_could_not_be_read_stays_on_the_list(
     keys = svc.state.pending(made["id"])
     assert keys and app.engine.events("custom-json") == []
     assert stream.readers[-1].committed[-1] == {"shardId-0": "101"}   # stored, so committed
-    assert health_of(api, made["id"])["quality"]["failed_objects_24h"] == 0
+    health = health_of(api, made["id"])
+    assert health["quality"]["failed_objects_24h"] == 0 and health["failed_objects"] == 0
 
     store.away = False
     svc.tick(clock.advance(1000))
@@ -303,3 +306,4 @@ def test_a_buffer_file_that_fails_for_what_it_holds_is_given_up_as_before(
     health = health_of(api, made["id"])
     assert health["errors"]["last_error"] is None
     assert health["quality"]["failed_objects_24h"] == 1 and health["status"] == "warning"
+    assert health["failed_objects"] == 3   # its three attempts; not the two the store failed
