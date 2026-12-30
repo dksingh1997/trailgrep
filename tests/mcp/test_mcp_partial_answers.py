@@ -296,14 +296,19 @@ def test_the_first_event_is_the_earliest_one_under_the_scan_limit(low):
 
 def test_first_last_seen_that_could_not_count_everything_says_so():
     """Under a masked field the server counts the events it reads itself, and the scan
-    limit stops it: the count is a lower bound, the first time is that of the events
-    read, and no event is shown as the earliest."""
+    limit stops it: the count is a lower bound and says so. The earliest event is read
+    from a narrower range all the same (`test_mcp_narrowing.py`), so the first time and
+    the first event are those of the whole range, and the answer says that too. An
+    event that is not the earliest is never shown as it."""
     payload = ok(masked_low_scan(), "first_last_seen", {"value": "198.51.100.7",
                                                         "start": "-30d"})
+    earliest = event(EVENTS - 1)
     assert payload["events"] == SCAN and payload["events_exact"] is False
     assert "lower bound" in payload["partial"] and "scan limit" in payload["partial"]
-    assert "first_event" not in payload
-    assert "not the oldest of all" in payload["first_event_unknown"]
+    assert "first_seen and first_event are of the whole range" in payload["partial"]
+    assert "id=%s " % earliest["_id"] in payload["first_event"]
+    assert payload["first_seen"][:19] == earliest["_time"][:19]
+    assert "first_event_unknown" not in payload
     assert "id=%s " % event(0)["_id"] in payload["last_event"]
 
 
