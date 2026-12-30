@@ -21,8 +21,9 @@ import threading
 import pytest
 
 import trailgrep.lookups.service as module
+from trailgrep.enrich import tables
 from trailgrep.enrich.tables import LookupTableStore
-from trailgrep.enrich.threatintel import Feed, Response, refresh
+from trailgrep.enrich.threatintel import Feed, FeedError, Response, is_due, refresh
 from trailgrep.lookups.errors import LookupsError
 
 from lookups_testlib import make_service
@@ -42,6 +43,13 @@ def version(data):
 
 def values(rows):
     return sorted({row["value"] for row in rows})
+
+
+@pytest.fixture(autouse=True)
+def the_longest_wait_for_the_lock(monkeypatch):
+    """Where a test has one writer wait for another, it is the test that says when the
+    other goes on: a machine that is slow must not turn that into "not in time"."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 3600.0, raising=False)
 
 
 @pytest.fixture
@@ -71,6 +79,28 @@ def after_each_look(monkeypatch, files, actions):
 
     monkeypatch.setattr(files, "_read_meta", read_meta)
     return waiting
+
+
+def at_the_lock(monkeypatch, thread_of, arrived):
+    """Call `arrived()` when the thread `thread_of()` finds the lock of the store taken
+    and waits for it: where writers go one at a time, it cannot get further before the
+    one that holds the lock is done."""
+    real_flock, real_pause = fcntl.flock, getattr(tables, "_pause", None)
+
+    def pause(seconds):
+        if threading.current_thread() is thread_of():
+            arrived()
+        real_pause(seconds)
+
+    def flock(handle, operation):
+        # The same for the code that waited inside the system's call.
+        if threading.current_thread() is thread_of() and operation & fcntl.LOCK_EX \
+                and not operation & fcntl.LOCK_NB:
+            arrived()
+        return real_flock(handle, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    monkeypatch.setattr(tables, "_pause", pause, raising=False)
 
 
 def whole(service, name="t"):
@@ -131,7 +161,7 @@ def test_a_change_of_options_beside_a_writer_of_the_file_layer_keeps_the_table_w
     service.put("t", content(0), description="one")
     there = threading.Event()
     result = {}
-    real_replace, real_flock = os.replace, fcntl.flock
+    real_replace = os.replace
     owner = threading.current_thread()
     fired = []
 
@@ -145,12 +175,8 @@ def test_a_change_of_options_beside_a_writer_of_the_file_layer_keeps_the_table_w
             there.set()
 
     writer = threading.Thread(target=replace_twice)
-
-    def flock(handle, operation):
-        if threading.current_thread() is writer and operation & fcntl.LOCK_EX \
-                and not operation & fcntl.LOCK_NB:
-            there.set()         # it waits for the change of options to be done
-        return real_flock(handle, operation)
+    # It waits for the change of options to be done.
+    at_the_lock(monkeypatch, lambda: writer, there.set)
 
     def replace(source, destination, *args, **kwargs):
         if threading.current_thread() is owner and not fired \
@@ -160,7 +186,6 @@ def test_a_change_of_options_beside_a_writer_of_the_file_layer_keeps_the_table_w
             assert there.wait(120), "the writer neither finished nor came to the lock"
         real_replace(source, destination, *args, **kwargs)
 
-    monkeypatch.setattr(fcntl, "flock", flock)
     monkeypatch.setattr(os, "replace", replace)
     saved = service.update("t", {"description": "two"})
     writer.join(120)
@@ -242,7 +267,7 @@ def test_the_gate_is_taken_before_the_lock_of_the_store_and_readers_take_neither
     monkeypatch.setattr(module, "GATE_WAIT_SECONDS", 0.0)   # refused at once, not after a wait
     reached = threading.Event()
     result, seen = {}, {}
-    real_replace, real_flock = os.replace, fcntl.flock
+    real_replace = os.replace
     owner = threading.current_thread()
     fired = []
 
@@ -255,12 +280,8 @@ def test_the_gate_is_taken_before_the_lock_of_the_store_and_readers_take_neither
             reached.set()
 
     changer = threading.Thread(target=change)
-
-    def flock(handle, operation):
-        if threading.current_thread() is changer and operation & fcntl.LOCK_EX \
-                and not operation & fcntl.LOCK_NB:
-            reached.set()       # it has the gate and has come to the lock of the store
-        return real_flock(handle, operation)
+    # It has the gate and has come to the lock of the store.
+    at_the_lock(monkeypatch, lambda: changer, reached.set)
 
     def replace(source, destination, *args, **kwargs):
         real_replace(source, destination, *args, **kwargs)
@@ -278,7 +299,6 @@ def test_the_gate_is_taken_before_the_lock_of_the_store_and_readers_take_neither
                 service.append("t", b"key,value\nextra,9\n")
             seen["another change"] = (refused.value.status, refused.value.code)
 
-    monkeypatch.setattr(fcntl, "flock", flock)
     monkeypatch.setattr(os, "replace", replace)
     assert other.put("t", content(1)).version == version(content(1))
     changer.join(120)
@@ -291,3 +311,134 @@ def test_the_gate_is_taken_before_the_lock_of_the_store_and_readers_take_neither
     assert (meta["version"], meta["description"]) == (version(content(1)), "two")
     # Both locks are free again.
     assert service.append("t", b"key,value\nextra,9\n")["rows"] == 201
+
+
+# -- a change that does not get the lock of the store in time ----------------------------
+
+
+@pytest.fixture
+def no_wait_without_end(monkeypatch):
+    """A wait for a lock inside the system's call has no limit. Whoever asks for one
+    fails here, at once, and does not hang the test."""
+    real = fcntl.flock
+
+    def flock(handle, operation):
+        assert operation & fcntl.LOCK_NB or not operation & fcntl.LOCK_EX, \
+            "a lock is waited for without a limit"
+        return real(handle, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+
+
+@pytest.fixture
+def in_the_middle(monkeypatch):
+    """`in_the_middle(store, name, data)` starts a writer of the file layer on a thread
+    of its own. It has put its data file in place, holds the lock of the store, and
+    stays there until what was returned is called. None is left there."""
+    made = []
+    real = os.replace
+
+    def replace(source, destination, *args, **kwargs):
+        real(source, destination, *args, **kwargs)
+        for writer in made:
+            if threading.current_thread() is writer["thread"] and not writer["inside"].is_set() \
+                    and os.path.basename(os.fspath(destination)).startswith("data-"):
+                writer["inside"].set()
+                assert writer["release"].wait(120), "nobody let the writer go on"
+
+    monkeypatch.setattr(os, "replace", replace)
+
+    def make(store, name, data):
+        writer = {"inside": threading.Event(), "release": threading.Event(), "result": {}}
+
+        def body():
+            try:
+                writer["result"]["value"] = store.put(name, data)
+            except BaseException as err:  # noqa: BLE001 - reported by go_on()
+                writer["result"]["error"] = err
+            finally:
+                writer["inside"].set()
+
+        def go_on():
+            writer["release"].set()
+            writer["thread"].join(120)
+            assert not writer["thread"].is_alive() and "error" not in writer["result"], writer
+            return writer["result"]["value"]
+
+        writer["thread"] = threading.Thread(target=body, daemon=True)
+        made.append(writer)
+        writer["thread"].start()
+        assert writer["inside"].wait(120) and "error" not in writer["result"], writer
+        return go_on
+
+    yield make
+    for writer in made:
+        writer["release"].set()
+        writer["thread"].join(120)
+
+
+REQUESTS = {
+    "append": lambda service: service.append("t", b"key,value\nextra,9\n"),
+    "put": lambda service: service.put("t", content(7)),
+    "update": lambda service: service.update("t", {"description": "two"}),
+    "rollback": lambda service: service.rollback("t"),
+    "delete": lambda service: service.delete("t"),
+}
+
+
+@pytest.mark.parametrize("request_name", sorted(REQUESTS))
+def test_a_change_that_does_not_get_the_lock_of_the_store_in_time_is_told_to_try_again(
+        service, other, monkeypatch, no_wait_without_end, in_the_middle, request_name):
+    """A writer of the file layer is in the middle of its write, of another table, and
+    stays there: the lock is of the folder. A change through the service has its gate,
+    does not get the lock of the store within the time of the setting, and answers 503
+    `lookup_table_busy`. Neither the files of its table nor its record have changed.
+    When the writer has finished, the same request is made."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 0.0, raising=False)   # no waiting
+    service.put("t", content(0), description="one")
+    service.put("t", content(1))
+    go_on = in_the_middle(other, "held", content(5))
+
+    def state():
+        return (whole(service), sorted(os.listdir(os.path.join(service.root, "t"))),
+                service.info("t"))
+
+    before = state()
+    with pytest.raises(LookupsError) as refused:
+        REQUESTS[request_name](service)
+    assert (refused.value.status, refused.value.code) == (503, "lookup_table_busy")
+    assert refused.value.message.endswith("Nothing was changed. Try again.")
+    assert state() == before
+    assert go_on().version == version(content(5))
+    # The gate was given back and the lock is free: sent again, the change is made.
+    saved = REQUESTS[request_name](service)
+    assert {"append": lambda: saved["rows"] == 201,
+            "put": lambda: saved["content_version"] == version(content(7)),
+            "update": lambda: whole(service)["description"] == "two",
+            "rollback": lambda: saved["content_version"] == version(content(0)),
+            "delete": lambda: saved["deleted"] and not service.files.exists("t"),
+            }[request_name]()
+
+
+def test_a_feed_that_does_not_get_the_lock_in_time_is_a_feed_that_failed_this_once(
+        service, other, monkeypatch, no_wait_without_end, in_the_middle):
+    """A threat feed writes through the file layer. When it does not get the lock in
+    time its refresh fails with the reason, the table is as it was, and the feed is
+    still due: the next round fetches it again."""
+    monkeypatch.setattr(tables, "LOCK_WAIT_SECONDS", 0.0, raising=False)
+    feed = Feed("blocklist", "https://feeds.example.com/list.txt", "plain")
+
+    def transport(request):
+        return Response(200, b"198.51.100.1\n198.51.100.2\n")
+
+    refresh(feed, lambda request: Response(200, b"198.51.100.1\n"), "2026-12-10T00:00:00Z",
+            service.files)
+    before = whole(service, "blocklist")
+    go_on = in_the_middle(other, "held", content(5))
+    with pytest.raises(FeedError) as failed:
+        refresh(feed, transport, "2026-12-11T00:00:00Z", service.files)
+    assert "nothing was changed, try again" in str(failed.value)
+    assert whole(service, "blocklist") == before
+    assert is_due(feed, service.files, "2026-12-11T00:00:01Z") is True
+    go_on()
+    assert refresh(feed, transport, "2026-12-11T00:01:00Z", service.files).total == 2

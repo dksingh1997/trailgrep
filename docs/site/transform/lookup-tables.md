@@ -179,6 +179,13 @@ time.
   directory while they switch a table. The upload is copied and checked before that,
   so a large file keeps nobody waiting. The options that a `put` keeps are those of the
   table it replaces when its turn comes.
+- A writer does not wait for its turn without end. If the lock is not free within
+  `TRAILGREP_LOOKUP_LOCK_WAIT_SECONDS`, the call raises `LookupTableBusy`. Nothing was
+  changed and nothing is left behind, so make the same call again. The default is 30
+  seconds. You can set it from 0, which means not to wait at all, to 3600. A program
+  reads the setting once, when it starts. The lock is held only for the switch, which
+  takes a moment, so a writer that runs out of time has met one that is stuck or a
+  directory that answers very slowly.
 - Readers do not wait for writers and never fail because a table is being replaced. If
   a table is replaced several times while a reader is opening it, the reader reads the
   newest version.
@@ -209,6 +216,11 @@ and then calls the store, which takes `.lock` for the moment of the switch. The 
 always taken first, and the store never asks for a gate, so the two cannot block each
 other. A threat feed and a program of your own that uses the store take only `.lock`.
 Readers take neither lock.
+
+A request to the API that does not get `.lock` in time is answered with 503
+`lookup_table_busy`, as one that does not get its gate in time is: nothing was changed,
+so send it again. A threat feed that does not get it in time has failed that refresh
+with the reason, its table is as it was, and it is fetched again in the next round.
 
 A step that names a table with `table` follows replacements while ingest runs. It asks
 the store at most once every 30 seconds, so a new version is in use within about 30

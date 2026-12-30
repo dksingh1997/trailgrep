@@ -50,8 +50,9 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, to_rfc3339
 from trailgrep.enrich.mmdb import MmdbError, MmdbReader
-from trailgrep.enrich.tables import (ANY, LookupTableChanged, LookupTableError,
-                                  LookupTableStore, MmdbTable, RowTable, read_csv, read_jsonl)
+from trailgrep.enrich.tables import (ANY, LookupTableBusy, LookupTableChanged,
+                                  LookupTableError, LookupTableStore, MmdbTable, RowTable,
+                                  read_csv, read_jsonl)
 from trailgrep.store import NotFoundError, VersionConflictError
 from trailgrep.store.records import actor_dict
 
@@ -114,6 +115,16 @@ def busy(name: str, why: str = "") -> LookupsError:
         503, "lookup_table_busy",
         "Another request is changing the lookup table %s right now, and it did not finish "
         "in time%s. Nothing was changed. Try again." % (name, why), table=name)
+
+
+def files_busy(name: str) -> LookupsError:
+    """503 `lookup_table_busy`: the file layer did not get the lock of the folder in
+    time (`trailgrep.enrich.tables.LOCK_WAIT_SECONDS`). That lock is taken inside the
+    gate, for the moment a table's files are switched, by everything that writes table
+    files, a threat feed too. The file layer has changed nothing, and no record is
+    written after it."""
+    return busy(name, ": something else was writing table files to the folder all that "
+                      "time")
 
 
 def changed(name: str) -> LookupsError:
@@ -475,6 +486,8 @@ class LookupService(object):
             # A writer of the file layer, which takes no gate (a threat feed), replaced
             # the file after it was read here. What it put is not written over.
             raise changed(name)
+        except LookupTableBusy:
+            raise files_busy(name)
         except LookupTableError as err:
             raise formats.plain(err, name)
 
@@ -533,6 +546,8 @@ class LookupService(object):
         try:
             self.files.update(name, **{key: body.get(key) for key in (
                 "key_column", "key_type", "description")})
+        except LookupTableBusy:
+            raise files_busy(name)
         except LookupTableError as err:
             if self.files.exists(name):
                 raise formats.plain(err, name)
@@ -696,6 +711,8 @@ class LookupService(object):
             if self.files is not None:
                 try:
                     self.files.delete(name)
+                except LookupTableBusy:
+                    raise files_busy(name)
                 except (LookupTableError, OSError) as err:
                     raise LookupsError(500, "lookup_table_not_deleted",
                                        "The files of %s could not be removed: %s." % (name, err))

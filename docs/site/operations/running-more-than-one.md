@@ -229,7 +229,9 @@ rows are not written over what the feed put. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
 empty and stay there. Whatever writes a table's files, a threat feed too, also holds
 `lookups/.lock` for the moment it switches the table
-(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
+(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)). The wait
+for that lock has a limit of its own, which that page names. A request that runs into
+it is answered with 503 `lookup_table_busy` as well, and has changed nothing.
 
 Alert deliveries that a request asks for are sent by the holder as well. Today that
 means the alerts opened from a backtest with `notify`. The process that answered writes
