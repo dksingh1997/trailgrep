@@ -105,6 +105,16 @@ deleted and created again gets every file again. A search engine that cannot tel
 index from an earlier one of the same name is trusted for as long as the index
 exists: delete the index and let the command create it, and every file is read again.
 
+Two runs for the same files may overlap, for example when a timer starts the next run
+while the one before is still working. A run claims each file in the data directory
+before it reads it. A run that finds a file claimed leaves it to the run that holds
+it and reads the other files. It says which files it left and to which process, and
+its status is still 0; with `--json` the result has `held`, `held_files` and
+`held_by`. A claim is given back when the file is done and when the run ends. A run
+that was killed gives nothing back: the files it held are left alone until its claim
+is 15 minutes old, and then the next run reads them. `TRAILGREP_INGEST_CLAIM_SECONDS`
+changes that time, from 60 seconds to 7 days.
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |

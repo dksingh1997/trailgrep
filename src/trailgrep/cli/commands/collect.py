@@ -258,6 +258,11 @@ def run_ingest(ctx: Context) -> None:
         raise CliError("The data directory %s cannot be written: %s. Choose another with "
                        "--data-dir." % (ctx.data_dir, err.strerror or err))
     runner = IngestRunner(store, engine, [rule], state)
+    # Two runs for the same files that overlap: a file is claimed before it is read,
+    # and the run that comes second leaves it to the first.
+    runner.claim_files = True
+    held = {}  # type: Dict[str, Any]       # file -> (who holds it, since when)
+    runner.on_held = held.__setitem__
     plan = runner.plans[0]
     try:
         created, replaced = _prepare_index(ctx, engine, runner, rule, args.profile)
@@ -270,6 +275,7 @@ def run_ingest(ctx: Context) -> None:
         summary["index_replaced"] = True
 
     def once() -> Dict[str, Any]:
+        held.clear()
         if args.workers > 1:
             return _totals_view(runner.backfill(rule, workers=args.workers))
         return _totals_view(runner.run_once())
@@ -313,6 +319,9 @@ def run_ingest(ctx: Context) -> None:
     finally:
         state.close()
 
+    if held:
+        summary["held"], summary["held_files"] = len(held), sorted(held)[:FILES_SHOWN]
+        summary["held_by"] = sorted(set(_claimer(holder[0]) for holder in held.values()))
     if not summary.get("objects") and not summary.get("failed"):
         listed = matched = 0
         try:
@@ -332,6 +341,22 @@ def run_ingest(ctx: Context) -> None:
         raise CliError("%d file%s could not be read to the end. Run the command again to "
                        "retry; --debug shows why."
                        % (summary["failed"], "" if summary["failed"] == 1 else "s"))
+
+
+#: How many file names a sentence or a `--json` answer lists.
+FILES_SHOWN = 20
+
+
+def _names(names: List[str]) -> str:
+    shown = ", ".join(names[:FILES_SHOWN])
+    more = len(names) - FILES_SHOWN
+    return shown + (" and %d more" % more if more > 0 else "")
+
+
+def _claimer(owner: str) -> str:
+    """`process 4711 on host` for the owner text of a claim."""
+    parts = str(owner).rsplit(":", 2)
+    return "process %s on %s" % (parts[1], parts[0]) if len(parts) == 3 else str(owner)
 
 
 def _index_uid(engine: Any, name: str) -> Optional[str]:
@@ -389,11 +414,25 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
         lines.append("Nothing was ingested: none of the %d files under %s has a name this "
                      "source type expects. Pass --all-files to ingest them anyway."
                      % (summary["files_seen"], summary["path"]))
-    elif summary.get("files_seen"):
+    elif summary.get("files_seen") and not summary.get("held"):
         lines.append("Nothing new: the %d matching files under %s were ingested before."
+                     % (summary["files_matching"], summary["path"]))
+    elif summary.get("files_seen"):
+        # Some of them were not: none is said to have been ingested.
+        lines.append("Nothing was ingested from the %d matching files under %s."
                      % (summary["files_matching"], summary["path"]))
     else:
         lines.append("Nothing was ingested: no file was found under %s." % summary["path"])
+    if summary.get("held"):
+        count = summary["held"]
+        lines.append("%d file%s left to another `trailgrep ingest` that is reading %s now "
+                     "(%s): %s. If that run has died, a later run reads %s once the "
+                     "claim is TRAILGREP_INGEST_CLAIM_SECONDS old (15 minutes unless set)."
+                     % (count, " was" if count == 1 else "s were",
+                        "it" if count == 1 else "them", ", ".join(summary["held_by"]),
+                        _names(summary["held_files"]) if count <= FILES_SHOWN else
+                        _names(summary["held_files"] + [""] * (count - FILES_SHOWN)),
+                        "it" if count == 1 else "them"))
     for name, label in (("bad_records", "records could not be parsed and were skipped"),
                         ("rejected", "events were refused by the search engine")):
         if summary.get(name):
