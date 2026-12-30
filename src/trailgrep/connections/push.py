@@ -299,8 +299,12 @@ class Receivers(object):
         store: Any = None
         try:
             # A buffer of its own: when the store refuses the write nothing stays
-            # behind, so the sender's retry cannot double the events.
-            store = Written(svc.clients.system_store())
+            # behind, so the sender's retry cannot double the events. Each object is
+            # announced before it is written, and is on its way until it is on the
+            # list: an object that a killed process leaves behind is then known as
+            # one nobody was told of, and is not indexed (`unlisted.look`).
+            store = Written(svc.clients.system_store(),
+                            lambda key: svc.state.arriving(connection.id, key, svc.now()))
             buffer = PushBuffer(store, collect_prefix(collect.id),
                                 source_type, max_bytes=MAX_BYTES, max_age=NEVER,
                                 clock=svc.now)
@@ -313,6 +317,8 @@ class Receivers(object):
             # None of its buffer files is on the list (`add_pending` takes all or
             # none), and none is left for a backfill to read as events that came.
             left = store.remove() if store is not None else []
+            if store is not None:
+                self._given_up(connection.id, store.announced, left)
             svc.app.log("connections: push to %s could not be stored: %s: %s%s"
                         % (connection.id, type(err).__name__, err,
                            ". %d buffer file(s) of it could not be removed and are not "
@@ -355,6 +361,21 @@ class Receivers(object):
             svc.app.log("connections: collected usage for %s was not recorded: %s: %s"
                         % (connection.id, type(err).__name__, err))
         return len(kept)
+
+    def _given_up(self, connection_id: str, announced: List[str], left: List[str]) -> None:
+        """After a request was refused: none of its buffer files is on its way to the
+        list any more. A file that could not be removed stays written down, as given
+        up, so that it is not taken for a file whose place on the list was lost
+        (`unlisted.look`). Never raises: when the state cannot be written to, the
+        files stay written down as on their way, which keeps them out of the index
+        as well."""
+        try:
+            if left:
+                self.svc.state.withdraw(connection_id, left)
+            self.svc.state.forget_arriving(
+                connection_id, [key for key in announced if key not in left])
+        except Exception:  # noqa: BLE001 - the answer is the refusal all the same
+            pass
 
     #: The same, for another front door (`trailgrep.intake`): hand over the records of one
     #: request of an authorized connection, already decoded, and they are stored like a

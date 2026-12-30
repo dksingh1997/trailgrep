@@ -54,7 +54,7 @@ from trailgrep.ingest import (DONE, FAILED, PARTIAL, FileRecord, IngestRunner, P
 from trailgrep.ingest.push import MAX_BYTES, NotWritable, encode_event
 from trailgrep.objstore import LocalStore
 
-from . import cloudstorage, delay, quality
+from . import cloudstorage, delay, quality, unlisted
 from . import rejects as rejected
 from .checks import scrub
 from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
@@ -218,6 +218,11 @@ class Worker(object):
         self._lives: Dict[str, Live] = {}
         self._buffers: Dict[str, RecordingBuffer] = {}
         self._guard = threading.Lock()
+        #: Connection id to when this process last looked through the folder of a push
+        #: connection to its end (`unlisted.look`).
+        self.looked: Dict[str, float] = {}
+        #: True once this process saw that no restore waits for the buffer files.
+        self.restore_over = False
 
     # -- per-connection objects ----------------------------------------------------------
 
@@ -1306,9 +1311,22 @@ class Worker(object):
         if held is not None and len(held):
             with held.lock:
                 held.flush()
-        keys = self.svc.state.pending(record.id, PENDING_PER_RUN)
+        state_ = self.svc.state
+        if unlisted.restoring(self.svc, record):
+            # The database was put back from a backup. Before anything is indexed on
+            # its word, the folder is looked through: what the index holds already is
+            # written down, and what no list names is put on the list.
+            unlisted.look(self, record, live, now)
+            if unlisted.restoring(self.svc, record):
+                return  # a long folder: the look goes on in the next run
+        keys = state_.pending(record.id, PENDING_PER_RUN)
         if keys:
             self._ingest(record.id, live, keys, now)
+        if unlisted.due(self, record, now) and unlisted.look(self, record, live, now):
+            # Buffer files that no list named are on the list now.
+            keys = state_.pending(record.id, PENDING_PER_RUN)
+            if keys:
+                self._ingest(record.id, live, keys, now)
 
     def _run_stream(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                     stage: List[str]) -> None:

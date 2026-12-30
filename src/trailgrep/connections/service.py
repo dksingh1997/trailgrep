@@ -38,7 +38,7 @@ from trailgrep.ingest import MemoryFileState, SqliteFileState
 from trailgrep.streams.state import MemoryStreamState, SqliteStreamState
 
 from . import backfill as backfills
-from . import landed, lifecycle, manager, monitor, resources, scheduled, workbench
+from . import landed, lifecycle, manager, monitor, resources, scheduled, unlisted, workbench
 from .catalog import build_catalog
 from .clients import Clients
 from .drafts import read_draft
@@ -496,6 +496,9 @@ class ConnectionsService(object):
         for gone in [key for key in list(self.worker._lives) if key not in seen]:
             self.worker.forget(gone)
         ran_backfills = self._run_backfills(threaded)
+        # After a restore: say so once every push connection has looked through its
+        # buffer files (`trailgrep.server.restored`, the part `buffers`).
+        unlisted.settle_safely(self)
         changes = 0
         if now >= self._next_monitor:
             self._next_monitor = now + MONITOR_SECONDS

@@ -381,6 +381,13 @@ What to expect afterwards:
   twice. To avoid it, back up often, or accept duplicates for that span.
   See [Replay and exactly-once behavior](../ingestion/replay.md).
 - API pull collectors resume from the cursor in the backup and fetch that span again.
+- Events that a push receiver accepted after the backup are in buffer files that the
+  restored `connections.db` does not name. Each push connection looks through its
+  folder at its first run, before it indexes anything, and asks the index about every
+  file the restored database does not call done. What the index holds is not indexed
+  again, and the rest is indexed. The part `buffers` of the restore note stays open
+  until every push connection that is not paused has done so. See
+  [Landed objects](../ingestion/landed-objects.md).
 - The stored counts of streaming rules are used only when the backup was written at most
   30 minutes before the server starts. From an older backup they are discarded, and each
   streaming rule starts empty and is evaluated by a query against the index until its

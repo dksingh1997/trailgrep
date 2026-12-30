@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from trailgrep.sqlitefile import wal_mode
 
@@ -115,6 +115,17 @@ class MemoryFileState(object):
         with self._lock:
             return [record for (rule, name, _etag), record in self._rows.items()
                     if rule == rule_id and name == key]
+
+    def versions_of(self, rule_id: str, keys: Iterable[str]) -> Dict[str, List[FileRecord]]:
+        """The records of several objects, each under every etag it was seen with: key
+        to records. An object without a record is not in the answer."""
+        wanted = set(keys)
+        found: Dict[str, List[FileRecord]] = {}
+        with self._lock:
+            for (rule, name, _etag), record in self._rows.items():
+                if rule == rule_id and name in wanted:
+                    found.setdefault(name, []).append(record)
+        return found
 
     def __len__(self) -> int:
         return len(self._rows)
@@ -223,6 +234,22 @@ class SqliteFileState(object):
         return [FileRecord(*row[:-1],
                            pending=json.loads(row[-1]) if row[-1] is not None else None)
                 for row in rows]
+
+    def versions_of(self, rule_id: str, keys: Iterable[str]) -> Dict[str, List[FileRecord]]:
+        """The records of several objects, each under every etag it was seen with: key
+        to records. An object without a record is not in the answer."""
+        names = list(keys)
+        found: Dict[str, List[FileRecord]] = {}
+        for start in range(0, len(names), 500):
+            part = names[start:start + 500]
+            query = "SELECT %s FROM %s WHERE rule_id = ? AND key IN (%s)" % (
+                ", ".join(_COLUMNS), self._table, ",".join("?" * len(part)))
+            with self._lock:
+                rows = self._db.execute(query, [rule_id] + part).fetchall()
+            for row in rows:
+                found.setdefault(row[1], []).append(FileRecord(
+                    *row[:-1], pending=json.loads(row[-1]) if row[-1] is not None else None))
+        return found
 
     @staticmethod
     def _values(record: FileRecord) -> Tuple[Any, ...]:
