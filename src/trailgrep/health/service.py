@@ -28,7 +28,8 @@ from typing import Any, Deque, Dict, List, Mapping, Optional
 
 from trailgrep.store import timestamp
 
-from .checks import CHECKS, STATUS_WORDS, plural, run_check, worst
+from .checks import (CHECKS, STATUS_WORDS, plural, rules_for, rules_in_brief, rules_unnamed,
+                     run_check, worst)
 from .platform import PlatformMonitor
 
 __all__ = ["NAME", "TICK_SECONDS", "HealthService", "create"]
@@ -60,6 +61,21 @@ WATCHDOG_DOWN = "the platform watchdog is not running"
 WATCHDOG_FIX = ("The server asks for the watchdog's thread again by itself. If this stays, "
                 "the system gives the server no thread: check its limits on threads and "
                 "memory, then restart the server.")
+#: Kinds that are about one index: they name it and say something of its events (how
+#: many a deletion left). Beside the permission, such an item is for a caller whose data
+#: scope shows them the whole index. The lifecycle service says which index in `index`;
+#: it is kept under `_INDEX` and is not a part of the answer.
+INDEX_KINDS = ("deletion_stuck",)
+_INDEX = "_index"
+#: The rules part counts alerts: how many rules never fired, how many are noisy. The
+#: reading all callers share counts every alert, so a caller whose data scope is limited
+#: is not shown it: the part in full is made for them from the alerts they may see, and
+#: where it is shown in brief its words leave those counts out. A change of level of the
+#: part keeps those words under `_LIMITED`, which is not a part of the answer.
+#: The rows of the part name the rules and quote their errors, which is what the rule
+#: list shows: a caller without `rules:read` is given the part without rows, and without
+#: the fix that names a rule (`rules_unnamed`).
+_LIMITED = "_limited"
 
 
 def _stamp(now: float) -> str:
@@ -172,10 +188,13 @@ class HealthService(object):
         self._since[ident] = _stamp(now)
         if before is None and level in ("ok", "unknown"):
             return  # the first reading of a healthy part is not news
-        self._history.append({
+        entry = {
             "id": ident, "name": result.get("name"), "at": _stamp(now), "level": level,
             "status": STATUS_WORDS[level], "previous": before,
-            "summary": result.get("summary")})
+            "summary": result.get("summary")}
+        if ident == "rules":
+            entry[_LIMITED] = rules_in_brief(result).get("summary")
+        self._history.append(entry)
 
     @staticmethod
     def _summarise(found: Mapping[str, Dict[str, Any]], now: float) -> Dict[str, Any]:
@@ -245,16 +264,27 @@ class HealthService(object):
     def _brief(check: Mapping[str, Any]) -> Dict[str, Any]:
         return {key: check.get(key) for key in _BRIEF_KEYS}
 
-    def overall(self, refresh: bool = False) -> Dict[str, Any]:
-        """The whole system: status, the reason in words, and each part in brief."""
+    def overall(self, refresh: bool = False, request: Any = None) -> Dict[str, Any]:
+        """The whole system: status, the reason in words, and each part in brief. With a
+        `request`, the lifecycle items are the ones its caller may see, and the rules
+        part says nothing counted from alerts to a caller whose data scope is limited,
+        and names no rule to a caller who may not read rules."""
         self._fresh(refresh)
+        named = self._names_rules(request)
+        limited = self._counted(request) is not None
         with self._lock:
             out = self._watched(float(self.app.now()))
-            out["components"] = [self._brief(self._checks[ident]) for ident, _ in CHECKS]
-            out["history"] = self.history(limit=50)
+            rules = self._checks.get("rules") or {}
+            shown = rules if named and not limited else \
+                rules_in_brief(rules) if named else rules_unnamed(rules)
+            out["components"] = [self._brief(shown if ident == "rules"
+                                             else self._checks[ident]) for ident, _ in CHECKS]
+            if not named and out.get("fix") and out.get("fix") == rules.get("fix"):
+                out["fix"] = shown.get("fix")    # the fix of the whole was that of a rule
+            out["history"] = self.history(limit=50, request=request)
             out["platform"] = self.platform.status()
             out["processes"] = self.processes()
-            out["lifecycle"] = {"items": self.lifecycle_items(refresh=refresh)}
+            out["lifecycle"] = {"items": self.lifecycle_items(request, refresh=refresh)}
             return out
 
     def lifecycle_items(self, request: Any = None, refresh: bool = False
@@ -264,18 +294,36 @@ class HealthService(object):
         is in the shape of `attention`. Empty when that service is not there, has no
         `health_items`, or fails; a failure is logged and health still answers.
 
-        With a `request`, only what its caller may see. Like the checks, a reading is
-        kept for `max_age` seconds."""
+        With a `request`, only what its caller may see: by their permissions, and an
+        item about one index (`INDEX_KINDS`) only when their data scope shows them the
+        whole index. Like the checks, a reading is kept for `max_age` seconds."""
         now = float(self.app.now())
         with self._lock:
             held = self._lifecycle
             if refresh or held is None or not 0 <= now - held[0] < self.max_age:
                 held = self._lifecycle = (now, self._read_lifecycle())
             items = [dict(item) for item in held[1]]
-        if request is None:
-            return items
-        return [item for item in items if self._may(
-            request, "health:read", *LIFECYCLE_PERMISSIONS.get(item.get("kind"), ()))]
+        if request is not None:
+            items = [item for item in items if self._may(
+                request, "health:read", *LIFECYCLE_PERMISSIONS.get(item.get("kind"), ()))
+                and self._reads(request, item)]
+        for item in items:
+            item.pop(_INDEX, None)
+        return items
+
+    @staticmethod
+    def _reads(request: Any, item: Mapping[str, Any]) -> bool:
+        """False for an item about one index when the caller's data scope hides a part
+        of that index: rows, fields or all of it. An item that does not say which index
+        it is about is for a caller whose scope is not limited."""
+        if item.get("kind") not in INDEX_KINDS:
+            return True
+        from trailgrep.server.visibility import Visibility
+        view = Visibility.of(request)
+        index = item.get(_INDEX)
+        if isinstance(index, str) and index:
+            return view.every_event(index, whole=True)
+        return bool(view.unrestricted)
 
     def _read_lifecycle(self) -> List[Dict[str, Any]]:
         services = getattr(self.app, "services", None)
@@ -296,6 +344,8 @@ class HealthService(object):
             if isinstance(item, Mapping) and item.get("kind") and item.get("title"):
                 shown = {key: item.get(key) for key in _ITEM_KEYS}
                 shown["count"] = shown["count"] if isinstance(shown["count"], int) else 1
+                if shown["kind"] in INDEX_KINDS:
+                    shown[_INDEX] = item.get("index")
                 items.append(shown)
         return items
 
@@ -323,15 +373,22 @@ class HealthService(object):
         return {"count": count, "role": role, "per_process": list(PER_PROCESS),
                 "note": note, "items": rows}
 
-    def check(self, ident: str, refresh: bool = False) -> Optional[Dict[str, Any]]:
+    def check(self, ident: str, refresh: bool = False,
+              request: Any = None) -> Optional[Dict[str, Any]]:
         """One part in full, or None when there is no such part. The engine reading
-        carries the ingest lag with it."""
+        carries the ingest lag with it. With a `request`, the rules part counts only
+        the alerts its caller may see, and has no rows for a caller who may not read
+        rules."""
         self._fresh(refresh)
+        named = ident != "rules" or self._names_rules(request)
+        mine = self._rules_for(request) if ident == "rules" and named else None
         with self._lock:
             found = self._checks.get(ident)
             if found is None:
                 return None
-            out = dict(found)
+            out = dict(found) if named else rules_unnamed(found)
+            if mine is not None:
+                out = dict(mine, since=found.get("since"))
             out.pop("headline", None)
             if ident == "engine":
                 ingest = self._checks.get("ingest") or {}
@@ -347,14 +404,60 @@ class HealthService(object):
                 elif out["level"] == "ok" and ingest.get("level") == "ok":
                     out["summary"] = "%s; %s" % (out["summary"], ingest.get("summary"))
                     out["detail"] = out["summary"]
-            out["history"] = self.history(ident, limit=20)
+            out["history"] = self.history(ident, limit=20, request=request)
             return out
 
-    def history(self, ident: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
-        """Changes of level, newest first: when a problem started and when it ended."""
+    @classmethod
+    def _names_rules(cls, request: Any) -> bool:
+        """False for a caller who may not read rules (`rules:read`): the rule list is
+        refused to them, so no health answer names a rule to them. True when nobody
+        asks."""
+        return request is None or cls._may(request, "rules:read")
+
+    @staticmethod
+    def _counted(request: Any) -> Any:
+        """What a count of alerts made for the caller of `request` counts: None when
+        their data scope is not limited, and when nobody asks (every alert, as in the
+        reading all callers share), else `Visibility.alert`, which gives an alert only
+        when they may see it."""
+        if request is None:
+            return None
+        from trailgrep.server.visibility import Visibility
+        view = Visibility.of(request)
+        return None if view.unrestricted else view.alert
+
+    def _rules_for(self, request: Any) -> Optional[Dict[str, Any]]:
+        """The rules part made for the caller of `request` alone, or None when the
+        reading all callers share is theirs to see: their data scope is not limited, or
+        that reading has no rows and so says nothing of alerts (no rule runs, the
+        detect service is not there, the check did not finish). Every alert of the last
+        days is read for it, as for `GET /v1/rules/health`, so no lock is held."""
+        visible = self._counted(request)
+        if visible is None:
+            return None
+        with self._lock:
+            shared = self._checks.get("rules") or {}
+        if not shared.get("items"):
+            return None
+        now = float(self.app.now())
+        mine = rules_for(self.app, now, visible)
+        mine["checked_at"] = _stamp(now)
+        return mine
+
+    def history(self, ident: Optional[str] = None, limit: int = 50,
+                request: Any = None) -> List[Dict[str, Any]]:
+        """Changes of level, newest first: when a problem started and when it ended.
+        With a `request` whose caller has a limited data scope, a change of the rules
+        part is told without what was counted from alerts. So it is to a caller who may
+        not read rules."""
+        limited = self._counted(request) is not None or not self._names_rules(request)
         with self._lock:
             found = [dict(entry) for entry in reversed(self._history)
                      if ident is None or entry["id"] == ident]
+        for entry in found:
+            brief = entry.pop(_LIMITED, None)
+            if limited and brief is not None:
+                entry["summary"] = brief
         return found[:max(0, int(limit))]
 
     # -- the Home page ------------------------------------------------------------------
@@ -387,7 +490,7 @@ class HealthService(object):
                     "healthy": int(counts.get("healthy", 0)) + int(counts.get("idle", 0)),
                     "failing": int(counts.get("failing", 0)) + int(counts.get("degraded", 0))}
         if name == "rules":
-            found = self.check("rules") or {}
+            found = self.check("rules", request=request) or {}
             if found.get("level") == "unknown":
                 return None
             counts = found.get("counts") or {}

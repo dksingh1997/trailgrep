@@ -234,6 +234,20 @@ the ports goes by what the one that does last reported, as
 
 One item for each rule that runs. See [Rule health](../detections/rule-health.md).
 
+What an item says of alerts (`alerts`, `alerts_per_day`, `false_positive_share`,
+`noisy`, `last_fired_at`, `never_fired`) is counted over the alerts the caller may
+see. For a caller whose [data scope](../admin/data-scope.md) is limited the check is
+made again from those alerts when they ask, and a rule whose alerts are all hidden
+from them reads as one that never fired. In `GET /v1/health` and in the history the
+summary of this check then says how many rules run, fail, are slow, muted or waiting,
+and not how many never fired or are noisy.
+
+The items name the rules and quote their errors, as the rule list does. A caller
+without `rules:read` (the built-in role `ingest`, for one) is told the state of the
+check and how many rules run, fail and are slow, in `GET /v1/health/rules` and in
+`GET /v1/health`. They get no items, and where the thing to do would name a rule it
+says that someone who reads rules sees which.
+
 A rule that alerts on a combination it has not seen before keeps what it has seen, at
 most 50,000 combinations for each rule. Its item says how much that is under `seen`
 (`entries` of `cap`), and `notes` holds a sentence when the rule no longer knows all
@@ -377,6 +391,10 @@ budget of 1 GB and 1.5 GB ingested, the answer held:
 | `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
 | `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
 | `restore_unsettled` | The data directory was restored from a backup, and a part of the server has not yet compared the restored state with what happened since. `detail` names the backup and the open parts, `count` is how many are open. See "The note a restore leaves" in [Backup and restore](backup-and-restore.md) | nobody |
+
+A `deletion_stuck` item names its index and says how many events are left, so beside
+the permission it is listed, here and on Home, only for a caller whose
+[data scope](../admin/data-scope.md) reads that whole index.
 
 The same items are on Home under "needs attention". They do not change the status of
 the health answer: with the budget used up and everything else in order, the status

@@ -84,10 +84,18 @@ def release_hold(app: Any, request: Any) -> Any:
 def list_deletions(app: Any, request: Any) -> Any:
     """The deletions of the index, newest first: `pending` while the search engine has
     not removed the events (they are hidden from every query meanwhile), then
-    `applied`."""
+    `applied`. A deletion carries its filter and how many events of the whole index it
+    matched, so the list is for a caller who reads the whole index: one whose roles
+    hide rows or fields of it is refused, as for a deletion of their own."""
+    from trailgrep.server.visibility import Visibility
     api = service.get(app)
     name = request.params["name"]
     public = api.indexes.get(request, name)["name"]   # 403 or 404 as for the index itself
+    if not Visibility.of(request).every_event(public, whole=True):
+        raise ApiError.forbidden(
+            "Your role shows you only a part of the index %s (a restriction filter or "
+            "masked fields), so the deletions made in it are not listed for you. Ask "
+            "someone whose role reads the whole index." % public, index=public)
     return lifecycle(app).deletions.list(public)
 
 
