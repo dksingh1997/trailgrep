@@ -518,7 +518,7 @@ HTTP/1.1 200 OK
 | `ran_at` | When it last ran |
 | `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one. Runs at the same moment, from two tabs or through two servers, are each counted |
 | `matched` | How many events matched. `null` for exports and jobs, and for a run that stopped before it had counted them all |
-| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept |
+| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. A query that ends in `head N` and returned its N events under a `limit` of N or more is whole: `more` is `false`. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept |
 | `total_ms` | Milliseconds taken. `null` for exports and jobs |
 | `source` | `api`, `app` (the web app) or `mcp` (an AI agent) |
 | `how` | `query`, `export` or `job` |
@@ -582,7 +582,7 @@ The headers say whether the file is cut, before the first byte is sent:
 | `X-Trailgrep-More` | `false` when the file holds every row that matches. `true` when rows are missing: the row cap, the most events one query returns, or the scan limit was reached. `unknown` when the server cannot tell before it has read every page |
 | `X-Trailgrep-Note` | A sentence that says what was cut and what to do. Absent when `X-Trailgrep-More` is `false` |
 | `X-Trailgrep-Row-Cap` | The most rows any export holds |
-| `X-Trailgrep-Partial` | `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. Absent otherwise. The SDK raises `incomplete_result` for such a file |
+| `X-Trailgrep-Partial` | `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. Absent otherwise. The SDK raises `incomplete_result` for such a file, and the app says after the download that the file is made from a part of the events that match |
 
 What to know before you rely on an export:
 
@@ -599,7 +599,10 @@ What to know before you rely on an export:
   headers did not say that the query stopped early, the server ends the transfer
   without finishing it. Your HTTP client then reports an error and does not take half a
   file for a whole one: `curl` exits with an error (status 18), and `trailgrep export`
-  and the SDK keep nothing. The server's log says why. Two things do that:
+  and the SDK keep nothing. The server's log says why. An error of the operating
+  system while a later page is read (too many open files, a disk or network error)
+  ends the transfer the same way, on HTTP/1.0 and on HTTP/1.1. Two things in the query
+  do that:
     - A page stopped at the scan limit. Send a larger `max_scan`, narrow the time range
       or add a filter.
     - More matching events share one second than one query returns, and the server
@@ -610,8 +613,11 @@ What to know before you rely on an export:
       match. Naming one index (`_index=name`) is enough when only your roles differ
       between the indexes.
 - **Spreadsheet formulas.** In CSV, text that a spreadsheet would run as a formula (it
-  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. Set
-  `raw_cells` to `true` when a program reads the file and not a spreadsheet.
+  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. The
+  heading row is treated the same way as every other row: a field name is whatever the
+  sender of an event wrote, so a heading can hold a formula as a value can. Set
+  `raw_cells` to `true` when a program reads the file and not a spreadsheet; then
+  headings and values are written as they are.
 - **Several values in one cell.** In CSV, a field with several values is written as a
   JSON list.
 - **Errors come first.** The first page is read before the download starts, so a query
@@ -825,7 +831,7 @@ What to know before you rely on jobs:
 |---|---|
 | `POST /v1/query/histogram` | Counts over time for the filter of a query, for the bar chart above the results. `buckets` is the number of bars to aim for: 60 by default, at most 500. Without `start`, the range is the last 24 hours. With `"start": "all"`, the chart begins at the first matching event. `span_seconds` sets the size of a bucket outright. `more` is `true` when the scan limit stopped the query and the counts are too low |
 | `POST /v1/query/suggest` | Completions for the text before `cursor`: fields, values, stages, functions. 20 by default |
-| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields |
+| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields. The events shown after the event are the ones that follow it, also when the window after it holds more events than one query may read: `truncated` is then `true`, and the far end of the window is what is left out. When so many events follow within the first second that they cannot be read in order, none is shown after the event and `after_problem` says so in a sentence; choose a field to narrow them |
 | `GET /v1/indexes/{name}/fields` | The fields of an index with their type, how often they are present and their most common values, from a sample of the newest 1,000 events |
 
 The histogram of one address over the example day, in buckets of six hours:

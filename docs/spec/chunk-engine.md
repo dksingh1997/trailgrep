@@ -108,6 +108,7 @@ reached by trimming postings: the index has to be a different shape.
                                                (in a bucket, 25 bytes that say "deleted" after a deletion)
                     <time>-<random>.tgs        one segment, never changed after it is written
                     added.<segment>.<size>.<identity>   the receipt of a segment of new events
+                    voided.<identity>          the names of the void receipts that were put away
                     commit.<number>-<identity> which segments are part of the index (section 4.8)
                     footers.<n>-<crc32>.tgf    in a bucket only: a copy of the footers of the segments
 
@@ -380,7 +381,11 @@ events as before.
   the index was deleted meanwhile, or deleted and created again, the call removes
   its segments and fails with status 409: "the events of this call are not in it.
   Send them again." The look is tried three times; when the store does not answer,
-  the call does not fail for it, because the events are stored. A deletion of
+  the call does not fail for it, because the events are stored. The call removes
+  no segment that a stored commit record names or says is removed
+  (`IndexFolder.discard`). When it could not take back what it wrote, it fails with
+  status 503 and says that it does not know (`EngineError.unknown`), and `resolve`
+  is asked before the events are sent again. A deletion of
   events and a change of the retention period check the identity with the lock
   held: one that waited while the index was deleted and created again fails with
   status 409 and changes nothing in the new index. A deletion of the index that
@@ -462,7 +467,8 @@ events as before.
 With an address such as `s3://bucket/prefix`, `gs://bucket/prefix` or
 `az://container/prefix` the index is in a bucket (`remote.py`). The objects are the files
 of the folder under the same names: `<prefix>/<index>/index.json`,
-`<prefix>/<index>/<segment>.tgs`, `<prefix>/<index>/added.<segment>.<size>.<identity>`
+`<prefix>/<index>/<segment>.tgs`, `<prefix>/<index>/added.<segment>.<size>.<identity>`,
+`<prefix>/<index>/voided.<identity>`
 and `<prefix>/<index>/commit.<number>-<identity>`. A folder copied
 into a bucket is an index there, and a bucket copied to a disk is a folder index. The
 copy has to hold the commit record: an index that goes by records and has none is not
@@ -721,7 +727,15 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   its events are not part of the index, and the receipt that arrives late is
   refused. When the record cannot be read, or neither request got an answer, the
   call fails and says that it does not know (`EngineError.unknown`, below). A void
-  receipt is removed once it is an hour old. Before 26 Dec 2026 a void receipt that
+  receipt is the proof of the cancellation and is never dropped. One that is older
+  than a segment without a receipt is kept (`store.VOID_SECONDS`), and whose segment
+  is gone, is put away: its name is added to `voided.<identity>`, lines of names that
+  are only ever added to, and the receipt is removed after that
+  (`IndexFolder._put_away`, `IndexBucket._recorded`). `acknowledged` asks the
+  receipt first and that record second, so the answer has no age at which it
+  changes. A name is 54 bytes, 61 at most; no look at the index reads the record.
+  Until 30 Dec 2026 the void receipt was removed after seven days and whoever asked
+  later was told that it cannot be told. Before 26 Dec 2026 a void receipt that
   was stored always meant that the call had failed: a caller that sent the events
   again, as the error told it to, had them twice when a merge had taken the receipt
   in between.
@@ -753,7 +767,9 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   operation is done. When nothing is there, the operation fails with "it cannot be
   told whether the commit record NAME of the index NAME was stored (...). Run the
   operation again." What the writer wrote stays, because the record may still arrive
-  and name it.
+  and name it. A store that cannot make the conditional write is treated the same
+  way: its plain write of the record used to fail the operation without that look,
+  and the writer then removed a merge whose record was stored or arrived later.
 - **Segments of new events.** The next record names them: at the next merge, deletion
   or retention run, at `ChunkEngine.compact`, or when an `ingest` call finds the lock
   free and the oldest such segment is old enough (`IndexFolder.seal`). How old is

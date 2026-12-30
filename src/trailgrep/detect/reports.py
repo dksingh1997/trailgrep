@@ -2,6 +2,7 @@
 
     coverage(rules, source_types=None)       # for the matrix view, with gaps
     noise_report(store, rules, start, end)   # alerts per rule and false-positive rate
+    noise_report(store, rules, start, end, visible=view.alert)   # as one caller sees them
 
 **Coverage** reads the rules' own tags: `attack.<tactic>` and `attack.tNNNN[.NNN]`
 (docs/spec/detections.md, section 1). A technique is placed under each tactic its rule
@@ -10,12 +11,15 @@ ATT&CK data is shipped, so a technique's name and its tactics are whatever the r
 A technique counts as covered when at least one **active** rule has it.
 
 **Noise** counts, per rule, the alerts opened in a time range, how they were judged and
-what share of the judged ones were false positives.
+what share of the judged ones were false positives. An alert is made from events, so a
+count of alerts is a count of something a data scope may hide: for a caller whose scope
+is limited the report counts only the alerts and suppressed detections that caller may
+see (`visible`), and so never says more than the alert list does.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from .alerting import iso
 from .rules import TACTICS, Rule
@@ -180,8 +184,15 @@ def coverage(rules: Iterable[Rule], source_types: Optional[Sequence[str]] = None
 
 def noise_report(store: Any, rules: Optional[Iterable[Rule]] = None,
                  start: Optional[float] = None, end: Optional[float] = None,
-                 limit: int = 100) -> Dict[str, Any]:
+                 limit: int = 100,
+                 visible: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None
+                 ) -> Dict[str, Any]:
     """Alerts per rule over `[start, end)`, noisiest first, with how they were judged.
+
+    visible: for a caller with a limited data scope, `Visibility.alert`: it gives an
+    alert (or a detection) as that caller may see it, or None. Only what it gives is
+    counted, and a group is counted by the values the caller is shown. None counts
+    every alert: the system, or a caller who is not limited.
 
     `false_positive_rate` is false positives over judged alerts (those with a verdict);
     it is None while nothing was judged. `noisy` marks a rule that raises more than
@@ -208,6 +219,10 @@ def noise_report(store: Any, rules: Optional[Iterable[Rule]] = None,
         return found
 
     for alert in alerts:
+        if visible is not None:
+            alert = visible(alert)
+            if alert is None:
+                continue            # outside the caller's data scope: not counted
         entry = row(str(alert.get("rule_id")), alert.get("rule_name"), alert.get("severity"))
         entry["alerts"] += 1
         status = alert.get("status")
@@ -223,6 +238,8 @@ def noise_report(store: Any, rules: Optional[Iterable[Rule]] = None,
     except Exception:  # noqa: BLE001 - the suppressed count is extra; the report still stands
         quiet = []
     for detection in quiet:
+        if visible is not None and visible(detection) is None:
+            continue
         if detection.get("status") == "active":
             row(str(detection.get("rule_id")), detection.get("rule_name"),
                 detection.get("severity"))["suppressed"] += 1

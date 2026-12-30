@@ -34,29 +34,54 @@ export function beforeWindow(entity) {
   return { at: String(at), start: new Date(end - length).toISOString(), end: new Date(end).toISOString() };
 }
 
-// The numbers at the top and the window they were counted over.
+// The server's sentence for a figure that is a lower bound: `partial_notes` holds one
+// under the name of each such field (`events`, `events_7d`, `sources`, `activity`,
+// `first_seen_at`, `alerts`, `cases`, `risk`). "" when the figure is whole.
+export function partialNote(entity, name) {
+  const notes = (entity && entity.partial_notes) || {};
+  return typeof notes[name] === "string" ? notes[name] : "";
+}
+
+function partialNotice(entity, name) {
+  const text = partialNote(entity, name);
+  return text ? notice(text, { tone: "warn" }) : null;
+}
+
+const atLeast = (entity, name, number) => (partialNote(entity, name) ? "At least " : "") + formatNumber(number || 0);
+
+// The numbers at the top and the window they were counted over. A number the server
+// calls a lower bound reads "At least", with the server's reason below; a server that
+// says `partial` and names no field gets the page's own sentence.
 export function summarySection(ctx, entity) {
   const win = entity.window || {};
   const before = beforeWindow(entity);
+  const said = [];
+  for (const name of ["events", "events_7d"]) {
+    const text = partialNote(entity, name);
+    if (text && !said.includes(text)) said.push(text);
+  }
+  const named = Object.keys(entity.partial_notes || {}).length > 0;
+  const firstSeen = partialNote(entity, "first_seen_at");
   const tiles = h(
     "div",
     { class: "entities-tiles" },
-    statTile({ label: "Events in the window", value: formatNumber(entity.events || 0) }),
-    statTile({ label: "Events, last 7 days", value: formatNumber(entity.events_7d || 0) }),
-    entity.alerts === null || entity.alerts === undefined ? null : statTile({ label: "Alerts, last 7 days", value: formatNumber(entity.alerts_7d || 0) }),
+    statTile({ label: "Events in the window", value: atLeast(entity, "events", entity.events) }),
+    statTile({ label: "Events, last 7 days", value: atLeast(entity, "events_7d", entity.events_7d) }),
+    entity.alerts === null || entity.alerts === undefined ? null : statTile({ label: "Alerts, last 7 days", value: atLeast(entity, "alerts", entity.alerts_7d) }),
     statTile({ label: "Sources", value: formatNumber((entity.sources || []).length) }),
   );
   const rows = [
     { key: "Kind", value: ENTITY_KIND_LABELS[entity.kind] || entity.kind },
     { key: "Value", value: entity.value, mono: true, copy: true },
-    { key: "First seen", value: seen(entity.first_seen_at) },
+    { key: "First seen", value: seen(entity.first_seen_at), after: firstSeen ? h("span", { class: "muted small" }, " " + firstSeen) : null },
     { key: "Last seen", value: seen(entity.last_seen_at) },
     { key: "Window", value: win.start ? exactTime(win.start) + " to " + exactTime(win.end) : null },
   ];
   const earlier = before
     ? notice("No activity in this period. Last seen " + exactTime(before.at) + ".", { tone: "info", action: { label: "Show that period", href: ctx.href("/entities/" + entity.kind + "/" + encodeURIComponent(entity.value), { start: before.start, end: before.end }) } })
     : null;
-  return section("Summary", [earlier, tiles, kvList(rows, { columns: 2 }), truthMarks(entity.meta), entity.partial ? notice("The window holds more events than were read, so the counts are a lower bound.", { tone: "warn" }) : null], { class: "entities-summary-card" });
+  const lower = said.length ? notice(said.join(" "), { tone: "warn" }) : entity.partial && !named ? notice("The window holds more events than were read, so the counts are a lower bound.", { tone: "warn" }) : null;
+  return section("Summary", [earlier, tiles, kvList(rows, { columns: 2 }), truthMarks(entity.meta), lower], { class: "entities-summary-card" });
 }
 
 // Events per period, stacked by source, with the same numbers as a table.
@@ -74,11 +99,12 @@ export function activityData(entity) {
 export function activitySection(ctx, entity) {
   const data = activityData(entity);
   if (data.series.length === 0) {
-    return section("Activity", emptyState({ compact: true, title: "No activity in this window", body: "No event names this " + (ENTITY_KIND_LABELS[entity.kind] || "entity").toLowerCase() + " between the dates above.", note: "A wider time range in Search may still find it." }));
+    // Counts that stopped at the scan limit and found nothing are not "no activity".
+    return section("Activity", [partialNotice(entity, "activity"), emptyState({ compact: true, title: "No activity in this window", body: "No event names this " + (ENTITY_KIND_LABELS[entity.kind] || "entity").toLowerCase() + " between the dates above.", note: "A wider time range in Search may still find it." })]);
   }
   const chart = stackedBars({ categories: data.categories, series: data.series, label: "Events naming " + entity.value + " by source", height: 180, integer: true });
   const frame = chartFrame({ title: "Events by source", chart, legend: chart.legendItems(), tableData: chart.tableData() });
-  return section("Activity", frame, { meta: entity.activity_span_seconds >= 86400 ? "Per day, UTC" : null });
+  return section("Activity", [frame, partialNotice(entity, "activity")], { meta: entity.activity_span_seconds >= 86400 ? "Per day, UTC" : null });
 }
 
 export function sourcesSection(ctx, entity) {
@@ -90,7 +116,7 @@ export function sourcesSection(ctx, entity) {
     { key: "first_seen_at", label: "First seen", width: 170, render: (row) => timeAgo(row.first_seen_at, { exact: true }) },
     { key: "last_seen_at", label: "Last seen", width: 170, render: (row) => timeAgo(row.last_seen_at, { exact: true }) },
   ];
-  return section("Sources", table({ columns, rows: sources, label: "Sources that name " + entity.value }), { meta: plural(sources.length, "source", "sources") });
+  return section("Sources", [table({ columns, rows: sources, label: "Sources that name " + entity.value }), partialNotice(entity, "sources")], { meta: plural(sources.length, "source", "sources") });
 }
 
 // One row of the timeline: when, where from, what happened, who else was involved.
@@ -132,8 +158,10 @@ function hiddenNote(what, permission) {
 export function alertsSection(ctx, entity) {
   if (entity.alerts === null || entity.alerts === undefined) return section("Related alerts", hiddenNote("alerts", "alerts:read"));
   const alerts = entity.alerts;
+  // Only the newest alerts were looked through: older ones are not listed or counted.
+  const cut = partialNotice(entity, "alerts");
   if (alerts.length === 0) {
-    return section("Related alerts", emptyState({ compact: true, title: "No alert names it", body: "Alerts whose grouped values or events include this entity appear here.", action: { label: "Open the alert queue", href: ctx.href("/alerts") } }));
+    return section("Related alerts", [cut, emptyState({ compact: true, title: cut ? "No alert that was looked through names it" : "No alert names it", body: "Alerts whose grouped values or events include this entity appear here.", action: { label: "Open the alert queue", href: ctx.href("/alerts") } })]);
   }
   const list = h(
     "ul",
@@ -150,21 +178,23 @@ export function alertsSection(ctx, entity) {
       ),
     ),
   );
-  return section("Related alerts", list, { meta: plural(alerts.length, "alert", "alerts") });
+  return section("Related alerts", [cut, list], { meta: (cut ? "At least " : "") + plural(alerts.length, "alert", "alerts") });
 }
 
 export function casesSection(ctx, entity) {
   if (entity.cases === null || entity.cases === undefined) return section("Related cases", hiddenNote("cases", "cases:read"));
   const cases = entity.cases;
+  // Only the newest cases were looked through: older ones are not listed.
+  const cut = partialNotice(entity, "cases");
   if (cases.length === 0) {
-    return section("Related cases", emptyState({ compact: true, title: "No case involves it", body: "A case is listed when one of its alerts or pinned events names this entity.", action: { label: "Open cases", href: ctx.href("/alerts/cases") } }));
+    return section("Related cases", [cut, emptyState({ compact: true, title: cut ? "No case that was looked through involves it" : "No case involves it", body: "A case is listed when one of its alerts or pinned events names this entity.", action: { label: "Open cases", href: ctx.href("/alerts/cases") } })]);
   }
   const list = h(
     "ul",
     { class: "entities-links" },
     cases.map((c) => h("li", null, severityPill(c.severity), h("a", { class: "entities-link-title", href: ctx.href("/alerts/cases/" + encodeURIComponent(c.id)) }, c.title || c.id), caseStatus(c.status), c.reason ? h("span", { class: "muted" }, c.reason) : null)),
   );
-  return section("Related cases", list, { meta: plural(cases.length, "case", "cases") });
+  return section("Related cases", [cut, list], { meta: (cut ? "At least " : "") + plural(cases.length, "case", "cases") });
 }
 
 // What the lookup tables say about the value: address scope, GeoIP, threat intelligence.

@@ -72,6 +72,33 @@ def test_more_alerts_around_the_case_than_one_call_reads_is_said():
     assert cases.suggest_alerts(made["id"], scan=602)["partial"] is True
 
 
+def test_alerts_outside_the_window_do_not_count_against_what_one_call_reads():
+    """The window is 2026-12-20T11:00Z to 2026-12-22T11:00Z. The store is asked for a day
+    more on each side, because a time written with an offset can carry another date. The
+    alerts of those two days are not in the window: 300 of them on each side used to use
+    up a bound of 100 before one alert of the window was looked at, and the answer was
+    `partial` with no suggestion."""
+    app, router = make()
+    seed = new_alert(app, group={"ecs.user.name": "alice"})        # 11:00Z
+    other = new_alert(app, title="Same user", time="2026-12-21T11:30:00.000Z",
+                      group={"ecs.user.name": "alice"})
+    made, url = _case(app, router, [seed.id])
+    _busy(app, 300, time="2026-12-19T09:00:00.000Z")     # the day before the window
+    _busy(app, 50, time="2026-12-21T09:00:00.000Z")      # inside it
+    _busy(app, 300, time="2026-12-23T09:00:00.000Z")     # the day after
+    far = new_alert(app, title="Written far east", time="2026-12-23T00:30:00+14:00",
+                    group={"ecs.user.name": "alice"})    # 2026-12-22T10:30Z, inside
+    cases = app.service("cases")
+    found = cases.suggest_alerts(made["id"], scan=100)
+    assert [item["alert"]["id"] for item in found["items"]] == [far.id, other.id]
+    assert found["partial"] is False and found["note"] is None
+    # 52 alerts carry a text of the window (the 50, one of alice and the case's own) and
+    # one is written another way: with room for the 52 all are read, with less it is said.
+    assert cases.suggest_alerts(made["id"], scan=52)["partial"] is False
+    part = cases.suggest_alerts(made["id"], scan=51)
+    assert part["partial"] is True and "51" in part["note"]
+
+
 def test_the_time_of_an_alert_is_read_by_the_instant_and_under_its_other_names():
     """What the store is asked for is wider than the window, and the instant decides:
     an alert whose time is written with an offset, or kept under another name, is

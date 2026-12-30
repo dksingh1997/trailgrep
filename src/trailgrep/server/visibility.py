@@ -61,7 +61,6 @@ OPEN = "open"
 _UNKNOWN = object()
 REDACTED_NOTE = ("Some details of this alert are hidden because your role hides fields the "
                  "rule uses.")
-_PROBE = "visibility-probe-index"
 
 
 def _plain_in(samples: List[Dict[str, Any]], path: str) -> bool:
@@ -243,11 +242,23 @@ class Visibility(object):
 
     @staticmethod
     def _open(scope: Any) -> bool:
+        """True when the caller's roles read every index, with no filter and no masks.
+
+        It is read from the grants, never by asking about an index name: whatever name
+        is asked about, some narrower pattern matches it too (`v*`, `*-index`), and a
+        role with such a pattern reads a part of the data. Only a pattern made of `*`
+        alone covers every index. The roles that hold one must together leave no
+        filter and no mask, by the rules of `trailgrep.auth.scope`: one of them without
+        a filter, one of them without masks. A scope that does not say what its grants
+        are is limited."""
         try:
-            probe = scope.for_index(_PROBE)
-        except Exception:  # noqa: BLE001
+            whole = [grant for grant in scope.grants
+                     if any(isinstance(pattern, str) and pattern and not pattern.strip("*")
+                            for pattern in grant.indexes)]
+            return (any(not grant.restriction_filter for grant in whole)
+                    and any(not grant.masked_fields for grant in whole))
+        except Exception:  # noqa: BLE001 - a scope that cannot be read is limited
             return False
-        return bool(probe.allowed) and not probe.restriction_filters and not probe.mask_sets
 
     def fingerprint(self) -> Optional[str]:
         """A name for what this caller's data scope lets through: `"open"` for a caller
@@ -324,6 +335,24 @@ class Visibility(object):
     def reads(self, index: str) -> bool:
         """True when the caller may read this index at all."""
         return self.unrestricted or self._for(index) is not None
+
+    def every_event(self, index: str, whole: bool = False) -> bool:
+        """True when the caller sees every event of this index: they may read it and
+        their roles put no restriction filter on it. With `whole`, every field of every
+        event as well: no masked field either.
+
+        A figure of an index as a whole (how many events it holds, how large it is,
+        from when to when, how many events a filter matches) counts the events a
+        restriction filter hides, so it is for a caller this is true for, and for
+        nobody else. A scope that cannot be read gives False."""
+        if self.unrestricted:
+            return True
+        try:
+            scope = self.scope.for_index(index)
+            return bool(scope.allowed) and not scope.restriction_filters \
+                and not (whole and scope.mask_sets)
+        except Exception:  # noqa: BLE001 - a scope that cannot be read sees a part
+            return False
 
     # -- events -------------------------------------------------------------------------
 

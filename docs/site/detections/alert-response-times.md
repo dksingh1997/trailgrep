@@ -78,9 +78,19 @@ curl -X PUT http://127.0.0.1:8280/v1/alerts/sla \
     "low": {"acknowledge": null, "acknowledge_seconds": null, "resolve": null, "resolve_seconds": null}
   },
   "at_risk_share": 0.75,
-  "problems": []
+  "problems": [],
+  "version": 1
 }
 ```
+
+`version` is the version of the stored targets; it is 0 while nothing is stored and the
+defaults apply. Send it back with the change, as `{"value": ..., "version": 1}`, and
+the targets are stored only while they are still at that version. When someone else
+saved or reset them after you read them, the answer is 409 `version_conflict`, nothing
+is stored, and you read the targets again before you change them. Without `version`
+the targets replace whatever is there. The console sends the version it read, so the
+second of two people who save the form at the same moment is told, and sees what the
+first one saved.
 
 - What you do not name keeps its default. In the example, critical alerts keep the
   4 hours to resolve, and high and medium are unchanged.

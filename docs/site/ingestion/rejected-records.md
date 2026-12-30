@@ -82,13 +82,14 @@ summary:
 
 | What happened | Reason code | Text kept |
 |---|---|---|
-| A line or value is not valid JSON | `invalid_json` | Yes |
+| A line or value is not valid JSON, or is JSON [nested too deep](formats.md) | `invalid_json` | Yes |
 | A JSON value is a number, a text or an array, not an object | `not_an_object` | Yes |
 | A CSV row has more cells than the header | `csv_extra_cells` | Yes |
 | The CSV reader cannot read a row | `csv_error` | Yes |
 | The line parser of the source type cannot read a line | `line_not_parsed` | Yes |
 | A pushed item is an empty JSON object | `empty_object` | Yes |
 | A pushed item is larger than one event may be | `record_too_large` | Yes |
+| A pushed item, or a line a syslog listener took, holds text that cannot be written as UTF-8 (half of a surrogate pair) or a value that cannot be written as JSON. It is left out and the other events of the request are stored | `record_not_writable` | Yes |
 | An object cannot be read to its end, for example a gzip file that was cut off | `object_unreadable` | No |
 | The search engine refused events | `engine_rejected` | No |
 | A push request was refused as a whole | `request_refused` | No |

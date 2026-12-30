@@ -40,7 +40,11 @@ from .rules import Rule
 __all__ = ["run_rule_tests", "run_rule_test", "fire", "needs_engine", "TestReport",
            "TestResult", "MAX_TEST_EVENTS", "MAX_TEST_TICKS"]
 
-MAX_TEST_EVENTS = 10000
+#: The most events a rule's query may match in one test that runs through the engine (a
+#: query with a subquery, a `let` or a lookup table): `TRAILGREP_DETECT_TEST_EVENTS`,
+#: from 1 to 1,000,000. A test that matches more is not judged on the newest of them.
+TEST_EVENTS_VARIABLE = "TRAILGREP_DETECT_TEST_EVENTS"
+DEFAULT_TEST_EVENTS = 10000
 #: The most evaluation times at which the member rules of a correlation rule are run
 #: over the raw events of one test: `TRAILGREP_DETECT_TEST_TICKS`, from 1 to 1,000,000.
 #: With members that run every minute the default is 83 hours and 20 minutes between
@@ -61,6 +65,20 @@ def _test_ticks() -> int:
 
 
 MAX_TEST_TICKS = _test_ticks()
+
+
+def _test_events() -> int:
+    """`TRAILGREP_DETECT_TEST_EVENTS`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 1 to 1,000,000."""
+    text = os.environ.get(TEST_EVENTS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_TEST_EVENTS
+    except ValueError:
+        found = DEFAULT_TEST_EVENTS
+    return max(1, min(found, 1000000))
+
+
+MAX_TEST_EVENTS = _test_events()
 _ENGINE_NODES = (ast.Subquery, ast.InSet, ast.ToScalar, ast.TableVar, ast.Var, ast.LookupTable)
 
 
@@ -170,6 +188,14 @@ def _through_engine(rule: Rule, events: Sequence[Dict[str, Any]], now: float,
         engine.add(index if isinstance(index, str) and index else main, [event])
     result = execute(rule.parsed, engine, int(now - rule.window), int(now),
                      limit=MAX_TEST_EVENTS, lookups=lookups, now=now)
+    if result.meta.get("more") or result.meta.get("partial"):
+        # The answer holds the newest part of what matched. A verdict made of it would
+        # say "passed" of alerts that were never counted, or "failed" for the cut alone.
+        raise ValueError(
+            "the rule's query matched more events than one test evaluates (%s, %s), or a "
+            "read of them stopped early. The test has no verdict, because it would be made "
+            "of a part of its events. Give the test fewer events, or raise the limit."
+            % (format(MAX_TEST_EVENTS, ","), TEST_EVENTS_VARIABLE))
     return result.records(), result.is_table
 
 
