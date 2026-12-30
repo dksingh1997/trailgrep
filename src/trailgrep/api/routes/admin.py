@@ -330,11 +330,16 @@ def create_user(app: Any, request: Request) -> Any:
     if not isinstance(username, str) or not username.strip():
         raise ApiError.bad_request("A user needs a username or an email address.",
                                    field="username")
+    # The password is hashed before the write lock is asked for: the hash is slow on
+    # purpose, and under the lock every sign-in and every change would wait for it.
+    # Who the caller is, what they may give and whether the roles exist is asked
+    # after it, inside the transaction that writes the account.
+    hashed = app.auth.password_hash(body.get("password"))
     with _deciding(app, request):
         _still_allowed(app, request, "users:manage")
         record = app.auth.create_user(
             username.strip(), body.get("password"), roles=body.get("roles") or [],
-            actor=request.principal, email=body.get("email"),
+            actor=request.principal, hashed=hashed, email=body.get("email"),
             display_name=body.get("name") or body.get("display_name"),
             type=body.get("type"))
     shown = _users_shown(app, request, [record])[0]
@@ -354,6 +359,8 @@ def update_user(app: Any, request: Request) -> Any:
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
+    # Hashed before the write lock is asked for, as for a new user (`create_user`).
+    hashed = app.auth.password_hash(body.get("password"))
     with _deciding(app, request):
         _still_allowed(app, request, "users:manage")
         # Read with the write lock held: whether this user is an administrator is asked
@@ -379,7 +386,8 @@ def update_user(app: Any, request: Request) -> Any:
             app.store.patch("users", ident, changes, actor=actor)
         if isinstance(body.get("password"), str):
             keep = actor.session_id if actor.user_id == ident else None
-            app.auth.set_password(ident, body["password"], actor, keep_session=keep)
+            app.auth.set_password(ident, body["password"], actor, keep_session=keep,
+                                  hashed=hashed)
         if body.get("unlock"):
             app.auth.unlock_user(ident, actor)
         if active is False:

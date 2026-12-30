@@ -515,6 +515,11 @@ between the server processes that share a data directory.
 A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
 send it again.
 
+A new password is hashed before its request takes its turn. Hashing is slow on
+purpose, and a request that creates a user or sets a password does not make sign-ins
+and other changes wait for it. What the request is allowed to do is still decided when
+its turn comes, on what is stored then.
+
 The only administrator cannot be deleted, turned off or stripped of the `admin` role
 through `/v1/service-accounts/{id}` either: an install whose owner has only the admin
 API key has a service account as its only administrator, and these requests answer
