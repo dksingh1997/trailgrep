@@ -5,6 +5,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatMoney, formatNumber, formatSize, formatVolume } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, errorPanel, input, kvList, notice, segmented, select, skeleton, toast } from "../../components/index.js";
 import { PROFILES, RETENTION_CHOICES, currencyOf, draftBody, errorExtra, errorField, fieldLeaf, methodLabel, profileInfo, rateFor, retentionLabel, storageInfo, storageType } from "./model.js";
 import { PROTOCOLS, toolChoices } from "./intake_model.js";
@@ -19,7 +20,7 @@ function facts(flow) {
     // Without a price table of its own the deployment is priced at the list price; the
     // rate of each profile is then the server's (GET /v1/usage/quote), not a figure kept here.
     const listed = flow.ctx.can("usage:read") && typeof flow.ctx.api.getUsageQuote === "function" ? Promise.all(PROFILES.map((p) => quiet(flow.ctx.api.getUsageQuote({ gb_per_day: "1", profile: p.id, retention_days: String(flow.draft.retention_days || 30) })))) : Promise.resolve([]);
-    flow.facts = Promise.all([quiet(flow.ctx.api.listIndexes({ limit: 500 })), flow.ctx.can("settings:read") ? quiet(flow.ctx.api.getSetting("pricing")) : Promise.resolve(null), listed]).then(([indexes, pricing, quotes]) => {
+    flow.facts = Promise.all([quiet(everyPage((query) => flow.ctx.api.listIndexes(query), { limit: 500 })), flow.ctx.can("settings:read") ? quiet(flow.ctx.api.getSetting("pricing")) : Promise.resolve(null), listed]).then(([indexes, pricing, quotes]) => {
       const quoted = {};
       (quotes || []).forEach((quote, i) => {
         if (quote && quote.priced !== false && typeof quote.rate_per_gb === "number") quoted[PROFILES[i].id] = { rate: quote.rate_per_gb, currency: quote.currency || "USD", basis: quote.basis };

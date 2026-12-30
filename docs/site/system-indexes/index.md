@@ -79,6 +79,24 @@ Events are buffered in memory and written in batches.
 So an event can take a few seconds to appear in a query. Allow for that when you look for
 something that just happened.
 
+## When the search engine is slow or silent
+
+The writer waits for the search engine for a limited time only. A request that serves
+the API, the scheduler and the shutdown of the server are never held by an engine that
+does not answer.
+
+| Variable | Default | Range | What it limits |
+|---|---|---|---|
+| `TRAILGREP_SYSINDEX_REQUEST_SECONDS` | 30 | 1 to 3600 | How long a pass waits for one write request, or for the creation of an index. A request that is not answered by then goes on by itself: its events are kept and not sent a second time, and nothing else is sent to that index until it ends |
+| `TRAILGREP_SYSINDEX_INLINE_SECONDS` | 2 | 0 to 3600 | How long an API request waits when its event made the buffer large enough to send. `0`: it never waits |
+| `TRAILGREP_SYSINDEX_UNSURE_SECONDS` | 60 | 0 to 2592000 | How long nothing else is written to an index while the engine cannot say whether one batch was stored. After that the batch stays held, is asked about on every pass and is never sent again on a guess, and newer events are written again. At most 8 such batches are held for one index |
+| `TRAILGREP_SYSINDEX_STOP_SECONDS` | 10 | 0 to 600 | How long the server waits for its last pass when it stops |
+
+The variables are read once, when the server starts. The server log says when a request
+is not answered, when a batch is held, and when writes work again. The
+[metrics page](../operations/metrics.md) shows it as `trailgrep_sysindex_request_seconds`,
+`trailgrep_sysindex_stalls_total` and `trailgrep_sysindex_held_events`.
+
 ## Limits
 
 - **The buffer is bounded.** Each index buffers at most 50,000 events or 64 MB while the
@@ -95,7 +113,9 @@ something that just happened.
   in the metadata store and are not affected.
 - **Delivery is at least once.** If the search engine stores a batch but its answer is
   lost, the batch is sent again. Trailgrep remembers the last 20,000 event IDs per index and
-  skips those, but a restart in between can leave two copies with the same `_id`.
+  skips those, but a restart in between can leave two copies with the same `_id`. A batch
+  that is held because the engine cannot say whether it is stored is held in memory: after
+  a restart its audit events are sent again from the metadata store.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.

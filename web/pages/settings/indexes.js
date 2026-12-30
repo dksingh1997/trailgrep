@@ -5,6 +5,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatBytes, formatNumber } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, confirmByTyping, emptyState, form, input, modal, notice, select, table, toast } from "../../components/index.js";
 import { PROFILES, RETENTION_CHOICES, profileInfo, retentionLabel } from "../connections/model.js";
 import { holdBadge, showingHold } from "./hold.js";
@@ -73,7 +74,8 @@ export function render(ctx) {
     list = loader({
       what: "Could not load indexes",
       noun: "indexes",
-      load: () => ctx.api.listIndexes({ limit: 500 }),
+      rows: ["index", "indexes"],
+      load: (from) => everyPage((query) => ctx.api.listIndexes(query), { limit: 500, from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ title: "No index yet", body: "An index is made when you connect a source. You can also make one here first.", action: { label: "Connect a source", href: ctx.href("/connections", { tab: "catalog" }) } });

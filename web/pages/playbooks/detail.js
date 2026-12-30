@@ -6,8 +6,9 @@
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { isSecretMarker } from "../../lib/safe.js";
-import { badge, button, confirmDialog, emptyState, kvList, notice, toast } from "../../components/index.js";
+import { badge, button, confirmDialog, emptyState, kvList, listCut, notice, toast } from "../../components/index.js";
 import { act, loadFailure, noAccess, pageHead, section, stateSlot, timeAgo } from "../alerts/kit.js";
 import { alertsNav } from "../alerts/list.js";
 import { actionFacts } from "./facts.js";
@@ -130,12 +131,13 @@ export function render(context) {
     );
   }
 
-  async function loadRuns() {
+  // The newest runs; when there are more, the notice says so and reads the page after.
+  async function loadRuns(from) {
     if (!canRuns) return;
-    runsSlot.loading();
+    if (!from) runsSlot.loading();
     try {
-      const page = await ctx.api.listPlaybookRuns(id, { limit: 50 }, { cancelKey: "playbook-runs" });
-      const runs = (page && page.items) || [];
+      const read = await everyPage((query) => ctx.api.listPlaybookRuns(id, query, { cancelKey: "playbook-runs" }), { limit: 50, pages: 1, from });
+      const runs = read.items;
       if (!runs.length) {
         const runnable = canRun && playbook.enabled !== false && !(settings && settings.enabled === false);
         runsSlot.show(
@@ -150,10 +152,10 @@ export function render(context) {
         );
         return;
       }
-      runsSlot.show(runsTable(ctx, runs, { label: "Runs of this playbook" }));
+      runsSlot.show(listCut(read, "run", "runs", { onMore: () => loadRuns(read) }), runsTable(ctx, runs, { label: "Runs of this playbook" }));
     } catch (err) {
       if (err.cancelled) return;
-      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see playbook runs", needs: "alerts:read", onRetry: loadRuns }));
+      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see playbook runs", needs: "alerts:read", onRetry: () => loadRuns() }));
     }
   }
 

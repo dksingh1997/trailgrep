@@ -1791,8 +1791,14 @@ class Settings(Group):
     def get(self, name: str) -> Dict[str, Any]:
         return self._get("/v1/settings/%s" % quote(name))
 
-    def put(self, name: str, value: Any) -> Dict[str, Any]:
-        return self._client.put("/v1/settings/%s" % quote(name), {"value": value})
+    def put(self, name: str, value: Any, version: Optional[int] = None) -> Dict[str, Any]:
+        """Store the value of a setting. `version` is the version `get` gave: the
+        value is stored only while the setting is still at it, and a change someone
+        else made since is answered with 409 `version_conflict`."""
+        body = {"value": value}  # type: Dict[str, Any]
+        if version is not None:
+            body["version"] = version
+        return self._client.put("/v1/settings/%s" % quote(name), body)
 
     def delete(self, name: str) -> Dict[str, Any]:
         return self._client.delete("/v1/settings/%s" % quote(name))

@@ -12,16 +12,25 @@ due again is skipped, so one slow tick never blocks another and never piles up. 
 whose thread cannot be started is not running: it is counted as failed and tried again
 after `START_RETRY_SECONDS`.
 
+Nothing a job raises ends a thread that has more to do. Whatever a job raises, an error
+that is not an `Exception` too (`SystemExit`), is that job's failure: logged, counted,
+and the job is due again at its next interval. A pass of the loop that raises is
+counted (`Scheduler.loop_errors`) and the loop makes its next pass; one job the loop
+cannot look at does not keep the jobs after it from starting. Should the loop itself
+ever end without `stop`, its thread starts it again.
+
 Housekeeping jobs: ended sessions are purged, the store's audit outbox and the app's
 usage events are handed to the `sysindex` service when it is running, and case events
-are handed to the delivery queue.
+are sent to the destinations.
 
 Each run of a job has its own request scope (`trailgrep.server.context`) with the source
 `system`, so the audit events of one run share an id. `lag(now)` says how far behind the
 scheduler is; the platform monitor raises an alert when it stalls.
 """
 
+import os
 import threading
+from time import monotonic
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from trailgrep.core.diagnostics import failure_trace
@@ -29,7 +38,8 @@ from trailgrep.core.diagnostics import failure_trace
 from . import context
 
 __all__ = ["Scheduler", "Job", "drain_audit", "drain_usage", "drain_cases",
-           "SESSION_PURGE_SECONDS", "DRAIN_SECONDS", "START_RETRY_SECONDS"]
+           "SESSION_PURGE_SECONDS", "DRAIN_SECONDS", "START_RETRY_SECONDS",
+           "START_RETRY_VARIABLE", "STOP_SECONDS", "STOP_VARIABLE"]
 
 SESSION_PURGE_SECONDS = 300.0
 DRAIN_SECONDS = 5.0
@@ -39,7 +49,48 @@ POLL_SECONDS = 0.5
 #: How long a job waits to be tried again when the thread of its run could not be
 #: started, or its own interval when that is shorter. Long enough that a system out of
 #: threads is not asked for one by every job twice a second.
-START_RETRY_SECONDS = 5.0
+#: `TRAILGREP_SCHEDULER_START_RETRY_SECONDS`, from a tenth of a second to an hour.
+START_RETRY_VARIABLE = "TRAILGREP_SCHEDULER_START_RETRY_SECONDS"
+DEFAULT_START_RETRY_SECONDS = 5.0
+START_RETRY_LEAST, START_RETRY_MOST = 0.1, 3600.0
+
+
+def _start_retry_seconds() -> float:
+    """`TRAILGREP_SCHEDULER_START_RETRY_SECONDS`, read once when the program starts:
+    the default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(START_RETRY_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_START_RETRY_SECONDS
+    except ValueError:
+        found = DEFAULT_START_RETRY_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_START_RETRY_SECONDS
+    return max(START_RETRY_LEAST, min(found, START_RETRY_MOST))
+
+
+START_RETRY_SECONDS = _start_retry_seconds()  # type: float
+
+#: How long `Scheduler.stop` waits for the loop and the jobs that are running, all of
+#: them together. `TRAILGREP_SCHEDULER_STOP_SECONDS`, up to ten minutes. `0`: no waiting.
+STOP_VARIABLE = "TRAILGREP_SCHEDULER_STOP_SECONDS"
+DEFAULT_STOP_SECONDS = 5.0
+STOP_SECONDS_MOST = 600.0
+
+
+def _stop_seconds() -> float:
+    """`TRAILGREP_SCHEDULER_STOP_SECONDS`, read once when the program starts: the
+    default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(STOP_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_STOP_SECONDS
+    except ValueError:
+        found = DEFAULT_STOP_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_STOP_SECONDS
+    return max(0.0, min(found, STOP_SECONDS_MOST))
+
+
+STOP_SECONDS = _stop_seconds()  # type: float
 
 
 class Job(object):
@@ -87,6 +138,9 @@ class Scheduler(object):
         self.expected = False
         #: When the loop last looked for due jobs (the app's clock); None before it ran.
         self.last_loop = None  # type: Optional[float]
+        #: Passes of the loop that raised, jobs a pass could not look at, and times the
+        #: loop ended without `stop` and was started again.
+        self.loop_errors = 0
         #: `allowed()` False means this process may not run jobs now (another process
         #: holds the worker lease). None: no such rule.
         self.allowed = None  # type: Optional[Callable[[], bool]]
@@ -141,17 +195,25 @@ class Scheduler(object):
 
     def _run(self, job: Job, now: float) -> bool:
         """Run one job. Returns False when it failed. Never raises."""
-        def failed(err: Exception) -> bool:
+        def failed(err: BaseException) -> bool:
+            if isinstance(err, KeyboardInterrupt) \
+                    and threading.current_thread() is threading.main_thread():
+                raise err  # `run_due` in a program somebody is stopping by hand
             job.failures += 1
-            job.last_error = failure_trace(err)
-            self.app.log("scheduled job %s failed: %s" % (job.name, job.last_error))
+            try:
+                job.last_error = failure_trace(err)
+                self.app.log("scheduled job %s failed: %s" % (job.name, job.last_error))
+            except Exception:  # noqa: BLE001 - a log that fails is not a second failure
+                pass
             return False
 
         try:
             with context.scope(context.new_request_id("job"), context.SYSTEM):
                 try:
                     job.run(now)
-                except Exception as err:  # noqa: BLE001 - one job must not stop the others
+                except BaseException as err:  # noqa: BLE001 - one job must not stop the others
+                    # Also what is not an `Exception` (`SystemExit`): left to end the
+                    # thread, the run would be neither counted nor logged.
                     # Logged inside the scope: the line carries the id of this run.
                     return failed(err)
             job.last_error = None
@@ -231,17 +293,32 @@ class Scheduler(object):
             return
         self._workers = [worker for worker in self._workers if worker.is_alive()]
         for job in list(self.jobs):
-            before = job.last_started
-            if self._claim(job, moment):
-                try:
-                    worker = threading.Thread(target=self._run, args=(job, moment),
-                                              name="trailgrep-job-%s" % job.name,
-                                              daemon=True)
-                    worker.start()
-                except Exception as err:  # noqa: BLE001 - "can't start new thread"
-                    self._not_started(job, moment, before, err)
-                else:
-                    self._workers.append(worker)
+            try:
+                self._start_if_due(job, moment)
+            except BaseException as err:  # noqa: BLE001 - the jobs after it still start
+                self._loop_error("scheduler: the job %s could not be looked at"
+                                 % job.name, err)
+
+    def _start_if_due(self, job: Job, moment: float) -> None:
+        before = job.last_started
+        if self._claim(job, moment):
+            try:
+                worker = threading.Thread(target=self._run, args=(job, moment),
+                                          name="trailgrep-job-%s" % job.name,
+                                          daemon=True)
+                worker.start()
+            except Exception as err:  # noqa: BLE001 - "can't start new thread"
+                self._not_started(job, moment, before, err)
+            else:
+                self._workers.append(worker)
+
+    def _loop_error(self, what: str, err: BaseException) -> None:
+        """Count and log an error of the loop itself. Never raises."""
+        self.loop_errors += 1
+        try:
+            self.app.log("%s: %s" % (what, failure_trace(err)))
+        except Exception:  # noqa: BLE001 - a log that fails must not end the loop
+            pass
 
     def _not_started(self, job: Job, now: float, before: Optional[float],
                      err: Exception) -> None:
@@ -267,9 +344,22 @@ class Scheduler(object):
         while not self._stop.is_set():
             try:
                 self._dispatch_due()
-            except Exception as err:  # noqa: BLE001
-                self.app.log("scheduler loop error: %s" % failure_trace(err))
+            except BaseException as err:  # noqa: BLE001 - the loop outlives any pass
+                self._loop_error("scheduler loop error", err)
             self._stop.wait(POLL_SECONDS)
+
+    def _main(self) -> None:
+        """What the scheduler's thread runs: the loop, and the loop again should it
+        ever end without `stop` having been called. Nothing in `_loop` lets an error
+        out; this is for the one nobody foresaw, so that no rule goes unevaluated
+        until somebody restarts the server."""
+        stop = self._stop
+        while not stop.is_set():
+            try:
+                self._loop()
+            except BaseException as err:  # noqa: BLE001
+                self._loop_error("scheduler: the loop ended and is started again", err)
+                stop.wait(POLL_SECONDS)
 
     @property
     def running(self) -> bool:
@@ -280,20 +370,28 @@ class Scheduler(object):
         if self.running:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="trailgrep-scheduler",
-                                        daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._main, name="trailgrep-scheduler", daemon=True)
+        # Kept once it runs. A thread the system would not start ("can't start new
+        # thread") is not one to wait for in `stop`, and the next `start` makes another.
+        thread.start()
+        self._thread = thread
 
-    def stop(self, timeout: float = 5.0) -> None:
-        """Stop starting jobs and wait briefly for the ones that are running."""
+    def stop(self, timeout: Optional[float] = None) -> None:
+        """Stop starting jobs and wait briefly for the ones that are running:
+        `timeout` seconds for the loop and all the jobs together (`STOP_SECONDS` when
+        none is given), not that long for each of them. A job that is still running
+        then is left to end by itself; its thread ends with the process."""
         self.expected = False
         self._stop.set()
+        seconds = STOP_SECONDS if timeout is None else max(0.0, float(timeout))
+        until = monotonic() + seconds
         thread, self._thread = self._thread, None
         if thread is not None:
-            thread.join(timeout)
-        for worker in self._workers:
-            worker.join(timeout)
-        self._workers = []
+            thread.join(max(0.0, until - monotonic()))
+        # Read after the loop was waited for: a pass it was in may have started one more.
+        workers, self._workers = self._workers, []
+        for worker in workers:
+            worker.join(max(0.0, until - monotonic()))
 
 
 # --------------------------------------------------------------------------- housekeeping
@@ -341,8 +439,8 @@ def drain_audit(app: Any, batch: int = DRAIN_BATCH, rounds: int = DRAIN_ROUNDS) 
 
 
 def drain_cases(app: Any) -> int:
-    """Hand the case events that wait in the store's outbox to the delivery queue
-    (`trailgrep.server.casenotify`). Returns how many were handed over."""
+    """Send the case events that wait in the store's outbox to the destinations
+    (`trailgrep.server.casenotify`). Returns how many were sent."""
     from .casenotify import drain
     return drain(app)
 

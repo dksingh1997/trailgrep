@@ -486,6 +486,8 @@ HTTP/1.1 200 OK
       "ran_at": "2026-12-21T00:00:00Z",
       "runs": 1,
       "matched": 1,
+      "more": false,
+      "at_least": null,
       "total_ms": "...",
       "source": "api",
       "how": "query"
@@ -498,6 +500,8 @@ HTTP/1.1 200 OK
       "ran_at": "2026-12-21T00:00:00Z",
       "runs": 1,
       "matched": 6,
+      "more": false,
+      "at_least": null,
       "total_ms": "...",
       "source": "api",
       "how": "query"
@@ -512,8 +516,10 @@ HTTP/1.1 200 OK
 |---|---|
 | `query`, `start`, `end` | What you sent, with the range as you wrote it. A query sent with `index` is kept as the formatter writes it, with `_index=` in front: `eventName=ConsoleLogin \| count` becomes `_index=cloudtrail eventName=ConsoleLogin \| stats count()` |
 | `ran_at` | When it last ran |
-| `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one |
-| `matched`, `total_ms` | Events matched and milliseconds taken. `null` for exports and jobs |
+| `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one. Runs at the same moment, from two tabs or through two servers, are each counted |
+| `matched` | How many events matched. `null` for exports and jobs, and for a run that stopped before it had counted them all |
+| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept |
+| `total_ms` | Milliseconds taken. `null` for exports and jobs |
 | `source` | `api`, `app` (the web app) or `mcp` (an AI agent) |
 | `how` | `query`, `export` or `job` |
 
@@ -708,6 +714,12 @@ HTTP/1.1 200 OK
 | `expires_at` | When the job and its rows are removed: one hour after it ended |
 | `offset`, `limit` | The page of rows in `result`. `limit` is 100 by default, at most 10,000 |
 
+`result.meta.matched` and `result.meta.exact` mean what they mean for `POST /v1/query`:
+when `exact` is `true`, `matched` is the number of events that match in the whole time
+range. That is also so for a job that kept only its newest `max_rows` events, or the
+events its memory had room for: it counts what it did not read, once, without reading
+it. When that count is not exact, `exact` is `false` and `matched` is what was counted.
+
 Read the next page with `offset`:
 
 ```http
@@ -767,6 +779,28 @@ What to know before you rely on jobs:
   setting `query_jobs_max_active` changes the number.
 - **Rows are kept in memory.** They are gone when the server restarts. A job that lost
   its rows shows the status `failed` with the code `job_lost`. Run it again.
+- **A job ends, also when something fails under it.** What a job is (queued, running,
+  done) is saved in the server's database. When the server cannot read or write it,
+  it tries again for two seconds. A job whose record still cannot be read shows the
+  status `failed` with the code `internal_error`, and the jobs after it run. A job
+  that ended while nothing could be saved is saved as it ended once the database
+  answers again, at the latest 15 seconds later. Until then a job that failed already
+  shows `failed`, and a job that is done shows `running` with all its rows to read.
+  A job whose worker stopped for a reason nobody foresaw ends as `failed` with
+  `internal_error` within 15 seconds, and the worker is replaced, so a queued job
+  always gets its turn. Run a job that failed in this way again. The
+  [metrics page](../operations/metrics.md) counts what went wrong. Three environment
+  variables set the times. `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS` is how long a
+  read or a write of a job's state is tried again before the failure is the job's: 2
+  seconds, from 0 (one try) to 60. `TRAILGREP_QUERY_JOB_BEAT_SECONDS` is how often the
+  server looks after its jobs and writes on each that it is alive: every 15 seconds,
+  from 1 to 3600. `TRAILGREP_QUERY_JOB_HOLDER_SILENT_SECONDS` bounds how long a job
+  stays `queued`, `running` or `done` after the server process that holds it has gone
+  silent, when several processes share one data directory: after 90 seconds without
+  that sign of life, another process ends the job as `failed` with the code
+  `job_lost`. It can be up to a week (604800 seconds) and is never less than three
+  times `TRAILGREP_QUERY_JOB_BEAT_SECONDS`, so one late beat does not cost a job. Give
+  the processes of one data directory the same values.
 - **That memory has a limit.** The rows of all jobs together may take 512 MiB, or what
   the server setting `query_jobs_max_result_bytes` says. The server estimates it: six
   bytes for each byte of a row written as JSON. When the rows a job has just read do

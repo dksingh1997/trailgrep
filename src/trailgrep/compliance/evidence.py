@@ -303,6 +303,8 @@ def _platform_item(app: Any, request: Any, item: Mapping[str, Any],
         if out["truncated"]:
             out["note"] = ("%s Only the first %d rows are shown."
                            % (out["note"], item["limit"])).strip()
+        # A source that knows of rows it could not read says which in its note.
+        out["truncated"] = out["truncated"] or bool(table.get("incomplete"))
         out["status"] = "collected" if out["rows"] else "empty"
     except Exception as err:  # noqa: BLE001 - the reason goes into the report
         _failed(app, err, out)

@@ -5,6 +5,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatAge } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, codeBlock, confirmDialog, drawer, emptyState, errorPanel, input, kvList, notice, secretInput, select, statusDot, textarea, toast } from "../../components/index.js";
 import { errorExtra, loader, sectionTitle, settingsPage } from "./layout.js";
 
@@ -248,7 +249,8 @@ export function render(ctx) {
     list = loader({
       what: "Could not load alert destinations",
       noun: "alert destinations",
-      load: () => ctx.api.listSinks({ limit: 200 }),
+      rows: ["destination", "destinations"],
+      load: (from) => everyPage((query) => ctx.api.listSinks(query), { limit: 200, from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ title: "Alerts are not sent anywhere yet", body: "They still appear on the Alerts page. Add a destination to send them to chat, a pager, a ticket or your own webhook.", action: write ? { label: "Add a destination", onClick: () => toTypes() } : null, note: write ? null : "Adding one needs the permission sinks:write." });

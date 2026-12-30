@@ -17,7 +17,8 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatNumber, plural } from "../../lib/format.js";
-import { badge, button, confirmDialog, form, input, kvList, notice, skeleton, table, toast } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, confirmDialog, form, input, kvList, listCut, notice, skeleton, table, toast } from "../../components/index.js";
 import { exactTime, pageHead, section, timeAgo } from "../alerts/kit.js";
 import { recoveryCodesBlock, sentence, setupInstructions } from "../auth/twostep.js";
 
@@ -288,7 +289,10 @@ export function render(ctx) {
     }
   }
 
-  function drawSessions(items) {
+  // `read`: what was read of the list (lib/listing.js). One that is not all of it says so
+  // and is not counted as "your sessions".
+  function drawSessions(items, read) {
+    const whole = !read || read.complete !== false;
     const rows = items.slice().sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)));
     const others = rows.filter((row) => !row.current).length;
     const list = table({
@@ -306,22 +310,23 @@ export function render(ctx) {
     });
     replace(
       sessionsSlot,
-      h("p", { class: "muted" }, plural(rows.length, "session is", "sessions are") + " signed in as you." + (others ? "" : " This is the only one.")),
+      listCut(read, "session", "sessions", { onMore: () => loadSessions(read) }),
+      h("p", { class: "muted" }, (whole ? "" : "Of these, ") + plural(rows.length, "session is", "sessions are") + " signed in as you." + (others ? "" : " This is the only one.")),
       list,
       others ? h("div", { class: "row" }, button({ label: "Sign out everywhere else", onClick: (event) => endOthers(event.currentTarget) })) : null,
     );
   }
 
-  async function loadSessions() {
+  async function loadSessions(from) {
     try {
       // A role that may read users is answered everyone's sessions: ask for its own.
       const query = Object.assign({ limit: 200 }, ctx.can("users:read") && user.id ? { user_id: user.id } : {});
-      const found = await ctx.api.listSessions(query, { cancelKey: "account-sessions" });
+      const found = await everyPage((page) => ctx.api.listSessions(page, { cancelKey: "account-sessions" }), { query, from: from && from.cursor ? from : null });
       if (left) return;
-      drawSessions(((found && found.items) || []).filter((row) => !user.id || !row.user_id || row.user_id === user.id));
+      drawSessions(((found && found.items) || []).filter((row) => !user.id || !row.user_id || row.user_id === user.id), found);
     } catch (err) {
       if (err.cancelled || left) return;
-      sessionsSlot.replaceChildren(notice("Could not read your sessions: " + why(err), { tone: "danger", action: { label: "Retry", onClick: loadSessions } }));
+      sessionsSlot.replaceChildren(notice("Could not read your sessions: " + why(err), { tone: "danger", action: { label: "Retry", onClick: () => loadSessions() } }));
     }
   }
 

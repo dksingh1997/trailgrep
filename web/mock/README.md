@@ -245,15 +245,15 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `DELETE /v1/dashboards/{id}` | `DELETE_v1_dashboards_ID.json` | written | Object: deleted, id |
 | `GET /v1/reports` | `GET_v1_reports.json` | server | List of 2. Item: id, name, description, schedule, timezone, schedule_text, format, delivery, ... |
 | `POST /v1/reports` | `POST_v1_reports.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
-| `POST /v1/reports/preview` | `POST_v1_reports_preview.json` | server | Object: format, period, ran_as, errors, error, files |
+| `POST /v1/reports/preview` | `POST_v1_reports_preview.json` | server | Object: format, period, ran_as, errors, incomplete, cut, complete, error, files |
 | `GET /v1/reports/{id}` | `GET_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `PUT /v1/reports/{id}` | `PUT_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `PATCH /v1/reports/{id}` | `PATCH_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `DELETE /v1/reports/{id}` | `DELETE_v1_reports_ID.json` | server | Object: deleted, id |
 | `POST /v1/reports/{id}/run` | `POST_v1_reports_ID_run.json` | server | Object: id, report_id, report_name, trigger, scheduled_for, started_at, finished_at, status, error, ... |
 | `POST /v1/reports/{id}/take-ownership` | `POST_v1_reports_ID_take-ownership.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
-| `GET /v1/reports/{id}/runs` | `GET_v1_reports_ID_runs.json` | server | List of 1. Item: bytes, delivery, error, errors, files, finished_at, format, id, ... |
-| `GET /v1/reports/{id}/runs/{run_id}` | `GET_v1_reports_ID_runs_RUN_ID.json` | server | Object: bytes, delivery, error, errors, files, finished_at, format, id, period, ... |
+| `GET /v1/reports/{id}/runs` | `GET_v1_reports_ID_runs.json` | server | List of 1. Item: bytes, complete, cut, delivery, error, errors, files, finished_at, ... |
+| `GET /v1/reports/{id}/runs/{run_id}` | `GET_v1_reports_ID_runs_RUN_ID.json` | server | Object: bytes, complete, cut, delivery, error, errors, files, finished_at, format, ... |
 | `GET /v1/reports/{id}/runs/{run_id}/download` | `GET_v1_reports_ID_runs_RUN_ID_download.json` | server | Object: content_type, filename, body |
 | `GET /v1/compliance/packs` | `GET_v1_compliance_packs.json` | server | List of 8. Item: id, status, reason, file, title, framework, version, summary, ... |
 | `GET /v1/compliance/packs/{id}` | `GET_v1_compliance_packs_ID.json` | server | Object: id, status, reason, file, title, framework, version, summary, evidence_items, ... |

@@ -232,7 +232,8 @@ To run every rule, or a selection of them, over a range in one call, see
 | `new_value` | In `new_value` mode, how many combinations the history holds. See [First-seen rules](first-seen-rules.md) |
 | `took_ms` | How long the backtest took |
 | `approximate` | `true` when evaluations were spread more thinly than `every` to bound the work |
-| `partial` | `true` when not every matching event or every evaluation that could fire could be looked at. The counts are then a lower bound: `lower_bound` is `true` |
+| `partial` | `true` when not every matching event or every evaluation that could fire could be looked at, or when an evaluation failed. The counts are then a lower bound: `lower_bound` is `true` |
+| `evaluations_failed`, `failed_windows` | How many evaluations failed, for example because a search failed or timed out, and their windows with the error (`window_start`, `window_end`, `error`; the first 100). What those windows would have raised is missing from the result, so it is `partial`, and their days are marked `partial` in `days`. See "When an evaluation fails" below |
 | `events_read`, `events_matched` | Events the backtest read, and events that match the rule's filter in the range when the engine could count them exactly |
 | `complete_from` | With `partial`: the time from which the result is complete. Earlier events were not read |
 | `first_at`, `last_at` | Time of the first and the last event that would have raised an alert |
@@ -304,6 +305,37 @@ read, and the rule's own query runs three times, once for each alert.
 Columns the engine does not aggregate, such as `values(...)`, are made from a read of
 at most 1,000 events of each group that becomes an alert. Whether the rule fires never
 depends on that read.
+
+### When an evaluation fails
+
+A backtest evaluates the rule many times, and one evaluation can fail by itself: the
+search engine does not answer for a moment, a search times out, the stored detections of
+a correlation rule cannot be read. The backtest does not stop there and does not hide
+it. It goes on with the next evaluation time and says in the result what is missing:
+
+```json
+{
+  "evaluations": 3,
+  "evaluations_failed": 1,
+  "failed_windows": [
+    {
+      "window_start": "2026-12-20T10:10:00.000Z",
+      "window_end": "2026-12-20T10:20:00.000Z",
+      "error": "EngineError: the search engine answered 503"
+    }
+  ],
+  "alerts": 2,
+  "partial": true,
+  "lower_bound": true
+}
+```
+
+`warnings` and `notes` say the same in words and name the first windows that failed. The
+command line prints them as notes, and the MCP tool `backtest_rule` returns them in
+`warnings`. It makes no difference where in the range the evaluation failed: the first,
+one in the middle and the last are reported the same way. Run the backtest again to
+cover the windows that failed. When not one evaluation could be made, there is no
+result to mark and the backtest fails with the error.
 
 ## Limits
 

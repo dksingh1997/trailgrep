@@ -789,8 +789,10 @@ class DetectService(object):
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,
                  **options: Any) -> Dict[str, Any]:
         """Backtest a stored or an unsaved rule with the stored exceptions of its id.
-        `run(query, start, end, limit)` searches as the caller; without one the search
-        is the service's own, as the system (`systemquery`). `detections` stands in for
+        `run(query, start, end, limit, after=None)` searches as the caller; without one
+        the search is the service's own, as the system (`systemquery`). A search that
+        takes `after`, the cursor of an earlier result, reads a window on that holds
+        more matching events than one read returns. `detections` stands in for
         the detections store a correlation rule reads (the route passes the ones the
         caller may see). Other options go to `backtest`: `step`, `max_events`, ..."""
         exceptions = [dict(record.body, id=record.id)
@@ -801,9 +803,11 @@ class DetectService(object):
             system_run = self._system_run
             max_scan = options.get("max_scan", BACKTEST_MAX_SCAN)
 
-            def run(query: Any, low: float, high: float, limit: int) -> Any:
+            def run(query: Any, low: float, high: float, limit: int,
+                    after: Any = None) -> Any:
+                on = {} if after is None else {"after": after}
                 return system_run(query, engine, low, high, limit, max_scan=max_scan,
-                                  lookups=lookups, now=high)
+                                  lookups=lookups, now=high, **on)
         report = backtest(rule, engine, start, end,
                           store=detections if detections is not None else self.detections,
                           exceptions=exceptions, lookups=lookups,

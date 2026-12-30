@@ -119,9 +119,33 @@ class Store(AuditMixin, UsageMixin):
         conn.execute("PRAGMA busy_timeout = %d" % int(self.busy_timeout * 1000))
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._memory:
-            conn.execute("PRAGMA journal_mode = WAL")
+            self._wal(conn)
             conn.execute("PRAGMA synchronous = NORMAL")
         return conn
+
+    def _wal(self, conn: sqlite3.Connection) -> None:
+        """Put the database in WAL mode.
+
+        Processes that start together on a new data directory all ask for it. Whoever
+        does not come first is told "database is locked" at once: for this statement
+        SQLite does not wait as it does for every other. So it is asked again until it
+        answers or the busy timeout is over; once the first process has made the
+        change, the others find the mode already there.
+        """
+        deadline = time.monotonic() + self.busy_timeout
+        pause = 0.001
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as err:
+                text = str(err).lower()
+                if ("locked" not in text and "busy" not in text) \
+                        or time.monotonic() >= deadline:
+                    conn.close()
+                    raise
+            time.sleep(pause)
+            pause = min(pause * 2, 0.05)
 
     def _conn(self) -> sqlite3.Connection:
         """This thread's connection (one shared connection for ":memory:")."""
@@ -807,11 +831,26 @@ class Store(AuditMixin, UsageMixin):
         record = self.find("settings", name)
         return default if record is None else record.body.get("value", default)
 
-    def set_setting(self, name: str, value: Any, actor: Any = None) -> Record:
+    def set_setting(self, name: str, value: Any, actor: Any = None,
+                    version: Optional[int] = None) -> Record:
+        """Store the value of a setting, whether or not the setting exists yet.
+
+        version: the version you read. If the setting changed since, or is no longer
+        there, nothing is written and VersionConflictError is raised. None skips the
+        check (last writer wins). A setting that was never stored has no version, so
+        its first value is written without one.
+        """
         with self.transaction():
             if self.exists("settings", name):
                 return self.update("settings", name, {"name": name, "value": value},
-                                   actor=actor)
+                                   version=version, actor=actor)
+            if version is not None:
+                if isinstance(version, bool) or not isinstance(version, int):
+                    raise ValidationError("version must be an integer", field="version")
+                raise VersionConflictError(
+                    "setting %s is not there: you sent version %d, so it was deleted by "
+                    "someone else since you read it; read it again and retry"
+                    % (name, version), expected=version)
             return self.create("settings", {"name": name, "value": value}, actor=actor)
 
     def secret_status(self, limit: int = 500) -> Dict[str, Any]:

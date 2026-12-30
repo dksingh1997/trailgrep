@@ -126,6 +126,11 @@ two rules see to that.
 **A stop is clean.** `systemctl stop`, `docker stop` and a deleted pod send SIGTERM.
 The server treats it like Ctrl-C: it closes its listening socket, stops the services,
 writes what is waiting and gives the lease up. The next process finds the lease free.
+Background jobs that are in the middle of something are waited for: five seconds for
+all of them together, not five for each (`TRAILGREP_SCHEDULER_STOP_SECONDS`). The
+searches of [query jobs](../query/saved-and-jobs.md) are told to stop and are waited
+for two seconds together (`TRAILGREP_QUERY_JOB_STOP_SECONDS`). What has not ended by
+then ends with the process.
 
 **A killed holder is recognised.** A process that was killed (`kill -9`, the kernel's
 out-of-memory killer) leaves its row behind. A process that starts in the same place
@@ -160,7 +165,7 @@ unless you have a reason.
 |---|---|
 | `auto` | Takes the lease when it is free and then does the background work. Otherwise it serves requests and takes over when the holder stops renewing. This is the default |
 | `api` | Serves requests and never takes the lease. If no other process holds the lease, nothing collects data or runs detections, and the process says so when it starts |
-| `worker` | Takes the lease as `auto` does. Its HTTP API answers `/healthz`, `/metrics`, `/v1/health` and `/v1/status` only. The sign-in routes are closed as well, so the last two need an API key |
+| `worker` | Takes the lease as `auto` does. Its HTTP API answers `/healthz`, `/readyz`, `/metrics`, `/v1/health` and `/v1/status` only. The sign-in routes are closed as well, so the last two need an API key |
 
 What a process reports as its `role` in the status follows from that:
 
@@ -204,8 +209,23 @@ It does not:
 Most work that a request starts is saved in the store and done by the holder. A
 backfill started through a standby is saved as pending, and the holder starts it the
 next time it looks, within 10 seconds. A case notification waits in the store until
-the holder sends it. A test message to a destination is sent at once, by the process
-that answered.
+the holder sends it, and stays there until its delivery is recorded (see "Case
+messages" in [Alert destinations](../detections/sinks.md)). A test message to a
+destination is sent at once, by the process that answered.
+
+Changes that two processes make to the same thing at the same moment take turns. For a
+lookup table that is every change: an upload, added rows, a change of its options, a
+rollback, a deletion, and the holder's scheduled refresh. Each waits for the one before
+it and then works on what that one left, so rows added through two processes at once
+are all in the table. A request waits for its turn for up to 30 seconds. Then it
+answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
+`TRAILGREP_LOOKUP_GATE_WAIT_SECONDS` (0 to 3600; 0 does not wait) where the upload of a
+very large table takes longer than that. 409 `lookup_table_changed` means that the
+table's record was changed by something that does not take turns, for example a server
+of an older version during an upgrade, while the request was being carried out: read
+the table again and repeat the request if it is still wanted. The turns are kept with
+a lock file for each table in `lookups/.gates/` of the data directory; the files are
+empty and stay there.
 
 Alert deliveries that a request asks for are sent by the holder as well. Today that
 means the alerts opened from a backtest with `notify`. The process that answered writes
@@ -238,6 +258,12 @@ Two things follow:
 `GET /v1/status` shows for each job, under `scheduler.jobs`, how often this process
 found the interval already taken (`already_run`).
 
+Each run of a job gets a thread of its own. When the system has no thread to give, the
+job did not run: it is counted as failed, the log says that it could not be started,
+and it is tried again soon and not a whole interval later. The environment variable
+`TRAILGREP_SCHEDULER_START_RETRY_SECONDS` bounds that wait: 5 seconds, from 0.1 to
+3600. A job with a shorter interval waits its interval.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
@@ -250,7 +276,14 @@ Some state is in the memory of each process and is not shared:
 | The figures on the metrics page | Each process counts its own requests. Scrape every process |
 
 Sign-in lockouts are not in this list. Failed sign-ins are counted in the store, so
-they hold for every process and survive a restart.
+they hold for every process and survive a restart. A sign-in is acted on in one store
+transaction that reads the account again, so a new password, a lockout or a disabled
+account in one process holds for a sign-in that another process was checking at that
+moment.
+
+Processes may start together on an empty data directory. Each opens the new database,
+waiting for the others where it has to, and with `TRAILGREP_ADMIN_API_KEY` set they
+create the first key once; see [API keys](../admin/api-keys.md).
 
 A deletion request is in the store as well, and the events it names are hidden from
 every query at once in the process that took the request. Another process reads the

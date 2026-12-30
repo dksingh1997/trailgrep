@@ -8,6 +8,12 @@ request handlers and need no service; they are in `otlp` and `elastic`.
               ones that failed to bind, publish their state for other processes
     stop()    close the sockets and store what was buffered
 
+The flusher is the thread that stores what the listeners have buffered, about once a
+second. When it cannot be started ("can't start new thread"), or has ended although
+nobody stopped the service, the tick stores in its place and asks for the thread
+again, at most every `FLUSHER_RETRY_SECONDS`
+(`TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS`). Nothing a flush raises ends the thread.
+
 Only a started service binds sockets. The server starts services in the process that
 does the background work, so with several processes on one data directory there is
 still one set of listeners. Without `start()` (tests, a process that only serves the
@@ -16,6 +22,7 @@ API) a tick stores what is buffered itself and nothing listens.
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 from typing import Any, Callable, Dict, Optional
@@ -27,6 +34,29 @@ from .listeners import Listeners
 NAME = "intake"
 TICK_SECONDS = 5
 FLUSH_SECONDS = 1.0
+#: How soon the flusher thread is asked for again after it could not be started. The
+#: tick looks, so a time below `TICK_SECONDS` means "at every tick". Long enough that a
+#: system out of threads is not asked for one more often than it has to be.
+#: `TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS`, from a tenth of a second to an hour.
+FLUSHER_RETRY_VARIABLE = "TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS"
+DEFAULT_FLUSHER_RETRY_SECONDS = 5.0
+FLUSHER_RETRY_LEAST, FLUSHER_RETRY_MOST = 0.1, 3600.0
+
+
+def _flusher_retry_seconds() -> float:
+    """`TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS`, read once when the program starts:
+    the default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(FLUSHER_RETRY_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_FLUSHER_RETRY_SECONDS
+    except ValueError:
+        found = DEFAULT_FLUSHER_RETRY_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_FLUSHER_RETRY_SECONDS
+    return max(FLUSHER_RETRY_LEAST, min(found, FLUSHER_RETRY_MOST))
+
+
+FLUSHER_RETRY_SECONDS = _flusher_retry_seconds()  # type: float
 _RECEIVER_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
@@ -44,41 +74,114 @@ class IntakeService(object):
         self.app = app
         self.listeners = Listeners(app, layer=layer, spawn=spawn)
         self._with_flusher = flusher
+        #: The flusher thread, kept only once it was started; None when there is none.
         self._flusher: Optional[threading.Thread] = None
+        #: What tells that one thread to end. Each thread has its own, so one that
+        #: outlived the wait of `stop` ends too, also when the service starts again.
         self._stop = threading.Event()
+        #: Guards the two above, `_wanted` and `_retry_at`.
+        self._lock = threading.Lock()
+        self._wanted = False        # started and not stopped: the flusher should run
+        self._retry_at = 0.0        # the app's clock: no new try to start it before
+        #: Times the flusher could not be started, and times it was found ended and
+        #: another one was started.
+        self.flusher_not_started = 0
+        self.flusher_restarts = 0
 
     # -- lifecycle -------------------------------------------------------------------
 
     def start(self) -> None:
-        """Never raises: a listener that cannot bind is `failed` and says why."""
+        """Never raises: a listener that cannot bind is `failed` and says why, and a
+        flusher that cannot be started is asked for again by the tick."""
         self.listeners.start()
         self.listeners.publish()
-        if self._with_flusher and self._flusher is None:
-            self._stop.clear()
-            self._flusher = threading.Thread(target=self._flush_loop,
-                                             name="trailgrep-intake-flush", daemon=True)
-            self._flusher.start()
+        with self._lock:
+            self._wanted = self._with_flusher
+        self._ensure_flusher(self._now())
 
     def stop(self) -> None:
-        self._stop.set()
-        flusher, self._flusher = self._flusher, None
+        with self._lock:
+            self._wanted = False
+            flusher, self._flusher = self._flusher, None
+            self._stop.set()
         if flusher is not None and flusher is not threading.current_thread():
             flusher.join(5.0)
         self.listeners.stop()
 
     def tick(self, now: Optional[float] = None) -> Dict[str, int]:
         self.listeners.reconcile(now)
-        stored = self.listeners.flush() if self._flusher is None else 0
+        stored = 0
+        if not self.flushing:
+            # No thread stores now: none is wanted (a process that was not started),
+            # or it could not be started, or it ended. The tick stores in its place.
+            stored = self.listeners.flush()
+            self._ensure_flusher(self._now() if now is None else now)
         self.listeners.publish()
         return {"listeners": len(self.listeners.running()), "stored": stored}
 
-    def _flush_loop(self) -> None:
-        while not self._stop.wait(FLUSH_SECONDS):
+    @property
+    def flushing(self) -> bool:
+        """Whether the flusher thread is there to store what the listeners buffer."""
+        flusher = self._flusher
+        return flusher is not None and flusher.is_alive()
+
+    def _now(self) -> float:
+        return float(self.app.now())
+
+    def _say(self, message: str) -> None:
+        """One line in the server's log. Never raises: it is called where an error was
+        just caught, and a log that fails must not end the flusher."""
+        try:
+            self.app.log(message)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _ensure_flusher(self, now: float) -> bool:
+        """Have the flusher running in a service that was started with one: start it
+        when there is none, or when the one there has ended. A thread that cannot be
+        started is asked for again after `FLUSHER_RETRY_SECONDS`. True when one runs.
+        Never raises."""
+        note = None
+        with self._lock:
+            if not self._wanted:
+                return False
+            before = self._flusher
+            if before is not None and before.is_alive():
+                return True
+            if now < self._retry_at:
+                return False
+            stop = threading.Event()
+            try:
+                flusher = threading.Thread(target=self._flush_loop, args=(stop,),
+                                           name="trailgrep-intake-flush", daemon=True)
+                flusher.start()
+            except Exception as err:  # noqa: BLE001 - "can't start new thread"
+                self._flusher = None
+                self._retry_at = now + FLUSHER_RETRY_SECONDS
+                self.flusher_not_started += 1
+                note = ("intake: the thread that stores buffered syslog lines could not "
+                        "be started: %s: %s. The tick stores them meanwhile, and the "
+                        "thread is asked for again." % (type(err).__name__, err))
+            else:
+                self._flusher, self._stop, self._retry_at = flusher, stop, 0.0
+                if before is not None:
+                    self.flusher_restarts += 1
+                    note = ("intake: the thread that stores buffered syslog lines had "
+                            "ended; another one was started")
+                elif self.flusher_not_started:
+                    note = ("intake: the thread that stores buffered syslog lines was "
+                            "started")
+        if note is not None:
+            self._say(note)
+        return self.flushing
+
+    def _flush_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(FLUSH_SECONDS):
             try:
                 self.listeners.flush()
-            except Exception as err:  # noqa: BLE001 - the lines stay buffered
-                self.app.log("intake: buffered syslog lines were not stored: %s: %s"
-                             % (type(err).__name__, err))
+            except BaseException as err:  # noqa: BLE001 - the lines stay buffered
+                self._say("intake: buffered syslog lines were not stored: %s: %s"
+                          % (type(err).__name__, err))
 
     # -- the catalogue ---------------------------------------------------------------
 
@@ -106,4 +209,5 @@ class IntakeService(object):
         return endpoints.catalog(config.get("public_url"), receiver_id, listener)
 
 
-__all__ = ["FLUSH_SECONDS", "IntakeService", "NAME", "TICK_SECONDS", "create"]
+__all__ = ["FLUSHER_RETRY_SECONDS", "FLUSHER_RETRY_VARIABLE", "FLUSH_SECONDS",
+           "IntakeService", "NAME", "TICK_SECONDS", "create"]

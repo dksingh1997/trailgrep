@@ -6,6 +6,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, confirmByTyping, confirmDialog, emptyState, form, input, kvList, menuButton, modal, notice, table, textarea, toast } from "../../components/index.js";
 import { KEY_FIELD_NAMES, dayOf, expiresCell, keyFields, keyShownOnce, lastUsed, pickBoxes, rangesWords } from "./keykit.js";
 import { loader, settingsPage, withField } from "./layout.js";
@@ -165,7 +166,8 @@ function keysDialog(ctx, account, changed) {
   list = loader({
     what: "Could not load the keys of " + account.name,
     noun: "the keys of this account",
-    load: () => ctx.api.listServiceAccountKeys(account.id),
+    rows: ["key", "keys"],
+    load: (from) => everyPage((...query) => ctx.api.listServiceAccountKeys(account.id, ...query), { limit: null, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) return emptyState({ compact: true, icon: "key", title: "No key yet", body: "The account can do nothing until it has a key. Give each program or host a key of its own, so one can be revoked without stopping the others.", action: manage ? { label: "Create a key", onClick: create } : null, note: manage ? null : "Creating a key needs the permission keys:manage." });
@@ -286,7 +288,9 @@ export function render(ctx) {
     list = loader({
       what: "Could not load service accounts",
       noun: "service accounts",
-      load: () => Promise.all([ctx.api.listServiceAccounts({ limit: 500 }), ctx.api.listRoles({ limit: 200 }).catch((err) => (err && err.cancelled ? Promise.reject(err) : { items: [] }))]),
+      rows: ["service account", "service accounts"],
+      read: ([accounts]) => accounts,
+      load: (from) => Promise.all([everyPage((query) => ctx.api.listServiceAccounts(query), { limit: 500, from }), everyPage((query) => ctx.api.listRoles(query), { limit: 200 }).catch((err) => (err && err.cancelled ? Promise.reject(err) : { items: [] }))]),
       draw: ([accounts, roleList]) => {
         roles = (roleList && roleList.items) || [];
         return draw((accounts && accounts.items) || []);

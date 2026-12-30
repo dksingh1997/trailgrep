@@ -7,6 +7,7 @@
 // whose address the provider has not verified.
 
 import { h, replace } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, codeBlock, confirmDialog, emptyState, form, input, kvList, modal, notice, secretInput, textarea, toast } from "../../components/index.js";
 import { loader, sectionTitle, settingsPage, withField } from "./layout.js";
 
@@ -171,7 +172,8 @@ export function render(ctx) {
     ssoList = loader({
       what: "Could not load single sign-on connections",
       noun: "single sign-on",
-      load: () => ctx.api.listSsoConnections(),
+      rows: ["connection", "connections"],
+      load: (from) => everyPage((query) => ctx.api.listSsoConnections(query), { from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ title: "Single sign-on is not set up", body: "People sign in with a password. Add an OpenID Connect connection to let them sign in through Okta, Entra ID, Google or another provider.", action: write ? { label: "Add a connection", onClick: () => ssoDialog(ctx, null, () => ssoList.reload()) } : null, note: write ? null : "Setting it up needs the permission settings:write." });
@@ -201,7 +203,8 @@ export function render(ctx) {
     scimList = loader({
       what: "Could not load SCIM tokens",
       noun: "SCIM tokens",
-      load: () => ctx.api.listScimTokens(),
+      rows: ["SCIM token", "SCIM tokens"],
+      load: (from) => everyPage((query) => ctx.api.listScimTokens(query), { from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ compact: true, title: "No SCIM token", body: "With a token, your identity provider creates users when they join and deactivates them when they leave.", secondary: write ? { label: "Create a SCIM token", onClick: scimDialog } : null, note: write ? "Optional. Set up single sign-on first." : "Creating one needs the permission settings:write." });

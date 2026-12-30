@@ -4,6 +4,7 @@
 // next action; an error always says what failed, why, and the fix.
 
 import { h } from "../lib/dom.js";
+import { cutWords } from "../lib/listing.js";
 import { button } from "./button.js";
 import { icon } from "./icons.js";
 
@@ -132,6 +133,20 @@ export function notice(message, opts) {
   const tone = (opts && opts.tone) || "info";
   const iconName = tone === "warn" ? "warning" : tone === "danger" ? "error" : tone === "ok" ? "ok" : "info";
   return h("div", { class: "notice notice-" + tone, role: tone === "danger" ? "alert" : "note" }, icon(iconName), h("span", { class: "grow" }, message), opts && opts.action ? button({ label: opts.action.label, href: opts.action.href, onClick: opts.action.onClick, size: "sm", variant: "ghost" }) : null);
+}
+
+// listCut(read, "API key", "API keys", {onMore}) -> the notice beside a list that is not
+// all of it, or null for a list that is (so it can be appended as is). `read` is what
+// `everyPage` (lib/listing.js) answered. "The first 20,000 of 90,000 API keys are shown."
+// with a Load more button when the page gives `onMore` and the server can go on. A list
+// that was cut and says nothing reads as the whole list.
+export function listCut(read, one, many, opts) {
+  const words = cutWords(read, one, many);
+  if (!words) return null;
+  const more = opts && opts.onMore && !read.stuck ? { label: "Load more", onClick: opts.onMore } : null;
+  const el = notice(words + (opts && opts.hint ? " " + opts.hint : ""), { tone: "warn", action: more });
+  el.setAttribute("data-list-cut", "true");
+  return el;
 }
 
 // truthMarks(meta, {notes: true}) -> visible markers for a number, table or chart that is

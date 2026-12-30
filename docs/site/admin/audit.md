@@ -197,6 +197,22 @@ store.ack_audit([event["id"] for event in events])
   growing means the background task is not running.
 - Until an event is indexed, it exists only in `trailgrep.db`.
 
+### Reading events that still wait
+
+`GET /v1/audit` reads both places: the events that still wait in the outbox and the
+`_audit` index. It starts with the newest event, so a change made a second ago is on the
+first page whether or not it is indexed yet.
+
+- `truncated` says that older events match, or may. To read everything, follow `next`
+  until `truncated` is false. A page can hold no event and still have a `next`.
+- One read looks at 20,000 waiting events at most. `TRAILGREP_AUDIT_OUTBOX_SCAN` changes
+  that number, from 100 to 1,000,000; it is read when the server starts. When more
+  events wait and the page is not full yet, `note` says so and `next` goes on where the
+  look stopped. This only happens when the background task is far behind and the filters
+  match few of the waiting events.
+- A query of `_index=_audit` reads the index only. It shows an event once the background
+  task has moved it.
+
 ## What is not recorded here
 
 - Reads of records. Listing rules or opening a dashboard leaves no event in the store.
