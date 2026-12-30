@@ -69,7 +69,8 @@ from .store import StoreDetectionStore
 from .stream import StreamMatcher
 from .sync import sync_rules
 from .systemquery import system_runner
-from .tuning import MuteSet, Tuning, effective_rule, override_view, pack_of, window_view
+from .tuning import (MuteSet, Tuning, effective_rule, mutes, override_view, pack_of,
+                     window_view)
 
 __all__ = ["NAME", "TICK_SECONDS", "create", "DetectService", "DEFAULT_LAG_SECONDS",
            "DEFAULT_CATCH_UP_SECONDS", "DEFAULT_CATCH_UP_BUDGET_SECONDS"]
@@ -564,7 +565,8 @@ class DetectService(object):
         muted now."""
         now = self.now() if now is None else now
         windows = self.tuning.windows_of_rule(rule.id, pack_of(rule))
-        active = [window for window in windows if window["start"] <= now < window["end"]]
+        active = [window for window in windows if window["start"] <= now < window["end"]
+                  and mutes(window, rule)]
         effective = effective_rule(rule, self.state.override(rule.id))
         return {
             "overrides": override_view(rule, self.state.override(rule.id)),
@@ -1105,6 +1107,7 @@ class DetectService(object):
         return counts
 
     def sync(self, data: Any, actor: Any = None, **options: Any) -> Dict[str, Any]:
+        options.setdefault("now", self.now())
         report = sync_rules(self.store, data, actor, lookups=self._lookups(), **options)
         if report.get("applied"):
             try:

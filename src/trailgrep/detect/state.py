@@ -59,7 +59,7 @@ _SCHEMA = (
     "rule_id TEXT PRIMARY KEY, body TEXT NOT NULL, at TEXT, by TEXT)",
     "CREATE TABLE IF NOT EXISTS maintenance_windows ("
     "id TEXT PRIMARY KEY, scope TEXT NOT NULL, target TEXT NOT NULL, starts REAL NOT NULL, "
-    "ends REAL NOT NULL, reason TEXT, by TEXT, at TEXT)",
+    "ends REAL NOT NULL, reason TEXT, by TEXT, at TEXT, agreed INTEGER NOT NULL DEFAULT 1)",
     "CREATE INDEX IF NOT EXISTS maintenance_target ON maintenance_windows (scope, target)",
     "CREATE TABLE IF NOT EXISTS rule_last_runs ("
     "rule_id TEXT PRIMARY KEY, at REAL NOT NULL, body TEXT NOT NULL)",
@@ -136,6 +136,15 @@ class DetectState(object):
             self._db.execute("PRAGMA synchronous=NORMAL")
         for statement in _SCHEMA:
             self._db.execute(statement)
+        # A file from before windows said whether their maker could promote: those
+        # windows were made under the rule of that time and keep muting what they muted.
+        if "agreed" not in [row[1] for row in self._db.execute(
+                "PRAGMA table_info(maintenance_windows)")]:
+            try:
+                self._db.execute("ALTER TABLE maintenance_windows ADD COLUMN agreed "
+                                 "INTEGER NOT NULL DEFAULT 1")
+            except sqlite3.OperationalError:      # another process added it meanwhile
+                pass
         for statement in _REVISION_SCHEMA:
             self._db.execute(statement)
 
@@ -349,26 +358,32 @@ class DetectState(object):
     @staticmethod
     def _window(row: tuple) -> Dict[str, Any]:
         return {"id": row[0], "scope": row[1], "target": row[2], "start": row[3],
-                "end": row[4], "reason": row[5], "by": row[6], "at": row[7]}
+                "end": row[4], "reason": row[5], "by": row[6], "at": row[7],
+                "agreed": bool(row[8])}
 
     def add_window(self, scope: str, target: str, start: float, end: float,
                    reason: Optional[str] = None, by: Optional[str] = None,
-                   at: Optional[str] = None) -> Dict[str, Any]:
+                   at: Optional[str] = None, agreed: bool = True) -> Dict[str, Any]:
+        """agreed: whoever makes the window has `rules:promote`. A window made without
+        it never mutes an active rule (`trailgrep.detect.tuning.mutes`)."""
         if scope not in ("rule", "pack"):
             raise ValueError("scope must be rule or pack")
         identity = "mw_" + os.urandom(8).hex()
         with self._lock:
             self._db.execute(
                 "INSERT INTO maintenance_windows (id, scope, target, starts, ends, reason, by, "
-                "at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (identity, scope, target, float(start), float(end), reason, by, at))
-        return self._window((identity, scope, target, float(start), float(end), reason, by, at))
+                "at, agreed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (identity, scope, target, float(start), float(end), reason, by, at,
+                 1 if agreed else 0))
+        return self._window((identity, scope, target, float(start), float(end), reason, by, at,
+                             agreed))
 
     def windows(self, scope: Optional[str] = None, target: Optional[str] = None,
                 after: Optional[float] = None) -> List[Dict[str, Any]]:
         """Maintenance windows, earliest start first. `after` leaves out the ones that
         ended at or before that time."""
-        sql = "SELECT id, scope, target, starts, ends, reason, by, at FROM maintenance_windows"
+        sql = ("SELECT id, scope, target, starts, ends, reason, by, at, agreed "
+               "FROM maintenance_windows")
         clauses, args = [], []  # type: List[str], List[Any]
         for name, value in (("scope", scope), ("target", target)):
             if value is not None:
@@ -382,7 +397,7 @@ class DetectState(object):
         return [self._window(row) for row in self._all(sql + " ORDER BY starts, id", args)]
 
     def window(self, identity: str) -> Optional[Dict[str, Any]]:
-        rows = self._all("SELECT id, scope, target, starts, ends, reason, by, at "
+        rows = self._all("SELECT id, scope, target, starts, ends, reason, by, at, agreed "
                          "FROM maintenance_windows WHERE id = ?", (identity,))
         return self._window(rows[0]) if rows else None
 

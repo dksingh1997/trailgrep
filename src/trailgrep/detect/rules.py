@@ -57,7 +57,8 @@ KNOWN_KEYS = frozenset((
 #: Keys the server adds to a stored rule. They are dropped before validation.
 SERVER_KEYS = frozenset((
     "created_at", "updated_at", "created_by", "updated_by", "managed_by", "sync_path",
-    "promoted_at", "promoted_by", "mode", "plan", "stats", "error", "kind",
+    "promoted_at", "promoted_by", "demoted_at", "demoted_by", "mode", "plan", "stats",
+    "error", "kind",
 ))
 _LISTS = ("group_by", "tags", "sinks", "references")
 _CORRELATION_ONLY = ("entity", "within", "sequence", "all_of", "any_of")

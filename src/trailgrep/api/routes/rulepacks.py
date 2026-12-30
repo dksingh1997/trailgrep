@@ -15,9 +15,10 @@ a window, needs `rules:promote`, like pausing an active rule; otherwise `rules:w
 
 Reading needs `rules:read`. Installing needs `rules:write`, which is enough to bring a
 pack in as staging or paused rules, the same as writing those rules by hand. Installing
-rules as `active` needs `rules:promote` as well, and so do turning a whole pack on and
-pausing a pack that has an active rule. A caller without `rules:promote` who upgrades a
-pack sees the active rules that the upgrade rewrites go back to staging.
+rules as `active` needs `rules:promote` as well, and so do turning a whole pack on,
+pausing a pack that has an active rule, and sending a pack that has an active or a paused
+rule back to staging. A caller without `rules:promote` who upgrades a pack sees the
+active rules that the upgrade rewrites go back to staging.
 
 Every pack is listed with `update_available` and `update` (`{"new", "changed",
 "removed"}`), counted from the content of the rules, so a pack that changed without a new
@@ -157,9 +158,11 @@ def set_rule_pack_status(app: Any, request: Any) -> Any:
                                        root=_root(app), now=app.now())
     except packs.PackError as err:
         raise _problem(err)
-    except PermissionError:
-        raise ApiError.forbidden("Pausing a pack that has an active rule needs the "
-                                 "permission rules:promote.", needs=[PROMOTE])
+    except PermissionError as err:
+        # `packs.Refused` says which of the two it is: a pause, or a way back to staging.
+        raise ApiError.forbidden(getattr(err, "message", None) or "Pausing a pack that has "
+                                 "an active rule needs the permission rules:promote.",
+                                 needs=[PROMOTE])
     _reload_detections(app, request, "pack %s set to %s" % (request.params["id"], status))
     return result
 

@@ -29,6 +29,13 @@ another request changed, deleted or created since it was read refuses the whole 
 (`rule_changed`) and nothing changes. So a rule is never reported `unchanged` when it no
 longer is what the archive says, and no change made through the API is written over or
 deleted without the sync having seen it. The same archive can be sent again.
+
+**Who may sync.** A sync writes rules with the status their files give and removes rules,
+so it needs the permission `rules:promote` as a whole (`can_promote`); without it nothing
+is read and the sync is refused (`forbidden`). What it does to each rule is still asked
+where every writer of a rule asks, `trailgrep.core.promotion.settle`, which also says
+which stamps the written rule carries: when it was made active and by whom, and the mark
+of an active rule that the archive sends back to staging or pauses.
 """
 
 from __future__ import annotations
@@ -36,11 +43,16 @@ from __future__ import annotations
 import io
 import stat
 import tarfile
+import time
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
+from trailgrep.core.promotion import STANDING_KEYS, Refused, settle
+
+from .alerting import iso
 from .rules import (Rule, RuleError, check_rule_set, is_rule_file_name, parse_rule_text,
                     storage_doc, validate_rule)
+from .store import _actor_name
 from .testing import run_rule_tests
 
 __all__ = ["sync_rules", "read_archive", "rules_from_files", "SyncError", "MAX_ARCHIVE_BYTES",
@@ -58,7 +70,8 @@ class SyncError(ValueError):
     """A sync that was refused. Nothing was changed.
 
     code: unsafe_archive | bad_archive | too_large | no_rules | invalid_rules |
-    tests_failed | rule_changed | store_error. problems: `[{"file", "field", "message"}]`.
+    tests_failed | rule_changed | forbidden | store_error. problems: `[{"file", "field",
+    "message"}]`.
     """
 
     def __init__(self, message: str, code: str = "invalid_rules",
@@ -248,12 +261,12 @@ def rules_from_files(files: Dict[str, bytes]) -> Tuple[List[Rule], List[Dict[str
     return rules, problems
 
 
-def _stored(rule: Rule) -> Dict[str, Any]:
-    return storage_doc(rule, managed_by=MANAGED_BY, sync_path=rule.path)
+def _stored(rule: Rule, **stamps: Any) -> Dict[str, Any]:
+    return storage_doc(rule, managed_by=MANAGED_BY, sync_path=rule.path, **stamps)
 
 
 def _same(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
-    skip = ("created_at", "updated_at", "created_by", "updated_by", "promoted_at", "promoted_by")
+    skip = ("created_at", "updated_at", "created_by", "updated_by") + STANDING_KEYS
     return ({key: value for key, value in old.items() if key not in skip}
             == {key: value for key, value in new.items() if key not in skip})
 
@@ -269,13 +282,19 @@ def _moved(store: Any, read: Dict[str, Any], ids: Any) -> List[str]:
 
 def sync_rules(store: Any, data: Any, actor: Any = None, *, prune: bool = True,
                run_tests: bool = True, dry_run: bool = False, lookups: Any = None,
+               can_promote: bool = True, now: Optional[float] = None,
                **limits: Any) -> Dict[str, Any]:
     """Validate an archive (bytes) or a `{path: bytes}` mapping and apply it to the store.
 
     Raises `SyncError` (nothing changed) for an unsafe archive, an invalid rule, an id
-    used twice, an unknown member rule or a failing inline test. Returns
+    used twice, an unknown member rule or a failing inline test, and for a caller
+    without `rules:promote` (`can_promote` False). Returns
     `{"applied", "created", "updated", "unchanged", "deleted", "rules", "files", "tests"}`.
+    now: the time of the sync in epoch seconds, for the stamps of the rules it writes.
     """
+    if not can_promote:
+        raise SyncError("A sync writes rules with the status their files give and removes "
+                        "rules, so it needs the permission rules:promote.", "forbidden")
     files = dict(data) if isinstance(data, dict) else read_archive(data, **limits)
     if not files:
         raise SyncError("The archive holds no rule files (*.yaml or *.yml).", "no_rules")
@@ -346,16 +365,25 @@ def sync_rules(store: Any, data: Any, actor: Any = None, *, prune: bool = True,
                       "message": "the rule %s was changed, deleted or created by another "
                                  "request after this sync read it" % rule_id}
                      for rule_id in moved])
+            who, when = _actor_name(actor), iso(time.time() if now is None else now)
             for rule in rules:
-                if rule.id in created:
-                    store.create("rules", _stored(rule), actor=actor, id=rule.id)
-                elif rule.id in updated:
-                    store.update("rules", rule.id, _stored(rule),
-                                 version=existing[rule.id].version, actor=actor)
+                if rule.id not in created and rule.id not in updated:
+                    continue
+                old = existing.get(rule.id)
+                _, stamps = settle(old.body if old is not None else None, rule.status,
+                                   can_promote, who, when)
+                if old is None:
+                    store.create("rules", _stored(rule, **stamps), actor=actor, id=rule.id)
+                else:
+                    store.update("rules", rule.id, _stored(rule, **stamps),
+                                 version=old.version, actor=actor)
             for rule_id in removed:
+                settle(existing[rule_id].body, None, can_promote, who, when)
                 for exception in store.list_all("rule_exceptions", {"rule_id": rule_id}):
                     store.delete("rule_exceptions", exception.id, actor=actor)
                 store.delete("rules", rule_id, version=existing[rule_id].version, actor=actor)
+    except Refused as err:
+        raise SyncError(err.message, "forbidden")
     except SyncError:
         raise
     except Exception as err:  # noqa: BLE001 - the transaction undid everything

@@ -17,7 +17,8 @@ the language fails these tests until someone says which of the two it is.
 import pytest
 
 from trailgrep.detect import rulebook as rulebook_module
-from trailgrep.detect.rulebook import DEMOTED_NOTE, LOGIC_KEYS, RuleBook
+from trailgrep.api.http import ApiError
+from trailgrep.detect.rulebook import DEMOTED_NOTE, LOGIC_KEYS, ROUTING_KEYS, RuleBook
 from trailgrep.detect.rules import _CORRELATION_ONLY, _NEW_VALUE_ONLY, KNOWN_KEYS
 from trailgrep.detect.state import DetectState
 from trailgrep.store import Store
@@ -72,7 +73,6 @@ LOGIC_CASES = [
 PRESENTATION_CASES = [
     ("threshold", "name", {"name": "Console logins, many"}),
     ("threshold", "description", {"description": "Reworded."}),
-    ("threshold", "tags", {"tags": ["attack.credential-access"]}),
     ("threshold", "references", {"references": ["https://example.com/logins"]}),
     ("threshold", "author", {"author": "Somebody else"}),
     ("threshold", "license", {"license": "Apache-2.0"}),
@@ -81,10 +81,15 @@ PRESENTATION_CASES = [
     ("threshold", "data_sources", {"data_sources": ["aws:cloudtrail"]}),
     ("threshold", "investigation", {"investigation": ["Look at the source addresses."]}),
     ("threshold", "response", {"response": ["Reset the password."]}),
-    ("threshold", "pack", {"pack": "demo"}),
     ("threshold", "version", {"version": "2"}),
     ("first_seen", "description", {"description": "Reworded."}),
     ("correlation", "description", {"description": "Reworded."}),
+]
+#: Keys that say nothing about what a rule detects and still decide what happens to its
+#: alerts: a maintenance window on a pack mutes its rules, a sink routes by tag.
+ROUTING_CASES = [
+    ("threshold", "tags", {"tags": ["attack.credential-access"]}),
+    ("threshold", "pack", {"pack": "demo"}),
 ]
 #: `type` never changes on its own: the keys of the other kind come and go with it.
 #: `id` cannot be changed, and `status` and `tests` have rules of their own.
@@ -119,8 +124,9 @@ def test_every_key_of_the_rule_language_is_logic_or_presentation():
     assert presentation is not None, (
         "the rulebook does not say which keys of a rule are presentation, so nothing "
         "holds a new key of the rule language to one of the two")
-    logic = set(LOGIC_KEYS)
+    logic = set(LOGIC_KEYS) | set(ROUTING_KEYS)
     assert not logic & presentation, sorted(logic & presentation)
+    assert not set(LOGIC_KEYS) & set(ROUTING_KEYS)
     assert logic | presentation == KNOWN_KEYS, (
         "keys of the rule language that are neither logic nor presentation: %s; listed "
         "and not in the language: %s" % (sorted(KNOWN_KEYS - logic - presentation),
@@ -136,7 +142,8 @@ def test_the_keys_that_only_one_kind_of_rule_has_are_logic():
 
 
 def test_every_key_has_a_case_that_shows_what_a_change_of_it_does():
-    covered = {key for _, key, _ in LOGIC_CASES} | {key for _, key, _ in PRESENTATION_CASES}
+    covered = {key for _, key, _ in LOGIC_CASES + PRESENTATION_CASES + ROUTING_CASES}
+    assert {key for _, key, _ in ROUTING_CASES} == set(ROUTING_KEYS)
     assert covered | NO_CASE == KNOWN_KEYS, (
         "keys of the rule language without a case in this file: %s"
         % sorted(KNOWN_KEYS - covered - NO_CASE))
@@ -162,6 +169,23 @@ def test_an_author_who_changes_how_an_active_rule_is_described_keeps_it_active(
         book, kind, key, changes):
     _, stored, notes = change_as_author(book, kind, changes)
     assert stored["status"] == "active" and notes == []
+
+
+@pytest.mark.parametrize("kind,key,changes", ROUTING_CASES,
+                         ids=["%s rule: %s" % case[:2] for case in ROUTING_CASES])
+def test_an_author_cannot_change_the_pack_or_the_tags_of_an_active_rule(
+        book, kind, key, changes):
+    before = book.store.find("rules", DOCUMENTS[kind]["id"])
+    with pytest.raises(ApiError) as refused:
+        change_as_author(book, kind, changes)
+    assert refused.value.status == 403 and key in refused.value.message
+    after = book.store.find("rules", DOCUMENTS[kind]["id"])
+    assert after.version == before.version and after.body == before.body
+    # Someone who may promote changes it and the rule stays active.
+    doc = dict(DOCUMENTS[kind], status="active", **changes)
+    book.update(doc["id"], doc, REVIEWER, can_promote=True)
+    stored = book.store.find("rules", doc["id"]).body
+    assert stored["status"] == "active" and stored[key] == changes[key]
 
 
 def test_reverting_what_an_active_first_seen_rule_detects_sends_it_to_staging(book):

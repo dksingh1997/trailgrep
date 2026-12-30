@@ -138,6 +138,7 @@ curl -X POST http://127.0.0.1:8280/v1/rules/aws.iam.access-key-created-for-anoth
   "reason": "Key rotation",
   "author": "detection_engineer-user",
   "created_at": "2026-12-20T10:00:00.000Z",
+  "mutes_active": true,
   "state": "scheduled"
 }
 ```
@@ -166,6 +167,14 @@ curl -X POST http://127.0.0.1:8280/v1/rules/aws.iam.access-key-created-for-anoth
   someone promotes the rule at the same moment, one of the two requests comes first:
   either the rule is active by then and a request without `rules:promote` is refused
   with 403, or the window is there when the promotion is answered.
+- **A window made without `rules:promote` never mutes an active rule.** Such a window
+  can only be made while the rule, or every rule of the pack, is in staging or paused.
+  It stays that: when a rule it covers is promoted later, or an active rule comes into
+  the pack later, the rule alerts as if the window were not there, and its page does
+  not call it muted. The window says so with `"mutes_active": false`. To mute the rule,
+  someone with `rules:promote` makes the window. Moving an active rule to another pack
+  needs `rules:promote` as well; see
+  [Staging and promotion](staging-and-promotion.md).
 - **Several servers.** A window, its early end and an override are in force on every
   server that shares the data directory, whichever of them answered the request: the
   server that evaluates the rules reads them again at its next evaluation.

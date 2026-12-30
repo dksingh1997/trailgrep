@@ -52,6 +52,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 import yaml
 
+from trailgrep.core.promotion import ACTIVE, Refused, settle, status_of
 from trailgrep.store.errors import DuplicateError, NotFoundError, VersionConflictError
 
 from .check import rule_files
@@ -74,8 +75,8 @@ _DURATIONS = ("window", "every", "dedup", "within")
 #: Keys that do not count as the content of a rule when two versions are compared.
 _NOT_CONTENT = frozenset((
     "status", "pack", "version", "created_at", "updated_at", "created_by", "updated_by",
-    "managed_by", "sync_path", "promoted_at", "promoted_by", "mode", "plan", "stats", "error",
-    "kind",
+    "managed_by", "sync_path", "promoted_at", "promoted_by", "demoted_at", "demoted_by",
+    "mode", "plan", "stats", "error", "kind",
 ))
 #: Rule types that the rest of the rule already says, so that leaving the key out is the
 #: same rule. First-seen rules were stored without `type` before the store accepted it.
@@ -351,7 +352,8 @@ def _stored_rules(store: Any, ids: Iterable[str]) -> Dict[str, Dict[str, Any]]:
 
 
 def _retire_one(store: Any, rule_id: str, seen: Any, known: Optional[str],
-                tuned: Callable[[str], Any], actor: Any, can_promote: bool) -> Optional[str]:
+                tuned: Callable[[str], Any], actor: Any, can_promote: bool,
+                when: Optional[str] = None) -> Optional[str]:
     """Take one rule that the pack no longer ships out of the store. Returns the list of
     the result it goes in (`removed`, `kept_modified`, `needs_promote`), or None when
     nothing is left to do.
@@ -364,8 +366,14 @@ def _retire_one(store: Any, rule_id: str, seen: Any, known: Optional[str],
     (`Tuning.set_override`) check the rule and write inside such a transaction as well,
     which is why neither can fall between the look and the delete.
 
+    Whether this caller may delete or pause the rule is asked of
+    `trailgrep.core.promotion.settle`, as for every other write of a rule: without
+    `rules:promote` a rule that is not in staging is not deleted, and an active one is
+    not paused.
+
     seen: the rule as it was read when the install began. known: its digest as it was
-    installed, when one was kept. tuned: says whether a rule id has an override.
+    installed, when one was kept. tuned: says whether a rule id has an override. when:
+    the time of the install (RFC 3339); now when left out.
     """
     with store.transaction():
         record = store.find("rules", rule_id)
@@ -378,20 +386,24 @@ def _retire_one(store: Any, rule_id: str, seen: Any, known: Optional[str],
         edited = (digest(record.body) != known) if known else record.version != 1
         edited = edited or bool(store.list_all("rule_exceptions", {"rule_id": rule_id})) \
             or bool(tuned(rule_id))
-        if not can_promote and (state == "active" if edited else state != "staging"):
+        who = _actor_name(actor)
+        try:
+            _, stamps = settle(record.body, "paused" if edited else None, can_promote, who,
+                               when or _iso(time.time()))
+        except Refused:
             return "needs_promote"
         if not edited:
             store.delete("rules", rule_id, version=record.version, actor=actor)
             return "removed"
         if state != "paused":
-            store.patch("rules", rule_id, {"status": "paused", "updated_by": _actor_name(actor)},
+            store.patch("rules", rule_id, dict(stamps, status="paused", updated_by=who),
                         version=record.version, actor=actor)
         return "kept_modified"
 
 
 def _retire(store: Any, gone: Sequence[str], records: Dict[str, Any],
             installed: Dict[str, str], tuned: Any, actor: Any, can_promote: bool,
-            result: Dict[str, Any]) -> List[str]:
+            result: Dict[str, Any], when: Optional[str] = None) -> List[str]:
     """Take out of the store the rules a pack no longer ships. Returns the ids that
     were left as they are and so still belong to the installation.
 
@@ -415,7 +427,7 @@ def _retire(store: Any, gone: Sequence[str], records: Dict[str, Any],
     for rule_id in gone:
         try:
             done = _retire_one(store, rule_id, records[rule_id], installed.get(rule_id),
-                               is_tuned, actor, can_promote)
+                               is_tuned, actor, can_promote, when)
         except Exception as err:  # noqa: BLE001 - one refused rule must not stop the rest
             result["errors"].append({"id": rule_id, "message": str(err)})
             left.append(rule_id)
@@ -497,6 +509,7 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
     hashes: Dict[str, str] = {}
     installed = set((previous or {}).get("rules") or ())
     refused: List[str] = []         # installed, without a digest, and not written now
+    moment = time.time() if now is None else now
     for doc in pack["rules"]:
         rule_id = doc["id"]
         upstream = digest(doc)
@@ -510,7 +523,8 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
             kind = _kind(doc, old, old_hashes, pack["id"])
             body = dict(doc, pack=pack["id"], version=pack["version"], updated_by=who)
             if kind == "new":
-                body["status"] = status
+                body["status"], stamps = settle(None, status, can_promote, who, _iso(moment))
+                body.update((key, value) for key, value in stamps.items() if value is not None)
                 store.create("rules", body, actor=actor, id=rule_id)
                 return "created", False
             if kind == "changed" and not force:
@@ -518,18 +532,20 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
             if kind == "same":                      # only the labels may differ
                 labels = {"pack": pack["id"], "version": pack["version"]}
                 if any(old.get(key) != value for key, value in labels.items()):
+                    # A rule that comes into this pack is muted by its maintenance
+                    # windows from then on: refused for an active rule without promote.
+                    settle(old, status_of(old), can_promote, who, _iso(moment),
+                           rerouted=("pack",) if old.get("pack") != pack["id"] else ())
                     store.patch("rules", rule_id, labels, version=found.version, actor=actor)
                 return "unchanged", False
-            kept = old.get("status") or status
-            demoted = kept == "active" and not can_promote
-            if demoted:
-                kept = "staging"
-            body["status"] = kept
-            for key in ("promoted_at", "promoted_by"):
-                if old.get(key) and kept == "active":
-                    body[key] = old[key]
+            # A rewrite changes what the rule detects. What that does to its status, and
+            # the stamps the rule keeps, is asked where every writer of a rule asks.
+            body["status"], stamps = settle(old, old.get("status") or status, can_promote,
+                                            who, _iso(moment), changed=True)
+            body.update((key, value) for key, value in stamps.items() if value is not None)
             store.update("rules", rule_id, body, version=found.version, actor=actor)
-            return "updated", demoted
+            return "updated", status_of(old) == ACTIVE and body["status"] != ACTIVE \
+                and not can_promote
 
         try:
             done, demoted = _on_current(store, rule_id, records.get(rule_id), place)
@@ -551,13 +567,12 @@ def _install(store: Any, pack: Dict[str, Any], options: Tuple[Any, ...],
         hashes[rule_id] = (old_hashes.get(rule_id) or upstream) if done == "changed" \
             else upstream
     left = _retire(store, plan["removed"], records, old_hashes, tuned, actor, can_promote,
-                   result)
+                   result, _iso(moment))
     for rule_id in left:                     # still installed: keep what is known of them
         if old_hashes.get(rule_id):
             hashes[rule_id] = old_hashes[rule_id]
     if earlier is not None:
         _with_earlier(result, earlier)
-    moment = time.time() if now is None else now
     pack_body = {
         "id": pack["id"], "name": pack["name"], "version": pack["version"], "status": "installed",
         "rules": sorted(set(hashes) | set(left) | set(refused)), "hashes": hashes,
@@ -606,12 +621,16 @@ def set_pack_status(store: Any, id: str, status: str, actor: Any = None,
     or pause it, in one step. Rules that already have the status are left alone.
 
     Making rules active needs `rules:promote`, like promoting them one at a time, and so
-    does pausing a pack that has an active rule. The result lists rule ids under
-    `changed`, `unchanged` and `errors`.
+    do pausing a pack that has an active rule and sending a pack that has an active or
+    a paused rule back to staging: for a caller without it the request is refused
+    (`Refused`, a `PermissionError`) before a rule is touched. The result lists rule ids
+    under `changed`, `unchanged` and `errors`.
 
-    Each rule is given the status as it is stored at that moment (`_on_current`). A rule
-    that someone promoted after the pack was read is active by then: a caller who may
-    not promote does not pause it, and it is named under `errors`."""
+    Each rule is given the status as it is stored at that moment (`_on_current`), and
+    what the caller may do to it is asked then (`trailgrep.core.promotion.settle`). A
+    rule that someone promoted or paused after the pack was read is active or paused by
+    then: a caller who may not promote does not change it, and it is named under
+    `errors`. A rule that stops being active carries the mark of that from then on."""
     if status not in RULE_STATUSES:
         raise ValueError("status must be one of %s" % ", ".join(RULE_STATUSES))
     if status == "active" and not can_promote:
@@ -622,28 +641,29 @@ def set_pack_status(store: Any, id: str, status: str, actor: Any = None,
         raise PackError("The pack %s is not installed. Install it first." % pack["id"],
                         "not_installed")
     records = _rule_records(store, record.body.get("rules") or ())
-    if status == "paused" and not can_promote and any(
-            (found.body.get("status") or "active") == "active" for found in records.values()):
-        raise PermissionError("pausing a pack that has an active rule needs the permission "
-                              "rules:promote")
     who = _actor_name(actor)
     moment = _iso(time.time() if now is None else now)
+    for found in records.values():
+        try:
+            settle(found.body, status, can_promote, who, moment)
+        except Refused:
+            raise Refused(
+                "Pausing a pack that has an active rule needs the permission rules:promote."
+                if status == "paused" else
+                "Sending a pack that has an active or a paused rule back to staging needs "
+                "the permission rules:promote.")
     result: Dict[str, Any] = {"id": pack["id"], "name": pack["name"], "rule_status": status,
                               "changed": [], "unchanged": [], "errors": []}
-    change: Dict[str, Any] = {"status": status, "updated_by": who}
-    if status == "active":
-        change.update({"promoted_at": moment, "promoted_by": who})
 
     def give(found: Any, rule_id: str) -> str:
         if found is None:
             raise NotFoundError("no rule with id %r" % rule_id, kind="rules", id=rule_id)
         if found.body.get("status") == status:
             return "unchanged"
-        if status == "paused" and not can_promote \
-                and (found.body.get("status") or "active") == "active":
-            raise PermissionError("pausing an active rule needs the permission rules:promote; "
-                                  "the rule was made active while the pack was being paused")
-        store.patch("rules", rule_id, change, version=found.version, actor=actor)
+        # Refused for a rule that was promoted or paused while the pack was being set.
+        kept, stamps = settle(found.body, status, can_promote, who, moment)
+        store.patch("rules", rule_id, dict(stamps, status=kept, updated_by=who),
+                    version=found.version, actor=actor)
         return "changed"
 
     for rule_id in sorted(records):

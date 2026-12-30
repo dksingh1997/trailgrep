@@ -9,6 +9,7 @@ needs a person with the permission `rules:promote`.
 
 from typing import Any, Dict, List, Tuple
 
+from trailgrep.core.promotion import Refused, settle
 from trailgrep.query import QueryError, parse
 
 from .common import END, START, bounded
@@ -307,6 +308,18 @@ def propose_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                  "again. explain_query shows how the query was read.")
     doc.setdefault("author", "AI agent through MCP (%s)"
                    % (getattr(ctx.principal, "username", None) or ctx.owner))
+    # What may be done to the rule is asked where every writer of a rule asks, as a
+    # caller who may not promote, whatever the caller's role: this tool writes staging
+    # rules only. The answer also holds what the rule keeps through the rewrite: when
+    # it was made active, and the mark of a rule that was active and went back.
+    try:
+        _, stamps = settle(existing.body if existing is not None else None, STAGING, False,
+                           getattr(ctx.principal, "username", None) or ctx.owner)
+    except Refused as err:
+        raise ToolError("A rule with the id %s already exists and is not in staging. An "
+                        "agent cannot change it. %s" % (rule_id, err.message),
+                        code="conflict", hint="Propose your version under a new id.")
+    doc.update((key, value) for key, value in stamps.items() if value is not None)
     # The tests above took a while. The write names the version that was read before
     # them, so the store refuses it when the rule was promoted, paused, changed or
     # deleted meanwhile, and a create is refused when the id was taken meanwhile: the

@@ -70,8 +70,9 @@ These hold whoever makes the change: the web app, the API or a sync.
 | Action | With `rules:write` only | With `rules:promote` |
 |---|---|---|
 | Create a rule | Saved as `staging`, with a note | Saved with the status in the file |
-| Change the name, description, tags or tests of an active rule | Stays `active` | Stays `active` |
+| Change the name, description or tests of an active rule | Stays `active` | Stays `active` |
 | Change what an active rule detects or where it alerts | Goes back to `staging`, with a note | Keeps the status in the file |
+| Change only the `tags` or the `pack` of an active rule | Refused with 403 | Allowed, stays `active` |
 | Promote a rule | Refused with 403 | Allowed when the rule's inline tests pass |
 | Pause an active rule | Refused with 403 | Allowed |
 | Send an active or paused rule to `staging` without changing what it detects | Refused with 403 | Allowed |
@@ -84,10 +85,23 @@ These hold whoever makes the change: the web app, the API or a sync.
 "What a rule detects or where it alerts" means these fields: `query`, `window`, `every`,
 `dedup`, `group_by`, `severity`, `sinks`, `alert`, for a correlation rule `type`,
 `entity`, `within`, `sequence`, `all_of` and `any_of`, and for a first-seen rule
-`fields`, `scope`, `baseline` and `learning`. It is every field of a rule except the
-ones that only describe it: `name`, `description`, `tags`, `references`, `author`,
-`license`, `tests`, `origin`, `false_positives`, `data_sources`, `investigation`,
-`response`, `pack` and `version`.
+`fields`, `scope`, `baseline` and `learning`. It is every field of a rule except `tags`
+and `pack`, and except the ones that only describe it: `name`, `description`,
+`references`, `author`, `license`, `tests`, `origin`, `false_positives`, `data_sources`,
+`investigation`, `response` and `version`. Nothing in Trailgrep decides by a describing
+field what happens to an alert.
+
+`tags` and `pack` do not say what a rule detects, and they are not a description
+either. A [sink](sinks.md) takes or refuses alerts by their tags (`include_tags`,
+`exclude_tags`), and a playbook can match on them. A
+[maintenance window](tuning-and-exceptions.md) on a pack mutes every rule whose `pack`
+names it. So a caller with `rules:write` only cannot change either on an active rule:
+the request is refused with 403 and the rule stays as it is. The same tags in another
+order are no change. A request that also changes what the rule detects is saved as a
+whole and sends the rule back to `staging`, as the table says. On a rule in staging or
+paused, `rules:write` is enough. An install of a rule pack follows the same rule: it
+does not write the pack's name into an active rule for such a caller, and names the
+rule under `errors`.
 
 A caller with `rules:write` only cannot send an active or a paused rule to `staging` by
 asking for that status: the request is refused with 403, as pausing is. Otherwise the
