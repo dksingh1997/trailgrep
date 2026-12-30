@@ -4,7 +4,7 @@ A `StreamRunner` reads batches from a source (Kafka or Kinesis) and hands every 
 a `PushBuffer`, which writes gzipped newline-delimited JSON objects. The normal ingest
 path picks those objects up, so every log is in object storage before it is indexed.
 
-Four rules make this safe:
+Five rules make this safe:
 
 - At-least-once. A position is committed to the source's checkpoint store only after the
   object holding the events up to that position was written, and, where the buffer
@@ -14,6 +14,10 @@ Four rules make this safe:
 - Back-pressure. The runner does not read from the stream while the store is refusing
   writes or while an earlier batch is still waiting to be buffered, so what it holds in
   memory is bounded by the buffer size plus one poll.
+- One event that can never be written does not hold the others. An event whose text
+  UTF-8 cannot hold (half of a surrogate pair), or with a value JSON has no form for,
+  fails the same way on every try. It is left out, counted and kept for whoever runs
+  the stream (`take_unwritable`), and the position moves past it with the batch.
 - A stop stores nothing twice. One read can hold more than an object takes, so an
   object is written in the middle of a batch whose position cannot be committed yet.
   What such a batch has in objects already is written down beside the positions, in the
@@ -66,6 +70,8 @@ import time
 from collections import deque
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
+from trailgrep.ingest.push import NotWritable, encode_event
+
 from .state import StreamBatch
 
 log = logging.getLogger("trailgrep.streams")
@@ -74,6 +80,9 @@ AHEAD = "runner/ahead"
 OBJECTS = "runner/objects/"
 GAPS = "runner/gaps"
 OPEN = "runner/open"
+#: How many events that can never be written a runner keeps, until they are taken
+#: (`StreamRunner.take_unwritable`). The others are counted.
+UNWRITABLE_KEPT = 100
 
 _NAMES: List[Any] = []
 
@@ -146,6 +155,8 @@ class RunnerStats(object):
         #: batches that were read a second time for them.
         self.read_again = 0
         self.replays = 0
+        #: Events that can never be written to an object and were left out.
+        self.not_writable = 0
 
     def as_dict(self) -> Dict[str, Any]:
         return dict(self.__dict__)
@@ -247,6 +258,14 @@ class StreamRunner(object):
         #: not the events the object held (a stream that was made again): nothing of
         #: it is handed over then.
         self.restored: Dict[str, Dict[str, Any]] = {}
+        # Events that can never be written, until they are taken, and how many more
+        # there were than are kept.
+        self._unwritable: List[Dict[str, Any]] = []
+        self._unwritable_more = 0
+        # Of them, those passed since the last object was written: the keys of their
+        # batch and their id. They are in no object, and a batch that is read again
+        # after a stop between two writes leaves them out with the events around them.
+        self._passed: List[Tuple[Tuple[str, ...], bytes]] = []
         if self._noting:
             inner = getattr(buffer, "inner", buffer)
             target = getattr(inner, "store", None)
@@ -440,7 +459,8 @@ class StreamRunner(object):
             pack = _names()[1]
             found: Dict[str, Any] = {
                 "n": len(ids), "sum": digest_of(ids), "parts": None if plain else parts,
-                "ahead": [{"keys": list(keys), "ids": pack(group)} for keys, group in held]}
+                "ahead": [{"keys": list(keys), "ids": pack(group)} for keys, group in held]
+                + [{"keys": list(keys), "ids": pack([ident])} for keys, ident in self._passed]}
             names = sorted(set(self._open) | set([key]))
             changes = {OBJECTS + key: json.dumps(found, separators=(",", ":")),
                        OPEN: json.dumps(names, separators=(",", ":"))}
@@ -465,6 +485,7 @@ class StreamRunner(object):
                 self._landed.append(key)
             self._parts, self._held, self._plain = [], [], False
             self._adding = None
+            self._passed = []
 
     def _etag(self, key: str) -> str:
         """What the store calls an object; nothing when it does not say."""
@@ -800,20 +821,48 @@ class StreamRunner(object):
         self.stats.left_out += len(out)
         return out
 
+    def take_unwritable(self) -> Tuple[List[Dict[str, Any]], int]:
+        """The events that were left out because they can never be written, since this
+        was last called: `(the first UNWRITABLE_KEPT of them, how many more there
+        were)`. They are handed over once."""
+        with self._lock:
+            events, more = self._unwritable, self._unwritable_more
+            self._unwritable, self._unwritable_more = [], 0
+            return events, more
+
+    def _leave_unwritable(self, event: Dict[str, Any]) -> None:
+        self.stats.not_writable += 1
+        if len(self._unwritable) < UNWRITABLE_KEPT:
+            self._unwritable.append(event)
+        else:
+            self._unwritable_more += 1
+
     def _drain(self) -> int:
         """Hand backlog events to the buffer. Stops at the first store failure."""
         added = 0
         event_id = _names()[0] if self._noting else None
+        add_line = getattr(self.buffer, "add_line", None)
         while self._backlog:
             read = self._backlog[0]
             batch = read.batch
             while read.next < len(batch.events):
                 event = batch.events[read.next]
+                try:
+                    line = encode_event(event)
+                except NotWritable:
+                    # It fails the same way on every try, and says nothing about the
+                    # store. It counts as handed over: a batch that is read again
+                    # leaves it out like the events before it (`AHEAD`).
+                    self._leave_unwritable(event)
+                    if event_id is not None:
+                        self._passed.append((read.keys, event_id(event)))
+                    read.next += 1
+                    continue
                 held = len(self.buffer)
                 if event_id is not None:
                     self._adding = (read, read.next, event_id(event))
                 try:
-                    key = self.buffer.add(event)
+                    key = add_line(line) if add_line is not None else self.buffer.add(event)
                 except Exception as err:
                     # The buffer keeps an event whose flush failed, and an event can be
                     # in an object that was written and could not be remembered (the
@@ -950,4 +999,4 @@ class StreamRunner(object):
 
 
 __all__ = ["AHEAD", "GAPS", "OBJECTS", "OPEN", "RunnerStats", "StreamBatch", "StreamRunner",
-           "digest_of"]
+           "UNWRITABLE_KEPT", "digest_of"]

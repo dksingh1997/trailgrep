@@ -3,7 +3,7 @@
 from typing import Any, Dict, List
 
 from .. import output
-from ..context import Context
+from ..context import LIST_CAP, Context
 from ..errors import CliError, UsageError
 from ..parser import group, leaf
 from ..times import TIME_HELP, epoch_of, resolve_time
@@ -74,11 +74,16 @@ def alerts_list(ctx: Context) -> None:
     args = ctx.args
     limit = _limit(ctx)
     start = resolve_time(args.since, ctx.now, "--since")
-    items = list(ctx.client().alerts.iter(limit=limit, start=start, severity=args.severity,
-                                          status=args.status, rule_id=args.rule))
+    # One more than is listed: a list that stops at --limit says so.
+    items = list(ctx.client().alerts.iter(limit=limit + 1, start=start,
+                                          severity=args.severity, status=args.status,
+                                          rule_id=args.rule))
     ctx.emit_list(items, ALERT_COLUMNS,
                   "No alert since %s. Widen the range with --since, for example --since -7d."
-                  % start)
+                  % start, cap=limit,
+                  more="These are the newest %d alerts since %s; more match. Raise --limit, "
+                       "or narrow with --since, --severity, --status or --rule."
+                       % (limit, start))
 
 
 def alerts_show(ctx: Context) -> None:
@@ -132,10 +137,13 @@ CASE_COLUMNS = [
 
 
 def cases_list(ctx: Context) -> None:
-    items = list(ctx.client().cases.iter(limit=_limit(ctx), status=ctx.args.status))
+    limit = _limit(ctx)
+    items = list(ctx.client().cases.iter(limit=limit + 1, status=ctx.args.status))
     ctx.emit_list(items, CASE_COLUMNS,
                   "No case matches. Cases are opened from alerts in the web app, or with "
-                  "POST /v1/cases.")
+                  "POST /v1/cases.", cap=limit,
+                  more="These are the newest %d cases; there are more. Raise --limit, or "
+                       "narrow with --status." % limit)
 
 
 def _duration(seconds: Any) -> str:
@@ -245,10 +253,12 @@ SINK_COLUMNS = [
 
 
 def sinks_list(ctx: Context) -> None:
-    items = list(ctx.client().sinks.iter(limit=1000))
+    items = list(ctx.client().sinks.iter(limit=LIST_CAP + 1))
     ctx.emit_list(items, SINK_COLUMNS,
                   "No alert destination yet. Add one in the web app under Sinks, or with "
-                  "POST /v1/sinks.")
+                  "POST /v1/sinks.", cap=LIST_CAP,
+                  more="These are the first %d alert destinations; there are more. GET "
+                       "/v1/sinks lists them all, page by page." % LIST_CAP)
 
 
 def sinks_test(ctx: Context) -> None:

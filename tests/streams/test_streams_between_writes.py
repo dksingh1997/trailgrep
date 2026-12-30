@@ -92,6 +92,29 @@ def test_a_reader_that_dies_between_the_file_and_its_position_stores_nothing_twi
     assert not state.get(reading.AHEAD) and not state.get(reading.OPEN)
 
 
+def test_the_same_with_an_event_that_can_never_be_written_among_them(tmp_path):
+    """Such an event is left out of the file and passed. The next reader meets it in
+    the middle of the events the file holds: it must not take it for the end of what
+    is stored, and store the events after it a second time."""
+    cluster, state, waiting = cluster_of(), Checkpoints(), []
+    store = FlakyStore(str(tmp_path / "store"))
+    produce(cluster, [0, 1])
+    cluster.append(TOPIC, 0, [b'{"n": 2, "half": "\\ud800"}'])
+    produce(cluster, [3, 4])
+    first = reader(cluster, state, store, waiting.append)
+    state.refuse = True
+    with pytest.raises(OSError, match="full"):
+        first.step()
+    assert first.stats.not_writable == 1 and len(keys_of(store)) == 1
+    state.refuse = False
+    second = reader(cluster, state, store, waiting.append)
+    for _ in range(3):
+        second.step()
+    second.close()
+    assert numbers(stored_events(store)) == [0, 1, 3, 4], "each event in one file"
+    assert len(keys_of(store)) == 1 and state.get(KEY) == "5"
+
+
 def test_the_same_in_the_middle_of_a_read_that_takes_two_files(tmp_path):
     """The first file of the read is saved with what it holds of the read; the reader
     dies after the second file is written and before anything is saved for it."""
