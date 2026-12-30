@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { installDom, textOf, tick, findByText, fire } from "./fakedom.mjs";
 import { WEB, a11yProblems } from "./helpers.mjs";
 import { mount, toasts } from "./payloads/alerts/pagekit.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const { document } = installDom();
 const index = await import(join(WEB, "pages", "compliance", "index.js"));
@@ -206,7 +206,7 @@ test("inside the app, against the real server: the list carries the server's sta
   assert.equal(app.main().querySelectorAll(".compliance-pack").length, listed.items.length);
   assert.equal(app.main().querySelector(".compliance-invalid") !== null, listed.invalid > 0);
   findByText(card, "Check the last 30 days", "button").click();
-  const line = await app.until(() => { const p = card.querySelector(".compliance-pack-coverage"); return p && !p.hidden ? p : null; }, "the coverage", 30000);
+  const line = await app.until(() => { const p = card.querySelector(".compliance-pack-coverage"); return p && !p.hidden ? p : null; }, "the coverage", SERVER_WORK_WAIT_MS);
   const first = listed.items.find((p) => p.status === "ok");
   const built = JSON.parse(app.sent("POST", "/v1/compliance/packs/" + first.id + "/evidence").at(-1).reply);
   assert.equal(built.summary.controls, first.controls);
