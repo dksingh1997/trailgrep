@@ -54,8 +54,17 @@ What is checked:
   that is not `ok` and a traceback in a log fail the run.
 
 Answers that took long are counted for every drill, so the report says what a failure
-costs in availability and not only that nothing was lost. `report` writes
-`report.json` again from what a run left in `--out`.
+costs in availability and not only that nothing was lost. Two things are kept apart
+for every drill: the answers around it (`answers`, `ok`: any answer that touches its
+time, also one that was on its way before it or came after it) and the answers while
+it lasted (`asked_inside`, `answered_inside`), with the searches that were on their
+way when it ended (`waited_out`, `longest_wait_seconds`). A fault on a node that lasts
+20 seconds or more has to be lived through: every client that is not its target is
+answered while it lasts, or the run fails. A fault on the store is waited out, as in a
+deployment a search waits for a store that does not answer: nothing has to be
+answered meanwhile, the report says how many searches were (`store_away` in the
+summary), and a note says so when none was. `report` writes `report.json` again from
+what a run left in `--out`.
 
 `--plan store-away` plays another plan: the store is killed and stays away for 20
 seconds, and for 5, is frozen and is restarted, while the files go in and again when
@@ -88,7 +97,11 @@ Each of these writes down what shows that it happened (a write to the store that
 timed or refused, the write that found no room, the limit the kernel had), and the
 report has it with the drill; a drill without it was not done, and says why. A node
 that was killed for its memory while it was squeezed is a note in the report, and the
-restarts Docker made of it then are not counted against it at the end. What is
+restarts Docker made of it for that are not counted against it at the end. Which
+restarts those are is what Docker saw the node end with meanwhile (`left` in the
+proof): an end with the status of a kill, after the kernel said it killed for memory.
+A node that ended any other way while it was squeezed fails the run, and a squeeze
+that did not write down how its node ended lets no restart off. What is
 checked is what is checked of every run, and nothing less. Limits other than the
 usual ones are in `plan.json` and in the summary of the report. `--only` takes the
 new kinds as well: `--plan shortage --only squeeze,kill,pause,disconnect` is a round
@@ -170,6 +183,18 @@ CONVERGE_SECONDS = 60.0
 SILENT_SECONDS = 240.0
 #: Seconds after a drill that still count as the drill.
 SETTLE_SECONDS = 15.0
+#: A fault that lasts at least this long has to be lived through and not waited out:
+#: every client that is not its target is answered while it lasts (`_inside`). A
+#: shorter one can be over before one answer of the usual length is.
+LIVED_SECONDS = 20.0
+#: The drills that take the store itself away. A search that needs the store waits for
+#: it, so none has to be answered meanwhile: the report says how many were.
+STORE_AWAY_KINDS = ("pause", "kill", "restart")
+#: What `docker events` is asked to say of a node that was squeezed: when, what, and
+#: for a container that ended, its status.
+_LEFT_FORMAT = '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "exitCode"}}'
+#: The status of a container whose first process the kernel killed: 128 and SIGKILL.
+KILLED_STATUS = 137
 #: Seconds between two looks at what every container of the fleet holds in memory.
 MEMORY_SECONDS = 15.0
 #: The status of a node that SIGTERM stopped before it had begun: 128 and the signal.
@@ -1251,6 +1276,7 @@ class Fleet(object):
         recovered = {}
         error = None
         more: Dict[str, Any] = {}
+        self._held = None
         try:
             replacement = getattr(self, "_" + kind)(names, **options)
             if kind == "replace":
@@ -1264,6 +1290,10 @@ class Fleet(object):
                     and not str(err).startswith("docker "):
                 # What a shortage drill says of itself names nodes and amounts only.
                 more["reason"] = str(err)[:200]
+        if self._held is not None:
+            # From when to when the targets were frozen or down for certain: a drill
+            # begins a little before that and ends a little after it.
+            more["held"] = self._held
         self.mark("drill_end", phase=phase, kind=kind, target=target, error=error,
                   states={name: self.state(name) for name in names}, recovered=recovered,
                   **more)
@@ -1297,9 +1327,12 @@ class Fleet(object):
         wrong = [line for line in said.splitlines() if "Error" in line]
         if not set(self._names(names)).issubset(said.splitlines()):
             wrong.append("no kill acknowledgement for every target")
+        down = time.time()
         try:
             time.sleep(back_after)
         finally:
+            if not wrong:
+                self._held = [down, time.time()]
             self.docker("start", *self._names(names))
         if wrong:
             raise DrillError("docker kill: %s" % ("; ".join(wrong)[-400:],))
@@ -1367,10 +1400,12 @@ class Fleet(object):
 
     def _pause(self, names: List[str], hold: float = 30.0) -> None:
         self.docker("pause", *self._names(names))
+        frozen = time.time()
         try:
             if not all(self._inspect(n, ".State.Paused") == "true" for n in names):
                 raise DrillError("pause was not observed")
             time.sleep(hold)
+            self._held = [frozen, time.time()]
         finally:
             # A node that was killed meanwhile is no longer frozen: that is no error.
             for name in names:
@@ -1701,12 +1736,11 @@ class Fleet(object):
             raise DrillError("memory limit did not last")
         proof: Dict[str, Any] = {}
         for name in names:
-            # A quick restart can reset State.OOMKilled before the next look.
-            events = self.docker("events", "--since", since, "--until", "%.9f" % time.time(),
-                                 "--filter", "container=" + self.prefix + name, "--filter",
-                                 "event=oom", "--format", "{{.Action}}", check=False,
-                                 timeout=10)
-            if "oom" in events.splitlines():
+            # A quick restart can reset State.OOMKilled before the next look, and a
+            # count of restarts does not say why the node left. What Docker saw of the
+            # node meanwhile is written down in its order.
+            left = self._left(name, since)
+            if left and ["oom"] in left:
                 killed.add(name)
             start, end = seen[name].get("start") or {}, seen[name].get("end") or {}
             reached = None
@@ -1720,8 +1754,34 @@ class Fleet(object):
                 "used_at_start": start.get("used"), "used_at_end": end.get("used"),
                 "times_at_the_limit": reached, "oom_killed": name in killed,
                 "restarts": (self.state(name).get("restarts") or 0)
-                - (before[name].get("restarts") or 0)}
+                - (before[name].get("restarts") or 0), "left": left}
         self.mark("shortage", kind="squeeze", targets=names, proof={"nodes": proof})
+
+    def _left(self, name: str, since: str) -> Optional[List[List[Any]]]:
+        """What Docker saw of a node from `since` until now, in its order: `["oom"]`
+        for each kill for memory in the container and `["die", status]` each time the
+        container ended. None: Docker did not say, or said what cannot be read."""
+        try:
+            said = self.docker("events", "--since", since, "--until", "%.9f" % time.time(),
+                               "--filter", "container=" + self.prefix + name, "--filter",
+                               "event=oom", "--filter", "event=die", "--format",
+                               _LEFT_FORMAT, timeout=10)
+        except (DrillError, subprocess.TimeoutExpired):
+            return None
+        found = []
+        for line in said.splitlines():
+            words = line.split()
+            if not words:
+                continue
+            if not words[0].isdigit():
+                return None
+            if words[1:] == ["oom"]:
+                found.append((int(words[0]), ["oom"]))
+            elif len(words) == 3 and words[1] == "die" and words[2].isdigit():
+                found.append((int(words[0]), ["die", int(words[2])]))
+            else:
+                return None
+        return [what for _, what in sorted(found, key=lambda item: item[0])]
 
     def _disconnect(self, names: List[str], hold: float = 30.0) -> None:
         for name in names:
@@ -2290,6 +2350,74 @@ def _window(records: List[Dict[str, Any]], begin: float, end: float) -> Dict[str
             "error_texts": dict(errors.most_common(3))}
 
 
+def _inside(records: List[Dict[str, Any]], begin: float, end: float) -> Dict[str, Any]:
+    """What the clients got while a fault lasted, which `_window` does not tell apart
+    (it takes every answer that touches the time): the searches asked for after the
+    fault began (`asked_inside`), those of them that were answered right before it
+    ended (`answered_inside`), and those that were on their way when it ended and were
+    answered right afterwards (`waited_out`), with the longest of them. Only an answer
+    inside shows that searches went on during the fault. One that waited shows that
+    the fault was lived through, which is less."""
+    asked = [record for record in records if begin <= record["at"] <= end]
+    answered = [record for record in asked if record["verdict"] == "ok"
+                and record["at"] + record["seconds"] <= end]
+    waited = [record["seconds"] for record in records if record["verdict"] == "ok"
+              and record["at"] <= end < record["at"] + record["seconds"]]
+    return {"asked_inside": len(asked), "answered_inside": len(answered),
+            "waited_out": len(waited),
+            "longest_wait_seconds": round(max(waited), 3) if waited else None}
+
+
+def _span(start: Dict[str, Any], end: Dict[str, Any]) -> Tuple[float, float]:
+    """From when to when a drill had its targets down or frozen for certain: what the
+    drill wrote down (`held`), or else the whole of it, which begins a little earlier
+    and ends a little later."""
+    held = end.get("held")
+    if (isinstance(held, list) and len(held) == 2
+            and all(type(at) in (int, float) for at in held)
+            and start["t"] <= held[0] <= held[1] <= end["t"]):
+        return float(held[0]), float(held[1])
+    return start["t"], end["t"]
+
+
+def _on_store(start: Dict[str, Any]) -> bool:
+    return "store" in (start.get("targets") or str(start.get("target")).split(","))
+
+
+def _lived(start: Dict[str, Any], end: Dict[str, Any], own: List[Dict[str, Any]]) -> bool:
+    """Whether a client was answered while a fault lasted, where that is asked of it:
+    not of a fault on the store, which a search waits for, and not of one shorter than
+    `LIVED_SECONDS`."""
+    begin, until = _span(start, end)
+    if _on_store(start) or until - begin < LIVED_SECONDS:
+        return True
+    return _inside(own, begin, until)["answered_inside"] > 0
+
+
+def _memory_exits(left: Any) -> Tuple[int, List[int]]:
+    """Of what Docker saw of a node while it was squeezed (`Fleet._left`): how often
+    the node was killed for its memory, and the statuses it ended with that no such
+    kill explains. A kill for memory is an end with the status of a kill that comes
+    after the kernel said it killed for memory in that run of the container. Nothing
+    that can be read: no kill is known, and nothing is explained."""
+    killed, alone, said = 0, [], False
+    if not isinstance(left, list):
+        return 0, []
+    for what in left:
+        if what == ["oom"]:
+            said = True
+        elif (isinstance(what, list) and len(what) == 2 and what[0] == "die"
+              and type(what[1]) is int):
+            if said and what[1] == KILLED_STATUS:
+                killed += 1
+            else:
+                alone.append(what[1])
+            said = False
+        else:
+            return 0, []
+    return killed, alone
+
+
 def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list) -> list:
     """The manual outage and automatic crash need different proof of recovery."""
     automatic = plan["plan"] == "paired-auto"
@@ -2350,6 +2478,9 @@ def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list)
             own = [r for r in records if r.get("client") == client]
             if not _window(own, start["t"], end["t"])["ok"]:
                 hard.append("no successful search during paired fault " + target + " by " + client)
+            elif not _lived(start, end, own):
+                hard.append("%s was not answered while the paired fault %s lasted"
+                            % (client, target))
         for name in target.split(","):
             if not _running(end.get("states", {}).get(name, {})):
                 hard.append("paired node did not return running " + name)
@@ -2576,7 +2707,8 @@ def _shortages(drills: List[Dict[str, Any]]) -> Dict[str, Any]:
                     "used_at_start": node.get("used_at_start"),
                     "used_at_end": node.get("used_at_end"),
                     "times_at_the_limit": node.get("times_at_the_limit"),
-                    "oom_killed": node["oom_killed"], "restarts": node.get("restarts")})
+                    "oom_killed": node["oom_killed"], "restarts": node.get("restarts"),
+                    "left": node.get("left")})
                 if node["oom_killed"] and name not in out["killed_for_memory_while_squeezed"]:
                     out["killed_for_memory_while_squeezed"].append(name)
     return out
@@ -2598,13 +2730,21 @@ def _fleet_health(plan, events, hard):
     # drill wrote those restarts down and the report has a note of the kill: they are
     # the drill's doing and do not count against the node. A restart that a squeeze
     # saw without a kill for memory is not explained by it, and counts.
+    # Only what Docker saw the node end with says which of those restarts a kill for
+    # memory made: until the review of 30 Dec every restart of a squeeze that saw one
+    # kill was let off, and a node that also left for another reason went by with it.
+    # A squeeze that did not write that down lets no restart off.
     squeezed: Dict[str, int] = {}
     for said in events["shortage"]:
         if said.get("kind") != "squeeze":
             continue
         for name, node in sorted(said["proof"]["nodes"].items()):
+            killed, alone = _memory_exits(node.get("left"))
+            for status in alone:
+                hard.append("%s left with status %d while it was squeezed, and not "
+                            "for its memory" % (name, status))
             if node.get("oom_killed") is True and type(node.get("restarts")) is int:
-                squeezed[name] = squeezed.get(name, 0) + max(0, node["restarts"])
+                squeezed[name] = squeezed.get(name, 0) + max(0, min(node["restarts"], killed))
     for name in readers | writers:
         state = stopped.get(name, {})
         if name in readers:
@@ -2627,15 +2767,24 @@ def _fleet_health(plan, events, hard):
 
 
 def _client_coverage(start, end, by_client, hard):
-    """Every active planner must return a verified answer around each standard fault."""
+    """Every active planner must return a verified answer around each standard fault,
+    and one that it asked for and got while the fault lasted when the fault is long
+    and is not on the store (`_lived`). An answer that only touches the time of the
+    fault was on its way before it or came after it: until the review of 30 Dec that
+    counted as an answer during the fault, and a store that was frozen for 12 seconds,
+    in which nothing was answered, read as one that searches went on through."""
     clients = ("client1", "client2", "client3") if start["phase"] == "search" else ("client1", "client2")
     for client in clients:
         # A deliberately killed planner has no requests until it restarts.
         targeted = client == start["target"]
         begin = end["t"] if targeted else start["t"]
         until = end["t"] + SETTLE_SECONDS if targeted else max(end["t"], begin + 5)
-        if not _window(by_client.get(client, []), begin, until)["ok"]:
+        own = by_client.get(client, [])
+        if not _window(own, begin, until)["ok"]:
             hard.append(client + " silent around fault " + start["target"])
+        elif not targeted and not _lived(start, end, own):
+            hard.append("%s was not answered while the fault %s on %s lasted"
+                        % (client, start.get("kind"), start["target"]))
 
 
 def _check_recovered(start, end, plan, events, hard):
@@ -2951,6 +3100,19 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             if duration < max(.01, minimum - .05):
                 hard.append("drill shorter than requested " + event["target"])
             item.update(_window(records, begun["t"], event["t"] + SETTLE_SECONDS))
+            # And apart from that, what was asked and answered while the fault lasted.
+            away = _span(begun, event)
+            item.update(_inside(records, *away))
+            if _on_store(begun) and event["kind"] in STORE_AWAY_KINDS:
+                item["store_away_seconds"] = round(away[1] - away[0], 1)
+                if not item["answered_inside"] and event.get("error", True) is None:
+                    notes.append(
+                        "no search was answered in the %.0f seconds the store was away "
+                        "(%s, %s): %d waited for it%s"
+                        % (away[1] - away[0], event["kind"], event["phase"],
+                           item["waited_out"],
+                           "" if item["longest_wait_seconds"] is None
+                           else ", the longest for %.1f seconds" % item["longest_wait_seconds"]))
             if "error" not in event or event["error"] is not None or not item["ok"]:
                 why = event["error"]
                 if event["kind"] in SHORTAGE_KINDS and isinstance(event.get("reason"), str):
@@ -3038,6 +3200,14 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         summary["limits"] = plan["limits"]
     if any(item["kind"] in SHORTAGE_KINDS for item in drills):
         summary["shortage"] = _shortages(drills)
+    # What the times without the store came to: a search that needs the store waits
+    # for it, so what was answered meanwhile is said, and is not asked for.
+    away_drills = [item for item in drills if "store_away_seconds" in item]
+    if away_drills:
+        summary["store_away"] = [
+            {key: item[key] for key in ("phase", "kind", "store_away_seconds", "asked_inside",
+                                        "answered_inside", "waited_out",
+                                        "longest_wait_seconds")} for item in away_drills]
     # The notices in the reports of writers, by log: a lease that was lost, and in a run
     # that made the store full, a write it refused. They fail nothing and are counted.
     if lease_notices:

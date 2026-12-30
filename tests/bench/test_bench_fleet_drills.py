@@ -1369,6 +1369,231 @@ def test_each_planner_must_answer_around_standard_faults(phase, missing):
     assert failures and missing in failures[0]
 
 
+# ---------------------------------------------------------- answered while a fault lasted
+#
+# The review of 30 Dec: a store that was frozen for 12 seconds, in which neither client
+# was answered, read in the report as a drill with answers, because an answer that
+# touches the time of a drill counted as one during it.
+
+
+def an_answer(at, seconds, verdict="ok"):
+    return dict(at=at, seconds=seconds, verdict=verdict)
+
+
+def test_an_answer_while_a_fault_lasted_is_asked_for_and_got_inside_it():
+    records = [an_answer(95, 7),            # on its way before, answered inside: neither
+               an_answer(101, 2),           # asked and answered inside
+               an_answer(104, 5, "error"),  # inside, and no answer
+               an_answer(109, 12),          # asked inside, answered after: it waited
+               an_answer(99, 30),           # from before to after: it waited
+               an_answer(110, 0),           # at the very end
+               an_answer(111, 1)]           # after
+    assert drills._inside(records, 100, 110) == {
+        "asked_inside": 4, "answered_inside": 2, "waited_out": 2, "longest_wait_seconds": 30}
+    # `_window` takes all that touch the time, which is what it is for.
+    assert drills._window(records, 100, 110)["answers"] == 6
+    assert drills._inside([], 100, 110) == {
+        "asked_inside": 0, "answered_inside": 0, "waited_out": 0, "longest_wait_seconds": None}
+
+
+@pytest.mark.parametrize("held, span", [
+    ([102.5, 138.0], (102.5, 138.0)),
+    ([100, 140], (100.0, 140.0)),
+    (None, (100, 140)),
+    ([99.9, 138.0], (100, 140)),            # before the drill began
+    ([102.5, 140.1], (100, 140)),           # after it ended
+    ([138.0, 102.5], (100, 140)),
+    ([102.5], (100, 140)), ("102.5 138", (100, 140)), ([102.5, None], (100, 140)),
+    ([True, 138.0], (100, 140)),
+])
+def test_how_long_a_drill_had_its_targets_away_is_what_it_wrote_down_or_all_of_it(held, span):
+    end = dict(t=140) if held is None else dict(t=140, held=held)
+    assert drills._span(dict(t=100), end) == span
+
+
+@pytest.mark.parametrize("start, end, answers, lived", [
+    # Asked for and got while a reader was frozen for 40 seconds.
+    (dict(kind="pause", target="reader2"), dict(t=140), [an_answer(110, 2)], True),
+    # On its way before the fault and answered when it was over: not during it.
+    (dict(kind="pause", target="reader2"), dict(t=140), [an_answer(99, 42)], False),
+    (dict(kind="pause", target="reader2"), dict(t=140),
+     [an_answer(95, 10), an_answer(139, 3)], False),
+    (dict(kind="pause", target="reader2"), dict(t=140), [an_answer(110, 2, "error")], False),
+    (dict(kind="pause", target="reader2"), dict(t=140), [], False),
+    # What the drill wrote down is what counts: an answer in the moments of a drill
+    # before its target was frozen, or after it was let go, is none during the fault.
+    (dict(kind="pause", target="reader2"), dict(t=140, held=[105, 135]),
+     [an_answer(101, 2), an_answer(136, 2)], False),
+    (dict(kind="pause", target="reader2"), dict(t=140, held=[105, 135]),
+     [an_answer(106, 2)], True),
+    # A short fault can be over before one answer is: nothing is asked of it.
+    (dict(kind="restart", target="reader3"), dict(t=119.9), [], True),
+    (dict(kind="pause", target="reader2"), dict(t=140, held=[105, 124.9]), [], True),
+    (dict(kind="kill", target="reader1"), dict(t=120), [], False),
+    # A search waits for a store that is away, slow or full.
+    (dict(kind="pause", target="store"), dict(t=140), [], True),
+    (dict(kind="throttle", target="store", targets=["store"]), dict(t=140), [], True),
+    (dict(kind="kill", target="reader1,store"), dict(t=140), [], True),
+])
+def test_a_long_fault_on_a_node_is_lived_through_and_one_on_the_store_waited_out(
+        start, end, answers, lived):
+    assert drills._lived(dict(start, t=100), end, answers) is lived
+
+
+def test_a_client_that_only_waited_a_long_fault_out_fails_the_run():
+    begin = dict(phase="search", kind="pause", target="reader2", t=100)
+    end = dict(t=140)
+    waited = "client3 was not answered while the fault pause on reader2 lasted"
+    answered = {name: [an_answer(106, 1)] for name in ("client1", "client2", "client3")}
+    failures = []
+    drills._client_coverage(begin, end, answered, failures)
+    assert failures == []
+    # Its one search was on its way when the reader froze and answered when it thawed.
+    data = dict(answered, client3=[an_answer(99, 42)])
+    drills._client_coverage(begin, end, data, failures)
+    assert failures == [waited]
+    # The same on the store is what a search does, and on a client is that client's.
+    for target in ("store", "client3"):
+        failures = []
+        drills._client_coverage(dict(begin, target=target), end, dict(
+            data, client3=[an_answer(99, 42), an_answer(141, 1)]), failures)
+        assert failures == []
+
+
+def a_long_fault(spanned):
+    """A run of the standard plan whose one drill takes away the memory of a reader for
+    21 seconds: client1 is answered meanwhile, or (`spanned`) only waits it out."""
+    events, answers = a_run_with("oom", "reader2", {"hold": 20}, 291.0)
+    if spanned:
+        answers = [line for line in answers if not 270 <= line["at"] <= 291]
+        answers.append(dict(answers[0], at=269.5, query="count", n=100, seconds=22.0))
+        answers.sort(key=lambda line: line["at"])
+    return events, answers
+
+
+def test_a_run_in_which_a_client_only_waited_a_long_fault_out_does_not_pass(tmp_path):
+    waited = "client1 was not answered while the fault oom on reader2 lasted"
+    report = judged(tmp_path / "a", *a_long_fault(False), plan="standard", only="oom")
+    assert waited not in report["hard_failures"]
+    assert (report["drills"][0]["asked_inside"], report["drills"][0]["answered_inside"],
+            report["drills"][0]["waited_out"]) == (3, 3, 0)
+    report = judged(tmp_path / "b", *a_long_fault(True), plan="standard", only="oom")
+    assert waited in report["hard_failures"] and report["passed"] is False
+    drill = report["drills"][0]
+    # It touches the time of the drill, so the drill has an answer around it, and none
+    # that was asked for and got inside it.
+    assert drill["ok"] >= 1 and drill["answered_inside"] == 0
+    assert (drill["asked_inside"], drill["waited_out"], drill["longest_wait_seconds"]) == (
+        0, 1, 22.0)
+
+
+def a_store_pause(seconds, held=None):
+    """A run of the store-away plan whose one drill freezes the store from 270 to 285:
+    the one search of that time takes `seconds`."""
+    events, answers = a_run_with("pause", "store", {"hold": 15}, 285.0)
+    if held is not None:
+        events = change(events, "drill_end", held=held)
+    answers = [line for line in answers if not 270 <= line["at"] <= 290]
+    answers.append(dict(answers[0], at=271.0, query="count", n=100, seconds=seconds))
+    answers.sort(key=lambda line: line["at"])
+    return events, answers
+
+
+def test_a_store_that_was_away_is_waited_out_and_the_report_says_nothing_was_answered(tmp_path):
+    report = judged(tmp_path, *a_store_pause(16.0), plan="store-away", only="pause")
+    assert report["passed"] is True and report["hard_failures"] == []
+    assert report["notes"] == ["no search was answered in the 15 seconds the store was away "
+                               "(pause, search): 1 waited for it, the longest for 16.0 seconds"]
+    away = {"phase": "search", "kind": "pause", "store_away_seconds": 15.0, "asked_inside": 1,
+            "answered_inside": 0, "waited_out": 1, "longest_wait_seconds": 16.0}
+    assert report["summary"]["store_away"] == [away]
+    drill = report["drills"][0]
+    assert drill["ok"] == 1 and all(drill[key] == value for key, value in away.items())
+
+
+def test_a_search_that_was_answered_while_the_store_was_away_is_counted_and_not_noted(tmp_path):
+    report = judged(tmp_path, *a_store_pause(2.0), plan="store-away", only="pause")
+    assert report["passed"] is True and report["notes"] == []
+    assert report["summary"]["store_away"] == [{
+        "phase": "search", "kind": "pause", "store_away_seconds": 15.0, "asked_inside": 1,
+        "answered_inside": 1, "waited_out": 0, "longest_wait_seconds": None}]
+
+
+def test_an_answer_after_the_store_was_let_go_is_none_while_it_was_away(tmp_path):
+    # The drill went on for a moment after the store was let go (284.2): the search
+    # that was answered in that moment (271 + 13.5) is not one of while it was frozen.
+    report = judged(tmp_path, *a_store_pause(13.5, held=[270.3, 284.2]), plan="store-away",
+                    only="pause")
+    assert report["passed"] is True
+    assert report["summary"]["store_away"][0] == {
+        "phase": "search", "kind": "pause", "store_away_seconds": 13.9, "asked_inside": 1,
+        "answered_inside": 0, "waited_out": 1, "longest_wait_seconds": 13.5}
+    assert report["notes"] == ["no search was answered in the 14 seconds the store was away "
+                               "(pause, search): 1 waited for it, the longest for 13.5 seconds"]
+
+
+def test_a_run_without_a_drill_on_the_store_says_nothing_of_a_store_away(tmp_path):
+    report = judged(tmp_path, *a_run())
+    assert "store_away" not in report["summary"] and report["notes"] == []
+    assert all("store_away_seconds" not in drill for drill in report["drills"])
+    assert all(drill["asked_inside"] >= drill["answered_inside"] >= 0 for drill in report["drills"])
+
+
+class Held(object):
+    """`docker` for a drill that freezes or kills: it says a node is frozen when it was
+    asked to freeze it, and names what it killed."""
+
+    def __init__(self, deaf=False):
+        self.deaf = deaf
+        self.calls = []
+
+    def __call__(self, *words, **more):
+        self.calls.append(words[0])
+        if words[0] == "inspect":
+            return "false" if self.deaf else "true" if "Paused" in words[2] else "true 0 0 false"
+        if words[0] == "kill":
+            return "" if self.deaf else "\n".join(words[1:])
+        return ""
+
+
+@pytest.mark.parametrize("kind, options", [("pause", {"hold": 7}), ("kill", {"back_after": 7})])
+def test_a_drill_writes_down_from_when_to_when_its_target_was_away(tmp_path, monkeypatch, kind,
+                                                                  options):
+    fleet = fleet_of(tmp_path, tag="x")
+    marks, slept = [], []
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: marks.append(
+        (action, said, drills.time.time())))
+    monkeypatch.setattr(drills.time, "sleep", slept.append)
+    monkeypatch.setattr(fleet, "docker", Held())
+    fleet.drill("search", kind, "store", options)
+    (_, _, began), (action, said, ended) = marks
+    assert action == "drill_end" and said["error"] is None and slept == [7]
+    down, back = said["held"]
+    assert began <= down <= back <= ended
+    # Away before the wait and until it was over: the target is let go afterwards.
+    assert fleet.docker.calls.index(kind) < fleet.docker.calls.index(
+        "unpause" if kind == "pause" else "start")
+    # A drill that could not be done as planned says nothing of when.
+    marks.clear()
+    monkeypatch.setattr(fleet, "docker", Held(deaf=True))
+    fleet.drill("search", kind, "store", options)
+    assert marks[-1][1]["error"] == "DrillError" and "held" not in marks[-1][1]
+
+
+def test_a_drill_with_no_time_away_of_its_own_writes_none_down(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, tag="x")
+    marks = []
+    monkeypatch.setattr(fleet, "mark", lambda action, **said: marks.append((action, said)))
+    monkeypatch.setattr(drills.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(fleet, "docker", Held())
+    fleet.drill("search", "pause", "store", {"hold": 7})
+    assert "held" in marks[-1][1]
+    stamps = iter(["before", "after"])
+    monkeypatch.setattr(fleet, "_inspect", lambda name, field: next(stamps))
+    fleet.drill("search", "restart", "store", {})
+    assert marks[-1][1]["error"] is None and "held" not in marks[-1][1]
+
+
 # --------------------------------------------------------------------------- what a run is held to
 
 
@@ -2583,7 +2808,7 @@ def test_a_squeeze_leaves_a_node_little_memory_and_gives_back_what_the_run_gave(
     assert said["proof"]["nodes"]["writer1"] == {
         "limit_bytes": 512 << 20, "kernel_limit": 512 << 20, "restored_bytes": 3 << 30,
         "used_before": 300 << 20, "used_at_start": 300 << 20, "used_at_end": 300 << 20,
-        "times_at_the_limit": 0, "oom_killed": False, "restarts": 0}
+        "times_at_the_limit": 0, "oom_killed": False, "restarts": 0, "left": []}
     assert said["proof"]["nodes"]["reader2"]["restored_bytes"] == 5 << 30
     assert drills._proved("squeeze", said["proof"], {"hold": 0, "memory": "512m"},
                           ["writer1", "reader2"])
@@ -2596,7 +2821,7 @@ def test_a_node_that_was_killed_while_it_was_squeezed_is_written_down(tmp_path, 
                                                                      seen):
     fleet, nodes, events, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
     if seen == "events":            # it came back before anyone looked
-        nodes.events = "oom"
+        nodes.events = "1798619904669624715 oom \n1798619904764733090 die 137"
     else:
         nodes.squeezed_state = "true 137 1 true"
     fleet._squeeze(["writer1"], hold=0 if seen == "events" else 0.05, memory="512m")
@@ -2604,9 +2829,41 @@ def test_a_node_that_was_killed_while_it_was_squeezed_is_written_down(tmp_path, 
     # Killed for its memory is what a squeeze may come to: it is no failure of the
     # drill, and how often the node ran into its limit is then not known.
     assert proof["oom_killed"] is True and proof["times_at_the_limit"] is None
+    assert proof["left"] == ([["oom"], ["die", 137]] if seen == "events" else [])
     assert nodes.memory == {"writer1": 4 << 30}
     looked = [call for call in nodes.calls if call[0] == "events"]
     assert looked and "event=oom" in looked[0] and "container=tgd-x-writer1" in looked[0]
+    assert "event=die" in looked[0] and drills._LEFT_FORMAT in looked[0]
+
+
+@pytest.mark.parametrize("said, left", [
+    ("", []),
+    ("5 die 1", [["die", 1]]),
+    # In the order Docker gives its own times, whatever the order of the lines.
+    ("30 die 137\n10 oom \n20 oom \n40 die 0", [["oom"], ["oom"], ["die", 137], ["die", 0]]),
+    ("oom", None),                      # no time: not what was asked for
+    ("5 die", None),                    # an end without its status
+    ("5 die <no value>", None),
+    ("5 start 0", None),
+    ("Cannot connect to the Docker daemon", None),
+])
+def test_how_a_node_ended_while_it_was_squeezed_is_read_or_not_known(tmp_path, monkeypatch,
+                                                                    said, left):
+    fleet, nodes, _, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
+    nodes.events = said
+    assert fleet._left("writer1", "1.5") == left
+
+
+@pytest.mark.parametrize("error", [drills.DrillError("docker events: no"),
+                                   subprocess.TimeoutExpired("docker", 10)])
+def test_a_docker_that_does_not_say_how_a_node_ended_leaves_it_unknown(tmp_path, monkeypatch,
+                                                                      error):
+    fleet, _, _, _ = node_fleet(tmp_path, monkeypatch, memory={"writer1": "4g"})
+
+    def refuse(*words, **more):
+        raise error
+    monkeypatch.setattr(fleet, "docker", refuse)
+    assert fleet._left("writer1", "1.5") is None
 
 
 @pytest.mark.parametrize("defect, said", [
@@ -2735,7 +2992,7 @@ PROOFS = {
     "squeeze": {"nodes": {"reader1": {
         "limit_bytes": 1 << 30, "kernel_limit": 1 << 30, "restored_bytes": 6 << 30,
         "used_before": 650 << 20, "used_at_start": 700 << 20, "used_at_end": 900 << 20,
-        "times_at_the_limit": 4, "oom_killed": False, "restarts": 0}}},
+        "times_at_the_limit": 4, "oom_killed": False, "restarts": 0, "left": []}}},
 }
 SIZED = dict(USUAL, reader_cache_size="512m")
 
@@ -2792,7 +3049,8 @@ def test_a_run_with_a_shortage_that_was_seen_passes_and_says_what_it_came_to(tmp
         "squeezed": [{"node": "reader1", "phase": "search", "limit_bytes": 1 << 30,
                       "used_before": 650 << 20,
                       "used_at_start": 700 << 20, "used_at_end": 900 << 20,
-                      "times_at_the_limit": 4, "oom_killed": False, "restarts": 0}]
+                      "times_at_the_limit": 4, "oom_killed": False, "restarts": 0,
+                      "left": []}]
         if kind == "squeeze" else [],
         "killed_for_memory_while_squeezed": []}
 
@@ -2822,11 +3080,19 @@ def test_a_node_killed_for_its_memory_while_squeezed_is_a_note_and_no_failure(tm
     assert report["summary"]["shortage"]["squeezed"][0]["restarts"] == 1
 
 
-def a_watched_squeeze(killed, restarts, at_the_end):
+KILL_FOR_MEMORY = [["oom"], ["die", 137]]
+
+
+def a_watched_squeeze(killed, restarts, at_the_end, left="kills"):
     """A run that watches its nodes and squeezes reader1 once: whether the squeeze wrote
     down that the node was killed for its memory, how often it says Docker restarted
-    the node meanwhile, and how many restarts Docker counts for it when the run is over."""
+    the node meanwhile, how many restarts Docker counts for it when the run is over,
+    and what Docker saw the node end with meanwhile (`left`): as it comes, a kill for
+    memory for every restart of a node that was killed; "none": the squeeze did not
+    write it down, as one of before 30 Dec."""
     events, answers, limits = short_run("squeeze")
+    if left == "kills":
+        left = KILL_FOR_MEMORY * restarts if killed and type(restarts) is int else []
     seen = {name: dict(up=True, ready=True) for name in ("writer1", "reader1")}
     writer = dict(running=False, exit=0, restarts=0, oom_killed=False)
     for line in events:
@@ -2840,15 +3106,17 @@ def a_watched_squeeze(killed, restarts, at_the_end):
                         recovered={"reader1": dict(up=True, ready=True)})
         elif line["action"] == "shortage":
             line["proof"]["nodes"]["reader1"].update(oom_killed=killed, restarts=restarts,
-                                                     times_at_the_limit=None)
+                                                     times_at_the_limit=None, left=left)
+            if left == "none":
+                del line["proof"]["nodes"]["reader1"]["left"]
     events += [dict(t=t, action="node_sample", rc=0, nodes=json.loads(json.dumps(seen)))
                for t in (105, 205, 285, 305)]
     events.sort(key=lambda line: line["t"])
     return events, answers, limits
 
 
-def watched_squeeze_judged(tmp_path, killed, restarts, at_the_end):
-    events, answers, limits = a_watched_squeeze(killed, restarts, at_the_end)
+def watched_squeeze_judged(tmp_path, killed, restarts, at_the_end, left="kills"):
+    events, answers, limits = a_watched_squeeze(killed, restarts, at_the_end, left)
     return judged(tmp_path, events, answers, plan="shortage-smoke", only="squeeze",
                   limits=limits, monitor=True)
 
@@ -2883,6 +3151,60 @@ def test_restarts_that_no_kill_for_memory_explains_fail_the_run(tmp_path, killed
                                                                 at_the_end):
     report = watched_squeeze_judged(tmp_path, killed, restarts, at_the_end)
     assert report["passed"] is False and RESTARTED in report["hard_failures"]
+
+
+def left_alone(status):
+    return "reader1 left with status %d while it was squeezed, and not for its memory" % status
+
+
+@pytest.mark.parametrize("left, said", [
+    # Three kills for memory and a crash of the node's own between them: until the
+    # review of 30 Dec the one kill that was seen let all four restarts off.
+    (KILL_FOR_MEMORY * 2 + [["die", 139]] + KILL_FOR_MEMORY, [left_alone(139)]),
+    # It left by itself after one of its processes was killed for memory.
+    (KILL_FOR_MEMORY * 3 + [["oom"], ["die", 1]], [left_alone(1)]),
+    # A kill that the kernel did not say was for memory is someone else's.
+    (KILL_FOR_MEMORY * 3 + [["die", 137]], [left_alone(137)]),
+    # One word of the kernel explains one end, and not the next.
+    ([["oom"], ["die", 137], ["die", 137]] + KILL_FOR_MEMORY * 2, [left_alone(137)]),
+])
+def test_a_node_that_left_for_another_reason_while_squeezed_fails_the_run(tmp_path, left,
+                                                                          said):
+    report = watched_squeeze_judged(tmp_path, True, 4, 4, left)
+    # Three of the four restarts are the kills for memory; the fourth is the node's.
+    assert report["passed"] is False and report["hard_failures"] == said
+    assert report["summary"]["shortage"]["squeezed"][0]["left"] == left
+
+
+def test_only_the_kills_for_memory_are_let_off_and_no_restart_more(tmp_path):
+    # Seven restarts while it was squeezed, three of them kills for memory: with the
+    # three of its own that a node may have, one is left over.
+    left = KILL_FOR_MEMORY * 3 + [["die", 1]] * 4
+    report = watched_squeeze_judged(tmp_path, True, 7, 7, left)
+    assert report["hard_failures"] == [left_alone(1)] * 4 + [RESTARTED]
+
+
+@pytest.mark.parametrize("left", ["none", None, "oom", [["oom"], ["die"]], [["die", "137"]],
+                                  [["oom"], ["die", True]], {"oom": 1}])
+def test_a_squeeze_that_does_not_say_how_its_node_ended_lets_no_restart_off(tmp_path, left):
+    # As the squeezes of every run before 30 Dec: what they wrote down cannot show
+    # that each restart was a kill for memory.
+    report = watched_squeeze_judged(tmp_path, True, 4, 4, left)
+    assert report["passed"] is False and report["hard_failures"] == [RESTARTED]
+    assert watched_squeeze_judged(tmp_path / "few", True, 3, 3, left)["passed"] is True
+
+
+@pytest.mark.parametrize("left, killed, alone", [
+    ([], 0, []),
+    (KILL_FOR_MEMORY, 1, []),
+    ([["oom"], ["oom"], ["die", 137]], 1, []),          # two processes, then the first one
+    ([["oom"]], 0, []),                                 # a process of the node, and it lived
+    ([["die", 0]], 0, [0]),
+    ([["oom"], ["die", 137], ["oom"], ["die", 143]], 1, [143]),
+    (None, 0, []), ("oom", 0, []), ([["start"]], 0, []), ([["oom"], ["die", 137.0]], 0, []),
+])
+def test_which_ends_of_a_squeezed_node_a_kill_for_memory_explains(left, killed, alone):
+    assert drills._memory_exits(left) == (killed, alone)
 
 
 def proof_of(events, number=0):
