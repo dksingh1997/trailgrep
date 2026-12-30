@@ -142,6 +142,16 @@ test("an answer with no event whose read stopped early is not shown as \"nothing
   none.page.destroy();
 });
 
+test("History says whose count it shows for a query with a stage", async () => {
+  const { historyFacts } = await import(join(WEB, "pages", "search", "history.js"));
+  const row = (text, matched) => model.historyRows([{ id: "h1", query: text, start: "-24h", end: "now", runs: 1, matched, how: "query" }])[0];
+  assert.equal(historyFacts(row("who=alice", 3000)), "Last 24 hours \u00b7 3,000 events");
+  assert.equal(historyFacts(row("who=alice | where n < 10", 3000)), "Last 24 hours \u00b7 the filter matched 3,000 events");
+  assert.equal(historyFacts(row("who=alice | head 1", 1)), "Last 24 hours \u00b7 the filter matched 1 event");
+  assert.equal(historyFacts(row("who=alice | stats count by action", 3000)), "Last 24 hours \u00b7 the filter matched 3,000 events");
+  assert.equal(historyFacts(row('who="a | head 10"', 12)), "Last 24 hours \u00b7 12 events");
+});
+
 test("the sentence is for the query that gave the result, not for what the editor holds since", async () => {
   // A plain filter was run; then a stage is typed and not run, and the view is switched.
   const s = await openSearch(document, { api: backend({ runQuery: async () => list(200, { more: true }) }), query: { q: "who=alice" } });
