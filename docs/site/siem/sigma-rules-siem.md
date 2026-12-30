@@ -12,7 +12,7 @@ Sigma is a YAML format for describing detections. Its `falsepositives` section t
 
 ## Read the rule before you translate it
 
-This example looks for a request to stop logging or delete a trail, with no error code recorded. It gives you a reason to check what the trail covered and whether another trail kept recording.
+Read the condition as a sentence. A CloudTrail request to stop logging or delete a trail qualifies when the event carries no error code. The next question for the analyst is which accounts, Regions and activity the trail covered.
 
 ```yaml
 title: CloudTrail trail stopped or deleted
@@ -68,7 +68,7 @@ Start with one sanitized CloudTrail record for `StopLogging` with no error code.
 | Add `errorCode` with value `AccessDenied` | No | The failure exclusion survived conversion. |
 | Keep `StopLogging` but change the service to `s3.amazonaws.com` | No | Both fields are required. |
 
-The lowercase spelling and the mismatched service are artificial tests. Include real samples from the collector as well. Run the query on the five records and compare the IDs of the three matches. A total of three alone can hide a swap.
+Check the event IDs, even if the query returns exactly three rows. A conversion that drops the lowercase event and accepts the denial by mistake would still pass a count check. Keep those artificial edge cases and add a real denial from your collector to catch changes to the error field.
 
 ## Decide what the alert should say
 

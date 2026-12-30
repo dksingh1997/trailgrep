@@ -6,7 +6,7 @@ order: 480
 
 # Missing Vertex AI audit logs for a Gemini agent
 
-A platform engineer can see the day a service account was created. She can't find yesterday's Gemini requests from the same account. Both observations can be correct. Creating an identity and using it to call a model produce different kinds of audit evidence.
+A platform engineer can find the record of a service account's creation in Google Cloud but none of the Gemini calls the agent made yesterday. The first event describes an administrative change. The missing requests depend on a separate audit setting.
 
 For an agent using the Vertex AI API, check **Data Read** logging for `aiplatform.googleapis.com` in the relevant Google Cloud project. A working Admin Activity export alone doesn't establish coverage for model requests.
 
@@ -33,7 +33,7 @@ _type=gcp:audit protoPayload.serviceName=aiplatform.googleapis.com
 | table _time, insertId, protoPayload.methodName, protoPayload.authenticationInfo.principalEmail, protoPayload.status.code
 ```
 
-Find the same `insertId` within the project and log you checked earlier. Include the timestamp in the comparison so a reused identifier doesn't join unrelated requests. Compare the method with the client operation. A token-count request and a text-generation request answer different questions about the application.
+Match the `insertId`, project, log and timestamp to the entry in Cloud Logging. Then check the method. The agent might have asked Vertex AI to count tokens while preparing a prompt and stopped before sending it for generation. A token-count event alone leaves the generation request unaccounted for.
 
 ## Can you identify the person behind the request?
 

@@ -27,7 +27,7 @@ Suppose a client uses a Microsoft Graph upload session. Its log records the foll
 | 3 | Middle 10 MiB again | The service replies `202 Accepted` and requests the final range. |
 | 4 | Final 10 MiB | The gateway blocks the request before forwarding it. |
 
-The gateway counted 40 MiB. The service acknowledged progress through the first 20 MiB of the file. The timeout leaves open how much of attempt 2 reached the service before the retry. You have evidence of a partial transfer to investigate, even if no complete file appeared in the drive.
+The gateway counted four request bodies, or 40 MiB. Only two distinct 10 MiB ranges have acknowledgments. The service accepted the first 20 MiB of the file, and the timeout leaves the network traffic from attempt 2 uncertain. The final block prevented that request from reaching the service. It did nothing to recall the earlier ranges.
 
 Look for a later retry or a separate upload session. For a completed Graph upload, check the final `200 OK` or `201 Created` response with the returned drive item, then confirm its parent drive, item ID, version and size. A `200` on a session status check means something different.
 
@@ -43,4 +43,6 @@ _index=file-transfers transfer_id=payroll-42
 
 Alert on restricted exports going to unapproved drives even when the volume is small. Test the rule against a normal payroll delivery and a blocked transfer with accepted earlier parts. Check for [missing or delayed records](../ingestion/source-health.md) if the client reports completion but no receipt arrives.
 
-For an unauthorized transfer, involve the data owner promptly. Stop further uploads, restrict access to any received copy and preserve the service's access history. Report what the service accepted, whether a complete item exists and who subsequently accessed it as separate findings.
+For an unauthorized transfer, involve the data owner promptly. Stop further uploads, restrict access to any received copy and preserve the service's access history. In the incident record, distinguish what the destination accepted from what someone could retrieve.
+
+> The destination acknowledged the first 20 MiB of a 30 MiB payroll export. The gateway blocked the final range. We have yet to establish whether another session completed the upload or anyone accessed the data.

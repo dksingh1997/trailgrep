@@ -8,7 +8,7 @@ order: 790
 
 A supplier calls about an overdue invoice. Accounts payable has a bank confirmation and a reply in the original email thread asking for payment to a new account. Treat the discrepancy as possible business email compromise (BEC). The first record to check is the payment instruction the bank received.
 
-If money has moved, have an authorized finance contact call the bank's fraud team immediately using a verified number. Ask the bank to contact the receiving institution and attempt a hold or recall. Record the case number and next contact time. A recall request leaves recovery uncertain. Start the mail investigation in parallel.
+If money has moved, have an authorized finance contact call the bank's fraud team immediately using a verified number. Ask the bank to contact the receiving institution about a hold or recall. Record the case number, the transfer references and the next contact time. Keep each payment open in the incident record until the bank confirms its disposition. The mail team can investigate in parallel.
 
 ## Is another payment about to go out?
 
@@ -22,7 +22,7 @@ For example, a supplier confirms that its account still ends in `4812`. The paym
 | Monday 10:00 | Two invoices went into a payment file using `0936`. | Get the bank's status for each transfer reference. |
 | Tuesday 08:25 | The clerk restored `4812` in the vendor record. | Check queued batches and recurring instructions for any remaining payments to `0936`. |
 
-A payment file generated on Monday can still be waiting for release on Tuesday. Search for the disputed beneficiary across other vendors in the finance system. Use internal references in the incident case and keep full bank details with the authorized finance team.
+Restoring `4812` on Tuesday fixes the vendor record. It may leave Monday's payment file untouched. Ask the person who releases that batch to check the beneficiary in the file itself. Search for the disputed beneficiary across other vendors as well. Use internal references in the incident case and keep full bank details with the authorized finance team.
 
 ## Why did nobody see the supplier's follow-up?
 
@@ -36,6 +36,6 @@ _type=m365:audit Workload=Exchange Operation=(New-InboxRule Set-InboxRule Update
 | table _time, Operation, UserId, MailboxOwnerUPN, ObjectId, ResultStatus, Id
 ```
 
-Inspect the target and parameters on each relevant event. A `Set-Mailbox` operation can change many unrelated settings. Check the actual forwarding address and look for rules that move supplier replies to a folder the team rarely reads. Compare current rules with historical changes in case someone already removed one.
+Open each relevant event and check which mailbox and settings changed. A `Set-Mailbox` entry alone tells you little. Look for a forwarding address or a rule that moves replies from the supplier into a rarely read folder. Compare the rule's creation and removal times with the arrival of the missing reply. The mailbox may look normal by the time the supplier calls.
 
 If a rule looks unauthorized, preserve its settings, stop the forwarding and contain the affected account. Review [OAuth grants](oauth-consent-investigation.md) as well as interactive sessions. Track bank recovery, outstanding transfers and mailbox access separately. The bank can return one payment while another is still scheduled.

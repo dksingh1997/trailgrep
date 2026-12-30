@@ -8,13 +8,13 @@ order: 390
 
 A venue coordinator asks an assistant to draft a schedule change from the events mailbox. A colleague finds a copy in Drafts. The touring band's stage manager reports getting the new schedule twice. Before anyone clicks Send again, check Exchange message trace for the stage manager's address. A saved draft and a sent message can exist at the same time.
 
-Work back from each copy the stage manager received. Keep the Internet Message-ID from its headers, the recipient and the approximate arrival time. The crew might have reused the same subject line for every stop on the tour.
+Ask the stage manager for the Internet Message-ID and arrival time of each copy. Pair those values with the recipient address. The crew might have reused the subject line for every stop on the tour, so a subject search can mix several days of messages.
 
 ## What did Microsoft Graph accept?
 
 Open the [agent's tool history](ai-agent-audit-logs.md) and check the actual method, mailbox, request ID and response for each attempt. Creating a message with `POST /me/messages` saves a draft by default. Sending an existing draft is a separate operation. A client can also call `sendMail` directly.
 
-A `202 Accepted` response to `sendMail` means Graph accepted the request for processing. It leaves delivery unresolved. If a worker timed out and retried, keep both attempts in the investigation. The draft item ID, the Graph request ID and the Internet Message-ID identify different things.
+A `202 Accepted` response to `sendMail` means Graph accepted the request for processing. You still need the message trace to verify delivery. Keep a row for each attempt, including a timeout followed by a retry. Use the draft item ID to track the mailbox item, the Graph request ID to trace the API call and the Internet Message-ID to follow a copy through mail transport.
 
 ## Who used the events mailbox?
 
@@ -26,7 +26,9 @@ _type=m365:audit Workload=Exchange Operation=(Send SendAs SendOnBehalf)
 | table _time, Operation, UserId, MailboxOwnerUPN, ResultStatus, Item.InternetMessageId, Id
 ```
 
-Read the result status alongside the operation. On a successful `SendAs`, the message appears to come from the mailbox owner. With `SendOnBehalf`, the recipient can see the delegate too. Compare the actor and mailbox with the application's signed-in user and [OAuth grant](oauth-consent-investigation.md). For delegated Graph sends from another mailbox, check both `Mail.Send.Shared` and the user's Exchange sending rights.
+Read the result status alongside the operation. On a successful `SendAs`, the message appears to come from the mailbox owner. With `SendOnBehalf`, the recipient can see the delegate too.
+
+Compare the actor and mailbox with the application's signed-in user and [OAuth grant](oauth-consent-investigation.md). For delegated Graph sends from another mailbox, check both `Mail.Send.Shared` and the user's Exchange sending rights.
 
 Which mailbox holds a sent copy depends on the endpoint and mailbox settings. With `/me/sendMail`, look first in the signed-in user's Sent Items. A delegated send through `/users/{id}/sendMail` targeting the events mailbox also requires Full Access to that mailbox. By default the sent copy goes there. Exchange can save an additional copy for the mailbox owner, so two saved copies can describe one send.
 

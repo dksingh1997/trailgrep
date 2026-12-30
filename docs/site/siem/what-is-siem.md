@@ -8,7 +8,7 @@ order: 10
 
 **SIEM stands for security information and event management.** A SIEM collects security logs from different systems, makes them searchable and checks them for patterns that may need attention. When a phone keeps asking someone to approve a sign-in, an analyst can use the SIEM to find out whether anyone got in and what they did next.
 
-The hard part of that investigation is a word that appears in perfectly ordinary logs. *Success* can mean the service sent a notification. It can also mean someone signed in.
+Start with the word *success*. On one log entry it means the identity service sent a notification. On another it means a session started. Confusing the two can turn ten prompts into a report of ten break-ins.
 
 ## What counts as an event, an alert or an incident?
 
@@ -20,7 +20,7 @@ Imagine Maya calls the help desk. She declined several sign-in requests during a
 | Alert | A signal that meets a rule or other detection criterion | Ten pushes went to one user in a short period. |
 | Security incident | A security issue that calls for a coordinated response | Maya confirms she didn't initiate the new session. That session had access to production. |
 
-One incident can generate dozens of alerts. Maya's call could also be the first warning the team gets. Add it to the timeline even if the SIEM hasn't raised an alert.
+Escalate the unexpected sign-in requests now. Her own session can keep working while someone else signs in. Put the call on the timeline even if the SIEM has yet to raise an alert. If several alerts follow, the responder can investigate them as part of the same incident.
 
 ## How a SIEM connects two systems
 

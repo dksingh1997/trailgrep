@@ -23,8 +23,8 @@ TABLES = {
     ("From SPL", "Search terms"): ("spl", "filter"),
     ("From SPL", "Commands"): ("spl", "stage"),
     ("From SPL", "Eval and where expressions"): ("spl", "stage"),
-    ("From Scanner syntax", "Filters"): ("scanner", "filter"),
-    ("From Scanner syntax", "Stages"): ("scanner", "stage"),
+    ("From pipeline queries using %ingest", "Filters"): ("scanner", "filter"),
+    ("From pipeline queries using %ingest", "Stages"): ("scanner", "stage"),
 }
 
 

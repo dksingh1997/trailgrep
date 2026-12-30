@@ -10,11 +10,11 @@ Start with the mail delivery record. Find out which mailboxes received a copy an
 
 ## Which recipients need a closer look?
 
-Suppose an INKY report lists ten recipients. The gateway blocked eight copies and delivered two at 09:12 UTC. An administrator removed both at 10:05. Start with the two mailboxes and check for any forwards or releases from quarantine that would expand that list.
+Suppose the mail gateway lists ten recipients. It blocked eight copies and delivered two at 09:12 UTC. An administrator removed both at 10:05. Start with those two mailboxes, then check for forwards and releases from quarantine that might put someone else on the list.
 
 Keep the provider's message ID, the recipient and the delivery action together. A subject line can match a whole week of legitimate invoices. If the recipient is a shared mailbox, identify who had access during those 53 minutes before looking up sign-ins.
 
-A URL fetch at 09:13 looks interesting until you find the same client fetching links from all eight blocked copies. Check the mail scanner's activity and the recipient's browser or proxy history. Record the fetch as unattributed if you can't tell which client made it.
+A link in the message was fetched at 09:13. Did a recipient click it? Look at the eight blocked copies. If the same client fetched their links too, check the gateway's automated inspection log before contacting the employee. Match the request to browser or proxy history and leave the actor unknown if you can't establish who made it.
 
 ## Check what the account did next
 
@@ -36,7 +36,7 @@ Near the end of the demo, a session from Boston is followed about twenty minutes
 _type=google:workspace actor.email=olivia.brown@example.com events.name=email_forwarding_out_of_domain
 ```
 
-Open the event and find the parameter named `email_forwarding_destination_address` under `events.parameters`. Check message traces separately to establish whether the mailbox actually sent anything there. The change came from `203.0.113.201`, the address on the second sign-in. Check what else happened from there.
+Find `email_forwarding_destination_address` under `events.parameters`. Use message traces to establish whether anything went to that address. The forwarding change came from `203.0.113.201`, which also appears on the second sign-in. The next search looks for Drive downloads by the same account from that IP.
 
 ```query
 _type=google:workspace actor.email=olivia.brown@example.com ipAddress=203.0.113.201 id.applicationName=drive events.name=download

@@ -38,10 +38,10 @@ The completion has a request ID of its own. Follow `serviceEventDetails.parentRe
 | 09:14:04 | Stream complete | C | B |
 | 09:14:08 | Stream complete | D | A |
 
-The second stream finished first. Matching each completion to the oldest outstanding call would give both requests the wrong duration.
+Request B took one second and request A took seven. Pairing the first completion with the oldest open request would give you three and five seconds. Both sets of numbers add up to eight seconds, so a check on the total alone would miss the error.
 
 ## Decide whether the agent repeated work
 
-For an invocation count, select one complete event category, keep the API calls and check for duplicate deliveries. Inspect errors separately. A request reaching the API can still fail. If a completion appears to be missing, widen the end of the interval to include longer streams.
+To count invocations, choose one event category that covers the interval. Keep the API calls, remove duplicate deliveries by `eventID` and separate failed requests from successful ones. To measure duration, pair each completion with its parent. If a call near the end has no completion, extend the search past the reporting interval before classifying it as unfinished.
 
 Two distinct request IDs still leave a question. Did the agent need two answers, or did it repeat a step after a timeout? Compare both IDs with the [operation and attempt IDs](ai-agent-audit-logs.md) in the application. If two workers retried the same step, check the tool that consumes the answer for duplicate actions. You can resolve the counting problem without copying prompts into the SIEM.

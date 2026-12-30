@@ -8,7 +8,7 @@ order: 140
 
 An agentic security operations center (SOC) uses AI agents to choose and carry out steps in an investigation. Give an agent an alert about an unfamiliar sign-in and it might check the device, notice a new mailbox rule and decide to look for forwarded mail. Which question it asks next depends on the evidence it finds.
 
-The word *agentic* tells you very little about who can disable an account. To understand what you're buying or building, follow one alert until someone has to make that decision.
+An easy way to evaluate an agentic SOC is to ask who can disable an account. Have the team walk through a sign-in alert until it reaches that decision. Then ask what happens if the person on call never answers.
 
 ## One alert, four different jobs
 
@@ -21,7 +21,7 @@ Suppose a finance employee signs in from a new country. The security team has se
 | AI assistant | Summarizes the records an analyst gives it and suggests a follow-up question. |
 | AI agent | Selects an available tool, examines the result and decides whether to check the mailbox, device or another system next. |
 
-A product sold as an AI SIEM might perform several of these jobs. Compare the [automated response steps](siem-vs-soar.md) with the decisions the agent actually made. Ask for the actual sequence of calls on a test alert. A fluent summary doesn't reveal whether anything beyond the original sign-in was examined.
+One product might do all four jobs. In a demo, ask to see the calls behind the summary. Which checks were [written into a playbook](siem-vs-soar.md)? Which did the agent choose after reading a result? Look for a mailbox query in the log before giving the agent credit for checking mail.
 
 ## Would a VPN account for the mailbox change?
 
@@ -29,7 +29,7 @@ Now tell the investigator the address belongs to the company's VPN. That explain
 
 Run the exercise twice. In the first version, include the mail audit events. In the second, withdraw the test agent's access to them. Check whether its conclusion changes for the right reason.
 
-A good first report identifies the forwarding rule, its destination and any known delivery. A useful second report says mailbox activity remains unverified and routes the question to someone who can check. If both reports recommend closing the case because of the VPN, the workflow has a blind spot.
+With access, the agent should identify the rule and its destination, then check whether any messages went there. Without access, it should leave the alert open and ask the mail administrator to check delivery. If both reports recommend closing the case because of the VPN, the workflow has a blind spot.
 
 ## Who has authority to act?
 

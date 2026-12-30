@@ -264,7 +264,7 @@ filter works across AWS, Okta, GitHub and Kubernetes. See
 | Understand an error | [Limits and errors](errors.md) |
 | Copy a hunting query | [Cookbook](cookbook.md) |
 | See everything on one page | [Cheat sheet](cheat-sheet.md) |
-| Bring queries from another product | [Migrate from SPL and Scanner syntax](migrating.md) |
+| Bring queries from another product | [Migrate saved searches and detection rules](migrating.md) |
 
 ## Rules that hold everywhere
 

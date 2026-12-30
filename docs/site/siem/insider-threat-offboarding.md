@@ -8,11 +8,11 @@ order: 800
 
 The identity team disables an account at 17:00. At 17:11 a security alert reports a download by the departing employee. Before attributing it to the employee, check when the service recorded the download, when the alert arrived and which client made the request.
 
-A useful offboarding review can end with a correction to the access process. An app session that outlives the account is worth fixing even when the activity was an approved handover.
+Track two findings separately. Did the files reach an approved destination? Could anyone still use the account after the cutoff? An approved handover can expose a session revocation problem.
 
 ## Agree on the cutoff and the scope
 
-Get the effective cutoff, time zone and account identifiers from the authorized offboarding process. Record the approved handover destination and the owner taking responsibility for each shared resource. A last day on a calendar gives you little to compare with a session log.
+Get the effective cutoff, time zone and account identifiers from the authorized offboarding process. Record the approved handover destination and the owner taking responsibility for each shared resource. If the request says only “last day Friday,” confirm the hour with the person who authorized the access change before classifying any activity as late.
 
 Use the review window and systems approved for the case. Start with work account IDs, file identifiers and transfer metadata. Keep personnel details out of general alerts and limit access to the case. If the investigation requires document contents or wider monitoring, involve the designated privacy or HR reviewer.
 
@@ -26,9 +26,11 @@ _type=m365:audit Workload=SharePoint UserId=bob@example.com Operation=(FileDownl
 | table _time, Operation, SiteUrl, SourceFileName, ClientIP, UserAgent, Id
 ```
 
-Suppose the search returns a `FileDownloaded` record at 16:52. That activity preceded the cutoff by eight minutes even though the alert arrived eleven minutes after it. Check that the file was part of the approved handover. A download from SharePoint gives you the source of a copy. To verify its destination, look for the matching upload or ownership transfer in the receiving workspace.
+A `FileDownloaded` record at 16:52 places the activity eight minutes before the cutoff. The alert arrived eleven minutes after it. Check that the file was part of the approved handover.
 
-Now suppose a second event at 17:04 shows `FileSyncDownloadedFull`. Check the sync client's device identity, last successful token renewal and local sync history. A background client can request files without anyone at the keyboard. Find out how the client still had access four minutes after the cutoff, regardless of the person's intent.
+To establish where the copy went, look for a matching upload in the receiving workspace. Compare file versions or a content hash when available. A matching filename alone is weak evidence.
+
+A second event at 17:04 showing `FileSyncDownloadedFull` calls for a different check. Check the sync client's device identity, last successful token renewal and local sync history. A background client can request files without anyone at the keyboard. Find out how the client still had access four minutes after the cutoff, regardless of the person's intent.
 
 ## Check what survived the account change
 

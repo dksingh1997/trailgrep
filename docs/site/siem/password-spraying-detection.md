@@ -6,7 +6,7 @@ order: 770
 
 # Password spraying detection in Microsoft Entra sign-in logs
 
-One address generates 48 invalid sign-ins in 15 minutes. If 47 belong to one account, start with that account's devices and saved credentials. For a matching Windows lockout, [trace event 4625 back to the caller](windows-event-4625.md). If 41 different names appear and most fail once, investigate a possible password spray.
+One IP address generates 48 invalid sign-ins in 15 minutes. How many accounts were involved? If 47 failures belong to one account, check its devices and saved credentials. For a matching Windows lockout, [trace event 4625 back to the caller](windows-event-4625.md). When the same 48 failures span 41 different sign-in names, investigate a possible password spray.
 
 Password spraying involves trying a small set of passwords across many accounts. Sign-in logs don't show the passwords. You can measure how the failures spread across names and look for independent evidence that a password worked.
 
@@ -22,7 +22,7 @@ _type=entra:signin status.errorCode=50126
 
 The sample feed contains one such attempt from `203.0.113.77`. Use your own results for the comparison. Inspect records with missing names separately and check for aliases before equating names with directory accounts. The Graph connection here omits non-interactive sign-ins. Include those separately if you collect them in an [Azure export](microsoft-sentinel-and-azure.md).
 
-For an address near the top of the list, look at how often each name recurs. Keep the application in the result so you can spot a broken client.
+Pick an address near the top of the list and substitute it below. Look for names that recur, then check whether the retries cluster around one application. An outdated saved password in a single client can dominate the total.
 
 ```query
 _type=entra:signin status.errorCode=50126 ipAddress=203.0.113.77
@@ -40,4 +40,6 @@ In the 48-attempt example, 34 names failing once and seven failing twice account
 
 Remove the failure filter and search the targeted identities across **all** addresses. Include the interval before the burst. Inspect authentication details for a successful password step followed by an MFA challenge, an issued session and activity in the application. A routine success from a user's usual phone is weak evidence that the source of the failures got in.
 
-If Microsoft Entra ID Protection also flags a user for password spray, prioritize that account. Microsoft issues this risk detection when it observes successful password validation during a spray. Further controls may still have blocked access. Treat the password as exposed, follow your credential response procedure and check for [unrequested MFA prompts](mfa-fatigue-detection.md). Record separately which accounts showed failures, which had evidence of password exposure and which had unauthorized application activity.
+Prioritize any account that Microsoft Entra ID Protection also flags for password spray. That risk detection indicates successful password validation during a spray. Further controls may still have blocked access. Treat the password as exposed, follow your credential response procedure and check for [unrequested MFA prompts](mfa-fatigue-detection.md).
+
+In the handoff, distinguish accounts with failed attempts, accounts with evidence of password exposure and accounts with unauthorized application activity. The identity team may need to act on the second group before you finish investigating the third.

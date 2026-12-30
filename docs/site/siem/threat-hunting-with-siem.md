@@ -8,7 +8,7 @@ order: 630
 
 Which deserves a closer look, a person who used a password manager 80 times or someone who used it 34 times? If the first person filled the same three logins all month and the second copied or revealed 34 different items in six minutes, the smaller count is more interesting.
 
-A threat hunt starts with a question you can test before an alert or a known suspect gives you a place to look. In this exercise, suppose someone with access to a shared vault wants to collect credentials in bulk. You expect a short burst of activity across many items. An authorized inventory or migration could leave similar records. Plan how to check both explanations.
+A threat hunt starts with a behavior you can look for across accounts. In this exercise the hypothesis is that someone collected credentials in bulk from a shared vault. A short burst of activity across many items would fit. So would an authorized migration. Ask the vault owner which rotations and migrations took place during the search interval.
 
 ## Find the account from the behavior
 
@@ -21,7 +21,7 @@ _type=1password:events action=(reveal secure-copy) item_uuid:* vault_uuid:*
 | head 5
 ```
 
-With the default demo data, Olivia Brown has 34 distinct items in one vault using 1Password for Web. The search covers two weeks, so you still don't know whether those 34 actions took minutes or days.
+In the default demo, Olivia Brown used 1Password for Web to access 34 distinct items in one vault. That figure measures breadth. One item can generate several actions, and a two-week total can't tell you how close together they occurred.
 
 This first pass deliberately leaves out routine fills. If the [1Password connection](../ingestion/sources/1password-events.md) collects only sign-ins, you can't run this hunt. Check for a known item action and allow time for the client to sync before interpreting an empty result.
 
@@ -61,4 +61,4 @@ A successful web sign-in from `203.0.113.201` precedes the burst by two minutes.
 
 The evidence supports a burst of access. To establish whether a credential was used, follow the [item version to the receiving service](1password-agent-vault.md). If the owner disputes the work or the item list exceeds the approved scope, involve identity response and check the [other activity from that address](email-investigation.md).
 
-If all 34 items belong to an approved rotation, save that example as a test for a future rule. A useful next hunt would look for the same breadth of access spread over several clients. Grouping by client in the first search would split that pattern.
+If the vault owner confirms all 34 items were part of a rotation, save that case as a test for a future rule. Then rerun the first search without `client.app_name` in the grouping. A person switching between the web app and the browser extension can move well down the original ranking while touching just as many items.

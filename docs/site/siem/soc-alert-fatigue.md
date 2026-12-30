@@ -22,13 +22,13 @@ Consider this fictional eight-hour shift.
 | Checking another alert for one of those jobs | 54 | 2 | 108 min |
 | Investigating unfamiliar sign-ins | 12 | 10 | 120 min |
 
-The backup rule took 156 minutes. At most 108 minutes came from repeats. Read a sample of those repeats before claiming that time as a saving. One may be the first record that the backup failed on another database.
+The backup rule consumed 156 minutes, including 108 minutes spent reopening jobs. That's an upper bound on the time you could save. Read the repeats before suppressing them. A later alert might be the first indication that the failure has spread to another database.
 
 If the same events simply triggered several overlapping evaluations, try deduplication. If a person needed ten minutes to locate the owner on every first review, add the service and escalation contact to the alert instead. A high [false positive rate](siem-false-positives.md) calls for a review of the rule's claims.
 
 ## Keep the second failure visible
 
-Suppose the backup system supplies a job ID unique within a tenant. Repeated failures of the same job should lead to one investigation. A different job on the same server should reach the queue independently.
+Treat one failed backup job as one investigation. In this example the scheduler guarantees a job ID is unique only within its tenant. Two tenants could both have a job 41, and a single server could run jobs 41 and 42 in quick succession.
 
 In Trailgrep, try these settings on a test rule whose results include both fields.
 
@@ -37,7 +37,7 @@ group_by: [tenant_id, job_id]
 dedup: 30m
 ```
 
-Replay job 41 at 01:00 and 01:04, then job 42 at 01:08. Expect two alerts. Grouping by server alone could bury job 42. Check the records with missing IDs before rollout. If the scheduler assigns a new job ID on every retry, look for a stable parent run ID.
+Replay job 41 at 01:00 and 01:04, then job 42 at 01:08. Expect two alerts. Now replay job 41 for a different tenant. That should open a third alert. Inspect any records with missing IDs before rollout. If the scheduler assigns a fresh ID to every retry, look for a stable parent run ID.
 
 [Deduplication](../detections/deduplication.md) leaves suppressed detections available for investigation and correlation. The repeat at 01:04 doesn't restart the timer. With these settings a fresh detection for job 41 at 01:31 can alert again.
 

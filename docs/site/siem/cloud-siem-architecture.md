@@ -6,7 +6,7 @@ order: 60
 
 # Cloud SIEM architecture explained through a log recovery drill
 
-A cloud SIEM can keep the original logs, the searchable index and the record of what it has processed in different places. When yesterday's search comes back empty, first find out which of those survived. Restoring an index while leaving the collector a day behind can duplicate a day's events. Restoring the collector alone can leave an empty index that it thinks is up to date.
+A cloud SIEM can show an empty index and a collector that says it's up to date. That happens when the collector remembers processing yesterday's files but the index containing those events is gone. Restore an older collector checkpoint against an intact index and you risk the opposite problem, a second copy of every event since the checkpoint.
 
 ## Draw the path of one event
 
@@ -19,7 +19,7 @@ Pick a routine event with a stable ID, such as an S3 read. Follow it from the cl
 | Processing history | Completed file list, API cursors and rule checkpoints | Where will collection and detection resume? |
 | Workspace | Access policies, rule definitions, exceptions, lookups and cases | Which decisions or changes would disappear with the latest backup? |
 
-An archive can preserve a year of events and still leave you unable to explain why a rule stayed silent last week. You also need the rule version, its inputs and the times it ran.
+If a rule stayed silent last week, an archive of the original events answers only part of the question. Recover the rule version, the lookup entries and exceptions it used, and the times its evaluations actually ran.
 
 ## Why a five-minute rule can miss an event
 
@@ -33,12 +33,21 @@ In Trailgrep, run this over a fixed interval to identify which event types appea
 * | stats count() as events, latest() as last_event by _type | sort -events
 ```
 
-`latest()` gives the newest event time in each group. A busy account can hide a quiet one of the same type. Check the individual connection's [source health](../ingestion/source-health.md) and compare `last_event_at` with `last_arrival_at`. For bucket connections, the delay measurement starts at the file's last modification. In the example above, the first four minutes of delay would be invisible to that measurement.
+`latest()` gives the newest event time in each group. A busy account can hide a quiet one of the same type. Check the individual connection's [source health](../ingestion/source-health.md) and compare `last_event_at` with `last_arrival_at`.
+
+Check the `basis` field on a live bucket feed. With `object_modified`, a file written at 10:05 and indexed at 10:08 contributes a three-minute delay sample. Seven minutes have passed since the request. With `notification`, the clock starts at the notification time. Backfills contribute no samples.
 
 ## Rehearse a restore with a known set of IDs
 
-Use an isolated copy of a closed interval. Save a list of event IDs and the expected number of copies of each. Interrupt a test writer, keep a reader querying a completed interval and time how long it takes to make the missing records searchable again. [Compare the IDs and their counts](siem-migration-reconciliation.md) after recovery. One duplicate can hide one missing record in a total.
+Use an isolated test system and a fixed batch of events. Save the expected event IDs and copy counts before starting the drill.
+
+1. Keep a reader querying an interval that finished indexing before the drill. Record every error, incomplete result and change in count.
+2. Interrupt a writer while it processes the new batch. Time how long it takes for the last expected event to become searchable.
+3. [Compare the IDs and their counts](siem-migration-reconciliation.md) after recovery. A duplicate and a missing record can cancel each other out in the total.
+4. Repeat the search with an analyst's account. A restore that changes which events the analyst can see needs investigation even if the administrator's totals match.
 
 Trailgrep's [chunk engine](../operations/chunk-engine.md) keeps indexed events in a directory or an object store. The `trailgrep backup` command copies the SQLite databases. Protect the index, collected objects, lookup files and secret key separately. Keep the key apart from the backup.
 
-If the index disappears but `connections.db` survives, a backfill using the same rule can report zero files because the database still lists them as processed. Follow the [index rebuild procedure](../operations/backup-and-restore.md) to start with fresh processing history. Backfilled events from the last hour can still trigger rules. For older records, [replay the affected interval](retroactive-threat-hunting.md) to look for missed detections. Include the member rules when you test a correlation across a gap in processing.
+If the index disappears but `connections.db` survives, a backfill using the same rule can report zero files because the database still lists them as processed. Follow the [index rebuild procedure](../operations/backup-and-restore.md) to start with fresh processing history.
+
+Backfilled events from the last hour can still trigger rules. For older records, [replay the affected interval](retroactive-threat-hunting.md) to look for missed detections. Include the member rules when you test a correlation across a gap in processing.

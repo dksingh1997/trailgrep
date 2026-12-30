@@ -58,17 +58,11 @@ class PricingBlocks(object):
                                              "retention_rate": "0"})
         return self._table
 
-    def _example(self, gb_per_day: Any) -> Dict[str, Any]:
-        for row in (self.data().get("examples") or {}).get("rows") or []:
-            if str(row.get("gb_per_day")) == str(gb_per_day):
-                return row
-        raise pricing.PriceError("no example for %s GB a day" % gb_per_day)
-
     # -- a price inside a sentence ---------------------------------------------------------
 
     def value(self, argument: str) -> str:
         """`base`, `rate`, `retention_rate`, `kept 365`, `month 250`, `month_usage 250`,
-        `year 250`, `year_kept 250 365`, `competitor 250`, `fixed`, `not_covered`."""
+        `year 250`, `year_kept 250 365`, `fixed`, `not_covered`."""
         table = self.table()
         words = argument.split()
         kind, rest = (words[0] if words else ""), words[1:]
@@ -89,8 +83,6 @@ class PricingBlocks(object):
         if kind == "year_kept" and len(rest) == 2:
             return pricing.usd(pricing.year_cents(table, rest[0], pricing.KEPT_OURS,
                                                   int(rest[1])))
-        if kind == "competitor" and len(rest) == 1:
-            return pricing.dollars(self._example(rest[0]).get("competitor_usd"))
         if kind in ("fixed", "not_covered") and not rest:
             costs = self.data().get("costs") or {}
             name = "fixed_monthly" if kind == "fixed" else "not_covered"
@@ -186,7 +178,6 @@ class PricingBlocks(object):
     def examples(self, argument: str, current: str) -> str:
         table = self.table()
         source = self.data().get("examples") or {}
-        competitor = (self.data().get("competitor") or {}).get("name", "Competitor")
         days = int(source.get("kept_retention_days") or 365)
         rows = []  # type: List[str]
         for row in source.get("rows") or []:
@@ -199,11 +190,7 @@ class PricingBlocks(object):
                     ("year-kept", pricing.year_cents(table, volume, pricing.KEPT_OURS, days))))
             rows.append(
                 '<tr data-gb="%s"><th scope="row"><span class="num">%s</span> GB a day</th>%s'
-                '<td class="ta-right" data-competitor><span class="num">%s</span> '
-                '<span class="muted">%s</span></td></tr>' % (
-                    esc(volume), esc(pricing.whole(int(volume))), cells,
-                    esc(pricing.dollars(row.get("competitor_usd"))),
-                    esc(row.get("competitor_plan", ""))))
+                '</tr>' % (esc(volume), esc(pricing.whole(int(volume))), cells))
         return (
             '<div class="table-wrap" role="region" aria-label="A year at the list price" '
             'tabindex="0"><table class="data-table" id="example-table"><caption>The Startup '
@@ -212,14 +199,14 @@ class PricingBlocks(object):
             '<th scope="col" class="ta-right">A month, index in your bucket</th>'
             '<th scope="col" class="ta-right">A year, index in your bucket</th>'
             '<th scope="col" class="ta-right">A year, index kept by us for %s</th>'
-            '<th scope="col" class="ta-right">%s\'s published example, a year</th></tr></thead>'
+            '</tr></thead>'
             '<tbody>%s</tbody></table></div>' % (
                 pricing.DAYS_PER_YEAR, pricing.MONTHS_PER_YEAR,
                 esc(pricing.retention_label(days).replace("1 year", "a year")),
-                esc(competitor), "".join(rows)))
+                "\n".join(rows)))
 
     def small(self, argument: str, current: str) -> str:
-        """The bill at the volumes of a small team, where the base fee is most of it."""
+        """Show when the usage charge overtakes the base fee at small volumes."""
         table = self.table()
         rows = []  # type: List[str]
         for volume in (self.data().get("examples") or {}).get("small") or []:

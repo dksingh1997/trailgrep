@@ -8,7 +8,7 @@ order: 590
 
 Two SIEM quotes cover 1,500 GB of logs a month. One costs $630. The other starts at $525. Which would you sign?
 
-Ask for the daily volumes before deciding. If the cheaper quote applies a daily limit and unused capacity expires at midnight, a handful of busy days can reverse the result. Here's the arithmetic with invented prices you can replace with your own.
+Ask for the daily volumes first. If unused capacity expires at midnight, a few busy days can make the $525 quote more expensive. The following example uses hypothetical rates so you can substitute the terms on your own quote.
 
 ## The same monthly volume, two different bills
 
@@ -21,7 +21,7 @@ Quote A charges $0.42 per GB. Quote B charges $525 a month for up to 50 GB each 
 
 On each of the five busy days, 50 GB falls outside the allowance. The 250 excess GB add $150. The unused allowance on the other days is worth nothing under these terms.
 
-For this monthly volume, the two quotes tie at 175 excess GB. If the supplier pools the allowance across the month, the calculation changes again. Ask which time zone defines a day and how the provider bills a backlog after an outage.
+Quote B starts $105 ahead. At $0.60 per excess GB, that advantage disappears after 175 excess GB across the month. If the supplier pools the allowance monthly, all 1,500 GB fit in either traffic pattern. Check which time zone sets the daily cutoff and which day gets billed when a backlog arrives after midnight.
 
 ## What if the quote uses events per second?
 
@@ -35,4 +35,4 @@ Export daily totals for a normal month and one that includes a major release or 
 
 For a Trailgrep pilot, [usage measurements](../operations/usage-and-cost.md) count the accepted event's source fields as compact JSON after transforms. A compressed bucket file and its search index are different measurements. For self-hosting, price the infrastructure and operating time separately.
 
-Ask each supplier to reproduce one busy day's invoice from the same input. If you can't explain the difference with a pencil, you won't know which feed to adjust when the first bill arrives.
+Give each supplier the busiest day's export and ask them to show the metered volume and charge. Trace one large feed from the file you sent to the line on the invoice. If the figures differ, find out whether the meter runs before or after filtering, enrichment and compression.

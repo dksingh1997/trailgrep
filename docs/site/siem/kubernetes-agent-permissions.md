@@ -8,7 +8,7 @@ order: 330
 
 Look for the pod's `exec` subresource in the API server audit log. Read `user.username` for the authenticated caller, then follow the request's `auditID` through the recorded stages. A request for a shell can appear in the log even when Kubernetes refuses to open one.
 
-Suppose an on-call engineer asks an AI assistant to explain why the payments API keeps restarting. The assistant is allowed to read logs. A minute later an alert reports a request to run `sh` in a payments pod. Before granting the assistant more access or declaring a breach, check how the API server answered.
+An on-call engineer asks an AI assistant to explain why the payments API keeps restarting. The assistant can read logs. A minute later an alert reports a request to run `sh` in a payments pod. Did the connection open, and which workload used the credential?
 
 ## Find the caller and the pod
 
@@ -20,7 +20,7 @@ _type=k8s:audit ecs.resource.type="pods/exec" objectRef.namespace=payments
 | table stageTimestamp, auditID, user.username, verb, objectRef.name, stage, responseStatus.code
 ```
 
-The sample returns one row. The caller is `system:serviceaccount:ci:build-runner`. The account belongs to the `ci` namespace. Its target, pod `api-7c9d8b6f5-x2k4q`, belongs to `payments`. The verb is `create` and the response at `ResponseComplete` is 403. Kubernetes denied this request. The word `create` describes what the client asked for.
+The sample returns one row for `system:serviceaccount:ci:build-runner`. The service account lives in `ci`, while the target pod `api-7c9d8b6f5-x2k4q` lives in `payments`. The verb `create` describes the client's request. The 403 at `ResponseComplete` gives the outcome. Kubernetes denied it.
 
 Check for retries with other audit IDs, including requests against replacement pods. Multiple rows with the same audit ID can describe a single attempt. A pod name can also be reused. Compare the pod UID when available, or check the creation and deletion times.
 

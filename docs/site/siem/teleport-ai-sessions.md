@@ -14,7 +14,7 @@ A database team wants an assistant to inspect disk usage on a replica during an 
 
 Give the agent a dedicated Teleport identity, limit it to the replica and map it to an operating system account with only the required permissions. Give the on-call engineer permission to join as a moderator. In Teleport Enterprise, the agent's role can require a moderator before the interactive session proceeds.
 
-Rehearse on a test node. Try to start the job before the moderator arrives. Check that it waits. Join, let the agent print a harmless status line, then have the moderator terminate the session. Verify on the node that the job stopped. Check the scheduler too. An automatic retry could open another session after the engineer walks away.
+Rehearse on a test node with the moderator requirement enabled. Start the job before the moderator arrives and check that it waits. Once the moderator joins, let the agent print a harmless status line and have the moderator terminate the session. Look for the job on the node and for a queued retry in the scheduler. Otherwise a fresh session could open after the engineer walks away.
 
 ## Who joined the agent's session?
 
@@ -42,6 +42,6 @@ _type=teleport:audit event=exec server_hostname="db-01"
 | table time, user, login, sid, exitCode, uid
 ```
 
-The sample remote command ran under `deploy` and returned exit code 1. The user and node ID match the sample interactive session, but the dates and session IDs differ. Investigate it separately. A nonzero exit can follow a partial change.
+The sample remote command ran under `deploy` and returned exit code 1. The user and node ID match the interactive session, but the dates and session IDs differ. Investigate the command separately. Exit code 1 alone can't tell you whether the command made a change before it failed.
 
 For commands typed inside the shell, check for `session.command` events if enhanced recording was enabled. Trailgrep doesn't ingest Teleport's binary session recordings. Review any available playback in Teleport. If a command required elevated privileges, compare the login and time with the server's [sudo audit records](linux-sudo-audit.md). Check for changes and processes that survived disconnection.

@@ -6,7 +6,7 @@ order: 1
 
 # SIEM and AI security guides
 
-Start with [what a SIEM does](what-is-siem.md) or try [three detection use cases](siem-use-cases.md) on [Trailgrep's fictional demo data](../getting-started/demo-data.md). If you're already handling an alert, the [incident response exercise](security-incident-response.md) follows a compromised sign-in to a second account and a backup download.
+New to security monitoring? Start with [what a SIEM does](what-is-siem.md) or try [three detection use cases](siem-use-cases.md) on [Trailgrep's fictional demo data](../getting-started/demo-data.md). If you're already handling an alert, the [incident response exercise](security-incident-response.md) follows a compromised sign-in to a second account and a backup download.
 
 ## Choose a SIEM
 
@@ -90,10 +90,11 @@ Give each candidate [the same one-hour trial](choosing-a-siem.md) and [test its 
 | Decide what to collect | [Prioritize log sources](siem-log-sources.md) and [decide what security and observability can share](security-and-observability.md). |
 | Plan capacity | [Size for peak events per second](siem-eps-sizing.md) and [estimate storage for your retention period](siem-storage-retention.md). |
 | Connect a device | [Trace syslog through a relay](syslog-to-siem.md) and [measure ingestion latency](log-ingestion-latency.md). |
+| Logs stopped arriving | [Find the last file that reached the SIEM and account for the gap](siem-missing-logs.md). |
 | Map fields | [Compare OCSF and ECS](ocsf-vs-ecs.md) and [test log normalization against the original event](log-normalization.md). |
 | Limit exposure | [Redact sensitive data](sensitive-log-redaction.md) and [test who can search and export it](siem-access-control.md). |
 | Check the evidence | [Find missing events and duplicates](siem-logging.md), [verify file integrity](log-integrity.md) and [prepare a reproducible audit record](siem-audit-evidence.md). |
-| Recover after an outage | [Map a cloud SIEM's storage and recovery path](cloud-siem-architecture.md) and [run a failover drill](siem-high-availability.md). |
+| Recover after an outage | [Map a cloud SIEM's storage and recovery path](cloud-siem-architecture.md), [run a failover drill](siem-high-availability.md) or [rebuild a lost server from a backup](siem-disaster-recovery.md). |
 
 ## Respond to an AI security incident
 

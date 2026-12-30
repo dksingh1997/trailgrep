@@ -8,7 +8,7 @@ order: 580
 
 Choose [one SIEM use case](siem-use-cases.md) your team agrees the rollout must cover. Put an owner, an acceptance test and a rollback decision next to each piece of work. A connector turning green is a useful milestone. For go-live, the on-call analyst needs to receive the right alert and find the underlying evidence under their normal account.
 
-Here is a rollout plan for a company that wants to catch unexpected additions to a production administrator group. Use a disposable group with no production privileges for the exercise.
+The rollout below covers unexpected additions to a production administrator group. Run the exercise with a disposable group that confers no privileges. Before switching on production alerts, have the identity owner verify the real group's ID against the deployed rule.
 
 ## 1. Agree on the incident before configuring the collector
 
@@ -31,7 +31,7 @@ If the event arrives in twelve minutes, measure [delivery and indexing delay](lo
 
 Keep the current notification route active while you inspect the new detections. Trailgrep's [staging mode](../detections/staging-and-promotion.md) records rule matches. Check whether an active correlation rule consumes them before running exercises.
 
-Keep a small discrepancy log. For every missing or extra result, record the producer event ID, expected decision, actual decision and explanation. Include an ordinary maintenance window and at least one shift change.
+Compare the two routes by producer event ID through a maintenance window and a shift change. For each discrepancy, write down what each route did and which decision the identity owner expected. If both routes missed the same change, the two alert queues will agree. Reconcile them against the identity provider's change history as well.
 
 ## 4. Decide who can call a rollback
 

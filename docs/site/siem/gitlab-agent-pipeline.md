@@ -8,13 +8,13 @@ order: 320
 
 A coding agent opens a merge request to speed up the billing tests. One new job downloads a prebuilt test database from a private project called `fixtures`. The agent's account has no access to that project. Can a maintainer safely run the pipeline?
 
-Check who will trigger the job and what the target project allows before you click Run. GitLab supplies a running job with a `CI_JOB_TOKEN`. Its access depends in part on the triggering user's permissions. A maintainer can give the same script a different result from the one the agent saw.
+A failed download in the agent's pipeline doesn't settle the question. GitLab supplies each running job with a `CI_JOB_TOKEN`. Its access depends in part on who triggered the job. Before a maintainer starts the same script, check the maintainer's permissions and the target project's job token policy.
 
 ## Read the job that will run
 
 Open the proposed commit and follow the `include` entries in `.gitlab-ci.yml`. Inspect the merged configuration and any scripts it calls. A short edit that changes a template reference can replace the entire download step. Check which jobs the rules select for a merge request, a push and a scheduled pipeline.
 
-For the billing change, write down the source project, artifact path and destination directory. Then look at what the job uploads. If it publishes the whole working directory as a debugging artifact, anyone who can download that artifact might get a copy of the test database.
+For the billing change, trace the database in both directions. Where does the job save the file it downloads from `fixtures`? Does that directory also appear in the job's artifact paths? A job that publishes its working directory for debugging can make the database available to everyone allowed to download the resulting artifact.
 
 ## Check access from the receiving end
 
@@ -22,7 +22,7 @@ In `fixtures`, inspect **Settings > CI/CD > Job token permissions**. Check wheth
 
 If the pipeline already ran, save the job ID, commit SHA, triggering user and job trace. Check the job token authentication log in `fixtures`. A new authentication can take up to five minutes to appear, and the page shows at most 100 events. Download the CSV if the run falls outside that list.
 
-An entry for `billing` confirms that a job token from that project authenticated. Several pipelines might have run at once. To establish which file reached this job, match the artifact producer's job ID and the download response, then compare the file's checksum with the expected artifact.
+An entry for `billing` confirms that a job token from that project authenticated. To distinguish concurrent pipelines, match the producing job's ID to the download in the consuming job's trace. Compare the checksum of the downloaded file with the expected artifact. If the trace records only the project name, keep the specific download unconfirmed.
 
 ## A failed token request can mislead a reviewer
 

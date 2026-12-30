@@ -355,4 +355,4 @@ See [Saved queries, history, export and jobs](saved-and-jobs.md).
 - [Query language](index.md) teaches the language step by step.
 - [Query cookbook](cookbook.md) has ready queries for hunting and investigation.
 - [Live tail](live-tail.md) follows the events that match a filter as they arrive.
-- [Migrate from SPL and Scanner syntax](migrating.md) maps other languages to this one.
+- [Migrate saved searches and detection rules](migrating.md) maps other languages to this one.

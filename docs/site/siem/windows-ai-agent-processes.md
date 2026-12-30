@@ -26,12 +26,12 @@ The sample returns one launch. The child is `nxlog.exe` and its recorded parent 
 
 ## Walk back through the helper
 
-On the developer's laptop, suppose PowerShell's `ParentProcessGuid` matches the `ProcessGuid` of a terminal helper. Find the helper's own creation event and repeat the lookup. A helper started by the editor could serve both the developer and the agent.
+On the developer's laptop, look up PowerShell's `ParentProcessGuid` among the process creation events. If it identifies a terminal helper, follow that helper's own parent. An editor that appears at the top of both chains may host terminals for the developer and the agent.
 
 Check the [agent's tool log](ai-agent-audit-logs.md) for a terminal session ID, launch time and child process ID. Compare those with the terminal's session records and the Sysmon chain. Inspect command lines only in a restricted view since they can contain credentials. A launch record alone can't tell you what PowerShell returned or whether any file left the device. Check [network evidence](network-siem-investigation.md) separately.
 
 ## Make a known launch easy to recognize
 
-In a disposable workspace, have the agent run a harmless command that prints a unique test label in a fresh shell. Run a second, differently labeled command by hand in the editor. Compare the two process trees and tool records.
+In a disposable workspace, have the agent print a unique test label in a fresh shell. Run a differently labeled command by hand in the editor. Then repeat both commands in shells that are already open. Compare the process trees and tool records. A long-running shell can execute a second command without producing another process creation event for PowerShell.
 
 If the trees are identical and the tool log can't distinguish the sessions, give the agent a dedicated terminal helper that records the run ID and each launch. Repeat the test before treating a parent image name as evidence of agent activity.

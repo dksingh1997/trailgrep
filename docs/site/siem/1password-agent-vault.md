@@ -6,9 +6,11 @@ order: 430
 
 # Auditing an AI agent’s access to 1Password vault items
 
-Use the vault ID, item ID and version to identify what the agent's launcher fetched from 1Password. Check the launcher log for what it passed to the worker and the receiving service's log for which credentials it accepted.
+A build assistant fetched a publishing token from 1Password. The tests failed ten minutes later. Did a package still go out?
 
-Suppose a build assistant loads two items at startup. One holds a registry token for downloading packages. The other holds a publishing token. The build fails during the tests. Did the assistant publish anything? The registry's package history can settle that question even if you've lost the agent's logs.
+Check the registry's release history first. If it shows a new version, save the publish request ID and the key ID that signed it. The vault log can help you work back to the build, but on its own it only tells you which item a client accessed.
+
+In this example the launcher loads two items, one for downloading dependencies and one for publishing. You need to distinguish the credentials it fetched, the ones it passed to the worker and the ones the registry actually accepted.
 
 ## Inventory the items without opening them
 

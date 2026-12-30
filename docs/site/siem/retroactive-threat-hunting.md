@@ -8,7 +8,7 @@ order: 710
 
 On Friday a partner reports that an address was involved in unauthorized repository access earlier in the week. The address is quiet now. The question for your engineers is which repositories someone may have copied before the report arrived.
 
-Retroactive threat hunting applies new information or detection logic to events you already collected. For this investigation, the first search finds activity from the reported address. The more useful search follows the credential beyond it.
+Retroactive threat hunting applies a new lead to events you already collected. Start with the partner's IP address to identify a credential. Then follow that credential across every address. Keeping the IP filter in both searches would hide activity from a second location.
 
 ## Establish how far back you can see
 
@@ -35,13 +35,13 @@ _type=github:audit actor=dkim-example token_id=900006
 | table _time, action, actor_ip, repository, user_agent
 ```
 
-A fetch from `198.51.100.105` falls between the first and last clones from the reported address. Verify which workstation or job made that fetch. The two locations could reflect concurrent use of a copied token or an approved job running elsewhere. Ask the repository owner for the expected job, runner and checkout list. Keep the credential value out of the case.
+A fetch from `198.51.100.105` falls between the first and last clones from the reported address. Ask the repository owner which jobs were scheduled during that interval, then compare the runner address and checkout list with the fetch. A matching build record could explain the second address. Without one, investigate whether another workstation held a copy of the token. Keep the credential value out of the case.
 
 If some Git records lack a token ID, search the actor's activity separately. List those operations as unattributed to a specific token. Also check other ways the code could have been read, including [existing checkouts and API access](github-coding-agent-access.md).
 
 ## Would a new rule have spotted it?
 
-Use a [historical rule check](../detections/retro-hunt.md) to estimate how often the proposed rule would have alerted. Leave `open_alerts` off during review. Check that each rule ran and look for partial results, missing lookup tables and errors.
+Use a [historical rule check](../detections/retro-hunt.md) to estimate how often the proposed rule would have alerted. Leave `open_alerts` off during review. Before interpreting a zero, verify that the rule completed, its lookup tables were available and its result covers the full interval.
 
 For a [correlation](siem-correlation-rules.md), include its member rules in the same multi-rule check. Trailgrep can use their replayed detections. For a member outside the check it uses detections recorded at the time, which may be empty if the rule didn't exist. Backtests also use current lookups and exceptions. Reconstructing why a live rule stayed quiet requires its historical inputs and run records.
 

@@ -12,7 +12,7 @@ A SOC shift handoff should leave a named person responsible for the next decisio
 
 ## A handoff note you can reuse
 
-In this example, a storage administrator removed an external sharing grant. The audit feed is running behind, so the team can't yet tell whether anyone used the grant after removal.
+A storage administrator has removed an external sharing grant on a payroll export. The audit feed is running behind, leaving the next shift to work out whether any downloads succeeded after removal.
 
 > **Case 184, external access to the May payroll export.** Handoff at 18:00 UTC on June 3. Sam owns the investigation until Priya accepts. Rene remains incident lead.
 >
@@ -20,11 +20,11 @@ In this example, a storage administrator removed an external sharing grant. The 
 >
 > **Evidence.** The case contains the admin's confirmation, the test result and the download event. The saved search covers 17:30 through 18:00 UTC. The latest event visible from this feed is dated 17:40.
 >
-> **Decision due at 18:10 UTC.** Priya will check the provider's export and rerun the search through the current time. Page Rene immediately for a successful read using G7 after 17:42. If the logs still stop at 17:40, call the storage duty engineer at 18:10 and keep the exposure window open.
+> **Decision due at 18:10 UTC.** Priya will check the provider's export and rerun the search through the current time. Page Rene immediately for a successful read using G7 after 17:42. If any part of the interval after removal is still unverified at 18:10, call the storage duty engineer and keep the exposure window open.
 >
 > **Next update.** Rene will brief the privacy team at 18:15 UTC, even if attribution is pending.
 
-The denial and the incomplete audit feed answer different questions. One check shows the result for a particular identity at 17:46. It doesn't settle what happened during the preceding four minutes or whether a different grant still worked.
+The test answers one narrow question. That identity could no longer read the file at 17:46. Another identity might still have access, and the test says nothing about the four minutes after the administrator removed G7. Even if a new event appears at 17:47, check the provider's export for missing earlier reads.
 
 ## Rehearse the first action together
 

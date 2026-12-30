@@ -20,7 +20,7 @@ Send a harmless test event with a unique ID. Record the producer time, when the 
 | Search first returns the ID | 09:08:00 | 18 seconds |
 | Test destination receives an alert | 09:10:06 | 2 minutes 6 seconds |
 
-The longest wait was for publication. If searches ran every 30 seconds, the event could have been searchable before 09:08. Keep the last unsuccessful search time as well. It gives you a range for visibility instead of a precise commit time you never measured.
+The producer took seven and a half minutes to publish the file. The twelve seconds on the dashboard cover only the next step. The eighteen seconds until the first search hit are an upper bound on indexing delay. To narrow that bound, record the last search that missed the event and the first one that found it.
 
 ## Measure the events that arrived
 
@@ -35,7 +35,9 @@ _type=aws:cloudtrail
 
 A high median across regions suggests a shared delay. A high 95th percentile in only one region gives you a smaller set of files to inspect. Sort the individual events by lag and compare their `_file` values. Check negative values against the [original timestamps](../ingestion/timestamps.md) and clock settings before treating the results as durations.
 
-Run a separate count for missing account or region fields. Split out historical backfills, which can dominate the figures. Repeat the search later over the same fixed interval. The slowest events may still be absent on the first run. A source that stopped sending entirely contributes no new latency samples.
+Count records missing an account or region separately. Keep historical backfills out of the live-feed percentiles.
+
+Repeat the search over the same fixed interval once delayed batches arrive. If the event count rises, compare the two p95 values. Late arrivals can make the first measurement look better than the feed actually performed. Pair this chart with a freshness check because a silent feed contributes no latency samples.
 
 ## Why connection health shows a different number
 

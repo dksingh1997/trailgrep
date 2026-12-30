@@ -6,7 +6,7 @@ order: 940
 
 # OCSF vs ECS for security logs and detection rules
 
-If most of your detections already query Elastic Common Schema (ECS) fields, start by measuring what it would take to rewrite those rules. If a downstream security lake requires Open Cybersecurity Schema Framework (OCSF) events, start with the classes and versions it accepts. The harder decision comes when you need both.
+Elastic Common Schema (ECS) gives you reusable field sets. The Open Cybersecurity Schema Framework (OCSF) defines event classes with their own activities and attributes. For a team with existing ECS detections and a security lake that requires OCSF, the practical question is where to convert the records and how to verify that the rules still work.
 
 Take a rule that counts failed sign-ins. Give each pipeline the same input and compare which attempts the rule counts. That exercise exposes differences a list of supported integrations won't show.
 
@@ -23,7 +23,7 @@ A VPN gateway reports that `lee` tried to start a session from `192.0.2.44`. The
 | Origin | `src_endpoint.ip=192.0.2.44` | `source.ip=192.0.2.44` |
 | Product's failure code | `status_code=BAD_PASSWORD` | Preserve the vendor code and put an explanation in `event.reason` |
 
-OCSF defines event classes with attributes and activities. Interpret the activity ID within the class. ECS arranges fields in reusable sets and allows more than one category per event. The action above is a local mapping choice. A second VPN product could call the same operation something else.
+Read `activity_id=1` together with `class_uid=3002`. The activity number gets its meaning from the class. In ECS, `event.category` can contain several values, and `vpn-login` is a local choice for `event.action`. Check how a second VPN product names the same operation before using that action as a filter.
 
 You can lose detail in either direction. An ECS record labeled only `authentication` and `failure` might describe a failed factor challenge in an existing session. Mapping every such row to OCSF Logon would manufacture extra sign-in attempts. Going the other way, keeping only the failure outcome would discard the reason an analyst needs to separate locked accounts from bad passwords.
 
@@ -38,7 +38,7 @@ Use one account and four source event IDs. Define the rule as counting failed **
 | A logon request has no recorded result yet | No, keep the outcome unknown |
 | A retry succeeds and opens a session | No |
 
-Both searches should return the first ID alone. Then duplicate it through a second delivery path. Compare distinct source IDs within the same tenant as well as row counts. Two copies in a lake and a SIEM can otherwise turn one failure into two.
+Both searches should return the first ID alone. Send that event through a second delivery path and repeat the count. Within the same tenant, you should still have one distinct source ID. If the row count rises to two, check whether the detection counts rows or distinct attempts.
 
 ## Where should conversion live?
 

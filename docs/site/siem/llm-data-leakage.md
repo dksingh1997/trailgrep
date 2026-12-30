@@ -10,11 +10,11 @@ To find out whether confidential data reached a model provider, trace each outbo
 
 ## One support ticket, two attempts
 
-Imagine a support assistant that summarizes refund requests. Its policy allows an external model to process ticket text after payment references have been removed. Attachments must stay inside the company.
+A support assistant summarizes refund requests. Company policy allows an external model to process ticket text once the app removes payment references. Attachments and any text extracted from them must stay inside the company.
 
 In a test environment, put the invented reference `LIME-FERN-824` in the ticket body and `BLUE-PINE-613` in a scanned receipt. A different reference for each input lets you identify which one slipped through. Send requests to a test receiver that checks for each marker separately. Keep both out of the question.
 
-Here is one possible trace for request `refund-71`.
+In this test trace, follow request `refund-71` through the retry.
 
 | Stage | Evidence | What it establishes |
 | --- | --- | --- |
@@ -41,10 +41,14 @@ _index=ai-audit request_id=refund-71
 | table _time, attempt_id, stage, destination, policy_version, sensitive_match, provider_request_id
 ```
 
-Check where the first positive match occurs for each attempt. A missing value in `sensitive_match` means you still need the check result. Keep raw prompts, attachments and responses out of general audit logs. [Redacting a log during ingestion](../transform/redaction.md) cannot change a request the app already sent.
+Read `sensitive_match` in the context of the stage. A match before redaction means the filter had work to do. A match at the outbound gateway means the value survived or reappeared. If the column is blank, confirm that the check ran and emitted a result.
+
+Keep raw prompts, attachments and responses out of general audit logs. [Redacting a log during ingestion](../transform/redaction.md) cannot change a request the app already sent.
 
 ## Decide what was exposed
 
 If an unauthorized destination received restricted content, start [incident response](ai-incident-response.md) even if the user saw a harmless summary. Identify the affected requests and check separately who could read stored traces, cached answers or exports. Provider receipt alone leaves retention and training use unresolved.
 
-For the example defect, exclude attachments before assembling the request and apply the policy to the final payload on every route. Have the test receiver record the check and delay its reply long enough to force a retry. Check each attempt at the receiver. Both markers should be absent, and the assistant should still return the permitted refund status. If a fallback route stores a copy in a different workspace, [verify that destination](data-exfiltration-detection.md) too.
+To fix the example defect, exclude attachments before assembling the request and apply the policy to the final payload on every route.
+
+Have the test receiver record its findings and delay its reply long enough to force a retry. Both attempts should arrive without either marker, and the assistant should still return the permitted refund status. If a fallback route stores a copy in a different workspace, [verify that destination](data-exfiltration-detection.md) too.

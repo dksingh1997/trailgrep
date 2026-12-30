@@ -12,7 +12,7 @@ Use a fixed period and compare the proposed system with what the organization wo
 
 ## Build two views of the same project
 
-Suppose a team replaces an older log service. The figures below are illustrative. The existing contract ends at cutover, so the team avoids a full year of charges.
+In this worked example a team replaces its log service just as the old contract expires. The timing lets the team claim a full year of avoided charges.
 
 | First-year item | Amount | How to verify it |
 |---|---:|---|
@@ -25,7 +25,7 @@ The project costs $42,000 and avoids $38,000 in spending. The cash return is neg
 
 The operations team also expects to free 20 staff hours per month. At a loaded internal rate of $55 per hour, those 240 hours represent $13,200 of capacity. Including that value produces a **21.9%** return. Both figures can go in the decision memo if you say what they measure and what the team will do with the time.
 
-If the saved analyst hours are the same hours removed from the support agreement, drop one benefit. If the team still pays the old contract for six months, reduce that year's avoided charge accordingly.
+Trace each saving back to a budget line. If the 20 hours came from the contractor whose invoice you already reduced, counting them again inflates the return. Contract dates matter just as much. Six months left to pay on the old service would cut the first-year saving on that line to $16,000 and widen the cash gap to $20,000, assuming the other costs stay fixed.
 
 ## Check the twenty hours
 

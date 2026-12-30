@@ -8,7 +8,7 @@ order: 890
 
 A payroll team can fund two new log feeds this month. They already collect corporate sign-ins. Their last investigation stalled when they tried to identify who exported the salary register and where the file went. Should they add endpoint logs, DNS, the payroll application's audit feed or cloud storage records?
 
-Start with the payroll audit feed. It should tell you who requested the export, which report they chose and whether the job finished. The second choice depends on how the application delivers the file.
+Ask the payroll vendor for a sample of a completed export. If it identifies the requester, the report and the job outcome, start with that audit feed. Before spending the rest of the budget, find out how the file reaches its recipient.
 
 ## Follow the file before buying the second feed
 
@@ -24,7 +24,7 @@ For a link sent by email, separate delivery of the link from retrieval of the fi
 
 ## Compare candidates against the logs you already have
 
-Identity, endpoint, cloud control plane, application and network logs each answer different questions. Before accepting a vendor's list of supported sources, ask for a sample of the specific operation you need.
+Ask each provider for a sample of the exact operation you need and lay it next to an event you already collect. Start with the field that would let you follow the activity from one system to the next.
 
 - For a changed administrator role, pair directory changes with the approval record. A sign-in log tells you who authenticated.
 - For a program launched from an attachment, pair endpoint process events with mail delivery. Check whether you can connect the attachment to the file the process opened.
@@ -34,7 +34,7 @@ For each candidate, record which unanswered question it settles, which systems i
 
 ## Make the owner demonstrate one export
 
-Use a test report with invented salaries. Start one export, cancel another and download the completed report twice. Write down the job IDs, times and destination before looking in the SIEM.
+Use a test report with fictional salaries. Start two exports, cancel one and download the completed report twice. Record both job IDs and the download times outside the SIEM. The cancelled job is your check against a feed that records every request as a completed export.
 
 In the bucket design, look for one completed job and two downloads. A single download can generate several storage requests, so compare download IDs before counting people or files. For Amazon S3, check that [CloudTrail data events](aws-siem-cloudtrail.md) cover reads under the report prefix. A working trail of bucket administration events can contain no object reads at all.
 

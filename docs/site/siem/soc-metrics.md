@@ -12,7 +12,7 @@ An acknowledgment time exists only once somebody acknowledges the alert. When a 
 
 ## Do the calculation for seven alerts
 
-Suppose seven critical alerts opened this morning. The team has a 15-minute acknowledgment target. Here's the queue at noon.
+Seven critical alerts opened this morning. Each has a 15-minute acknowledgment target. At noon, five have an acknowledgment time and two are still waiting.
 
 | Alerts | What happened | How to count them |
 |---|---|---|
@@ -25,7 +25,7 @@ The five measured waits add up to 35 minutes. The **mean time to acknowledge**, 
 
 Four alerts met the target and two missed it. That's **66.7% compliance** among the six whose outcomes are known. Reporting four out of five would drop the oldest unanswered alert. Reporting four out of seven as the final score would treat G as a miss before its deadline.
 
-The first action at noon is to get someone on F. Then check the paging record. Did the alert reach the correct rotation? Was everyone already working a higher-impact incident? Those answers lead to different changes.
+Assign F immediately. If someone acknowledges it at noon, the mean jumps from seven minutes to 14.5 minutes as the 52-minute wait enters the calculation. The queue just improved while the metric got worse. Check whether the page reached the correct rotation and who was available to take it.
 
 ## Put the clocks on one timeline
 

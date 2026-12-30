@@ -6,9 +6,11 @@ order: 340
 
 # AWS Lambda timeouts and cold starts in AI agent tools
 
-An agent gives an order tool two seconds to respond. At two seconds the agent reports a timeout. Should it submit the order again?
+An AI agent gives an order tool two seconds to respond. The deadline passes without a receipt. Can the agent safely submit the order again?
 
-Find the Lambda request ID for that attempt. If the caller timed out before receiving one, look up the caller's operation ID in the function's application logs and collect every invocation that handled it. Compare the function's report with the caller's deadline, then check the order system for a receipt. A cold start can make the caller give up while the function is still running. Even a timeout reported by Lambda leaves open the possibility that the order was saved.
+Check the order system for a receipt under the original operation ID before retrying. A cold start can use up the caller's deadline while the function continues to run. Even a timeout reported by Lambda can happen after the order was saved.
+
+Find the Lambda request ID for that attempt. If the caller timed out before receiving one, search the function's application logs for the operation ID and collect every invocation that handled it.
 
 ## Put errors beside the right report
 
@@ -30,11 +32,11 @@ With the connector's sample events, you get three rows for two invocations. The 
 | `8f507cfc` | `ReferenceError` | | |
 | `8f507cfc` | `success` | 130.49 ms | 15.74 ms |
 
-Only the first invocation has an explicit timeout. For the other, initialization took longer than the reported execution duration. Its application logged an error saying that `order` was undefined. Open the original text report and you'll see no status field. Trailgrep's text parser supplies `success` when that field is absent. That value cannot tell you whether the order was accepted.
+Only the first invocation has an explicit timeout. The other invocation logged a `ReferenceError` because `order` was undefined, yet its report says `success`. Open the original text report and you'll see no status field. Trailgrep's text parser supplies `success` when that field is absent. That value cannot tell you whether the order was accepted.
 
 ## How much time went into startup?
 
-Compare the invocation with others running the same function version. Look at the caller's send and receive times alongside the initialization and execution durations. In this example, 130.49 ms of initialization alone falls well short of the two-second deadline. Check for time waiting in the gateway and for delays returning the response. If Cloudflare sits in front of the tool, [compare the edge and origin responses](cloudflare-ai-agent-requests.md) for that attempt.
+Compare invocations running the same function version. In the second report, initialization took longer than execution, but 130.49 ms still falls well short of the two-second deadline. Check for time waiting in the gateway and for delays returning the response. If Cloudflare sits in front of the tool, [compare the edge and origin responses](cloudflare-ai-agent-requests.md) for that attempt.
 
 A blank initialization column doesn't establish a warm start. After a failure, Lambda can initialize the environment again and include that time in the reported duration without a separate initialization figure.
 

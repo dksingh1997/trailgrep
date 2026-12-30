@@ -6,7 +6,7 @@ order: 560
 
 # Three SIEM use cases you can test with sample logs
 
-A good first SIEM use case has a recognizable event, someone who can judge it and an action that person is authorized to take. External mailbox forwarding, new cloud credentials and unusual repository access each fit that description in the right organization.
+A mailbox starts forwarding mail outside the company. A new key appears on a backup account. A developer clones dozens of repositories. Each event could justify a page, but each also has a routine explanation. Pick a first SIEM use case by seeing which explanation your team can check while there's still time to act.
 
 Try the searches below on the last 14 days of [Trailgrep's fictional demo](../getting-started/demo-data.md). They show what to investigate. Turning one into a production rule takes an additional check against ordinary activity at your company.
 
@@ -19,7 +19,7 @@ _type=google:workspace events.name=email_forwarding_out_of_domain
 
 You'll find a change for `olivia.brown@example.com` from `203.0.113.201`. Open the original event and inspect the forwarding destination. Check whether the account owner requested the change and whether the destination belongs to an approved service.
 
-Give this alert to someone who can inspect mail settings and message delivery. A forwarding change proves a setting changed. Establish which messages actually left before reporting a [mailbox compromise](business-email-compromise.md).
+Send the alert to someone who can check both mailbox settings and delivery. A rule created at the end of the day may have forwarded nothing yet. Open a [mailbox compromise investigation](business-email-compromise.md) if the owner disputes the change, and use message traces to determine which mail left.
 
 ## An administrator creates a key for a different account
 
@@ -43,7 +43,7 @@ _type=github:audit action=git.clone
 
 The demo's `dkim-example` account stands out with 28 distinct repositories. Would you page? A new developer setting up a workstation and an automated mirror can both produce a burst. Look at the time span, token and repository set. Check whether an approved job was due and whether Git events were collected throughout the comparison period.
 
-A two-week total is useful for finding examples. An alert needs a window short enough to catch the burst and a threshold tested against the busiest legitimate job.
+Narrow the time picker around the first clone and run the count again. Twenty-eight repositories spread across two weeks would tell a different story from the same set cloned in a few minutes. Compare that shorter interval with the busiest approved mirror run before setting a threshold.
 
 ## Which one should go live first?
 

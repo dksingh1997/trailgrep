@@ -12,8 +12,8 @@ writing each rule yourself. Trailgrep reads the Sigma file directly: there is no
 to install. Every converted rule lists what was approximated, and a rule that cannot be
 converted with the same meaning is refused with the reason, never converted loosely.
 
-To translate SPL searches, or queries and rule files written for Scanner, see
-[Migrate from SPL and Scanner syntax](../query/migrating.md).
+For SPL searches and pipeline queries, see
+[Migrate saved searches and detection rules](../query/migrating.md).
 
 ## Convert one rule
 

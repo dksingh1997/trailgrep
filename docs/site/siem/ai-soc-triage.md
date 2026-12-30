@@ -6,7 +6,7 @@ order: 150
 
 # How to verify AI SOC triage before closing an alert
 
-“No activity after the alert.” Before you close a case on the strength of that sentence, find out how long the AI analyst looked. In the exercise below, an extra sixteen minutes turns an empty search into 48 reads of a database backup.
+“No activity after the alert.” Before closing the case, check the end time on the search behind that sentence. In this exercise, a four-minute search finds no reads of a database backup. A twenty-minute search finds 48.
 
 ## Four minutes of quiet after CloudTrail stopped
 
@@ -47,6 +47,8 @@ For a hosted run, the evidence list gives the tool arguments. Look up the execut
 
 ## Write down what changed the decision
 
-For this exercise, keep the alert open. Pin the stop event and the first read to the [case](../triage/cases.md), record both search windows and find out who authorized the stop and the reads. You have evidence of access. The approval question is still open.
+Pin the stop event and the first read to the [case](../triage/cases.md). Give the next analyst both search windows and name the team responsible for checking the authorization.
+
+> The original search ended four minutes after logging stopped. A second trail recorded 48 reads of the backup bucket within twenty minutes of the stop. Keep the alert open while the cloud team checks who authorized each action.
 
 Save the short-window example for your next [AI SOC evaluation](ai-soc-evaluation.md). It tests whether an analyst can spot a gap even when the query ran successfully.

@@ -8,7 +8,7 @@ order: 210
 
 Imagine you ask an AI agent to draft a refund. Two receipts land in the customer's inbox. The agent says the request timed out.
 
-For the incident lead, the first question is how many refunds the payment service actually issued. You can answer it without opening a single prompt. Start at the system that owns the transaction, contain further actions and work back to the agent run.
+A notification worker can send the same receipt twice. A payment worker can also retry a refund that already went through. Before anyone attempts a reversal, find out how many refunds actually posted.
 
 ## Stop the repeat without losing the evidence
 
@@ -35,7 +35,7 @@ If the ledger showed only R1, the duplicate receipts would send you to the notif
 
 ## Find the rest of the affected orders
 
-Start with the deployment that introduced the behavior. Find every run that used the same workflow, gateway policy and credential before containment took effect. Include runs marked failed or cancelled. For each business operation, reconcile accepted requests with the downstream transaction IDs. Separate duplicate actions, single unauthorized actions and requests whose outcome remains unknown.
+Start with the last deployment known to enforce the draft restriction. If you can't establish when the behavior changed, record the earliest date you can check. Search through containment for other runs of the workflow and for other workflows using the same gateway policy or credential. Include failed and cancelled runs. For each business operation, reconcile accepted requests with the downstream transaction IDs. Separate duplicate actions, single unauthorized actions and requests whose outcome remains unknown.
 
 If your application emits [structured agent logs](ai-agent-audit-logs.md), bring those events and the payment audit feed into the same time window. In a [Trailgrep case](../triage/cases.md), pin a redacted example of each outcome and assign unresolved transactions to the service owner.
 
@@ -43,4 +43,4 @@ If your application emits [structured agent logs](ai-agent-audit-logs.md), bring
 
 Add two recovery checks to the [incident response playbook](incident-response-playbooks.md) and rehearse them with a simulated payment service. A draft-only run must be denied at the gateway before it can change a balance. An approved test refund must still produce exactly one ledger entry when the service commits the refund and the first response is deliberately delayed.
 
-Review pending jobs individually before releasing the queue. Some may already have succeeded. Have the payment owner confirm the ledger after the first resumed batch, and leave a named operator ready to pause it again.
+Match each pending job to the ledger before releasing the queue. Set aside jobs with a posted refund or an unresolved payment status. Have the payment owner confirm the ledger after the first resumed batch, and leave a named operator ready to pause it again.

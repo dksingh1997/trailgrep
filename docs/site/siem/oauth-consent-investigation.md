@@ -20,9 +20,11 @@ _type=entra:audit activityDisplayName=("Consent to application" "Add delegated p
 | table _time, activityDisplayName, result, initiatedBy.user.userPrincipalName, initiatedBy.app.displayName, correlationId, id
 ```
 
-Open the successful events. Inspect each entry in `targetResources` with its own `modifiedProperties`. Save the tenant ID, application ID, local service principal object ID, affected API and initiating identity. Check the current enterprise application's publisher and owner against your approved inventory. Two apps can share the same name and icon. If the same integration also manages Okta users, [review its Okta grants and admin roles](okta-ai-oauth-grants.md) separately.
+Open the successful events. Inspect each entry in `targetResources` with its own `modifiedProperties`. Save the tenant ID, application ID, local service principal object ID, affected API and initiating identity.
 
-The event search gives you a starting point. An older grant may have changed, or the original event may have expired. Compare the history with the current delegated permission grants and app role assignments.
+Check the current enterprise application's publisher and owner against your approved inventory. Two apps can share the same name and icon. If the same integration also manages Okta users, [review its Okta grants and admin roles](okta-ai-oauth-grants.md) separately.
+
+Compare the audit history with the current delegated permission grants and app role assignments. A grant can survive the audit log's retention period. The alert can also refer to a permission someone has since removed.
 
 ## Who consented, and whose mail was in scope?
 
@@ -39,6 +41,8 @@ Only the first row grants delegated mail access. The second allows delegated cal
 
 ## Did the add-in read messages?
 
-If Microsoft Graph activity logging was enabled, look up the application ID and service principal ID. Compare the user ID, request method, URI, time and response status. A successful request to list messages can return an empty collection. A successful request for a particular message is stronger evidence. Check any field selection before claiming the body was returned. Keep sensitive request details in restricted evidence.
+If Microsoft Graph activity logging was enabled, find requests for the application ID and service principal ID. Match the user ID, method, URI, time and response status. A successful list request can return an empty collection. Even a successful request for one message may have selected only the subject and sender. Check the fields requested before reporting that the app received a message body. Keep the request details in restricted evidence.
 
-Have the identity responder block an unauthorized app, preserve the grant details and remove the relevant grants and assignments. Review other users of the same client. An access token issued before the block may remain valid until it expires. Verify the permission inventory again and watch for fresh grants or successful requests after containment. If mail was involved, check for [changes to payment instructions](business-email-compromise.md) or other effects in the mailbox.
+Have the identity responder block an unauthorized app, preserve the grant details and remove the relevant grants and assignments. Review other users of the same client. An access token issued before the block may remain valid until it expires.
+
+Verify the permission inventory again and watch for fresh grants or successful requests after containment. If mail was involved, check for [changes to payment instructions](business-email-compromise.md) or other effects in the mailbox.

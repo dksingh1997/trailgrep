@@ -14,7 +14,7 @@ Consider a queue of unusual sign-in alerts. The proposed automation gathers sess
 
 Set the criteria before anyone sees the cases. For example, an approved VPN exit and a known device might explain a change of country. A new external forwarding rule still needs investigation. If the mailbox audit feed was down, a reviewer should flag the gap and leave the alert open.
 
-Choose a mix of those cases from different incidents. Keep several alerts from the same incident together so that a reviewer can't recognize yesterday's example under a different alert ID. Reserve a separate set of incidents for retesting after changes.
+Choose a mix of those cases from different incidents. Treat related alerts as one case so that a reviewer can't recognize yesterday's incident under a different alert ID. Reserve a separate set of incidents for retesting after changes.
 
 ## Keep the scoring blind
 
@@ -37,13 +37,20 @@ Suppose a test set has 40 independent cases. The reviewers agree that 12 needed 
 | Safe cases correctly closed out of 24 | 21 | 23 |
 | Decisions with all required evidence recorded | 38 of 40 | 35 of 40 |
 
-The two median review times differ by three minutes. To see how much time individual cases saved, subtract the assisted time from the manual time for each case and inspect those differences. A few difficult cases could absorb the gains on routine ones. Those reviewers also propose closing two of the 16 cases that had to stay open. That's a 12.5% unsafe closure rate among cases requiring further work. Of the 25 cases the assisted reviewers proposed closing, two were unsafe to close, or 8%. The two figures use different denominators.
+The assisted reviewers proposed closing 25 cases, including two that needed more work. There are two useful ways to report that mistake.
+
+- **How often did the team miss a case that needed attention?** Two of the 16 cases that had to stay open, or 12.5%.
+- **How often would a closure have been unsafe?** Two of the 25 proposed closures, or 8%.
+
+The medians differ by three minutes. To estimate the effect on a shift, subtract the assisted review time from the manual time for each case, then sum those differences. A few long investigations can consume the time saved on routine alerts.
 
 Inspect the two mistakes individually. Did the AI recommend closing a case after a [search ended too early](ai-soc-triage.md)? Did the human reviewer accept the conclusion despite a warning? Keep the original recommendation and the submitted decision so you can tell where to intervene.
 
 ## Decide what to release
 
-For this pilot, suppose the team agreed to require zero unsafe closures, evidence completeness at least as good as manual review and a two-minute reduction in median decision time. The difference between the two medians met the timing target. The other two checks failed. Keep closure recommendations out of the queue. Test a narrower version that gathers session records and leaves the disposition blank.
+Suppose the team set three conditions for release. Median decision time had to fall by at least two minutes, the share of decisions with complete evidence had to match or beat manual review, and every proposed closure had to be safe. Only the time target was met.
+
+Keep closure recommendations out of the queue. Test a narrower version that gathers session records and leaves the disposition blank.
 
 In Trailgrep, the [built-in analyst](../ai/ai-analyst.md) writes a note without closing the alert. Use separate copies of the exercise alerts so that the note stays hidden from the manual reviewer. Record the run ID, model and any stopped runs. Include the time spent finishing those cases by hand.
 

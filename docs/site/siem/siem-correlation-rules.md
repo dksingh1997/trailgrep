@@ -8,7 +8,7 @@ order: 640
 
 An analyst grants a contractor temporary access to the billing workspace. Six minutes later the same contractor exports a customer list. Should the SIEM connect the two?
 
-It depends which permission the export used. The contractor may already have permission to export a smaller list from the support workspace. A rule that joins the two events by email would have a convincing timeline and the wrong explanation.
+Check which permission the export used. The contractor may already have access to a smaller list in the support workspace. Matching the two events by email would give you a convincing timeline and the wrong explanation.
 
 ## Pick the fact the events must share
 
@@ -16,7 +16,7 @@ A SIEM correlation rule combines observations using a common value and a time li
 
 If your export log records only the user, ask for the authorization decision associated with the export request. Until you can join those records, call the alert “Export by a recently elevated user.” A responder can investigate that lead without assuming the grant was used.
 
-Choose the rule type by the question you want to answer.
+An export service may log a request, a retry and a completion for a single job. Decide what counts as one occurrence before choosing how to combine the events.
 
 | Question | What to evaluate |
 |---|---|
@@ -26,7 +26,7 @@ Choose the rule type by the question you want to answer.
 
 ## Write the sequence
 
-In Trailgrep a [correlation rule](../detections/rule-types.md) reads detections from other rules. Suppose `billing.temporary-grant` matches successful grants and `billing.export-started` matches accepted export jobs. Configure both to group by `grant_id` and reject events without it. These are example application rules you'll need to supply.
+A Trailgrep [correlation rule](../detections/rule-types.md) works on detections produced by other rules. For this example, supply two application rules. Have `billing.temporary-grant` match successful grants and `billing.export-started` match accepted export jobs. Group each by `grant_id` and exclude events that lack it.
 
 ```yaml
 id: billing.export-on-temporary-grant
@@ -42,7 +42,7 @@ sequence:
 dedup: 30m
 ```
 
-Fifteen minutes is a review choice. If the grant lasts an hour, an export at minute 40 falls outside this rule. Decide whether you care about immediate use or every export for the lifetime of a grant.
+This rule asks whether someone used a grant soon after it was issued. A one-hour grant used at minute 40 will escape the 15-minute window. If the policy covers every export under temporary access, have the export service record the grant type with each job so a responder can find those later exports too.
 
 ## Test at an exact time
 

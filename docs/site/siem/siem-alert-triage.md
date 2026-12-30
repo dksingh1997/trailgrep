@@ -8,11 +8,11 @@ order: 740
 
 A high-severity alert reports 120 denied administrator requests. A medium-severity alert reports one change to a recovery address. You have one analyst free. Which alert gets the first call?
 
-The count and severity give you a starting order. For SIEM alert triage, check whether the action succeeded, what is exposed and how long you have to intervene. A confirmed change to a production account can be more urgent than a large set of requests that a test system refused.
+Call the production administrator first if the recovery change took effect and the denied requests stayed inside the exercise. Whoever controls the new address may already be able to start a reset. The next few minutes matter more for that account than the queue's severity labels suggest.
 
 ## Make the first decision explicit
 
-Suppose these alerts arrive at 10:04 UTC. Your team requires prompt acknowledgment of both and permits the duty lead to change their investigation priority.
+In this exercise both alerts arrive at 10:04 UTC. Acknowledge each one promptly. The duty lead can change their investigation order once the first facts come in.
 
 | What you can verify immediately | Alert A | Alert B |
 |---|---|---|
@@ -41,7 +41,7 @@ _type=custom:json tenant=prod account=admin-7
 | table _time, actor, action, result, request_id
 ```
 
-Two support identities attempted the change. Only `support-9` saved it. The service then accepted a recovery request. Look for the separate completion and session records. The account name on `r3` doesn't establish who was at the keyboard.
+`r1` and `r2` came from different support identities. Only `support-9` saved the change. A minute later the service accepted `r3`. Find the completion record and any session it issued before reporting a takeover. The account name on `r3` tells you whose account was in recovery. It says nothing about who initiated it.
 
 ## Escalate, hold or close
 

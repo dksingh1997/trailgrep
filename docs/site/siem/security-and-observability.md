@@ -10,7 +10,7 @@ Security and observability teams can share log collection when the pipeline pres
 
 ## A backup job runs at the wrong time
 
-Suppose the storage dashboard shows a spike in reads from the payments backup bucket at lunch. The backup team usually runs restores overnight. An engineer can use a graph of bytes per minute to find when the spike started and whether it affected the service. Security needs to know which credential read the objects and who issued it.
+At lunchtime, reads from the payments backup bucket spike. Restores usually run overnight. An engineer can use a graph of bytes per minute to see when the burst began and compare it with service latency. The responder looking into the unexpected timing needs to know which credential read the objects and who issued it.
 
 Try that investigation on the last 14 days of [Trailgrep's demo data](../getting-started/demo-data.md). This chart uses S3 data events recorded by CloudTrail. When [choosing log sources](siem-log-sources.md) for your own account, verify that object reads are enabled for the bucket in question.
 
@@ -32,7 +32,7 @@ Compare the [new key ID in the response](log-normalization.md) with the one on t
 
 ## Decide where the logs split
 
-The graph survives a transformation that strips out key IDs. The investigation stops at the service account. That difference tells you where to put the transformation.
+Remove the key ID and the bytes chart looks exactly the same. The responder can still name `svc-backup` but has no way to tell which of its keys signed the request. Split the audit stream before that field gets dropped.
 
 | What to keep | Who needs it | What to test |
 | --- | --- | --- |

@@ -19,9 +19,11 @@ SigninLogs
 | order by TimeGenerated asc
 ```
 
-If several rows share the correlation ID, compare `Id` with the sign-in request ID, then check `CreatedDateTime`, the application and the user. If the correlation search misses the event, try filtering on `Id` alone. Entra derives the correlation ID from client parameters and can't guarantee its accuracy. Once you've found the attempt, add your alert's filters one at a time. The first filter that drops the row tells you which field to inspect.
+If several rows share the correlation ID, compare `Id` with the sign-in request ID, then check `CreatedDateTime`, the application and the user. If the correlation search misses the event, try filtering on `Id` alone. Entra derives the correlation ID from client parameters and can't guarantee its accuracy.
 
-If there's no row, try a wider interval and check for other sign-ins from that tenant. A blank table points you toward the connector, workspace access or delivery. When other users appear, recheck the event category. Non-interactive users, service principals and managed identities have separate sign-in categories.
+Once you've found the attempt, add your alert's filters one at a time. The first filter that drops the row tells you which field to inspect.
+
+If the row is still missing, widen the interval and look for another known interactive sign-in from the same tenant. If both are absent, check workspace access, connector configuration and delivery. If the second sign-in appears, return to Entra and confirm the category of the missing one. Non-interactive user sign-ins, service principals and managed identities have separate categories.
 
 ## Two failures from one IP address
 
@@ -45,7 +47,7 @@ _type=azure:signin ecs.event.outcome=failure
 
 Trailgrep reads a standard hourly `PT1H.json` blob once the hour has ended and ten more minutes have passed. For example, a record written to the 12:00 UTC blob at 12:21 becomes eligible for collection at 13:10. That wait applies to this storage reader. Check Sentinel's delivery separately.
 
-For a count by identity, use the same filter with an aggregation.
+To see which identities account for the failures, group the same events by the normalized user name. Keep the detail query handy so you can trace a spike back to the category and error code.
 
 ```query
 _type=azure:signin ecs.event.outcome=failure | stats count() by ecs.user.name | sort -count

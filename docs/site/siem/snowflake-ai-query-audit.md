@@ -26,7 +26,7 @@ _type=snowflake:query USER_NAME=RENEWAL_ASSISTANT
 | table _time, QUERY_ID, ROLE_NAME, SESSION_ID, QUERY_TAG, QUERY_TYPE, EXECUTION_STATUS
 ```
 
-Compare the session and tag with the application's records. Concurrent runs can share both. Keep ambiguous matches on the list and inspect `QUERY_TEXT` in a restricted view since SQL literals can contain customer data.
+Narrow the list by session and query tag. Two runs on a shared connection can carry the same values, so leave uncertain matches in the case until the app owner can resolve them. Inspect `QUERY_TEXT` in a restricted view. Customer values can appear in SQL literals.
 
 ## Follow the view to its inputs
 
@@ -44,4 +44,4 @@ Access History requires Enterprise Edition or higher. Trailgrep waits three hour
 
 ## Test the role with a row preview
 
-If the assistant needs only totals, expose a view that returns approved aggregates and remove direct access to the underlying rows. In a test schema, include one eligible account and one on hold. Confirm the assistant gets a count of one. Using the same role, request a raw credit flag and verify Snowflake refuses it. The flag can still appear in the successful count's base columns. An alert on the column name alone would flag the approved count too.
+If the assistant needs only totals, expose a view that returns approved aggregates and remove its access to row-level views and tables. In a test schema, include one eligible account and one on hold. Ask the assistant for the total and expect one. With the same role, try to preview individual accounts and read the raw credit flag. Both requests should fail. The flag may still appear among the base columns for the approved count, which is why an alert on the column name alone will be noisy.

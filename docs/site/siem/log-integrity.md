@@ -14,7 +14,9 @@ Log integrity concerns whether a record changed after a known point. Completenes
 
 For a disputed cloud event, identify the trail, account, region, storage location, object key and version where available. Record the delivery time separately from the event time. A file delivered after midnight can contain yesterday's activity.
 
-Preserve the delivered file in its original form, including compression. Restrict who can replace or delete it and who can change the retention settings. If the producer supplies a signed delivery record, keep that too. An investigator calculating a checksum today can document later changes to today's copy. That alone cannot establish what the producer delivered last week.
+Preserve the delivered file in its original form, including compression. Restrict who can replace or delete it and who can change retention. Keep any signed delivery record from the producer.
+
+Calculate a checksum when you collect the file and verify it after each transfer. The first checksum gives you a baseline from collection onward. To check what the producer delivered last week, you need evidence from that delivery.
 
 ## Verify the delivery before inspecting the export
 
@@ -37,7 +39,9 @@ Even a clean result leaves a separate question. Did the trail cover the operatio
 
 ## Explain the three extra rows
 
-Suppose the verified originals contain 409 distinct event IDs for the hour. The longer export contains those same 409 IDs, with three appearing twice. Compare the repeated events field by field and inspect their input file references. A collector replay is one possible explanation. The comparison has established duplicate rows, and the cause is still open.
+Suppose the verified originals contain 409 distinct event IDs for the hour. The longer export contains those same 409 IDs, with three appearing twice. Compare the repeated events field by field and inspect their input file references.
+
+If both copies point to the same file and record position, check for a collector replay. If they point to different files, inspect each original to see whether the producer delivered the event twice. Preserve both copies until the distinction is clear.
 
 In Trailgrep, use the account and the provider's `eventID` for this [comparison](siem-migration-reconciliation.md). Keep `_file` and `_id` as additional clues. Trailgrep derives its [internal ID](../ingestion/replay.md) from the object key and record position. An overwrite at the same position can retain that ID even when the contents change.
 

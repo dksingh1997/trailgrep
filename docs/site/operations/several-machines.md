@@ -128,11 +128,11 @@ is the same as without nodes.
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
 | `--workers` | Search node | `TRAILGREP_CHUNK_SCAN_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Processes of the node that read chunks, from 0 to 64 |
 | `TRAILGREP_CHUNK_CACHE_DIR`, `TRAILGREP_CHUNK_CACHE_BYTES` | Search node | A temporary folder, `8GiB` | Where a node keeps what it read from the bucket, and how much |
-| `TRAILGREP_READER_MAX_INFLIGHT` | Search node | `8` | Active scan and page requests per reader, 1–256 |
-| `TRAILGREP_READER_QUEUE_SIZE` | Search node | `32` | Additional requests that may wait, 0–1,024. Zero disables waiting |
-| `TRAILGREP_READER_QUEUE_TIMEOUT_MS` | Search node | `1000` | Maximum queue wait in milliseconds, 1–60,000 |
+| `TRAILGREP_READER_MAX_INFLIGHT` | Search node | `8` | Active scan and page requests per reader, 1 to 256 |
+| `TRAILGREP_READER_QUEUE_SIZE` | Search node | `32` | Additional requests that may wait, 0 to 1,024. Zero disables waiting |
+| `TRAILGREP_READER_QUEUE_TIMEOUT_MS` | Search node | `1000` | Maximum queue wait in milliseconds, 1 to 60,000 |
 | `TRAILGREP_READER_MAX_INFLIGHT_BYTES` | Search node | `134217728` | Total bytes of authenticated active and queued requests. Enter decimal bytes, from 1 byte to 16 GiB |
-| `TRAILGREP_READER_TASK_TIMEOUT_SECONDS` | Search node | `120` | Cooperative deadline for one request, including time in the queue, 1–3,600 seconds |
+| `TRAILGREP_READER_TASK_TIMEOUT_SECONDS` | Search node | `120` | Cooperative deadline for one request, including time in the queue, 1 to 3,600 seconds |
 | `TRAILGREP_METRICS_TOKEN` | Search node | unset | Separate read-only bearer credential for `GET /metrics`, at least 16 printable ASCII characters |
 | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
 

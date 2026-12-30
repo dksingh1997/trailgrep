@@ -8,7 +8,7 @@ order: 870
 
 The security team receives a `StopLogging` alert, yet new CloudTrail events keep arriving. Both observations can be accurate. One AWS account can be covered by several trails, each recording a different set of actions.
 
-Identify the trail by its full ARN. Then check three things independently. Did AWS accept a configuration change? Did the expected files reach their destination? Did those files change after delivery?
+Identify the trail by its full ARN. Then trace the gap from the configuration change to the bucket and finally to the search index. A denied stop, a delivery error and an altered log file leave different records.
 
 ## Find changes even if the trail went quiet
 
@@ -29,7 +29,7 @@ Open each relevant record. Check `requestParameters` for the trail name or ARN a
 
 In the last 14 days of [Trailgrep's demo](../getting-started/demo-data.md), the stop targets `prod-data-events` in `us-east-1`. An organization trail keeps recording. You can still find the [backup reads that followed](aws-siem-cloudtrail.md).
 
-On a real incident, make a short coverage table for the interval. For example, suppose the organization trail had **different** selectors from the demo.
+Now change one assumption. Suppose the organization trail recorded management writes and S3 writes but omitted S3 reads. Here is what an investigator could still recover during the gap.
 
 | Activity | Account trail after the stop | Organization trail | What remains available |
 | --- | --- | --- | --- |
@@ -41,7 +41,11 @@ Reconstruct the selectors as they were during the gap. A current `GetEventSelect
 
 ## Separate delivery trouble from altered files
 
-Check `GetTrailStatus` for `IsLogging`, `LatestDeliveryTime` and `LatestDeliveryError` in the affected Region. The call returns status for one Region at a time. Compare them with the actual objects at the configured bucket and prefix. If the file exists but an event is absent from search, inspect [ingestion health](../ingestion/source-health.md) and search by event ID. If delivery failed, check destination permissions and any changes to the encryption key policy.
+Compare `IsLogging`, `LatestDeliveryTime` and `LatestDeliveryError` from `GetTrailStatus` with the objects at the configured bucket and prefix. Check each affected Region separately.
+
+- **The event is in a delivered file.** Search for its `eventID` and inspect [ingestion health](../ingestion/source-health.md). A gap between the file and the index points to collection or search.
+- **The trail reports a delivery error.** Check destination permissions and changes to the encryption key policy around the first failed delivery.
+- **Files arrived but omit this operation.** Go back to the event selectors and verify the account, Region and resource covered at the time.
 
 When log file integrity validation was enabled, preserve the original files and digest files and run CloudTrail validation for the affected interval. Enabling the feature produces signed hourly digests. It takes a separate validation step to check the files. If a referenced file is missing, verify the bucket, prefix and reader permissions before concluding someone deleted it. A valid result covers delivered files in scope and says nothing about operations excluded by a selector.
 

@@ -8,13 +8,13 @@ order: 860
 
 A Linux service restarted at 11:20. The sudo log shows that Priya opened a root shell at 11:03 and Marco requested a service restart at 11:19. Which session caused the interruption?
 
-Start with the service manager's record of the restart. Then look for the client process that requested it and follow that process back to a login session. Marco's command is a useful lead. The sudo policy could have allowed it even if the service manager later rejected the request.
+Start with the service manager's record of the restart. If it identifies a client process, follow that process back to a login session. Don't assign the restart to Marco just because his command was the closest in time. Sudo can authorize a command that the service manager later rejects.
 
 ## What the sudo log can establish
 
 Check the host, invoking user, terminal, working directory, target user and `COMMAND` in the sudo event. Look for a rejection or authentication error before treating the entry as an accepted request. Depending on how the host is configured, these events may be in the system journal, a distribution's authentication log or a central sudo log.
 
-A policy decision allowing a root shell identifies the shell. To reconstruct later commands, you need more evidence, such as process execution auditing, sudo subcommand logging or an authorized session recording. Check whether exit status logging was enabled at the time. A missing status leaves the program's result open.
+Priya's entry may tell you only that sudo allowed her to open a shell. Commands she typed inside that shell may appear in process execution records, sudo subcommand logs or an authorized session recording. If sudo logged an exit status, check which process it belongs to. The exit status of a shell tells you little about a command run halfway through the session.
 
 ## Connect a privileged process to the login
 
@@ -26,7 +26,9 @@ _type=linux:auditd type=SYSCALL auid=1000 ses=12
 | table _time, serial, pid, ppid, auid, uid, euid, exe, success, exit
 ```
 
-The audit login ID (`auid`) normally stays with descendants of the login even as privileges change. The effective UID (`euid`) describes the process's privileges at the recorded operation. A process with `auid=1000` and `euid=0` is a candidate for privileged work from that login. It doesn't tell you how the process acquired those privileges. Check the parent process and sudo records. An unset login ID, often `4294967295`, can't identify a person.
+The audit login ID (`auid`) normally stays with descendants of the login even as privileges change. The effective UID (`euid`) tells you which user identity the process used for the recorded operation. An unset login ID, often `4294967295`, can't identify a person.
+
+For `auid=1000` and `euid=0`, follow the parent process and sudo records to see how a process from Marco's session came to act as root.
 
 The connector's sample for session 12 shows a different situation. Serial `8850` records a failed `openat` by `/usr/bin/cat` with `euid=1000`. It gives you no evidence of root access or a service restart.
 

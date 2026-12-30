@@ -20,7 +20,7 @@ Keep the busiest second and the busiest sustained minute or five minutes. For se
 
 ## What happens during a two-minute burst?
 
-A replay test with normal parsing and searches running shows that the pipeline can sustain 5,000 EPS. The queue starts empty. For 120 seconds, the receiver takes 12,000 EPS. Traffic then settles to 2,000 EPS.
+Assume the pipeline sustains 5,000 EPS with parsing and searches running. Start with an empty queue. For two minutes, send 12,000 EPS, then let traffic settle back to 2,000 EPS.
 
 | Quantity | Calculation | Result |
 | --- | --- | --- |
@@ -35,6 +35,6 @@ The queue clears four minutes and forty seconds after the burst ends. Individual
 
 ## Work backward from a recovery target
 
-Suppose the team needs an empty queue within two minutes of the burst ending. Across the full four minutes, 1,440,000 events arrive during the burst and 240,000 afterward. Processing 1,680,000 events in 240 seconds requires **7,000 sustained EPS**. At that rate the queue still peaks at 600,000 events. A faster processor reduces the buffer you need, but it doesn't eliminate it.
+To clear the queue within two minutes of the burst ending, count all four minutes of arrivals. The burst delivers 1,440,000 events and the following two minutes add 240,000. Processing 1,680,000 events in 240 seconds requires **7,000 sustained EPS**. The queue still peaks at 600,000 events, or 660 MB at the measured 1,100 bytes per event.
 
-Replay the same traffic twice with the real mix of small DNS events and large audit records. Run the searches and detections people will use during an incident. Compare sent IDs with indexed IDs, check rejected events and watch the queue until it returns to baseline. A flat queue paired with rising drops can look deceptively fast.
+Run the replay twice with your mix of small DNS events and large audit records. On the second pass, start the next burst before the first backlog clears. Keep incident searches and detections running. Compare sent IDs with indexed IDs and check rejection counters. A receiver that drops excess records can keep its queue short and still fail the test.
