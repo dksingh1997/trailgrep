@@ -56,6 +56,12 @@ requests of its own. Delivery rules:
   records on file do not count for it and every object is read again: an object
   recorded `done` for the index that is gone would otherwise be left out of the new
   one for good.
+- A backfill with worker processes ends when its workers were told to, also when one
+  of them does not: a worker that has not ended `WORKER_EXIT_SECONDS` after it was
+  asked to is terminated, and one that is still there
+  `TRAILGREP_INGEST_WORKER_KILL_SECONDS` after that (it is stopped, or deaf to the
+  signal) is killed, waited for as long again, and named in the log. The objects such
+  a worker had not answered for are not recorded, so the next run reads them.
 """
 
 from __future__ import annotations
@@ -105,6 +111,27 @@ FLUSH_SECONDS = 5.0
 WORKER_POLL_SECONDS = 1.0
 # How long the workers get to finish their current object when a backfill ends.
 WORKER_EXIT_SECONDS = 30.0
+#: How long a worker that was terminated gets to end before it is killed, and how
+#: long a killed one is waited for (`_Workers.__exit__`): seconds, 0.1 to 600.
+WORKER_KILL_VARIABLE = "TRAILGREP_INGEST_WORKER_KILL_SECONDS"
+DEFAULT_WORKER_KILL_SECONDS = 5.0
+WORKER_KILL_LEAST, WORKER_KILL_MOST = 0.1, 600.0
+
+
+def _worker_kill_seconds() -> float:
+    """`TRAILGREP_INGEST_WORKER_KILL_SECONDS`, read once when the program starts: the
+    default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(WORKER_KILL_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_WORKER_KILL_SECONDS
+    except ValueError:
+        found = DEFAULT_WORKER_KILL_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_WORKER_KILL_SECONDS
+    return max(WORKER_KILL_LEAST, min(found, WORKER_KILL_MOST))
+
+
+WORKER_KILL_SECONDS: float = _worker_kill_seconds()
 
 #: How long an engine that does not know what became of a request is asked again
 #: before the run stops (`_Batcher._resolved`): seconds, 0 to 86,400.
@@ -820,13 +847,23 @@ class _Workers(object):
         for _ in self._processes:
             self._tasks.put(None)
         deadline = time.monotonic() + WORKER_EXIT_SECONDS
-        for process in self._processes:
+        for number, process in enumerate(self._processes):
             if process.pid is None:  # never started
                 continue
             process.join(max(0.0, deadline - time.monotonic()))
             if process.is_alive():
                 process.terminate()
-                process.join()
+                process.join(WORKER_KILL_SECONDS)
+            if process.is_alive():
+                # Terminating it did not end it: it is stopped, or something it runs
+                # has made it deaf to the signal. Waiting on would wait for ever.
+                process.kill()
+                process.join(WORKER_KILL_SECONDS)
+                log.warning("backfill worker %d (process %d) did not end when it was "
+                            "told to and %s. The objects it had not answered for are "
+                            "not recorded, so the next run reads them.", number,
+                            process.pid, "is still there after it was killed: end it "
+                            "by hand" if process.is_alive() else "was killed")
         for channel in (self._tasks, self._results):
             channel.close()
             channel.cancel_join_thread()

@@ -120,6 +120,14 @@ Each source type knows what its file names look like. A CloudTrail ingest reads 
 keys that match the CloudTrail layout, so pointing it at a folder of other files ingests
 nothing and says why. Use `--all-files` to override that.
 
+With `--workers` above 1 the command ends when its worker processes were told to, also
+when one of them does not end: a worker that is still there 30 seconds after it was
+asked to stop is terminated, and one that is still there 5 seconds after that is
+killed. The command then says on standard error which worker had to be killed. The
+files that worker had not finished are not written down as ingested, so the next run
+reads them. The environment variable `TRAILGREP_INGEST_WORKER_KILL_SECONDS` (5, from
+0.1 to 600) changes how long a terminated worker gets before it is killed.
+
 Bad input stops the command with status 2 before anything is read:
 
 ```text
