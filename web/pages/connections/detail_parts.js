@@ -248,7 +248,9 @@ export function backfillsPanel(ctx, connection) {
           replace(estimateSlot, skeleton({ lines: 2 }));
           try {
             const e = await ctx.api.estimateConnection(windowOf(start.getValues()));
-            replace(estimateSlot, notice("About " + formatNumber(e.objects || 0) + " files, " + formatSize(e.estimated_gb || 0) + ", " + (e.estimated_duration || "an unknown time") + ".", { tone: "info" }));
+            // `truncated`: the server stopped counting at its limit of files, so every figure is a lower bound.
+            const figures = formatNumber(e.objects || 0) + " files, " + formatSize(e.estimated_gb || 0) + ", " + (e.estimated_duration || "an unknown time") + ".";
+            replace(estimateSlot, e.truncated ? notice("At least " + figures + " Counting stopped there and there are more files, so these are lower bounds.", { tone: "warn" }) : notice("About " + figures, { tone: "info" }));
           } catch (err) {
             if (err && err.cancelled) return;
             replace(estimateSlot, errorPanel({ what: "Could not estimate the backfill", error: err, compact: true }));
