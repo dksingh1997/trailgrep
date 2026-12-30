@@ -2524,9 +2524,22 @@ class IndexBucket(IndexFolder):
             self.bucket.put(key, data)
             done = True
         elif not done:
-            done = self._stored_as(key, data) is True
+            # Refused: the name is taken, by another writer's record or by this one,
+            # stored by a request that was sent twice. What is there says which, and
+            # when it cannot be read it cannot be told, as above.
+            done = self._stored_as(key, data)
+            if done is None:
+                self._pending = set()
+                self._forget()
+                raise EngineError("chunk engine: it cannot be told whether the commit "
+                                  "record %s of the index %s was stored (its name is taken "
+                                  "and what has it could not be read). Run the operation "
+                                  "again." % (name, self.name))
         self._forget()
         return bool(done)
+
+    def _record_named(self, name: str) -> Commit:
+        return Commit.read(self.bucket.get(self.prefix + name))
 
     def _stored_as(self, key: str, data: bytes) -> Optional[bool]:
         """Whether the object under `key` is `data`: True, False for another object,
@@ -2957,13 +2970,19 @@ class IndexBucket(IndexFolder):
         finally:
             self._forget()
 
-    def discard(self, segment_ids: Sequence[str]) -> None:
+    def discard(self, segment_ids: Sequence[str]) -> List[str]:
+        """`IndexFolder.discard`: nothing a stored commit record speaks for is
+        deleted, and the ids that are left stored are returned."""
         wanted = set(segment_ids)
         self._forget()
         try:
             receipts = self._listing()[6]
+            if self._spoken_for(wanted):
+                return sorted(wanted)
         except EngineError:
-            return      # what has a receipt cannot be told: everything stays, unread
+            # What has a receipt, or what a record names, cannot be told: everything
+            # stays, unread.
+            return sorted(wanted)
         kept = set()
         for name, parts in receipts.items():
             if parts[0] in wanted:
@@ -2977,9 +2996,10 @@ class IndexBucket(IndexFolder):
             try:
                 self.bucket.delete(self.prefix + segment_id + SUFFIX)
             except EngineError:
-                pass
+                kept.add(segment_id)
             self.bucket.cache.drop(self.group, segment_id)
         self._forget()
+        return sorted(kept)
 
     def retire(self, segments: Sequence[Segment]) -> None:
         """Segments a merge has just replaced are out of the index from the commit
