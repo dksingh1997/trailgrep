@@ -21,6 +21,14 @@ MIN_FREE = "TRAILGREP_INGEST_MIN_FREE_BYTES"
 STALL = "TRAILGREP_INGEST_STALL_SECONDS"
 MERGE_MEMORY = "TRAILGREP_MERGE_MEMORY_FACTOR"
 MERGE_FORCE = "TRAILGREP_MERGE_FORCE_SEGMENTS"
+#: How long a file of the source waits before it is read again after a read that
+#: failed because of the store: this long after the first such failure, and twice as
+#: long after each further one in a row, up to the second number.
+OBJECT_RETRY = "TRAILGREP_INGEST_OBJECT_RETRY_SECONDS"
+OBJECT_RETRY_MAX = "TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS"
+#: The seconds over which a node counts the worker processes it started again
+#: (`ingestnode.RESTARTS_VARIABLE` is how many it may start in that time).
+RESTART_WINDOW = "TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS"
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -37,6 +45,39 @@ def pressure_wait() -> int:
 
 def reserve() -> int:
     return _number(MIN_FREE, 128 << 20, 0, 1 << 50)
+
+
+def object_retry_seconds() -> int:
+    """Seconds before a file is read again whose read failed because of the store."""
+    return _number(OBJECT_RETRY, 5, 1, 3600)
+
+
+def object_retry_max_seconds() -> int:
+    """The longest such wait: it doubles with every failure in a row up to here."""
+    return _number(OBJECT_RETRY_MAX, 300, 1, 86400)
+
+
+def object_retry_wait(failures: int) -> int:
+    """Seconds a file waits after `failures` reads in a row that the store failed:
+    the first wait, doubled for each failure after the first, the longest at most."""
+    longest = object_retry_max_seconds()
+    return min(longest, object_retry_seconds() << min(max(int(failures), 1) - 1, 20))
+
+
+def check_retry_settings() -> None:
+    """Read both waits where a node is started: a malformed one, or a longest wait
+    that is shorter than the first, raises `ValueError` there and not at the first
+    file the store fails on."""
+    if object_retry_max_seconds() < object_retry_seconds():
+        raise ValueError("%s must not be less than %s" % (OBJECT_RETRY_MAX, OBJECT_RETRY))
+
+
+def restart_window() -> int:
+    """Seconds a start of a worker process counts against the number a node may start
+    again: a start that is longer ago is forgotten, so the allowance comes back by
+    itself. 0: every start counts for as long as the node runs, as before 30 December
+    2026."""
+    return _number(RESTART_WINDOW, 3600, 0, 604800)
 
 
 def _locations(destination: Any, state: Any) -> Iterable[str]:

@@ -262,6 +262,8 @@ Set the following environment variables before starting the writer.
 | `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest individual listing page, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
 | `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
 | `TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS` | 60 | One-shot pressure wait from 0 to 3600 seconds |
+| `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` | 5 | How long a file waits before it is read again after a read that failed because of the store, from 1 to 3,600 seconds. The wait doubles with each such failure in a row |
+| `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` | 300 | The longest such wait, from 1 to 86,400 seconds and not less than the first. A file the store keeps failing on is read once in this time for as long as that lasts |
 | `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
 | `TRAILGREP_MERGE_MEMORY_FACTOR` | 6 | How many times the bytes it reads an automatic merge is taken to need in memory, from 0 to 1024. A merge reads no more segments than fit in what the writer may still use below `TRAILGREP_PRESSURE_MEMORY_PERCENT` of its memory limit, and several smaller merges are made where more have gathered. The segment count above does not override it. Zero sizes no merge by memory |
 | `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input, and take it from the engine's cache of the bucket when that holds enough. Zero disables the fixed reserve only |
@@ -270,11 +272,20 @@ Set the following environment variables before starting the writer.
 
 The parent serves `GET /healthz` for liveness. `GET /readyz` returns 503 during
 startup, shutdown, a stale worker, capacity pauses and unsuccessful passes.
+It also returns 503 while the writer is short of a worker process:
+`trailgrep_writer_workers_alive` is then below `trailgrep_writer_workers_configured`,
+and the writer has said on its standard error which worker ended and why it is not
+started again. A worker that cannot open its job because the bucket or the engine
+does not answer is alive and not ready, and says so once.
 An idle writer between successful polls is ready. For monitoring use the
 [authenticated metrics endpoint](metrics.md). The pending-object, pending-byte
 and pending-receipt gauges cover currently owned partitions. The pending bytes
 count the listed sizes of unfinished objects, including any prefixes already
 read. Check the whole job with `trailgrep node status` before declaring it done.
+A file that waits for a store that failed is no reason for a writer to be not ready:
+the writer goes on with every other file. `trailgrep node status` shows such files
+under `to retry`, and `trailgrep_writer_source_failures_total` rises with every read
+of them that fails.
 A process crash can interrupt metric updates. The persisted receipts and
 checkpoints are the authoritative record for recovery.
 
@@ -417,9 +428,10 @@ index would be stored a second time.
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
 | The job folder or the index is put back from a copy that is older than the other | The nodes ingest nothing for that part. The command prints `The node stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the job and index from the same snapshot.` and ends with status 1. Under `Restart=on-failure` the unit starts again every 5 seconds and stops the same way, so stop it. Restore the job and the index from the same snapshot and start the nodes again. `--forget` is not the way back: the nodes would read every file again and every event in the index would be stored a second time |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
-| The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter. Startup and incompatible job errors still stop the worker |
-| A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
-| A file cannot be read | It is tried three times, marked failed and left. `trailgrep node status` counts it, and the node ends with status 1 |
+| The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter, also when the bucket or the engine cannot be reached while a worker starts: the worker says so on the standard error, asks again until it can and is not ready meanwhile. A worker of a node without `--watch` that cannot start ends, and the node ends with status 1. A worker that the job refuses (other settings, another release, an index that is not the one the job ingested into) ends and is not started again: a node that watches says why, goes on with the workers it has, is not ready and ends with status 1 |
+| A worker process of an ingest node is killed, as the system does to a process that takes too much memory, or a worker of a node that watches ends on its own with a failure (it leaves with status 75) | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) in `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` (3,600) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. A node that has started as many as it may says so, goes on with the workers it has and is not ready. It starts the missing worker when one of those starts is long enough ago, and ends with status 1 when it is still short of a worker at its end. A node none of whose workers runs, and that may start none, ends with status 1 |
+| A file cannot be read because what it holds cannot be decoded | It is tried three times, marked failed and left. `trailgrep node status` counts it under `failed`, and the node ends with status 1 |
+| A file cannot be read because the store failed: it could not be opened, or its bytes stopped coming | None of the three attempts is used up. A node that watches reads the file again after `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` (5), then after twice as long each time, up to `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` (300), and goes on from the events that were already sent. The wait is written down with the job, so another node and a node that was started again keep to it. Until the file is read, `trailgrep node status` counts it under `failed`, `to retry` and `left`, and the writer counts each such read in `trailgrep_writer_source_failures_total`. A node without `--watch` reads the file three times and ends with status 1; the next run reads it again |
 | The server stops | Searches and detections stop until it runs again. Ingest nodes go on |
 
 On a chunk index with receipts, the node saves each file’s position and the
@@ -461,6 +473,7 @@ searched as fast as 14, to within 4%, and ingested as fast as 10.
 | `--workers` of a search node, or `TRAILGREP_CHUNK_SCAN_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well |
 | `--workers` of an ingest node, or `TRAILGREP_INGEST_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well, or the job is a handful of files |
 | `TRAILGREP_INGEST_WORKER_RESTARTS` in the environment of an ingest node | `5`, from 0 to 1000 | Something else restarts the whole node when a worker is lost (`0`: a lost worker is not started again and the node ends with status 1), or workers are killed often and the node should keep starting them |
+| `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` in the environment of an ingest node | `3600`, from 0 to 604800 | The seconds over which the node counts the workers it started again: a start that is longer ago is forgotten, so a node that runs for weeks is not left short for good by the few workers it lost. Set it lower when workers are lost more often than the node may start them, or to `0` to count every start for as long as the node runs, as every node did before 30 December 2026. A value that is no number of the range is refused when the node starts |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` of the server | The processors less one, at most 8 | The server reads chunks itself and its machine has more than 9 processors |
 
 A search node that also has to hold other work, or a machine that runs a search node

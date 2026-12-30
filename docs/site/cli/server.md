@@ -912,7 +912,14 @@ of an index the job creates (default `lean`).
 A node that is stopped with Ctrl-C writes down how far it got and lets go of its
 parts. A node that is killed holds its parts until the lease runs out; then another
 node goes on after the last request that was written down. The exit status is 1 when a
-worker process failed or a file could not be read.
+worker process failed or a file could not be read. A file that could not be read
+because the store failed is read again by the next run, and by a node that watches
+after a wait; a file that is damaged is given up after three reads.
+
+With `--watch`, a worker process that cannot open the job because the bucket or the
+search engine does not answer says so on the standard error and asks again until it
+can; the node is not ready meanwhile. Without `--watch` such a worker ends, and the
+node ends with status 1.
 
 ## trailgrep node status
 
@@ -929,6 +936,7 @@ files       6
 done        6
 in work     0
 failed      0
+to retry    0
 left        0
 events      6000
 read        2.1 MB
@@ -936,6 +944,11 @@ parts       64
 parts held  0
 held by     nobody
 ```
+
+`failed` counts the files whose last read failed. `to retry` counts those of them
+that are read again: the store failed when they were read, which uses up none of the
+three attempts a damaged file gets. They are among `left` as well. A failed file that
+is not under `to retry` was given up.
 
 [Run on several machines](../operations/several-machines.md) says how the nodes, the
 server and the bucket fit together, and what happens when a node fails.

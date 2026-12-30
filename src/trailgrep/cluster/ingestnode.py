@@ -35,6 +35,35 @@ What happens when a claimer stops:
   A holder whose lease expires during that checkpoint cannot publish the segment.
   Engines without this capability can repeat one request per interrupted worker.
 
+What happens when a file cannot be read to its end depends on what failed:
+
+- What the file holds cannot be decoded. Reading it again gives the same, so it is
+  tried `MAX_ATTEMPTS` times and then left; the status counts it as failed.
+- The store failed: the file could not be opened, or its bytes stopped coming
+  (`ingest.ObjectResult.store_failed`). That says nothing about the file and uses
+  up none of its attempts. The state of the part notes the failure (`waits`), and
+  the file is read again after a wait that doubles with every such failure in a row
+  up to a longest one (`writerlimits.object_retry_wait`), by whichever node holds
+  the part then and also after every node was started again. Until then the status
+  counts the file as failed and as left. A run that ends when nothing is left
+  (`once`) does not wait for a store: it reads such a file as often as a damaged
+  one and ends, and the next run, or a node that watches, reads it again.
+
+What happens when a claimer of a node that watches its source ends on its own. Such
+a node is never done, so a claimer of it that ends was not sent away by anybody:
+
+- The store or the engine failed. A claimer outlives that: while it starts
+  (`Claimer._start`) as later (`Claimer._run`) it asks again with waits that grow
+  to a minute, and is not ready meanwhile. It does not end.
+- The job refused it (other settings, another release, an index that is not the one
+  the job ingested into: `report["refused"]`). The next claimer would be refused as
+  well. Its process leaves with status 0 and is not started again; the node says
+  why, goes on with the workers it has, and is not `ok` at its end.
+- Anything else, and a process that was killed or crashed: the node starts another
+  in its place (`EXIT_AGAIN`, `_supervise`), `worker_restarts()` times at most in
+  the seconds of `writerlimits.restart_window`. A node that may start none for now
+  says so, is not ready, and starts the missing worker when it may again.
+
 What the holder of a part writes down is not taken back by a holder before it.
 Each holder writes a state object of its own, named with its lease number or,
 when a restore reset lease numbering, one above the last generation that a state
@@ -139,14 +168,23 @@ RETRY_SECONDS = 5.0
 #: Seconds the claimers of a node get to finish their object when the node stops.
 STOP_SECONDS = 120.0
 #: How often a node with several worker processes starts one again that ended without
-#: being told to: the system killed it for its memory, the native library crashed. A
-#: node counts them over its whole life, so a worker that cannot stay up is not started
-#: in a circle. 0: a worker that ended is not started again, as before 28 December 2026.
+#: being told to: the system killed it for its memory, the native library crashed, or
+#: it ended with a failure nobody sent it away with (`EXIT_AGAIN`). A node counts the
+#: starts of the last while (`writerlimits.restart_window`), so a worker that cannot
+#: stay up is not started in a circle, and a node that runs for weeks is not left
+#: short for good by the few workers it lost in that time. 0: a worker that ended is
+#: not started again, as before 28 December 2026.
 RESTARTS_VARIABLE = "TRAILGREP_INGEST_WORKER_RESTARTS"
 DEFAULT_RESTARTS = 5
 MOST_RESTARTS = 1000
 #: Seconds between two such starts.
 RESTART_SECONDS = 5.0
+#: The status a worker process of a node that watches its source leaves with when it
+#: ended on its own and is not done: such a node is never done. The node starts
+#: another in its place, as for a worker that was killed. A worker that is done, was
+#: told to stop, or was refused by the job (`report["refused"]`) leaves with 0 and is
+#: not started again: asking again would find the same. `EX_TEMPFAIL` of sysexits.h.
+EXIT_AGAIN = 75
 #: 2: a job knows the index it writes into, and every holder of a part writes a state
 #: object of its own. 3: a part also keeps a witness of its newest checkpoint and a
 #: record with the index of what it last published (`indexprogress`), and a holder
@@ -228,6 +266,8 @@ class NodeSettings:
         writerlimits.stall_seconds()
         writerlimits.pressure_wait()
         writerlimits.check_merge_settings()
+        writerlimits.check_retry_settings()
+        writerlimits.restart_window()
 
 
 def partition_of(key: str, partitions: int) -> int:
@@ -410,6 +450,11 @@ class _PartState(object):
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
+        #: The files whose last read failed because of the store, and not because of
+        #: what they hold: key to `(etag, such failures in a row, when the last one
+        #: was)`. Only a file that is recorded as failed has an entry. It decides when
+        #: the file is read again (`waiting`), never whether.
+        self.waits: Dict[str, Tuple[str, int, float]] = {}
 
     def names(self) -> List[str]:
         """The state objects of the part that are in the store now."""
@@ -446,6 +491,7 @@ class _PartState(object):
                         self.own = "%s%010d%s" % (prefix, int(number) + 1, _STATE)
             self.files, self._others, gone = {}, [], False
             loaded = set()
+            waits: Dict[str, Tuple[str, int, float]] = {}
             self._publication = self._publishing = None
             for name in listed:
                 if self.monitor:
@@ -497,6 +543,15 @@ class _PartState(object):
                         raise ValueError("cannot read ingest progress in %s" % name) from err
                     before = self.files.get(key)
                     self.files[key] = record if before is None else _further(before, record)
+                for key, wait in self._waits(found).items():
+                    if key not in waits or wait[2] >= waits[key][2]:
+                        waits[key] = wait       # of two holders, the later failure
+            # A wait belongs to the failed read of one version of a file. Whatever
+            # else the holders say of the file by now, it is read without waiting.
+            self.waits = dict(
+                (key, wait) for key, wait in waits.items()
+                if key in self.files and self.files[key].status == FAILED
+                and self.files[key].etag == wait[0])
             if not gone or names is not None:
                 # Only the fresh, leased listing is authoritative. Preliminary
                 # listings can race compaction by the previous holder.
@@ -518,6 +573,31 @@ class _PartState(object):
         if isinstance(request, dict) and request.get("kind") == "receipt":
             return request.get("segment")
         return None
+
+    @staticmethod
+    def _waits(found: Dict[str, Any]) -> Dict[str, Tuple[str, int, float]]:
+        """What a state object says of the files the store failed on (`waits`).
+
+        Read leniently, unlike the progress of a file: an entry only says when a
+        file is read again. One that cannot be read is left out, and its file is
+        read without waiting. A state object of a release before these entries has
+        none."""
+        out: Dict[str, Tuple[str, int, float]] = {}
+        said = found.get("waits")
+        if not isinstance(said, dict):
+            return out
+        for key, item in said.items():
+            if not isinstance(item, list) or len(item) != 3:
+                continue
+            etag, count, at = item
+            try:
+                when = float(at) if type(at) in (int, float) else math.nan
+            except OverflowError:
+                continue
+            if isinstance(etag, str) and type(count) is int and count >= 1 \
+                    and math.isfinite(when):
+                out[key] = (etag, count, when)
+        return out
 
     def _mark(self, segment: str) -> bytes:
         return (self.epoch + "/" + segment).encode()
@@ -698,6 +778,8 @@ class _PartState(object):
         if record.status == DONE:
             self._todo.pop(record.key, None)
             self._modified.pop(record.key, None)
+        if record.status != FAILED:
+            self.waits.pop(record.key, None)
         self._dirty = True
 
     def checkpoint(self, records: List[FileRecord]) -> None:
@@ -762,11 +844,30 @@ class _PartState(object):
                 rule_id=self.rule_id, key=key, etag=etag, status=PARTIAL, events=events,
                 attempts=before.attempts if before else 0,
                 rejected=before.rejected if before else 0, updated_at=self.clock())
+            # It got further than the read the store failed: the waits start again.
+            self.waits.pop(key, None)
             self._dirty = True
         self.flush()
         if self.monitor and self._staged_bytes:
             self.monitor.inc("index_bytes_total", self._staged_bytes)
             self._staged_bytes = 0
+
+    def settled(self, result: Any) -> None:
+        """`IngestRunner.on_object`: the outcome of one file was recorded (`put`).
+
+        A read that failed because of the store is noted with the time, and counted
+        on top of the ones before it when nothing went through in between; any other
+        outcome ends the waits of the file. Written with the next flush, as the
+        record is: a holder that dies before it leaves a file that is read at once."""
+        if result.status == FAILED and getattr(result, "store_failed", False):
+            before = self.waits.get(result.key)
+            count = before[1] + 1 if before is not None and before[0] == result.etag else 1
+            self.waits[result.key] = (result.etag, count, self.clock())
+            if self.monitor:
+                self.monitor.inc("source_failures_total")
+        elif self.waits.pop(result.key, None) is None:
+            return
+        self._dirty = True
 
     def flush(self) -> None:
         """Write what this holder knows into its own object, and then remove the
@@ -790,6 +891,10 @@ class _PartState(object):
         pending = {key: r.pending for key, r in self.files.items() if r.pending is not None}
         if pending:
             data["pending"] = pending
+        if self.waits:
+            # Beside the files and not in their lists: a release before these entries
+            # reads a list of nine and nothing else, and reads such a file at once.
+            data["waits"] = dict((key, list(wait)) for key, wait in self.waits.items())
         try:
             # The last receipt is settled before its offsets become durable.
             # Never infer this from the segment ID alone: the same ID was
@@ -838,7 +943,9 @@ class _PartState(object):
                 pass
 
     def pending(self, infos: List[ObjectInfo]) -> List[ObjectInfo]:
-        """The objects that still have to be read, as `IngestRunner` sees it."""
+        """The objects that still have to be read, as `IngestRunner` sees it. One
+        whose read failed because of the store is among them for as long as that
+        lasts: such a failure uses up no attempt."""
         out = []
         for info in infos:
             seen = self.get(self.rule_id, info.key, info.etag)
@@ -847,22 +954,56 @@ class _PartState(object):
                 out.append(info)
         return out
 
+    def waiting(self, infos: List[ObjectInfo]
+                ) -> Tuple[List[ObjectInfo], Optional[float]]:
+        """Of objects that still have to be read: `(those to read now, when the first
+        of the others is due)`; None when none of them waits.
+
+        An object whose last read failed because of the store is due a while after
+        that failure: `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS`, twice as long after
+        each further failure in a row, `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` at
+        most (`writerlimits.object_retry_wait`). A failure that another machine noted
+        with a clock further ahead of this one than clocks may differ
+        (`MARGIN_SECONDS`) is no reason to wait here: when it was is not known."""
+        now = self.clock()
+        ready: List[ObjectInfo] = []
+        first: Optional[float] = None
+        for info in infos:
+            wait = self.waits.get(info.key)
+            if wait is not None and wait[0] == info.etag and wait[2] <= now + MARGIN_SECONDS:
+                due = min(wait[2], now) + writerlimits.object_retry_wait(wait[1])
+                if due > now:
+                    first = due if first is None else min(first, due)
+                    continue
+            ready.append(info)
+        return ready, first
+
 
 class _Subset(object):
     """The source store as the runner of one part sees it: only the objects of the
-    part, from the listing the claimer has, and none after `halt` says to stop."""
+    part, from the listing the claimer has, and none after `halt` says to stop.
+
+    moving: called before each object is handed out. A claimer that goes from one
+    object to the next is at work, also when none of them can be read and no request
+    is sent meanwhile: a store that fails for a while must not make it look stuck
+    (`writerwatch.Progress.advancing`). One read that never ends still does.
+    """
 
     def __init__(self, store: Any, infos: List[ObjectInfo],
-                 halt: Callable[[], bool]) -> None:
+                 halt: Callable[[], bool],
+                 moving: Optional[Callable[[], Any]] = None) -> None:
         self.store = store
         self.infos = infos
         self.halt = halt
+        self.moving = moving
 
     def list(self, prefix: str = "") -> Iterator[ObjectInfo]:
         for info in self.infos:
             if self.halt():
                 return
             if info.key.startswith(prefix):
+                if self.moving is not None:
+                    self.moving()
                 yield info
 
     def open(self, key: str) -> Any:
@@ -956,6 +1097,11 @@ def _new_report() -> Dict[str, Any]:
             "files_seen": 0, "files_matching": 0}
 
 
+def _one_line(text: Any) -> str:
+    """What a claimer said of a failure, for a note: on one line."""
+    return " ".join(str(text).split())
+
+
 def _to_stderr(text: str) -> None:
     """A note of a node, as the command line writes its notes."""
     try:
@@ -975,6 +1121,10 @@ class Claimer(object):
     notice: called with one line when files of the source are left alone because of
     their names, once for each change of their number. A node that keeps running
     (`--watch`) would say nothing of them otherwise. None: nothing is said.
+    trouble: called with the end of a sentence about this claimer ("cannot start:
+    ...", "started after ...") when a claimer that watches cannot open its job, and
+    when it then could (`_start`). It goes on meanwhile, so its report says nothing
+    yet. None: nothing is said.
     """
 
     def __init__(self, settings: NodeSettings, stop: Any, engine: Any = None,
@@ -982,7 +1132,8 @@ class Claimer(object):
                  clock: Callable[[], float] = time.time, owner: Optional[str] = None,
                  lease_options: Optional[Dict[str, Any]] = None,
                  notice: Optional[Callable[[str], None]] = None,
-                 monitor: Optional[writerwatch.Progress] = None) -> None:
+                 monitor: Optional[writerwatch.Progress] = None,
+                 trouble: Optional[Callable[[str], None]] = None) -> None:
         settings.check()
         self.monitor = monitor or writerwatch.Progress(writerlimits.stall_seconds())
         self.settings = settings
@@ -1003,10 +1154,17 @@ class Claimer(object):
         #: Per part, what it looked like when it had nothing left to do.
         self._known: Dict[int, Tuple[Any, int]] = {}
         self._busy: Dict[int, Tuple[float, Any]] = {}
+        #: When the first file is due that waits for a store which failed, as the last
+        #: pass saw it; None: none waits. A node that watches looks again then.
+        self._wake: Optional[float] = None
+        #: A run that ends when nothing is left (`once`): how often it has read each
+        #: file, by key and etag, that the store failed on (`_due`).
+        self._tries: Dict[Tuple[str, str], int] = {}
         #: The files of the last listing, and those of them whose names the rule takes.
         self.files_seen = 0
         self.files_matching = 0
         self.notice = notice
+        self.trouble = trouble
         self._said: Optional[Tuple[int, int]] = None
         #: What the engine says the index is (`Engine.index_uid`), as it was when the
         #: job was agreed on; None: the engine cannot tell.
@@ -1256,10 +1414,29 @@ class Claimer(object):
         return writerlimits.disk_full(self.engine, self.state_store,
                                       self.batch_bytes * self.settings.workers)
 
+    def _due(self, state: _PartState, infos: List[ObjectInfo]
+             ) -> Tuple[List[ObjectInfo], Optional[float]]:
+        """Of the files of a part that still have to be read (`_PartState.pending`):
+        `(those this claimer reads now, when the first of the others is due)`; None
+        when it waits for none.
+
+        A file whose last read failed because of the store waits before it is read
+        again (`_PartState.waiting`). A node that watches its source keeps to that,
+        whoever noted the failure: another node, or this one before it was started
+        again. A run that ends when nothing is left (`once`) does not wait for a
+        store. It reads such a file `MAX_ATTEMPTS` times, as it reads a damaged one,
+        and then leaves it: to the next run or to a node that watches, for which the
+        file is still to be read."""
+        if not self.settings.once:
+            return state.waiting(infos)
+        return [info for info in infos
+                if self._tries.get((info.key, info.etag), 0) < MAX_ATTEMPTS], None
+
     def _pass(self, report: Dict[str, Any]) -> str:
         """Look at every part once and work on the first that can be taken."""
         # Never hold a part while waiting for capacity. Unstarted objects
         # stay at their replayable source and a different node may claim them.
+        self._wake = None
         if telemetry.pressure() or self._full():
             return "paused"
         parts, marks = self._parts()
@@ -1310,8 +1487,14 @@ class Claimer(object):
                 # if some files parsed, and require _work's fresh leased read.
                 self.monitor.inc("checkpoint_rechecks_total")
             else:
-                if not state.pending(parts[number]) and state.matches(self.index_progress):
-                    self._known[number] = sign
+                ready, wake = self._due(state, state.pending(parts[number]))
+                if not ready and state.matches(self.index_progress):
+                    if wake is None:
+                        self._known[number] = sign
+                    else:
+                        # All that is left of the part waits for a store that
+                        # failed: it is not taken, and looked at again each pass.
+                        self._wake = wake if self._wake is None else min(self._wake, wake)
                     continue
             lease = Lease(self.state_store, self._part(number), self.owner,
                           seconds=self.settings.lease_seconds, clock=self.clock,
@@ -1365,12 +1548,15 @@ class Claimer(object):
             if not state.matches(self.index_progress):
                 raise StaleJob("ingest checkpoint does not match the index for %s; "
                                "restore the job and index from the same snapshot" % state.base)
-            todo = state.pending(infos)
-            state._todo = {item.key: int(item.size or 0) for item in todo}
-            state._modified = {item.key: item.last_modified.timestamp() for item in todo
+            # What is left of the part, for the gauges, and what of it is read now:
+            # a file the store failed on waits its turn (`_due`).
+            left = state.pending(infos)
+            todo, _ = self._due(state, left)
+            state._todo = {item.key: int(item.size or 0) for item in left}
+            state._modified = {item.key: item.last_modified.timestamp() for item in left
                                if item.last_modified is not None}
             self.monitor.set("oldest_pending", min(state._modified.values(), default=0))
-            self.monitor.set("pending_objects", len(todo))
+            self.monitor.set("pending_objects", len(left))
             self.monitor.set("pending_bytes", sum(state._todo.values()))
             self.monitor.set("pending_receipts", _receipt_count(
                 r.pending for r in state.files.values() if r.pending is not None))
@@ -1398,16 +1584,27 @@ class Claimer(object):
             if not todo:
                 return _WORKED
             subset = _Subset(self.source, todo,
-                             lambda: bool(not held() or self.stop.is_set()))
+                             lambda: bool(not held() or self.stop.is_set()),
+                             self.monitor.advancing)
             guarded = _Guarded(self.engine,
                                lambda: bool(state.writable() and not self.stop.is_set()
                                             and not self._full()))
             guarded.monitor = self.monitor
+            # A read that the store failed is none of the attempts of its file: the
+            # file stays one to read, and `_due` says when.
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
                                   batch_bytes=self.batch_bytes,
-                                  max_attempts=MAX_ATTEMPTS)
+                                  max_attempts=MAX_ATTEMPTS, retry_store_failures=True)
             runner.on_progress = state.progress
+
+            def settled(result: Any) -> None:
+                state.settled(result)
+                if settings.once and result.status == FAILED and result.store_failed:
+                    slot = (result.key, result.etag)
+                    self._tries[slot] = self._tries.get(slot, 0) + 1
+
+            runner.on_object = settled
             changed: List[Tuple[str, str]] = []
             runner.on_changed = lambda result: changed.append((result.key, result.etag))
             failure = None
@@ -1474,6 +1671,58 @@ class Claimer(object):
                 if close is not None:
                     close()
 
+    @staticmethod
+    def _again_in(failures: int) -> float:
+        """Seconds a claimer that watches waits after `failures` tries in a row that a
+        store or an engine failed: longer each time, a minute at most, and not the
+        same for two claimers, so that they do not all ask in the same moment."""
+        return random.uniform(RETRY_SECONDS, min(60, RETRY_SECONDS * (2 ** min(4, failures))))
+
+    def _start(self, report: Dict[str, Any]) -> bool:
+        """Open the job (`open`). False: this claimer does not work on it, and the
+        report says why.
+
+        The job is not this claimer's to work on (a `ValueError`: other settings,
+        another release, an index that is not the one the job ingested into, an
+        address that names no store): `refused` in the report. Asking again finds the
+        same, so nobody does.
+
+        Anything else is a store or an engine that failed. A run that ends when
+        nothing is left (`once`) ends with it, as it always did: whoever started it
+        sees the failure and starts it again. A claimer that watches outlives it, as
+        it outlives a store that fails later (`_run`). It asks again with the same
+        waits, is not ready meanwhile, and says so (`trouble`). It used to end, and
+        nothing took its place: the node went on with one worker fewer, a node whose
+        workers all ended that way did not ingest at all, and neither came back when
+        the store did."""
+        failures = 0
+        while True:
+            try:
+                self.open()
+            except Exception as err:  # noqa: BLE001 - said in the report, as every failure
+                text = "%s: %s" % (type(err).__name__, err)
+                report["errors"].append(text)
+                del report["errors"][:-20]
+                if isinstance(err, ValueError) or self.settings.once:
+                    report["refused"] = isinstance(err, ValueError)
+                    return False
+                failures += 1
+                if failures == 1 and self.trouble is not None:
+                    self.trouble("cannot start: %s. It asks again until it can, with "
+                                 "waits of up to a minute, and is not ready meanwhile"
+                                 % (_one_line(diagnostic(self.settings, text)),))
+                wait = self._again_in(failures)
+                self.monitor.touch(wait, ready=False)
+                self.stop.wait(wait)
+                if self.stop.is_set():
+                    return False            # sent away before it could start
+                continue
+            self.monitor.touch()
+            if failures and self.trouble is not None:
+                self.trouble("started after %d %s that failed"
+                             % (failures, "try" if failures == 1 else "tries"))
+            return True
+
     def _run(self) -> Dict[str, Any]:
         report = _new_report()
         report["owner"] = self.owner
@@ -1481,11 +1730,7 @@ class Claimer(object):
         unsettled = 0       # those of them that failed with the lease held
         gave_up = False
         paused_until = None
-        try:
-            self.open()
-            self.monitor.touch()
-        except Exception as err:  # noqa: BLE001 - said in the report, as every failure
-            report["errors"].append("%s: %s" % (type(err).__name__, err))
+        if not self._start(report):
             report["ok"] = False
             return report
         while not self.stop.is_set():
@@ -1497,6 +1742,7 @@ class Claimer(object):
             except StaleJob as err:
                 # Not a failure that passes: trying again would find the same.
                 report["errors"].append("%s: %s" % (type(err).__name__, err))
+                report["refused"] = True
                 gave_up = True
                 break
             except Exception as err:  # noqa: BLE001 - a store or an engine that failed
@@ -1516,8 +1762,7 @@ class Claimer(object):
                 # A watched source can outlive a transient store outage.
                 # Persist uncertainty, stop reporting readiness, and retry
                 # with backoff independent of the reserved renewal thread.
-                wait = (RETRY_SECONDS if self.settings.once else random.uniform(
-                    RETRY_SECONDS, min(60, RETRY_SECONDS * (2 ** min(4, failures)))))
+                wait = RETRY_SECONDS if self.settings.once else self._again_in(failures)
                 self.monitor.touch(wait, ready=False)
                 self.stop.wait(wait)
             elif outcome == "paused":
@@ -1540,8 +1785,13 @@ class Claimer(object):
                 break
             else:
                 failures = unsettled = 0
-                self.monitor.touch(self.settings.interval)
-                self.stop.wait(self.settings.interval)
+                wait = self.settings.interval
+                if self._wake is not None:
+                    # Files wait for a store that failed: the next look is when the
+                    # first of them is due, and not a whole interval later.
+                    wait = min(wait, max(WAIT_SECONDS, self._wake - self.clock()))
+                self.monitor.touch(wait)
+                self.stop.wait(wait)
         del report["errors"][:-20]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
         # Not ok: it gave up, or it was sent away with a failure it had not got past.
@@ -1645,7 +1895,12 @@ def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
     """Runs in a process of its own: one claimer. One claimer of a node `speaks`: it
     says on the standard error which files are left alone because of their names.
     `threads` is its share of the processors for writing a chunk (`writer_threads`),
-    taken where the operator set none; 0 leaves it to the engine."""
+    taken where the operator set none; 0 leaves it to the engine.
+
+    The status the process leaves with tells the node whether to start another in
+    its place (`_supervise`): `EXIT_AGAIN` when the claimer of a node that watches
+    ended without being told to and was not refused by the job, 0 otherwise. The
+    report is sent first in either case."""
     telemetry.attach_worker(slots, number)
     if threads and not os.environ.get(WRITER_THREADS_VARIABLE, "").strip():
         os.environ[WRITER_THREADS_VARIABLE] = str(int(threads))
@@ -1656,18 +1911,37 @@ def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
             signal.signal(getattr(signal, name), signal.SIG_IGN)
         except (AttributeError, ValueError, OSError):
             pass
+    halt = _Halt(stop, os.getppid())
+
+    def trouble(text: str) -> None:
+        _to_stderr("worker process %d of this node %s" % (number + 1, text))
+
     try:
-        report = Claimer(settings, _Halt(stop, os.getppid()),
-                         notice=_to_stderr if speaks else None, monitor=monitor).run()
+        report = Claimer(settings, halt, notice=_to_stderr if speaks else None,
+                         monitor=monitor, trouble=trouble).run()
     except Exception as err:  # noqa: BLE001
         report = _new_report()
-        report["errors"].append("%s: %s" % (type(err).__name__, err))
+        text = "%s: %s" % (type(err).__name__, err)
+        report["errors"].append(diagnostic(settings, text) if settings is not None else text)
         report["ok"] = False
+        # What a claimer cannot be made with is told as a `ValueError`: the next one
+        # would be told the same.
+        report["refused"] = isinstance(err, ValueError)
     usage = resource.getrusage(resource.RUSAGE_SELF)
     report["cpu_seconds"] = round(usage.ru_utime + usage.ru_stime, 3)
+    report["worker"] = number + 1
+    # A node that watches is never done: a claimer of it that is back here was told to
+    # stop (by the node, or because the node is gone), was refused, or ended on its
+    # own. Only the last is to be started again.
+    again = bool(settings is not None and not settings.once
+                 and not report.get("refused") and not halt.is_set())
+    if again:
+        report["again"] = True
     if monitor:
         monitor.set("ready", 0)
     results.put(report)
+    if again:
+        sys.exit(EXIT_AGAIN)
 
 
 def worker_restarts() -> int:
@@ -1688,6 +1962,8 @@ def _how_ended(code: Optional[int]) -> str:
             return "signal %s" % (signal.Signals(-code).name,)
         except ValueError:
             return "signal %d" % (-code,)
+    if code == EXIT_AGAIN:
+        return "status %d, after a failure" % (code,)
     return "status %s" % (code,)
 
 
@@ -1710,10 +1986,13 @@ def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int,
     out["seconds"] = round(seconds, 3)
     out["workers"] = workers
     # How often a worker process ended on its own and was started again. Such a worker
-    # sends no report, the one in its place does: a node whose workers were all there
-    # at the end is ok, and says here that it was not so all the time.
+    # sends no report, or one that asks for another in its place (`again`), and the
+    # one in its place sends the report that counts: a node whose workers were all
+    # there at the end is ok, and says here that it was not so all the time. What a
+    # worker that was replaced did and said is in the sums and the errors above.
     out["restarted"] = restarted
-    out["ok"] = len(reports) == workers and all(report.get("ok") for report in reports)
+    last = [report for report in reports if not report.get("again")]
+    out["ok"] = len(last) == workers and all(report.get("ok") for report in last)
     return out
 
 
@@ -1726,10 +2005,15 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any, watch: writerwatch
     ended = threading.Event()
     reports: List[Dict[str, Any]] = []
 
+    def trouble(text: str) -> None:
+        if notice is not None:
+            notice("this node %s" % (text,))
+
     def work() -> None:
         try:
             reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
-                                   notice=notice, monitor=watch.workers[0]).run())
+                                   notice=notice, monitor=watch.workers[0],
+                                   trouble=trouble).run())
         finally:
             ended.set()
 
@@ -1766,10 +2050,13 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     `workers`, `restarted`, `ok`, and `files_seen` and `files_matching`: the files of
     the source and those of them whose names the source type takes.
 
-    A worker process that ends without being told to (killed, crashed) is started
-    again, `worker_restarts()` times at most and `RESTART_SECONDS` apart; the part it
-    held is free when its lease runs out, as when a whole node is lost. After that the
-    node goes on with the workers it has and is not `ok` at its end.
+    A worker process that ends without being told to (killed, crashed, or a worker of
+    a node that watches that ended with a failure) is started again,
+    `worker_restarts()` times at most within `writerlimits.restart_window()` seconds
+    and `RESTART_SECONDS` apart; the part it held is free when its lease runs out, as
+    when a whole node is lost. A node that may start none for now goes on with the
+    workers it has, is not ready, and starts the missing one when it may again; one
+    that is still short at its end is not `ok` (`_supervise`).
 
     engine: a stand-in for tests; the node then has one claimer, in this process.
     notice: told once which files are left alone because of their names. A node with
@@ -1786,8 +2073,22 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
 
 
 def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
-               context: Any) -> Dict[str, Any]:
-    started = time.monotonic()
+               context: Any, clock: Callable[[], float] = time.monotonic) -> Dict[str, Any]:
+    """The worker processes of a node: starts them, starts one again that ended on
+    its own, and ends them when the node is told to stop.
+
+    Which worker is started again is read from the status it left with. 0: it is
+    done, was told to stop, or was refused by the job (`_claimer_main`); another in
+    its place would end the same way. Anything else: it was killed, crashed, or
+    ended with a failure nobody sent it away with (`EXIT_AGAIN`). Such a worker is
+    owed another in its place, `worker_restarts()` times at most within
+    `writerlimits.restart_window()` seconds and `RESTART_SECONDS` apart. One that
+    cannot be started now stays owed: it is started when an earlier start is long
+    enough ago, for as long as another worker runs. A node none of whose workers runs,
+    and that may start none now, ends.
+
+    clock: a stand-in for tests."""
+    started = clock()
     slots = telemetry.worker_slots(settings.workers)
     halt = writerwatch.StopFlag(context)
     results = context.Queue()
@@ -1806,8 +2107,13 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
     reports: List[Dict[str, Any]] = []
     deadline: Optional[float] = None
     allowed = worker_restarts()
+    window = writerlimits.restart_window()
     restarted = 0
+    recent: List[float] = []        # when the starts were that still count
     again_at = 0.0
+    short: List[int] = []           # the workers that are gone and may not be started
+    left: Dict[int, float] = {}     # those that the job refused, and since when
+    told: List[int] = []            # those of them the node has said so of
 
     def drain() -> None:
         while True:
@@ -1816,17 +2122,24 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
             except Exception:  # noqa: BLE001 - empty
                 return
 
+    def words(place: int) -> str:
+        """What the worker that left a place with a report said last."""
+        drain()
+        for report in reversed(reports):
+            if report.get("worker") == place + 1:
+                said = report.get("errors") or []
+                return ": %s" % (_one_line(said[-1]),) if said else ""
+        return ""
+
     try:
         for number in range(settings.workers):
             crew.append(member(number))
         while True:
-            # A claimer that ends as it should leaves with status 0, whatever it has
-            # to report (`_claimer_main`): any other status is a process that was
-            # killed or crashed. None is started again once the node is stopping.
+            # None is started again once the node is stopping.
             if deadline is None and stop is not None and stop.is_set():
                 watch.stopping = True
                 halt.set()
-                deadline = time.monotonic() + STOP_SECONDS
+                deadline = clock() + STOP_SECONDS
             for place, process in enumerate(crew):
                 progress = watch.workers[place]
                 if process.exitcode is not None:
@@ -1839,35 +2152,76 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
                     progress.set("alive", 0)
                     process.join(0.1)
             finished = [process.exitcode for process in crew]
-            owed = [place for place, code in enumerate(finished)
-                    if code not in (None, 0)] \
-                if deadline is None and restarted < allowed else []
-            for place in owed:
+            now = clock()
+            if window:
+                recent = [at for at in recent if now - at < window]
+            # The workers that are gone and should be there, and those of them that
+            # may be started now. The others wait for an earlier start to be long
+            # enough ago, which needs a window: without one they are not started.
+            gone = [place for place, code in enumerate(finished)
+                    if code not in (None, 0)] if deadline is None else []
+            for place in gone:
                 watch.workers[place].failed()
-            if owed and time.monotonic() >= again_at:
+            may = (len(recent) if window else restarted) < allowed
+            owed = gone if may else []
+            if owed and now >= again_at:
                 place = owed.pop(0)
+                code = crew[place].exitcode
                 restarted += 1
+                recent.append(now)
                 watch.restarts = restarted
-                again_at = time.monotonic() + RESTART_SECONDS
-                _to_stderr("worker process %d of this node ended on its own (%s); "
-                           "another was started in its place (%d of at most %d times)"
-                           % (place + 1, _how_ended(crew[place].exitcode), restarted,
-                              allowed))
+                again_at = now + RESTART_SECONDS
+                _to_stderr("worker process %d of this node ended on its own (%s%s); "
+                           "another was started in its place (%d of at most %d times)%s"
+                           % (place + 1, _how_ended(code),
+                              words(place) if code == EXIT_AGAIN else "",
+                              len(recent) if window else restarted, allowed,
+                              "; the count covers the last %d seconds" % (window,)
+                              if window else ""))
                 crew[place] = member(place)
                 finished[place] = None
+                if place in short:
+                    short.remove(place)
+            for place in () if may else gone:
+                # Said once for each worker: a node that is short says so when it
+                # becomes so, and not only in the report at its end.
+                if place not in short:
+                    short.append(place)
+                    code = crew[place].exitcode
+                    _to_stderr(
+                        "worker process %d of this node ended on its own (%s%s) and is "
+                        "not started again%s: the node has started as many as it may "
+                        "(%s=%d). It goes on with the workers it has and is not ready"
+                        % (place + 1, _how_ended(code),
+                           words(place) if code == EXIT_AGAIN else "",
+                           " before one of the last %d seconds is over" % (window,)
+                           if window and allowed else "", RESTARTS_VARIABLE, allowed))
+            if deadline is None and not settings.once:
+                # A worker of a node that watches that left with status 0 without
+                # being told to: the job refused it. The node goes on with the others,
+                # is not ready, and says why once it is clear that they do go on:
+                # its report, which says it too, may be a long time away.
+                for place, code in enumerate(finished):
+                    if code == 0 and place not in told and None in finished \
+                            and now - left.setdefault(place, now) >= RESTART_SECONDS:
+                        told.append(place)
+                        _to_stderr("worker process %d of this node ended on its own and "
+                                   "is not started again%s. The node goes on with the "
+                                   "workers it has, is not ready, and ends with status 1"
+                                   % (place + 1, words(place)))
             if not owed and None not in finished:
                 break
             try:
                 reports.append(results.get(timeout=0.5))
             except Exception:  # noqa: BLE001 - nothing yet
                 pass
-            if deadline is not None and time.monotonic() > deadline:
+            if deadline is not None and clock() > deadline:
                 break
     except KeyboardInterrupt:
         watch.stopping = True
         halt.set()
-        deadline = time.monotonic() + STOP_SECONDS
-        while any(process.is_alive() for process in crew) and time.monotonic() < deadline:
+        deadline = clock() + STOP_SECONDS
+        while any(process.is_alive() for process in crew) and clock() < deadline:
             try:
                 reports.append(results.get(timeout=0.5))
             except KeyboardInterrupt:
@@ -1884,7 +2238,7 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
         drain()
         results.close()
         results.join_thread()
-    return _summed(reports, time.monotonic() - started, settings.workers, restarted)
+    return _summed(reports, clock() - started, settings.workers, restarted)
 
 
 def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
@@ -1892,7 +2246,10 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
     """Where a job stands, read from the store it is kept in: nothing is taken or
     written. `objects` are those of the source now; `done`, `failed` and `partial`
     count them by what the state says, `left` is what a claimer would still read,
-    `held` the parts someone works on right now and `holders` who."""
+    `held` the parts someone works on right now and `holders` who. `retrying` are
+    those of the failed ones that are read again: the store failed when they were
+    read, or they have attempts left. They are among `left` as well; a failed file
+    that is not among them was given up."""
     from ..objstore import open_store
 
     settings.check()
@@ -1919,8 +2276,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
                             claimer.state_store.list(claimer.prefix + "parts/")),
                      claimer.prefix)
     out = {"job": settings.job, "partitions": int(settings.partitions), "objects": 0,
-           "done": 0, "failed": 0, "partial": 0, "left": 0, "events": 0, "raw_bytes": 0,
-           "held": 0, "holders": []}
+           "done": 0, "failed": 0, "retrying": 0, "partial": 0, "left": 0, "events": 0,
+           "raw_bytes": 0, "held": 0, "holders": []}
     holders: Dict[str, int] = {}
     for number in sorted(parts):
         infos = parts[number]
@@ -1941,6 +2298,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
                 out["done"] += 1
             elif seen.status == FAILED:
                 out["failed"] += 1
+                if seen.attempts < MAX_ATTEMPTS:
+                    out["retrying"] += 1
             else:
                 out["partial"] += 1
         held = Lease(claimer.state_store, key, "status", seconds=settings.lease_seconds,

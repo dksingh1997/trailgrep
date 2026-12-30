@@ -614,6 +614,37 @@ searches. The ninth round, on the tree with everything below, has no failure.
   the thread look ended. Five of six writers of the first round stopped that way.
 - An ingest node that lost a worker process went on with one worker fewer for as long
   as it ran.
+- An ingest node gave a file up for good after three reads that failed, whatever had
+  failed: also a store that was away for some seconds or a connection that broke off.
+  No node read the file again, not after a restart, and `trailgrep node status` said
+  nothing was left. A read that failed because of the store (the file could not be
+  opened, or its bytes stopped coming) now uses up none of the three attempts. A node
+  that watches reads the file again after 5 seconds, then after twice as long each
+  time up to 300 (`TRAILGREP_INGEST_OBJECT_RETRY_SECONDS`,
+  `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS`), and goes on after the events that
+  were sent; the wait is written down with the job, so another node and a node that
+  was started again keep to it. A node without `--watch` reads the file three times
+  and ends with status 1, and the next run reads it again. Until it is read the
+  status counts the file under `failed`, `to retry` and `left`, and the writer counts
+  the reads in `trailgrep_writer_source_failures_total`. A file whose bytes cannot be
+  decoded is given up after three reads, as before.
+- A worker process of an ingest node that watches ended when the bucket or the
+  engine did not answer while it started, and left with status 0, as a worker that
+  is done. The node starts a worker again that left with another status, so nothing
+  took its place: it went on with one worker fewer for as long as it ran, and a node
+  whose workers all started in such a moment ingested nothing until someone started
+  it again. Such a worker now asks again with waits of 5 seconds to a minute, as it
+  does when the bucket fails later, says so on the standard error and is not ready
+  meanwhile. A worker that ends on its own for another reason leaves with status 75
+  and is started again like one that was killed. A worker that the job refuses
+  (other settings, another release, an index that is not the one the job ingested
+  into) is not started again, and the node says why. A node without `--watch` is
+  unchanged.
+- An ingest node counted the worker processes it started again over its whole life,
+  so the fifth worker a node lost in weeks left it short for good. It now counts the
+  starts of the last hour (`TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS`, 3600;
+  `0` counts as before). A node that has started as many as it may says so, is not
+  ready, and starts the missing worker when a start is an hour ago.
 - An ingest node that was told to stop left with status 1 and said it had failed when
   it had been held up for longer than its lease shortly before, and no pass had gone
   through since. The seventh round of the drills froze a writer for 55 seconds half a

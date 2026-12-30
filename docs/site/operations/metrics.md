@@ -235,6 +235,15 @@ stays with its owner. Invalid state under lease increments
 `trailgrep_writer_checkpoint_failures_total` and stops that attempt without
 advancing the checkpoint. Investigate repeated rechecks even when a retry succeeds.
 
+`trailgrep_writer_source_failures_total` counts reads of a file of the source that
+failed because of the store: the file could not be opened, or its bytes stopped
+coming. The writer reads such a file again after a wait that doubles up to
+`TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS`, so the counter keeps rising, at least
+once in that time, for as long as a file cannot be read. A writer that reads every
+other file stays ready meanwhile. `trailgrep node status` counts the files that
+wait under `to retry`. Reads that failed because a file is damaged are not counted
+here; such a file is given up after three reads and stays under `failed`.
+
 A timed-out writer probe can disconnect before the node sends its reply.
 `trailgrep_node_scrape_disconnects_total` counts these broken or reset
 connections. Compare the counter with scrape failures and node pressure.
@@ -288,6 +297,16 @@ the recovered answers. A refusal due to overload is counted separately. Inspect 
 an unexpected worker death to the replacement's first ready signal. This
 includes restart backoff and repeated startup failures. It ends before the
 worker necessarily commits data or a previous lease expires.
+
+A writer that is short of a worker process reports
+`trailgrep_writer_workers_alive` below `trailgrep_writer_workers_configured` and
+is not ready. It is short while a worker that ended waits for its turn to be
+started again (`TRAILGREP_INGEST_WORKER_RESTARTS` starts in
+`TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS`), and for good after a worker
+that the job refused. The writer says which on its standard error.
+`trailgrep_writer_worker_restarts_total` counts the workers it started again. A
+worker that cannot open its job because the bucket or the engine does not answer
+counts as alive and is not ready until it can.
 
 The recovery panel shows the mean of successful samples over an hour. Gaps
 mean no observed recoveries. For full VM outages use the independent scrape

@@ -17,7 +17,9 @@ _COUNTERS = ("events_committed_total", "events_rejected_total", "batch_failed_to
              "lease_failures_total", "lease_lost_total", "lease_renewals_total",
              "lease_contentions_total", "checkpoint_failures_total", "checkpoint_rechecks_total",
              "pressure_pauses_total",
-             "batch_count_total", "batch_duration_seconds_total", "index_bytes_total")
+             "batch_count_total", "batch_duration_seconds_total", "index_bytes_total",
+             # Reads of a file of the source that failed because of the store.
+             "source_failures_total")
 _GAUGES = ("busy_workers", "partitions_held", "pending_receipts", "pending_objects",
            "pending_bytes")
 _TIMES = ("last_progress_timestamp_seconds", "last_commit_timestamp_seconds")
