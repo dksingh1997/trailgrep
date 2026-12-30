@@ -31,6 +31,7 @@ import select
 import signal
 import socket
 import ssl
+import struct
 import threading
 import time
 import urllib.parse
@@ -495,6 +496,24 @@ def _collect_headers(message: Any) -> Dict[str, str]:
     return found
 
 
+def _reset(connection: Any) -> None:
+    """Close a connection so that the other side sees a failure, not an orderly end.
+
+    A streamed body that fails part way must not look whole. On HTTP/1.1 it is sent in
+    chunks, and one that lacks its last chunk is a failed transfer to every client. On
+    HTTP/1.0 there are no chunks: the body ends where the connection ends, so an orderly
+    close after half a file reads as the whole file. A proxy that speaks HTTP/1.0 to the
+    server (nginx does unless `proxy_http_version 1.1` is set) would then finish its own
+    response properly. With a linger time of zero the close sends a reset instead: the
+    client, or the proxy, sees an error.
+    """
+    try:
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()  # the reset goes out when the handler lets go of the socket
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     """One connection. All decisions are made by `Gateway.respond` and `wire`."""
 
@@ -544,6 +563,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             gateway.app.log("connection from %s ended early: %s" % (peer, type(err).__name__))
         except Exception as err:  # noqa: BLE001 - a streamed body failed part way
             self.close_connection = True
+            if self.request_version == "HTTP/1.0":
+                _reset(self.connection)  # no chunks to leave unfinished: see `_reset`
             gateway.app.log("response to %s failed while sending: %s: %s"
                             % (peer, type(err).__name__, err))
         if gateway.access_log:

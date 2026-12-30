@@ -286,6 +286,8 @@ class _Context(object):
         self.engine_ms = 0.0
         self.engine_queries = 0
         self.unacknowledged = False
+        #: Where the events of the main query go on from (`execute`'s `after`), or None.
+        self.after: Any = None
         self._available: Optional[List[str]] = None
         self._caps: Dict[str, Any] = {}
 
@@ -604,6 +606,9 @@ class _Scan(object):
         self.notes: List[str] = []
         #: The read stopped at `max_scan` hits.
         self.capped = False
+        #: The sort values of the last hit read, when the read stopped before the end of
+        #: the hits and the engine gave a tie-breaker; else None. See `Result.cursor`.
+        self.cursor: Any = None
 
     @property
     def unread(self) -> bool:
@@ -628,11 +633,20 @@ def _capped_note(scan: _Scan, max_scan: int, exact: bool) -> str:
     return read + "; the result covers those only. Narrow the time range or the filter."
 
 
+def _cursor(sort: Any) -> Any:
+    """The sort values of a hit as a cursor: only with a tie-breaker, without which the
+    engine would skip the rest of a timestamp on resume."""
+    return list(sort) if isinstance(sort, (list, tuple)) and len(sort) >= 2 else None
+
+
 def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any],
                  start: Optional[int], end: Optional[int],
-                 verify: Optional[Callable[[Dict[str, Any]], bool]], want: Optional[int]) -> _Scan:
+                 verify: Optional[Callable[[Dict[str, Any]], bool]], want: Optional[int],
+                 start_after: Any = None) -> _Scan:
     """Page through the hits of a query, newest first. Stops at `want` accepted events
-    (None for all), which sets `limited`, or after `max_scan` hits, which sets `partial`."""
+    (None for all), which sets `limited`, or after `max_scan` hits, which sets `partial`.
+    With `start_after`, the `cursor` of an earlier read of the same query, the read goes
+    on after that hit; the engine's count of all hits is then not asked for."""
     scan = _Scan()
     if not indexes:
         return scan
@@ -642,7 +656,7 @@ def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any]
         scan.total = _reported_total(context.search(
             indexes, {"query": es_query, "size": 0, "track_total_hits": True}, start, end))
         return scan
-    after: Any = None
+    after: Any = start_after
     resume_keys: set = set()
     size = _page_size(want, 0, verify is not None)
     while True:
@@ -650,6 +664,7 @@ def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any]
         if budget <= 0:
             scan.partial = True
             scan.capped = True
+            scan.cursor = _cursor(after)  # every hit up to this one was read
             scan.notes.append(_capped_note(scan, context.max_scan, verify is None))
             return scan
         asked = min(size, budget)
@@ -716,6 +731,7 @@ def _read_events(context: _Context, indexes: List[str], es_query: Dict[str, Any]
                 scan.events.append(_with_index(source, hit, indexes))
                 if want is not None and len(scan.events) >= want:
                     scan.limited = True
+                    scan.cursor = _cursor(hit.get("sort"))  # the read stopped at this hit
                     return scan
         if not full:
             if scan.total is not None and scan.scanned < scan.total:
@@ -1318,10 +1334,11 @@ def _events_needed(stages: Tuple[Any, ...], limit: int) -> Optional[int]:
 def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes: List[str],
                   start: Optional[int], end: Optional[int], limit: int, complete: bool,
                   patterns: Tuple[Any, ...] = (), plan_only: bool = False,
-                  engine_only: bool = False) -> Result:
+                  engine_only: bool = False, after: Any = None) -> Result:
     """Run a filter and its stages on these indexes. With `engine_only`, no event is read:
     when the engine cannot aggregate the first stage, the result has no table, `pushdown`
-    is false and the notes say why."""
+    is false and the notes say why. `after`: see `execute`; only for a query without
+    stages."""
     unshared: List[str] = []  # why a group by `_index` is not one aggregation per index
     key = _index_key(stages[0]) if stages and indexes and not engine_only else None
     if key is not None and len(indexes) > MAX_INDEX_AGGREGATIONS:
@@ -1389,8 +1406,11 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
         return result
     if not stages or head_only:
         want = min(limit, max(int(stages[0].n), 0)) if head_only else limit
-        scan = _read_events(context, indexes, compiled.es_query, start, end, verify, want)
+        scan = _read_events(context, indexes, compiled.es_query, start, end, verify, want,
+                            None if stages else after)
         result.events = scan.events
+        if not stages:
+            result.cursor = scan.cursor
         meta["matched"] = len(scan.events)
         if compiled.exact and scan.total is not None:
             meta["matched"] = max(scan.total, len(scan.events))  # the engine's count is the truth
@@ -1465,13 +1485,14 @@ def _run_query(context: _Context, query: Any, start: Optional[int], end: Optiona
     main = depth == 0
     patterns = context.asked if main and context.asked is not None else tuple(query.indexes or ())
     return _run_resolved(context, node, stages, indexes, start, end, limit, complete,
-                         patterns, context.plan_only and main)
+                         patterns, context.plan_only and main,
+                         after=context.after if main else None)
 
 
 def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], limit: int = 100,
             max_scan: int = 200000, lookups: Optional[Dict[str, Any]] = None, now: Any = None,
             restrict: Any = None, allowed_indexes: Optional[Iterable[str]] = None,
-            asked_indexes: Optional[Iterable[str]] = None) -> Result:
+            asked_indexes: Optional[Iterable[str]] = None, after: Any = None) -> Result:
     """Run a parsed query and return a `Result` with every `meta` field filled.
 
     start, end: the time range in epoch seconds (start inclusive, end exclusive), or None.
@@ -1487,10 +1508,20 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
     asked_indexes: the `_index` patterns as the user wrote them, for a caller that has
         already put index names in their place in the query. Only used in the note for a
         search that has no index to read.
+    after: the `cursor` of an earlier result of the same query, range and indexes. The
+        events that follow that one are returned, newest first, so a caller reads on past
+        `limit` without losing or repeating an event, also among events that share a
+        timestamp. `meta["matched"]` then counts the events of this read only. Only for a
+        query without stages; anything else is a QueryError.
     """
     began = time.monotonic()
     context = _Context(engine, start, end, max_scan, lookups, now, restrict, allowed_indexes,
                        asked_indexes)
+    if after is not None:
+        if getattr(query, "stages", None) or _cursor(after) is None:
+            raise QueryError("`after` continues a query without stages and takes the "
+                             "cursor of its earlier result, not %r" % (after,))
+        context.after = _cursor(after)
     with one_view(engine):
         result = _run_query(context, query, start, end, limit, 0, {}, False)
     _engine_times(result)

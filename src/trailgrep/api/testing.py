@@ -115,12 +115,15 @@ class FakeApp(object):
         self.usage_log.append(dict(dimensions, metric=metric, amount=amount, time=self.now()))
 
     def query(self, request: Any, text: str, start: Any = None, end: Any = None,
-              limit: int = 100, max_scan: Optional[int] = None, source: str = "api") -> Any:
+              limit: int = 100, max_scan: Optional[int] = None, source: str = "api",
+              after: Any = None) -> Any:
         """Run a query as the request's caller. The fake applies no data scope."""
         from trailgrep.query import execute, parse
         kwargs: Dict[str, Any] = {"limit": limit, "now": self.now()}
         if max_scan is not None:
             kwargs["max_scan"] = max_scan
+        if after is not None:
+            kwargs["after"] = after
         lookups = self.services.get("lookups")
         if lookups is not None:
             kwargs["lookups"] = lookups

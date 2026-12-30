@@ -496,7 +496,10 @@ def export_query(app: Any, request: Any) -> Any:
     """Stream the result as a file. The headers say whether it is cut, before the first
     byte: `X-Trailgrep-More` is `true`, `false` or `unknown` (see `trailgrep.queryapi.export`),
     `X-Trailgrep-Note` says what to do when it is not `false`, and `X-Trailgrep-Row-Cap` is the
-    most rows any export holds."""
+    most rows any export holds. A download that breaks off is not that file: when a
+    later page cannot be read in full and the headers did not say so, the server ends
+    the transfer without finishing it, and the HTTP client reports an error. `max_scan`
+    is the scan limit of each page of a query that is only a filter."""
     app = _guarded(app)  # leaves out events whose deletion is pending
     body, text, parsed, start, end = _prepare(app, request, "export")
     cap = settings.load(app)["export_max_rows"]

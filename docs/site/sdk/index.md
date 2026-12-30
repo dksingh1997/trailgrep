@@ -117,7 +117,11 @@ print(total)
 `client.query.run(...)` returns the result object exactly as the API sends it, and
 `client.query.validate(text)` checks a query without running it.
 `client.query.export(text, format="csv")` returns the whole result as the bytes of a CSV
-or JSON lines file.
+or JSON lines file. The bytes carry what the server said about the file before its first
+row: `.more` is `True` when the file is cut and `None` when the server could not tell,
+and `.note` says what to do. A download that the server breaks off part way raises
+`ApiError` with the code `incomplete_response`, and no bytes are returned. See
+[Export a result](../query/saved-and-jobs.md#export-a-result).
 
 `client.query.follow(text, index=None, last=0)` yields the events that match a filter as
 they arrive. It asks the server again and again, waits between two calls for as long as
@@ -282,7 +286,7 @@ reached. It is the only exception type the SDK raises for a failed call.
 
 | Attribute | Meaning |
 |---|---|
-| `status` | The HTTP status, or 0 when no response arrived |
+| `status` | The HTTP status, or 0 when no response arrived or it broke off part way |
 | `code` | The error code of the API, for example `invalid_query`, `not_found` or `forbidden` |
 | `message` | One sentence that says what went wrong. `str(err)` is the same text |
 | `details` | Every other field of the error, for example `position`, `field` or `needs`. They are also attributes: `err.position` |

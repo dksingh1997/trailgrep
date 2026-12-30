@@ -79,8 +79,14 @@ class Guarded(object):
               **options: Any) -> Any:
         """`app.query` with the events of pending deletions left out. `options` are
         passed on when the app's `query` takes them (the server app takes
-        `record=False`) and dropped when it does not."""
+        `record=False`) and dropped when it does not. `after` (go on after the cursor
+        of an earlier result) is never dropped: an app that cannot go on would answer
+        with the first events again, so asking it to is an error."""
         app = self._app
+        if options.get("after") is None:
+            options.pop("after", None)
+        elif not _takes(app.query, "after"):
+            raise TypeError("this app's query cannot go on after a cursor")
         if options:
             options = dict((name, value) for name, value in options.items()
                            if _takes(app.query, name))
@@ -138,6 +144,12 @@ class Guarded(object):
                options: Optional[Dict[str, Any]] = None) -> Any:
         """Read each group of indexes with its own filters, then run the stages here."""
         from ..query import format_query, run_stages
+        if (options or {}).get("after") is not None:
+            # The earlier result was one read; this one is put together from several.
+            from ..queryapi.errors import conflict
+            raise conflict("The query cannot be continued where it stopped: events are "
+                           "being deleted from one of the indexes it reads. Run it again.",
+                           "cursor_invalid")
         app = self._app
         life_node = _life(app).deletions.node
         stages = query.stages or ()

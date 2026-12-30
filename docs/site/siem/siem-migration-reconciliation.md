@@ -35,7 +35,9 @@ For Trailgrep, send this body to the [query export endpoint](../query/saved-and-
 }
 ```
 
-Read the `X-Trailgrep-More` response header. If it says `true`, split the hour into smaller windows and export again. When a single timestamp exceeds the cap, split that slice by a second field such as region. Include records without a region and check that each event belongs to exactly one slice. If it says `unknown`, check the final row count against `X-Trailgrep-Row-Cap` and split any file that reached the cap.
+Check that the download finished before you use the file. When Trailgrep cannot read every matching event part way through an export, it breaks the transfer off instead of ending the file early, and the client reports an error: curl exits with status 18. Discard that file and export a smaller window.
+
+Then read the `X-Trailgrep-More` response header. `false` means the file holds every matching event, however many share one timestamp. If it says `true`, split the hour into smaller windows and export again. When one second alone holds more events than the row cap, split that slice by a second field such as region. Include records without a region and check that each event belongs to exactly one slice. If it says `unknown`, check the final row count against `X-Trailgrep-Row-Cap` and split any file that reached the cap.
 
 ## Count the copies
 
