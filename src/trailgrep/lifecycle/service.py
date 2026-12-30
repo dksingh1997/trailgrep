@@ -25,7 +25,7 @@ server did not load it. Then nothing calls `tick`.
 import threading
 from typing import Any, Dict, Iterable, List, Optional
 
-from . import retention
+from . import holds, retention
 from .budget import Budget
 from .deletions import Deletions
 
@@ -103,17 +103,20 @@ class Lifecycle(object):
         removed = {}  # type: Dict[str, int]
         for name in self.app.engine.list_indexes():
             try:
-                if name in held_back:
-                    allowed, why = False, ("its retention period could not be brought in "
-                                           "line with the search engine")
-                else:
-                    allowed, why = retention.may_expire(self.app, name)
-                if not allowed:
-                    if why:
-                        self.app.log("lifecycle: old events of %s were not removed in this "
-                                     "round: %s" % (name, why))
-                    continue
-                count = int(apply(name, now) or 0)
+                # With the gate: a hold that is being written is waited for and then
+                # seen, and one that is written next waits until the engine is done.
+                with holds.gate(name):
+                    if name in held_back:
+                        allowed, why = False, ("its retention period could not be brought "
+                                               "in line with the search engine")
+                    else:
+                        allowed, why = retention.may_expire(self.app, name)
+                    if not allowed:
+                        if why:
+                            self.app.log("lifecycle: old events of %s were not removed in "
+                                         "this round: %s" % (name, why))
+                        continue
+                    count = int(apply(name, now) or 0)
             except Exception as err:  # noqa: BLE001 - the next index still runs
                 self.app.log("lifecycle: old events of %s could not be removed: %s: %s"
                              % (name, type(err).__name__, err))
