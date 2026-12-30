@@ -256,6 +256,29 @@ that the object is given up, counted as a failed file in
 environment variable `TRAILGREP_CONNECTIONS_GONE_ATTEMPTS` sets the number of runs. It
 is a whole number from 1 to 1000, read when the server starts; the default is 3.
 
+## A file that is there and cannot be read for a while
+
+A store can list a file and fail to hand it out: the disk answers an I/O error, the
+bucket answers 503 or refuses the request, or the bytes stop coming half way. That says
+nothing about the file, so Trailgrep does not count such a read as one of the 3
+attempts a file has. This holds for the buffer files of a pull, a push and a stream
+connection and for the files of a bucket connection:
+
+- The file stays one that is still to be read. The position of a pull does not move
+  past its poll, a pushed or streamed file stays on the list, a queue notification is
+  not acknowledged, and a listing shows the file again.
+- The run fails with an error that names the file and what the store said, after
+  everything else of the run was done. The connection is `delayed`, and `failing`
+  after 3 such runs in a row; see [Source health](source-health.md).
+- The next runs come later and later: after 10 seconds, then 20, doubling up to 15
+  minutes. When the store answers again the file is indexed, every event once, and
+  the connection is `healthy` again.
+
+A file that cannot be read for what it holds (cut short, damaged compression) is given
+up after 3 attempts as before, and so is a file that the store says is not there any
+more. A [backfill](backfill.md) is a reader of its own: it counts every failed read as
+one of the 3 attempts, also one the store failed.
+
 ## Limits
 
 - An object of a push or a stream connection that was indexed and then lost before

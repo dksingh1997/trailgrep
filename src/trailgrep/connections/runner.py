@@ -49,13 +49,14 @@ from trailgrep.objstore import LocalStore
 
 from . import cloudstorage, delay, quality
 from . import rejects as rejected
+from .checks import scrub
 from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
 from .metering import Batch, MeteredEngine, rfc3339
 from .runtime import (Answer, BufferGone, ClaimedState, PrefixedStreamState,
-                      RecordingBuffer, buffer_ids, buffer_payload, event_hook, event_id,
-                      explain, not_among, pack_ids, unpack_ids)
+                      RecordingBuffer, StoreAway, buffer_ids, buffer_payload, event_hook,
+                      event_id, explain, not_among, pack_ids, unpack_ids)
 
 LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
 LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
@@ -84,6 +85,13 @@ REFETCH_POLLS = 5
 FINISHED, READY, LOST = "finished", "ready", "lost"
 BUFFER_FIX = ("Check that the disk or bucket that holds Trailgrep's own files is mounted "
               "and that no lifecycle rule removes files under collect/.")
+BUFFER_AWAY_FIX = ("Check that the disk or bucket that holds Trailgrep's own files can be "
+                   "read. Nothing is lost: Trailgrep keeps retrying and indexes the files "
+                   "when it can read them.")
+STORE_AWAY_FIX = ("Check that the bucket or folder of this connection can be read (a disk "
+                  "that answers errors, a bucket that is throttled or away). Nothing is "
+                  "lost: Trailgrep keeps retrying and indexes the files when it can read "
+                  "them.")
 
 
 def _gone_attempts() -> int:
@@ -129,6 +137,8 @@ class Live(object):
         self.rejects: Any = None
         # While a run goes on: what it counted about the data itself (`quality.note`).
         self.quality: Optional[Dict[str, Any]] = None
+        # While a run goes on: the files it could not read because the store failed.
+        self.away: Optional[List[Any]] = None
 
 
 def object_info(store: Any, key: str) -> Any:
@@ -260,17 +270,45 @@ class Worker(object):
                 source = svc.clients.stream_source(
                     dict(live.settings), PrefixedStreamState(svc.stream_state, record.id + "/"))
                 live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None)
+        # A read that failed because of the store is none of a file's attempts: a store
+        # that was away for a few runs must not leave a file behind that nobody reads
+        # any more. Such a run fails (`_store_answered`), which is what makes the
+        # connection wait longer between two tries.
         live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
                                    on_event=event_hook(detect, live.plan),
-                                   max_rejects=rejected.PER_OBJECT)
+                                   max_rejects=rejected.PER_OBJECT,
+                                   retry_store_failures=True)
         live.runner.on_object = lambda result: self._object(live, result)
         live.signature = signature
+
+    @staticmethod
+    def _not_there(live: Live, result: Any) -> bool:
+        """True for a read that failed because the object is not in the store any more
+        (it was removed after it was listed or announced), which the store says when
+        it is asked. That is not a store that failed: asking again gives the same. So
+        it is counted as one of the attempts of the object, as it always was, and a
+        notification for such an object is not delivered for ever."""
+        try:
+            if object_info(live.store, result.key) is not None:
+                return False
+        except Exception:  # noqa: BLE001 - the store cannot be asked: it is the store
+            return False
+        files, rule_id = live.files.inner, live.plan.rule.id
+        seen = files.get(rule_id, result.key, result.etag)
+        if seen is not None and seen.status == FAILED:
+            seen.attempts += 1
+            files.put(seen)
+            result.attempts = seen.attempts
+        return True
 
     @staticmethod
     def _object(live: Live, result: Any) -> None:
         """Told each object's outcome by the ingest runner, right after it was
         recorded: note it for the delay measurement, count what is wrong with its
         events, and keep what it refused."""
+        if result.status == FAILED and getattr(result, "store_failed", False) \
+                and not Worker._not_there(live, result) and live.away is not None:
+            live.away.append(result)
         if live.finished is not None:
             live.finished.append((result, time.time()))
         if live.quality is not None:
@@ -392,6 +430,7 @@ class Worker(object):
                 return False
             live.arrived = False
             live.quality = quality.new()
+            live.away = []
             stage = [""]
             try:
                 self._build(record, live)
@@ -400,6 +439,7 @@ class Worker(object):
                     [live.settings.get(name) for name in ACCOUNT_SECRETS + ("external_id",)]
                     if live.method == "s3" else ())
                 getattr(self, "_run_" + record.body["method"])(record, live, state, now, stage)
+                self._store_answered(live)
             except Exception as err:  # noqa: BLE001 - recorded, shown in health, retried
                 self._failed(record, live, err, now, stage[0])
             else:
@@ -424,6 +464,31 @@ class Worker(object):
             return True
         finally:
             live.lock.release()
+
+    @staticmethod
+    def _store_answered(live: Live) -> None:
+        """Fail a run in which a file could not be read because of the store, after
+        everything else of the run was done. Nothing of such a file is given up: the
+        read was none of its attempts, it is still on the list of what waits (the
+        cursor of a pull stays, a notification is not acknowledged, the listing shows
+        it again), and it is read again by the next runs, which come later and later
+        while the store keeps failing."""
+        away, live.away = live.away, None
+        if not away:
+            return
+        first = away[0]
+        own = live.method != "s3"
+        # What the store said, without the name of the file, which comes before it.
+        why = scrub(str(first.error or "").split(first.key, 1)[-1].lstrip(": "),
+                    () if own else [live.settings.get(name)
+                                    for name in ACCOUNT_SECRETS + ("external_id",)])
+        raise StoreAway(
+            "%d file(s) could not be read because %s did not answer: %s%s%s. Nothing of "
+            "them is given up: they are read again by the next runs."
+            % (len(away), "Trailgrep's own store" if own else "the store of this connection",
+               first.key, " (%s)" % (why,) if why else "",
+               " and %d more" % (len(away) - 1,) if len(away) > 1 else ""),
+            BUFFER_AWAY_FIX if own else STORE_AWAY_FIX)
 
     def _failed(self, record: Any, live: Live, err: BaseException, now: float,
                 stage: str) -> None:
@@ -476,6 +541,8 @@ class Worker(object):
                 newest = info
         if newest is not None:
             self._count(record.id, live.runner.watch([newest]), now)
+            if live.away:
+                return  # the store did not hand it out: the next run tries it again
         self.svc.state.update(record.id, warm_started=True,
                               warm_start_key=newest.key if newest is not None else None)
 

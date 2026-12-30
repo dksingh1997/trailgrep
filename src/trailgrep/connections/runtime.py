@@ -203,6 +203,18 @@ class BufferGone(Exception):
         self.fix = fix
 
 
+class StoreAway(Exception):
+    """Files could not be read because the store that holds them did not answer: one
+    could not be opened, or its bytes stopped coming. That says nothing about a file,
+    so it is none of the attempts a file has, and the files are read again by the next
+    runs. `message` says which files, `fix` what to check."""
+
+    def __init__(self, message: str, fix: str):
+        super().__init__(message)
+        self.message = message
+        self.fix = fix
+
+
 #: Bytes kept of the SHA-256 that names one polled event (`event_id`). Twelve bytes: two
 #: different events of one connection get the same name once in about 10**19 pairs.
 ID_BYTES = 12
@@ -361,7 +373,7 @@ def explain(err: BaseException, method: str, source_type: str,
     if isinstance(err, ConnectionsError):
         return {"kind": "config", "retry_after": None, "message": err.message,
                 "fix": "Edit the connection and correct that setting."}
-    if isinstance(err, BufferGone):
+    if isinstance(err, (BufferGone, StoreAway)):
         return {"kind": "other", "retry_after": None, "message": err.message,
                 "fix": err.fix}
     if isinstance(err, CollectorError):
@@ -401,7 +413,7 @@ def explain(err: BaseException, method: str, source_type: str,
 
 
 __all__ = ["Answer", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES",
-           "PrefixedStreamState", "RecordingBuffer", "buffer_ids", "buffer_payload",
+           "PrefixedStreamState", "RecordingBuffer", "StoreAway", "buffer_ids", "buffer_payload",
            "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids"]
 
 

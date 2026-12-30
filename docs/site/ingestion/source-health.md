@@ -84,6 +84,11 @@ A problem with the data that does not decide the status is still listed in `warn
 and in `quality.problems`. A connection that is `quiet` and also gave up on a file says
 both.
 
+A file that the store did not hand out (an I/O error of the disk, a 503 of the bucket)
+is not given up and is not counted in `failed_objects`. The run fails with an error
+that names the file, and the connection reads the file again on its next runs; see
+[Landed objects](landed-objects.md).
+
 ## What is measured
 
 | Field | Meaning |
