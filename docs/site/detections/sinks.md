@@ -137,6 +137,12 @@ as an empty list. `routes`, as a read shows it, can be sent back in place of the
 it is then the whole routing, and a condition taken out of it is removed. The console's
 form shows `min_severity` and `include_tags`; it keeps the other three and says so.
 
+The stored value is the one at the moment the change is written. When two people
+change one sink at the same moment, and one of them saves a filter while the other
+renames the sink without naming any filter, the filter stays, whichever of the two
+servers that share the data directory answered them. The rest of the sink is still
+whatever the later of the two requests sent.
+
 Three kinds of alert never reach a sink: alerts of a rule in `staging` status, alerts that
 the rule's `dedup` setting suppressed, and alerts for a disabled sink.
 
