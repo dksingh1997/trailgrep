@@ -6,6 +6,7 @@
 // allows; the API refuses anything else regardless.
 
 import { h } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { button, checkbox, codeBlock, copyText, form, icon, input, menuButton, modal, notice, select, skeleton, textarea, toast, errorPanel } from "../../components/index.js";
 import { dashboardPanel, exportFileName, exportRows, exportVerdict, queryText, resultKind, ruleDraftQuery, shareHash } from "./model.js";
 
@@ -107,7 +108,7 @@ export function addToDashboard(ctx, state) {
 
   async function load() {
     try {
-      const page = await ctx.api.listDashboards({ limit: 200 });
+      const page = await everyPage((query) => ctx.api.listDashboards(query), { limit: 200 });
       const items = page.items || [];
       const NEW = "__new__";
       const choice = select({ label: "Dashboard", name: "dashboard", value: items.length ? items[0].id : NEW, options: items.map((d) => ({ value: d.id, label: d.name })).concat([{ value: NEW, label: "New dashboard\u2026" }]) });

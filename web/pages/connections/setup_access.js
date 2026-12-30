@@ -5,6 +5,7 @@
 // pull or a stream: the fields the catalog lists. For HTTP push see setup_send.js.
 
 import { h, replace } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { button, codeBlock, errorPanel, input, kvList, notice, segmented, select, tabs } from "../../components/index.js";
 import { accountLabel, draftBody, errorExtra, methodDetail, storageType } from "./model.js";
 import { catalogField, checkList, networkChoices, showFieldError } from "./ui.js";
@@ -204,7 +205,7 @@ function s3Access(flow) {
       }),
     );
   }
-  flow.ctx.api.listStorageAccounts().then(
+  everyPage((...query) => flow.ctx.api.listStorageAccounts(...query), { limit: null }).then(
     (data) => {
       // A linked Cloud Storage bucket or Azure container is offered under its own type.
       const items = ((data && data.items) || []).filter((item) => (item.type || "s3") === "s3");

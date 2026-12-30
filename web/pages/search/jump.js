@@ -2,6 +2,7 @@
 // hold events outside it (a data set from years ago, say), it offers the period that
 // holds them. Search, Entities and dashboards share this.
 
+import { everyPage } from "../../lib/listing.js";
 import { formatDateTime, rangeLabel, resolveTime } from "../../lib/time.js";
 import { notice } from "../../components/index.js";
 import { eventsOutside } from "./model.js";
@@ -11,7 +12,7 @@ import { eventsOutside } from "./model.js";
 export async function dataOutside(ctx, range, cancelKey) {
   if (!ctx.can("indexes:read")) return null;
   try {
-    const page = await ctx.api.listIndexes({ limit: 500 }, { cancelKey: cancelKey || "jump-index-spans" });
+    const page = await everyPage((query) => ctx.api.listIndexes(query, { cancelKey: cancelKey || "jump-index-spans" }), { limit: 500 });
     const now = Date.now();
     const outside = eventsOutside((page && page.items) || [], null, resolveTime(range.start, now), resolveTime(range.end || "now", now), now);
     if (!outside) return null;

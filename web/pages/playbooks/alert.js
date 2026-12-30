@@ -6,7 +6,8 @@
 // server answers 404), so the block says so instead of offering the button.
 
 import { h } from "../../lib/dom.js";
-import { badge, button, emptyState, modal, skeleton } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, emptyState, listCut, modal, skeleton } from "../../components/index.js";
 import { errInfo, isForbidden, section, timeAgo } from "../alerts/kit.js";
 import { runStatus } from "./model.js";
 import { riskBadge, runDialog, runHref } from "./parts.js";
@@ -22,7 +23,7 @@ function choose(ctx, alert, onDone) {
 
   async function load() {
     try {
-      const [page, catalogue, settings] = await Promise.all([ctx.api.listPlaybooks({ limit: 200, enabled: "true" }), ctx.api.listPlaybookActions(), ctx.api.getPlaybookSettings()]);
+      const [page, catalogue, settings] = await Promise.all([everyPage((query) => ctx.api.listPlaybooks(query), { query: { limit: 200, enabled: "true" } }), ctx.api.listPlaybookActions(), ctx.api.getPlaybookSettings()]);
       const items = ((page && page.items) || []).filter((item) => item.enabled !== false);
       const actions = (catalogue && catalogue.items) || [];
       if (settings && settings.enabled === false) {
@@ -73,21 +74,22 @@ export function alertPlaybooks(ctx, alert) {
   const partly = (alert.redacted || []).length > 0;
   const list = h("div", { class: "playbooks-alert-runs" }, skeleton({ lines: 2 }));
 
-  async function load() {
+  // The newest runs; when the alert has more, the notice says so and reads the page after.
+  async function load(from) {
     try {
-      const page = await ctx.api.listAllPlaybookRuns({ alert_id: alert.id, limit: 10 }, { cancelKey: "alert-playbook-runs" });
-      const runs = (page && page.items) || [];
+      const read = await everyPage((query) => ctx.api.listAllPlaybookRuns(query, { cancelKey: "alert-playbook-runs" }), { query: { alert_id: alert.id }, limit: 10, pages: 1, from });
+      const runs = read.items;
       if (!runs.length) {
         list.replaceChildren(h("p", { class: "muted" }, "No playbook has been run for this alert."));
         return;
       }
-      list.replaceChildren(
-        h(
-          "ul",
-          { class: "playbooks-alert-list" },
-          runs.map((run) => h("li", null, h("a", { href: runHref(ctx, run.id) }, run.playbook_name || run.playbook_id), " ", badge(runStatus(run.status).label, { tone: runStatus(run.status).tone }), " ", timeAgo(run.requested_at))),
-        ),
+      const cut = listCut(read, "run", "runs", { onMore: () => load(read) });
+      const runList = h(
+        "ul",
+        { class: "playbooks-alert-list" },
+        runs.map((run) => h("li", null, h("a", { href: runHref(ctx, run.id) }, run.playbook_name || run.playbook_id), " ", badge(runStatus(run.status).label, { tone: runStatus(run.status).tone }), " ", timeAgo(run.requested_at))),
       );
+      list.replaceChildren(...(cut ? [cut, runList] : [runList]));
     } catch (err) {
       if (err.cancelled) return;
       list.replaceChildren(h("p", { class: "playbooks-step-error", role: "alert" }, "Could not load the playbook runs: " + err.message));

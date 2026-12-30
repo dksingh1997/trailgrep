@@ -159,6 +159,25 @@ were never used and were created more than 90 days ago. `created_by` with a user
 keeps the keys that person made, for themselves or for anyone else; use it when someone
 leaves. With either filter the answer is the whole list and not a page.
 
+## Listing every key
+
+Without a filter, `GET /v1/api-keys` answers one page: `items`, the cursor of the page
+after it as `next`, and `total`, the number of keys there are. A page holds 50 keys
+unless `limit` asks for more, and never more than 500. To read every key, ask again with
+`cursor` set to `next` until `next` is `null`:
+
+```bash
+curl -H "Authorization: Bearer $TRAILGREP_API_KEY" \
+  "https://trailgrep.example.com/v1/api-keys?limit=500&cursor=$NEXT"
+```
+
+The page **Settings > API keys** does this for you. It reads page after page, 500 keys
+at a time, so the list and its counts are of every key and not of the first page. It
+stops after 40 pages, which is 20,000 keys. Past that it says so above the list, for
+example "The first 20,000 of 31,400 API keys are shown.", and **Load more** reads the
+next 40 pages. The other lists of the web app work the same way: a list is all of it, or
+it says how much of it you are looking at.
+
 ## Revoking
 
 ```python

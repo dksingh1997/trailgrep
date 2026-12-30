@@ -7,6 +7,7 @@
 // and the view, so the address bar is the share link and Back works.
 
 import { h, clear, debounce } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { fieldStats } from "../../lib/jsonview.js";
 import { excludeValue, includeValue, requireField } from "../../lib/query/edit.js";
 import { formatDateTime, rangeFromQuery, rangeLabel, resolveTime, toIso, validateRange } from "../../lib/time.js";
@@ -180,7 +181,7 @@ export function render(ctx) {
   function loadIndexSpans() {
     if (!indexSpans) {
       indexSpans = current.can("indexes:read")
-        ? current.api.listIndexes({ limit: 500 }, { cancelKey: "search-index-spans" }).then(
+        ? everyPage((query) => current.api.listIndexes(query, { cancelKey: "search-index-spans" }), { limit: 500 }).then(
             (page) => (page && page.items) || [],
             () => ((indexSpans = null), []),
           )
@@ -451,7 +452,7 @@ export function render(ctx) {
     let names = [];
     if (current.can("indexes:read")) {
       try {
-        const page = await current.api.listIndexes({ limit: 100 }, { cancelKey: "search-indexes" });
+        const page = await everyPage((query) => current.api.listIndexes(query, { cancelKey: "search-indexes" }), { limit: 100 });
         names = ((page && page.items) || []).filter((index) => index && index.name && !index.builtin && !String(index.name).startsWith("_")).sort((a, b) => (b.events || 0) - (a.events || 0)).map((index) => index.name);
       } catch (err) {
         names = [];

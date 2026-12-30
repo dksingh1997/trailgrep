@@ -5,6 +5,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatAge, formatNumber } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, confirmDialog, emptyState, form, input, kvList, modal, select, skeleton, textarea, toast } from "../../components/index.js";
 import { errorExtra } from "./model.js";
 import { PROTOCOLS, droppedReasons, droppedTotal, listenerAddress, listenerBody, listenerField, listenerProblems, listenerStatus, listenerValues } from "./intake_model.js";
@@ -192,7 +193,7 @@ export function listenersTab(ctx) {
     what: "Could not load the syslog listeners",
     noun: "the syslog listeners",
     skeleton: () => skeleton({ lines: 4 }),
-    load: () => Promise.all([ctx.api.listIntakeListeners(), ctx.api.listConnections({ method: "push", limit: 500 }).then((v) => v, () => null)]),
+    load: () => Promise.all([ctx.api.listIntakeListeners(), everyPage((query) => ctx.api.listConnections(query), { query: { method: "push", limit: 500 } }).then((v) => v, () => null)]),
     draw: ([data, pushed]) => {
       const items = (data && data.items) || [];
       const receivers = receiverOptions(pushed && pushed.items);

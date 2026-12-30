@@ -9,7 +9,8 @@
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
-import { badge, button, codeBlock, confirmDialog, emptyState, kvList, modal, notice, table, toast } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, codeBlock, confirmDialog, emptyState, kvList, listCut, modal, notice, table, toast } from "../../components/index.js";
 import { act, exactTime, isForbidden, loadFailure, noAccess, pageHead, section, stateSlot, timeAgo } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
 import { deliveryText, isOwner, periodText, runTone, runWord } from "./model.js";
@@ -150,11 +151,12 @@ export function render(ctx) {
 
   const columns = runColumns(ctx, () => report);
 
-  async function loadRuns() {
-    runsSlot.loading();
+  // The newest runs; when there are more, the notice says so and reads the page after.
+  async function loadRuns(from) {
+    if (!from) runsSlot.loading();
     try {
-      const page = await ctx.api.listReportRuns(id, { limit: 50 }, { cancelKey: "report-runs" });
-      const runs = (page && page.items) || [];
+      const read = await everyPage((query) => ctx.api.listReportRuns(id, query, { cancelKey: "report-runs" }), { limit: 50, pages: 1, from });
+      const runs = read.items;
       if (!runs.length) {
         runsSlot.show(
           emptyState({
@@ -167,10 +169,10 @@ export function render(ctx) {
         );
         return;
       }
-      runsSlot.show(table({ columns, rows: runs, rowKey: "id", label: "Runs of this report" }), printHelp(runs));
+      runsSlot.show(listCut(read, "run", "runs", { onMore: () => loadRuns(read) }), table({ columns, rows: runs, rowKey: "id", label: "Runs of this report" }), printHelp(runs));
     } catch (err) {
       if (err.cancelled) return;
-      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see the runs of a report", needs: "dashboards:read", onRetry: loadRuns }));
+      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see the runs of a report", needs: "dashboards:read", onRetry: () => loadRuns() }));
     }
   }
 

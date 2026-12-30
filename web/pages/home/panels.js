@@ -3,6 +3,7 @@
 // the spec table; every one says what to do next.
 
 import { clear, h } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { activitySentence, unnamedPeople, withoutEchoes } from "./activity.js";
 import { formatAge, formatCompact, formatDuration, formatMoney, formatNumber, formatSize, formatVolume, plural, titleCase } from "../../lib/format.js";
 import { formatDateTime } from "../../lib/time.js";
@@ -377,7 +378,7 @@ export function recentActivity(data, ctx) {
   draw();
   // A record can name a person by id alone. Someone who may list users sees the name.
   if (unnamedPeople(items, names).length && ctx.can("users:read")) {
-    ctx.api.listUsers({ limit: 500 }, { cancelKey: "home-people" }).then(
+    everyPage((query) => ctx.api.listUsers(query, { cancelKey: "home-people" }), { limit: 500 }).then(
       (found) => {
         for (const user of (found && found.items) || []) if (user.id) names[user.id] = user.name || user.display_name || user.username;
         draw();

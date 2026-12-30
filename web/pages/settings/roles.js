@@ -2,6 +2,7 @@
 // its editor. GET /v1/roles, GET /v1/permissions, DELETE /v1/roles/{id}.
 
 import { h } from "../../lib/dom.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, confirmByTyping, toast } from "../../components/index.js";
 import { loader, settingsPage } from "./layout.js";
 import { roleSummary } from "./role_model.js";
@@ -28,7 +29,9 @@ export function render(ctx) {
     list = loader({
       what: "Could not load roles",
       noun: "roles",
-      load: () => Promise.all([ctx.api.listRoles({ limit: 200 }), ctx.api.getPermissions()]),
+      rows: ["role", "roles"],
+      read: ([roles]) => roles,
+      load: (from) => Promise.all([everyPage((query) => ctx.api.listRoles(query), { limit: 200, from }), ctx.api.getPermissions()]),
       draw: ([roles, permissions]) => {
         const catalog = (permissions && permissions.items) || [];
         return h(

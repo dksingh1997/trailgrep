@@ -3,13 +3,13 @@
 // response lists the panels this caller may see, in order; this page only draws them.
 
 import { h } from "../../lib/dom.js";
+import { REFRESH_MS } from "../../lib/limits.js";
 import { errorPanel, iconButton, skeleton } from "../../components/index.js";
 import { demoLine } from "./demo.js";
 import { PANELS, timeOfDay, unavailable } from "./panels.js";
 
 const FALLBACK_PANEL = "connections";
 
-const REFRESH_MS = 60000;
 // Shown while the first response is on its way: the default layout, as skeletons.
 const LOADING = [
   { title: "Needs attention", wide: true, kind: "table", rows: 3 },

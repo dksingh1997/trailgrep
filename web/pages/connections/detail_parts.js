@@ -3,6 +3,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatAge, formatBytes, formatNumber, formatSize } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { button, chartFrame, checkbox, confirmDialog, emptyState, errorPanel, form, input, kvList, notice, segmented, skeleton, statTile, timeChart, toast } from "../../components/index.js";
 import { errorExtra, formatSeconds, hourlySeries, methodLabel, retentionLabel, storageInfo } from "./model.js";
 import { backfillStatus } from "./index.js";
@@ -188,7 +189,8 @@ export function backfillsPanel(ctx, connection) {
   const list = loader({
     what: "Could not load backfills",
     noun: "backfills",
-    load: () => ctx.api.listBackfills({ connection_id: connection.id, limit: 100 }),
+    rows: ["backfill", "backfills"],
+    load: (from) => everyPage((query) => ctx.api.listBackfills(query), { query: { connection_id: connection.id, limit: 100 }, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {

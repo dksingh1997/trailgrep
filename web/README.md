@@ -78,7 +78,7 @@ references in the rendered tree. A test that starts a server must register
 |---|---|
 | `index.html`, `app.js`, `theme-init.js` | The single page, the boot code, the pre-paint theme setter |
 | `routes.js` | **The one place pages and navigation items are registered** |
-| `lib/` | Pure logic, no DOM where possible: `router.js`, `state.js`, `api.js`, `endpoints.js`, `perms.js`, `time.js`, `format.js`, `safe.js`, `sort.js`, `scale.js`, `jsonview.js`, `dom.js`, `query/` (tokenizer, autocomplete, query editing) |
+| `lib/` | Pure logic, no DOM where possible: `router.js`, `state.js`, `api.js`, `endpoints.js`, `perms.js`, `time.js`, `format.js`, `listing.js`, `limits.js`, `safe.js`, `sort.js`, `scale.js`, `jsonview.js`, `dom.js`, `query/` (tokenizer, autocomplete, query editing) |
 | `components/` | Functions that return DOM nodes. One import point: `components/index.js` |
 | `shell/` | Navigation rail, top bar, global search, the not-found and no-access pages |
 | `pages/<area>/` | One ES module per page, with its logic that needs no DOM in a `model.js` beside it: `home/`, `search/`, `alerts/` (the queue, one alert, `kit.js` with the helpers every page uses), `cases/`, `playbooks/` (list, one playbook, editor, one run, the block on the alert page), `detections/` (rules, packs, coverage, check past data, Sigma import, editor), `connections/` (list, catalog, the setup wizard, one connection), `entities/`, `dashboards/`, `reports/`, `compliance/`, `library/`, `settings/` (one file per section; `quote.js` is the cost calculator the connection wizard shares), `auth/` (`login.js`, `setup.js`), `dev/components.js` (the gallery) |
@@ -222,6 +222,36 @@ const result = await api.runQuery({ query, start, end, limit: 200 }, { cancelKey
 - `{raw: true}` returns text (exports). `api.cancel(key)` aborts on `destroy()`.
 - To add an endpoint: add a line to `endpoints.js` and a fixture to `mock/`. A test fails
   when either is missing.
+
+### Lists
+
+The server pages its lists: `{items, next, total}`, 50 rows unless `limit` asks for more
+and never more than 500. A page that asks once and draws `items` shows the first page
+under the name of the whole list, so a list is read with `everyPage` from
+`lib/listing.js`:
+
+```js
+const read = await everyPage((query) => ctx.api.listApiKeys(query), { query: { limit: PAGE_ROWS }, from });
+read.items      // every row that was read
+read.complete   // false when the list did not end within MAX_PAGES pages
+read.total      // how many rows there are
+listCut(read, "API key", "API keys", { onMore: () => load(read) })   // null, or the notice "The first 20,000 of 31,400 API keys are shown." with "Load more"
+```
+
+- `from` is an earlier answer for the same list: reading goes on where it stopped.
+- `{limit: 20, pages: 1}` reads the newest page only (the latest runs); the notice then
+  offers the page after.
+- The `loader` of `pages/settings/layout.js` and of `pages/connections/ui.js` draws the
+  notice itself when it is given `rows: ["API key", "API keys"]`.
+- A count in a heading or a status line is `read.total`, or says "Of the N shown".
+- `tests/web/web_lists_whole.test.mjs` looks through the source: a request for a list
+  that is not read with `everyPage` fails it until it is listed there with the reason.
+
+The numbers that are a choice are in `lib/limits.js` and nowhere else: `PAGE_ROWS` (500
+rows a page), `MAX_PAGES` (40 pages before a list stops and says so) and `REFRESH_MS`
+(a live queue asks again every 60 seconds). The server has no answer that tells the app
+its settings (`GET /v1/me` carries the caller and the permissions), so they are constants;
+change them there.
 
 ## Components
 
