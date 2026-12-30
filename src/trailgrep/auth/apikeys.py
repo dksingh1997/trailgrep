@@ -150,6 +150,10 @@ class ApiKeys:
         roles: a subset of the roles the user holds now. Left out, the key carries all
         of them. key: only for bootstrapping from TRAILGREP_ADMIN_API_KEY. allowed_cidrs:
         network ranges the key may be used from; left out, any address.
+
+        The owner is read again inside the store transaction that writes the key.
+        Disabling or deleting a user revokes their keys in a transaction as well, so the
+        two take turns: a key is either there to be revoked, or is not written.
         """
         self._check_second_step(actor)
         user = self.store.get("users", user_id)
@@ -197,6 +201,11 @@ class ApiKeys:
         if creator is not None:
             body["created_by_user_id"] = creator
         with self.store.transaction():
+            # The checks above took their time, and the owner may have been disabled or
+            # deleted since; their keys were revoked then, and this one must not follow.
+            if self.store.get("users", user_id).body.get("active") is False:
+                raise ValidationError("cannot create a key for a disabled user",
+                                      field="user_id")
             record = self.store.create("api_keys", body, actor=actor, internal=True)
             if for_other:
                 # What this key does will be recorded under its owner's name. Say plainly

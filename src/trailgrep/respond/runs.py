@@ -15,6 +15,12 @@ come from a different person, by the same test, and the run carries on only when
 last one is given. A run that waits longer than the approval expiry (7 days unless the
 playbook settings say otherwise) expires: the timer closes it, and so does the first
 attempt to approve it after that time.
+
+Who has approved a run is asked twice: before anything is done, so that a refusal costs
+nothing, and again inside the write that counts the approval (`approve`), of the run as
+it is stored at that moment. Two requests of one person that arrive together, in this
+process or in two that share the data directory, both pass the first look; only the
+write is one at a time, so only there is the second one seen to be a second one.
 """
 
 import secrets as random_source
@@ -44,6 +50,15 @@ RATE_WINDOW_SECONDS = 3600
 MAX_INPUT_KEYS = 20
 OFF_MESSAGE = ("Response actions are switched off. Someone with the settings:write "
                "permission can switch them on again in the playbook settings.")
+
+
+class _NotCounted(Exception):
+    """Raised inside the write of an approval: the run as it is stored says that this
+    person may not give it. `problem` is the reason and the sentence for the caller."""
+
+    def __init__(self, problem: Tuple[str, str]):
+        Exception.__init__(self, problem[1])
+        self.problem = problem
 
 
 def principal_of(request: Any) -> Any:
@@ -322,6 +337,13 @@ class RunsMixin(object):
         if not access.allowed(APPROVE_PERMISSION):
             return "no_permission", "Approving a run needs the %s permission." \
                 % APPROVE_PERMISSION
+        return self._person_problem(principal, run)
+
+    def _person_problem(self, principal: Any,
+                        run: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """Why the person behind `principal` may not approve `run`, from what the run
+        itself says: who asked for it and who has approved it. `approve` asks this of
+        the stored run again inside the write that counts the approval."""
         requester = run.get("requester") or {}
         if same_person(requester, principal):
             return "requester", "You asked for this run, so someone else must approve it."
@@ -377,6 +399,14 @@ class RunsMixin(object):
             if body.get("status") != "pending_approval":
                 raise ApiError.conflict("This run is no longer waiting for approval.",
                                         code="not_pending_approval")
+            # The look at who has approved, repeated on the run as it is stored now and
+            # inside the write: an approval of the same person that was counted since
+            # the look above (the same click sent twice, a session and a key at once,
+            # another server process) is in `body`, and this one is then not a second
+            # person's.
+            again = self._person_problem(principal, body)
+            if again is not None:
+                raise _NotCounted(again)
             given = list(body.get("approvals") or [])
             given.append({"by": approver["name"], "at": moment, "comment": text,
                           "approver": approver})
@@ -393,7 +423,15 @@ class RunsMixin(object):
                 if step.get("status") == "awaiting_approval":
                     step["status"] = "pending"
 
-        record = self.app.store.mutate("playbook_runs", record.id, change, actor=principal)
+        try:
+            record = self.app.store.mutate("playbook_runs", record.id, change,
+                                           actor=principal)
+        except _NotCounted as refused:
+            # Nothing was written. Refused and recorded as the look above would have.
+            self.app.audit(request, "playbook_run.approve", target,
+                           {"reason": refused.problem[0],
+                            "requested_by": record.body.get("requested_by")}, "denied")
+            raise ApiError.forbidden(refused.problem[1], reason=refused.problem[0])
         given = len(record.body.get("approvals") or [])
         self.engine.audit(request, "playbook_run.approve", record.id, record.body,
                           {"requested_by": record.body.get("requested_by"),
