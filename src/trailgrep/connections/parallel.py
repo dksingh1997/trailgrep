@@ -155,7 +155,9 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
 
     Returns `{"records", "batches", "relayed", "relay_dropped", "stopped", "span"}`:
     the `FileRecord` of each object that settled, in order; one `(index, events, bytes,
-    rejected, newest)` per accepted engine request; the events newer than
+    rejected, newest, request)` for what the engine has of each request, as the meter
+    counts it (`metering.Batch`; `request` names one that was counted after the
+    fact, and is None otherwise); the events newer than
     `relay_since` (only when there is no `on_event`); when the engine or the hook
     refused, the reason as text; and the oldest and newest `_time` that was read. An object the engine took only part of is recorded
     `partial` with the number of events it did take, so a retry sends the rest.
@@ -206,7 +208,8 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
         if hook is not None:
             hook(event)
     metered = MeteredEngine(engine, lambda batch: batches.append(
-        (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest)))
+        (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest,
+         batch.request)))
     runner = IngestRunner(store, metered, [plan], state, on_event=seen,
                           max_rejects=max_rejects)
     refused: List[Any] = []

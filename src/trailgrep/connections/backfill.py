@@ -39,7 +39,7 @@ from .drafts import ACCOUNT_SECRETS
 from .errors import bad, conflict, not_found
 from .health import human_duration
 from .ingestrules import build_rule, compile_checked
-from .metering import Batch, rfc3339, source_bytes
+from .metering import Batch, first_time, rfc3339, source_bytes
 from .runtime import BUSY, ClaimedState, event_hook, explain
 
 ESTIMATE_OBJECTS = 200000              # objects counted before the estimate says "at least"
@@ -861,7 +861,12 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
                 keeper.take(result["refused"])
             if result["batches"]:
                 last_accept[0] = time.monotonic()
-            for index, events, size, rejected, newest in result["batches"]:
+            for index, events, size, rejected, newest, request in result["batches"]:
+                # A request that was counted after the fact is one request for every
+                # chunk that asked about it, and for the live reader as well.
+                if request and connection_id \
+                        and not first_time(svc.state, connection_id, request):
+                    continue
                 svc.worker.on_batch(connection_id, source_type,
                                     Batch(index, events, size, rejected, newest, []), None)
                 with lock:

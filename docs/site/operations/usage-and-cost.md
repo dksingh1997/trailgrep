@@ -79,6 +79,18 @@ Consequences worth knowing:
 - An event that is ingested twice is counted twice. Files from object storage are
   ingested once; an HTTP push that your sender repeats is not. See
   [Replay and exactly-once behavior](../ingestion/replay.md).
+- An event that is stored is counted, also when the request that carried it failed.
+  When the search engine stores a part of a request and then fails, that part is
+  counted at once, and the rest when it is sent again and accepted. When the engine
+  cannot say whether a request was stored, nothing is counted until it can. The
+  request is counted when the engine says that it is stored, which may be a later
+  run of the connection or the server after a restart, and it is not counted when
+  the engine says that it is not. Such a request is counted once, however many files
+  its events came from. The usage record carries the time of the count, which is
+  then later than the time the events were stored.
+- An answer of the engine that does not account for every event of a request is not
+  counted. The events are sent again, and are counted with the request that is
+  accepted.
 
 Not metered at all: queries, scanned bytes, users, API calls, rules, alerts, sources
 and agents. The usage API says so itself, in the `not_metered` list of `GET /v1/usage`.
@@ -573,6 +585,10 @@ full. These are planning figures built on the assumptions above. See
   over the `_usage` index.
 - Usage is counted for each index and source type. Per-connection figures are exact
   only in the `_usage` index.
+- A server process that is killed in the moment between the search engine storing a
+  request and the usage being written leaves the events of that one request stored
+  and not counted. A request that fails, or whose outcome the engine can only tell
+  later, is counted as described under "What is metered".
 - Usage cannot be attributed to a team except through the index or the source type. Give
   each team its own index when you need chargeback.
 - The estimate rounds each index to cents and adds the rounded amounts and the base
