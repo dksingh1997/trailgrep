@@ -76,7 +76,8 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS",
+           "UNACKED_SECONDS", "VOID_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP",
+           "LISTING_TRIES", "LOOKS",
            "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST",
            "WRITE_THREADS_VARIABLE", "WRITE_THREADS_MOST", "WRITE_AUTO_THREADS_VARIABLE",
            "WRITE_AUTO_THREADS", "WRITE_THREAD_BYTES_VARIABLE", "WRITE_THREAD_BYTES",
@@ -191,6 +192,11 @@ def _unacked_seconds() -> float:
 
 
 UNACKED_SECONDS: float = _unacked_seconds()
+#: A void receipt is the proof that a publication was cancelled (`receipt.py`). It is
+#: kept this long after it was written, so that the writer of the publication, or
+#: whoever took its work, can still be told what became of it: as long as a segment
+#: without a receipt is kept. It is not a setting of its own.
+VOID_SECONDS: float = UNACKED_SECONDS
 
 
 def COMMITS() -> int:  # noqa: N802 - reads as the constant it stands for
@@ -1297,7 +1303,16 @@ class IndexFolder(object):
 
     def acknowledged(self, segment_id: str, size: int, uid: Optional[str],
                      written: float = 0.0) -> Optional[bool]:
-        """Settle an interrupted publication before its caller sends anything again."""
+        """Settle an interrupted publication before its caller sends anything again.
+
+        A void receipt that stands is the proof of a cancellation by itself: only one
+        of "publish" and "cancel" can replace a reservation, under the lock on its
+        inode. So the answer is no whether the segment is still stored or a sweep has
+        removed it (`sweep` keeps the void receipt for `VOID_SECONDS`). A writer that
+        asked after the segment was removed was otherwise told "it cannot be told"
+        for ever. Without that lock a void receipt may have been made beside a receipt
+        that a commit record has since retired, so the segment must be seen to be
+        part of nothing as well."""
         try:
             name = receipt_name(segment_id, size, uid)
             if fcntl is not None:
@@ -1313,8 +1328,10 @@ class IndexFolder(object):
             return False
         if found.confirms([segment_id]):
             return True
-        if name in found.voids and any(segment.id == segment_id and segment.size == size
-                                       for segment in found.loose):
+        if name in found.voids and (
+                fcntl is not None
+                or any(segment.id == segment_id and segment.size == size
+                       for segment in found.loose)):
             return False
         return None
 
@@ -1595,6 +1612,10 @@ class IndexFolder(object):
         # fence the writer first, then remove data on a later, fresh look.
         return self._stale([item for item in looked.loose if item.id not in looked.publishing])
 
+    def _void_age(self) -> float:
+        """How long a void receipt is kept after it was written (`VOID_SECONDS`)."""
+        return VOID_SECONDS
+
     def _older(self, segments: Sequence[Segment], seconds: float) -> List[Segment]:
         """Of some segments, those that were written more than `seconds` ago."""
         now = time.time()
@@ -1651,11 +1672,14 @@ class IndexFolder(object):
             except OSError:
                 pass
         for name in names:
-            if not name.endswith(".tmp") and name not in looked.voids:
+            void = name in looked.voids
+            if not void and not name.endswith(".tmp"):
                 continue
             path = os.path.join(self.path, name)
             try:
-                if now - os.stat(path).st_mtime > STALE_SECONDS:
+                # A void receipt outlives the segment it kept out: it is what tells
+                # the writer of a cancelled publication to send its events again.
+                if now - os.stat(path).st_mtime > (self._void_age() if void else STALE_SECONDS):
                     os.unlink(path)
             except OSError:
                 pass

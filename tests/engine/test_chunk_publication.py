@@ -123,7 +123,10 @@ def test_missing_segment_does_not_confirm_a_receipt(tmp_path, monkeypatch, arriv
     with pytest.raises(EngineError) as failed:
         writer.ingest("t", [event(1)])
     assert failed.value.unknown and failed.value.accepted == 0
-    assert writer.resolve("t", failed.value.pending) is None
+    # A receipt that arrived stands for a segment that is lost: that cannot be told
+    # from here. A reservation that was cancelled instead is no publication, with its
+    # segment or without: the void receipt says so, and the events are sent again.
+    assert writer.resolve("t", failed.value.pending) is (None if arrived else False)
 
 
 def lose_receipt(tmp_path, writer, batch):
@@ -287,6 +290,17 @@ def test_saved_checkpoint_before_receipt_does_not_leave_a_permanent_gap(
         os.utime(path, (then, then))
     other.compact("t")
     assert ids(writer) == ["1"]
+    # The segment that is part of nothing is removed. Its void receipt stays: it is
+    # what answers a writer that asks only now.
+    left = [path.name for path in (tmp_path / "data").rglob("*" + token["segment"] + "*")]
+    assert len(left) == 1 and left[0].startswith("added.")
+    assert other.resolve("t", token) is False
+    then = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    for path in (tmp_path / "data").rglob("*" + token["segment"] + "*"):
+        os.utime(path, (then, then))
+    other.ingest("t", [event(2)])
+    other.compact("t")
+    assert ids(writer) == ["1", "2"]
     assert not list((tmp_path / "data").rglob("*" + token["segment"] + "*"))
 
 

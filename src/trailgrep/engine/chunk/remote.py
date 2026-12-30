@@ -2702,7 +2702,31 @@ class IndexBucket(IndexFolder):
             return None
         if committed:
             return True
-        return False if void is True and committed is False else None
+        if void is True and committed is False:
+            return False
+        if void is True and committed is None:
+            # The void receipt stands and the segment may be gone: a sweep removes the
+            # segment of a cancelled publication and keeps its void receipt. Only one
+            # of "publish" and "cancel" can replace a reservation, so the receipt is
+            # the proof, once a look at the index has found nothing against it.
+            return False if self._unpublished(segment_id, uid) else None
+        return None
+
+    def _unpublished(self, segment_id: str, uid: Optional[str]) -> bool:
+        """With the void receipt of a segment standing: whether a look at the index
+        agrees that the segment is no part of it. It is not stored, or stored and
+        part of nothing, and neither the commit record nor a merge speaks for it.
+        False as well when the index cannot be looked at."""
+        try:
+            self._forget()
+            found = self.survey(reading=True)
+        except EngineError:
+            return False
+        if found.uid != uid or found.record is None or found.unread:
+            return False
+        if found.confirms([segment_id]):
+            return False
+        return not any(segment.id == segment_id for segment in found.found)
 
     def _cancel_receipt(self, key: str) -> Optional[bool]:
         """Cancel a pending reservation. Do not recreate a missing receipt.
@@ -2756,13 +2780,15 @@ class IndexBucket(IndexFolder):
             raise EngineError("chunk engine: cannot remove %d receipts of the index %s (%s)"
                               % (len(failed), self.name, failed[0]))
 
-    def _old_voids(self, names: Sequence[str]) -> List[str]:
-        """Of some void receipts, those written `STALE_SECONDS` ago: the receipt each
-        one kept out cannot arrive any more."""
+    def _old_voids(self, names: Sequence[str], seconds: float = STALE_SECONDS) -> List[str]:
+        """Of some receipts, those written `seconds` ago. A reservation that old is
+        cancelled: its writer is not about to publish. A void receipt is removed only
+        when it is older than `IndexFolder._void_age`: until then it is what tells
+        the writer of the cancelled publication to send its events again."""
         seen = self._seen
         written = seen[5] if seen is not None else {}
         now = time.time()
-        return [name for name in names if 0 < written.get(name, 0.0) < now - STALE_SECONDS]
+        return [name for name in names if 0 < written.get(name, 0.0) < now - seconds]
 
     # -- the footers object ------------------------------------------------------
 
@@ -2997,7 +3023,7 @@ class IndexBucket(IndexFolder):
         due = self._due(looked.found, looked.removed) + looked.strange \
             + self._abandoned(looked)
         # Receipts nothing needs go before any segment does.
-        spare = looked.spare + looked.stray + self._old_voids(looked.voids)
+        spare = looked.spare + looked.stray + self._old_voids(looked.voids, self._void_age())
         for name in self._old_voids(list(looked.publishing.values())):
             self._renew()
             self._cancel_receipt(self.prefix + name)
