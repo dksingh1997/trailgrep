@@ -1001,10 +1001,11 @@ class CaseManager(object):
 
         The store picks the alerts by their time, so the alerts opened since, however
         many, do not push the ones around the case out of sight. `scan` (default
-        `SUGGEST_SCAN`) is the most alerts of that time one call looks through, newest
-        first; when there are more the answer has `partial: true` and a `note`, and
-        the suggestions are those found among the ones read. `total` is how many were
-        found; `items` holds the best `limit` of them.
+        `SUGGEST_SCAN`) is the most alerts of the window one call looks through, newest
+        first; alerts outside the window do not count against it. When the window holds
+        more, the answer has `partial: true` and a `note`, and the suggestions are
+        those found among the ones read. `total` is how many were found; `items` holds
+        the best `limit` of them.
 
         only: a further test of an alert record (whether the caller may see it). It is
         applied before `limit`, so an alert the caller may not see takes no place of
@@ -1027,18 +1028,31 @@ class CaseManager(object):
         read, cut = 0, False
         if wanted:
             linked = set(body.get("alerts") or [])
-            # The store picks the alerts by the text of `time`: by the day, and a day
-            # more on each side. An offset moves the date a time is written with by
-            # less than a day, and the date reads the same whatever follows it ("T",
-            # "t" or a blank); the instant is checked below. An alert whose `time` is
-            # no such text (absent, empty, a number, a list) keeps its time under
-            # another name: those are read as well, when the store counts any.
-            reads = [{"time": {"gte": _day(low - 86400), "lte": _day(high + 86400) + "~"}}]
-            other = {"absent": {"time": None}, "before": {"time": {"lt": "0"}},
-                     "past": {"time": {"gte": ":"}}}
-            counted = list(self.store.count_by("alerts", "status", tallies=other).values())
-            reads += [other[name] for name in sorted(other)
-                      if any(row[name] for row in counted)]
+            # The store picks the alerts by the text of `time`. First the texts of the
+            # window as Trailgrep writes a time (UTC, with a "T"): these are what
+            # `scan` bounds. A time can be written another way, with an offset or with
+            # a blank or a "t" after the date, and then carries the text of up to a day
+            # earlier or later. The store lists the distinct texts of those two days,
+            # only the ones that are an instant of the window are read, and so the
+            # alerts of the days around the window do not count against `scan`. An
+            # alert whose `time` is no such text (absent, empty, a number, a list)
+            # keeps its time under another name: those are read as well, when the
+            # store counts any. The instant of every alert read is checked below.
+            first, last = timestamp(low)[:19], timestamp(high)[:19] + "~"
+            reads = [{"time": {"gte": first, "lte": last}}]
+            odd = []  # type: List[str]
+            for around in ({"gte": _day(low - 86400), "lt": first},
+                           {"gt": last, "lte": _day(high + 86400) + "~"}):
+                for text in self.store.count_by("alerts", "time", {"time": around}):
+                    if not isinstance(text, str) or (text[10:11] == "T" and text[-1:] == "Z"):
+                        continue    # UTC with a "T" and outside `first`..`last`: not ours
+                    moment = _epoch(text)
+                    if moment is not None and low <= moment <= high:
+                        odd.append(text)
+            reads += [{"time": odd[at:at + 500]} for at in range(0, len(odd), 500)]
+            reads += [filters for filters in ({"time": None}, {"time": {"lt": "0"}},
+                                              {"time": {"gte": ":"}})
+                      if self.store.count("alerts", filters)]
             for filters in reads:
                 cursor = None
                 while not cut:
