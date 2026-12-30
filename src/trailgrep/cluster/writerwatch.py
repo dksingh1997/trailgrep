@@ -24,7 +24,9 @@ _GAUGES = ("busy_workers", "partitions_held", "pending_receipts", "pending_objec
            "pending_bytes")
 _TIMES = ("last_progress_timestamp_seconds", "last_commit_timestamp_seconds")
 _FIELDS = {key: pos for pos, key in enumerate(
-    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "oldest_pending", "alive", "recovery_start"))}
+    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "oldest_pending", "alive", "recovery_start",
+                                    # Since when this worker counts a receipt as pending.
+                                    "pending_since"))}
 _COUNT = len(_FIELDS)
 _WIDTH = _COUNT + len(telemetry.BUCKETS) + 1
 
@@ -75,6 +77,15 @@ class Progress:
         self.set("deadline", shared_time() + max(self.seconds, 30))
 
     def set(self, field: str, value: float) -> None:
+        if field == "pending_receipts":
+            # The time this worker's count of pending receipts left zero. The node
+            # tells from it how long one worker has had a publication unsettled,
+            # whatever its other workers commit meanwhile (`Watch.stats`).
+            since = _FIELDS["pending_since"]
+            if not value:
+                self.row[since] = 0
+            elif not self.row[since]:
+                self.row[since] = time.time()
         self.row[_FIELDS[field]] = value
 
     def get(self, field: str) -> float:
@@ -150,6 +161,20 @@ class Progress:
         self.touch(ready=committed is not None)
 
 
+def unsettled_for(worker: Progress, now: float) -> float:
+    """Seconds one worker has had a publication pending and committed nothing: since
+    its count of pending receipts left zero, or since its own last commit if that is
+    later. Zero for a worker with nothing pending.
+
+    The node's gauges are sums and its commit time is the newest of any worker, so a
+    worker that commits hides another whose publication no try can settle. This is the
+    one figure that is taken for each worker before the workers are put together."""
+    since = worker.get("pending_since")
+    if not worker.get("pending_receipts") or not since:
+        return 0.0
+    return max(0.0, now - max(since, worker.get("last_commit_timestamp_seconds")))
+
+
 class Watch:
     def __init__(self, workers: int, seconds: int, context: Any = None):
         self.workers = [Progress(seconds, context) for _ in range(workers)]
@@ -185,5 +210,7 @@ class Watch:
             writer_oldest_pending_seconds=max(
                 [0.0] + [time.time() - p.get("oldest_pending") for p in alive
                          if p.get("oldest_pending")]),
+            writer_unsettled_publication_seconds=max(
+                [0.0] + [unsettled_for(p, time.time()) for p in alive]),
         )
         return out

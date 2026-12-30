@@ -114,6 +114,30 @@ tests:
         exp_samples: [{labels: '{}', value: 1}]
     alert_rule_test:
       - {eval_time: 4m45s, alertname: TrailgrepPublicationStalled, exp_alerts: []}
+  # One worker of the node commits all the while; another has had its publication
+  # pending, and committed nothing, for as long as the run lasts.
+  - name: TrailgrepPublicationStalled fires for one worker behind another that commits
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_pending_receipts', values: '1+0x60'}
+      - {series: 'trailgrep_writer_last_commit_timestamp_seconds', values: '0+15x60'}
+      - {series: 'trailgrep_writer_unsettled_publication_seconds', values: '0+15x60'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepPublicationStalled"}) > bool 0'
+        eval_time: 11m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TrailgrepPublicationStalled, exp_alerts: []}
+      - {eval_time: 10m, alertname: TrailgrepPublicationStalled, exp_alerts: []}
+  # A worker that commits now and then is never long without a commit of its own.
+  - name: TrailgrepPublicationStalled stays quiet for a worker that keeps committing
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_pending_receipts', values: '1+0x60'}
+      - {series: 'trailgrep_writer_last_commit_timestamp_seconds', values: '0+15x60'}
+      - {series: 'trailgrep_writer_unsettled_publication_seconds', values: '0+15x19 0+15x19 0+15x20'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: TrailgrepPublicationStalled, exp_alerts: []}
   - name: TrailgrepOverloadedReader fires
     interval: 15s
     input_series:
@@ -324,6 +348,7 @@ tests:
       - {series: 'trailgrep_writer_checkpoint_failures_total', values: '0+0x40'}
       - {series: 'trailgrep_writer_pending_receipts', values: '1+0x40'}
       - {series: 'trailgrep_writer_last_commit_timestamp_seconds', values: '0+15x40'}
+      - {series: 'trailgrep_writer_unsettled_publication_seconds', values: '0+15x9 0+15x9 0+15x20'}
       - {series: 'trailgrep_search_pool_oldest_queued_seconds', values: '0.2+0x40'}
       - {series: 'trailgrep_search_pool_oldest_active_seconds', values: '2+0x40'}
       - {series: 'trailgrep_search_pool_rejected_total', values: '0+0x40'}

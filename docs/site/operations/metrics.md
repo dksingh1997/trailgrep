@@ -228,6 +228,17 @@ never a substitute for auditing the durable receipts and index.
 time. The slots are `TRAILGREP_STORAGE_MAX_READS`, `TRAILGREP_STORAGE_MAX_WRITES`
 and `TRAILGREP_STORAGE_MAX_CONTROL`. Every role reports it, from zero.
 
+`trailgrep_writer_pending_receipts` counts the publications that the workers of a
+node have sent and not yet settled. `trailgrep_writer_unsettled_publication_seconds`
+says how long the worker that is worst off has had one pending and committed nothing
+itself: since its count left zero, or since its own last commit if that is later. It
+is zero when nothing is pending. The other figures of a node are sums over its
+workers, and its commit time is the newest of any worker, so on a node with several
+workers this is the figure that shows one worker stuck behind others that commit.
+`TrailgrepPublicationStalled` fires when it stays above 300 seconds for five minutes,
+and, as before, when receipts are pending and the node commits nothing for five
+minutes.
+
 `trailgrep_writer_checkpoint_rechecks_total` counts inconclusive checkpoint reads
 before the writer takes a partition lease. The writer discards this read and must
 obtain the lease and read fresh state before it can ingest. A busy partition

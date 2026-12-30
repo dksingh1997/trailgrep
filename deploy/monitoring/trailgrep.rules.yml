@@ -59,13 +59,19 @@ groups:
         annotations:
           summary: "A durable writer checkpoint failed on {{ $labels.instance }}."
       - alert: TrailgrepPublicationStalled
+        # The second half is for a node with several workers: its commit time is the
+        # newest of any of them, so one worker that commits would hide another whose
+        # publication no try can settle. The age is taken for each worker by itself.
         expr: |
-          (trailgrep_writer_pending_receipts > 0)
-          and (changes(trailgrep_writer_last_commit_timestamp_seconds[5m]) == 0)
+          (
+            (trailgrep_writer_pending_receipts > 0)
+            and (changes(trailgrep_writer_last_commit_timestamp_seconds[5m]) == 0)
+          )
+          or (trailgrep_writer_unsettled_publication_seconds > 300)
         for: 5m
         labels: {severity: critical}
         annotations:
-          summary: "Unresolved publication with no commits on {{ $labels.instance }}."
+          summary: "Unresolved publication on {{ $labels.instance }}, and the worker that holds it commits nothing."
       - alert: TrailgrepOverloadedReader
         expr: |
           trailgrep_search_pool_oldest_queued_seconds > 0.5
