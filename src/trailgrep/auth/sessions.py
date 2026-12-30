@@ -50,29 +50,35 @@ class Sessions:
         value made here and shown only here; nothing a client sends before signing in
         ever becomes a session token. `mfa` is `passed` when the sign-in included the
         second step. Raises Unauthenticated for a user that does not exist or is
-        disabled."""
-        user = self.store.find("users", user_id)
-        if user is None or user.body.get("active") is False:
-            raise Unauthenticated(_GENERIC)
-        if user.body.get("type") == "service":
-            # However the sign-in got this far, a service account gets no session.
-            raise ServiceAccountSignIn("a service account cannot sign in; it acts through "
-                                       "API keys", reason="service account")
+        disabled.
+
+        The look at the user and the write of the session are one store transaction.
+        Disabling or deleting a user ends their sessions in a transaction as well, so
+        the two take turns: a session is either there to be ended, or is not started."""
         settings = self._settings()
-        now = self.store.now()
-        token = new_token()
-        body = {
-            "user_id": user_id, "token_hash": token_hash(token), "via": via,
-            "started_at": now, "expires_at": now + settings["session_ttl_seconds"],
-            "idle_seconds": settings["session_idle_seconds"], "last_seen_at": now,
-            "mfa": sessionstate.PASSED if mfa == sessionstate.PASSED else sessionstate.NONE,
-        }
-        if ip:
-            body["ip"] = str(ip)[:64]
-        if user_agent:
-            body["user_agent"] = str(user_agent)[:300]
-        record = self.store.create("sessions", body, actor={
-            "id": user_id, "type": "user", "ip": ip, "via": via}, internal=True)
+        with self.store.transaction():
+            user = self.store.find("users", user_id)
+            if user is None or user.body.get("active") is False:
+                raise Unauthenticated(_GENERIC)
+            if user.body.get("type") == "service":
+                # However the sign-in got this far, a service account gets no session.
+                raise ServiceAccountSignIn("a service account cannot sign in; it acts "
+                                           "through API keys", reason="service account")
+            now = self.store.now()
+            token = new_token()
+            body = {
+                "user_id": user_id, "token_hash": token_hash(token), "via": via,
+                "started_at": now, "expires_at": now + settings["session_ttl_seconds"],
+                "idle_seconds": settings["session_idle_seconds"], "last_seen_at": now,
+                "mfa": sessionstate.PASSED if mfa == sessionstate.PASSED
+                else sessionstate.NONE,
+            }
+            if ip:
+                body["ip"] = str(ip)[:64]
+            if user_agent:
+                body["user_agent"] = str(user_agent)[:300]
+            record = self.store.create("sessions", body, actor={
+                "id": user_id, "type": "user", "ip": ip, "via": via}, internal=True)
         return token, record
 
     def authenticate(self, token: Any, ip: Optional[str] = None) -> Principal:

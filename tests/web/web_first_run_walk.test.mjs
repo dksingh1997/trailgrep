@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { textOf, tick, fire, type, findByText } from "./fakedom.mjs";
 import { a11yProblems } from "./helpers.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const SHOW = process.env.TRAILGREP_WALK_SHOW === "1";
 
@@ -49,7 +49,9 @@ const PAGES = [
 
 async function settle(app) {
   // Loading states are skeletons or aria-busy blocks; the page is ready when none is left.
-  await app.until(() => app.main() && app.main().querySelectorAll('.skeleton, [aria-busy="true"]').length === 0 && textOf(app.main()).trim().length > 0, "the page " + app.hash() + " to finish loading", 20000);
+  // Every page here is opened for the first time on its server, and the first list of
+  // connections reads the thousand files of the rule packs: the server's work, and its limit.
+  await app.until(() => app.main() && app.main().querySelectorAll('.skeleton, [aria-busy="true"]').length === 0 && textOf(app.main()).trim().length > 0, "the page " + app.hash() + " to finish loading", SERVER_WORK_WAIT_MS);
   await tick(20);
 }
 
@@ -66,7 +68,7 @@ function primaries(root) {
 test("an empty workspace: every page loads, says what is missing and offers one next step", async (t) => {
   const app = await boot(t, { firstRun: true });
   const { document } = app;
-  await app.until(() => document.querySelector('input[name="name"]'), "the first-run setup");
+  await app.until(() => document.querySelector('input[name="name"]'), "the first-run setup", SERVER_WORK_WAIT_MS);
   for (const [name, value] of [["name", "Dana Admin"], ["email", "dana@example.com"], ["password", "correct horse battery"], ["confirm", "correct horse battery"], ["workspace_name", "Example Corp"]]) type(document.querySelector('input[name="' + name + '"]'), value);
   fire(document.querySelector("form"), "submit");
   (await app.until(() => findByText(document.body, "Start empty", "button"), "the demo data step")).click();

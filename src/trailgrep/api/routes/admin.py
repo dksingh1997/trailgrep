@@ -22,12 +22,20 @@ owner, because the route permission cannot.
 Every write here is a store change, and the store writes the audit event for a change in
 the same transaction, with the actor, the target and what changed. So these handlers ask
 the server not to add its own event for the request (`_stored`): one change, one event.
+
+A handler that looks at what is stored and then writes does both in ONE store
+transaction, and reads what it decides on inside it: is another administrator left, does
+the role still give what the caller sent, does anybody hold the role. The transaction
+takes the write lock of the database, so two such requests take turns, between the
+threads of one server process and between the processes that share a data directory.
+The second one decides on what the first one left, never on a copy read before it.
 """
 
 import functools
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from trailgrep.api import ApiError, Request, Response
+from trailgrep.auth.errors import GrantExceedsOwn
 from trailgrep.auth.permissions import BUILTIN_ROLES
 from trailgrep.server.identity import (key_view, listing, page_args, record_view, role_body,
                                     role_body_problem, role_view,
@@ -233,12 +241,14 @@ def update_user(app: Any, request: Request) -> Any:
             "A user's %s cannot be changed here. You can change: roles, active, password, "
             "email, name, unlock." % ", ".join(unknown), field=unknown[0])
     ident = request.params["id"]
-    record = app.store.get("users", ident)
     actor = request.principal
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
     with app.store.transaction():
+        # Read with the write lock held: whether this user is an administrator is asked
+        # of the record as it is now, not as it was before another request changed it.
+        record = app.store.get("users", ident)
         if "roles" in body:
             roles = body["roles"]
             if not isinstance(roles, list):
@@ -271,11 +281,15 @@ def update_user(app: Any, request: Request) -> Any:
 
 def delete_user(app: Any, request: Request) -> Any:
     ident = request.params["id"]
-    record = app.store.get("users", ident)
-    if request.principal.user_id == ident:
-        raise ApiError.conflict("You cannot delete your own account.", "self_change")
-    _keep_an_admin(app, record, "delete them")
-    app.auth.delete_user(ident, request.principal)
+    # The look for another administrator and the deletion are one transaction. Two
+    # deletions sent together take turns, and the second one counts who is left after
+    # the first: it can no longer see an administrator who is on the way out.
+    with app.store.transaction():
+        record = app.store.get("users", ident)
+        if request.principal.user_id == ident:
+            raise ApiError.conflict("You cannot delete your own account.", "self_change")
+        _keep_an_admin(app, record, "delete them")
+        app.auth.delete_user(ident, request.principal)
     return _deleted(ident)
 
 
@@ -331,28 +345,49 @@ def update_role(app: Any, request: Request) -> Any:
     _not_builtin(name, "changed")
     body = request.json_object()
     wanted = _role_body(body, name)
-    stored = app.store.find("roles", name)
-    app.auth.ceiling.check_role_change(
-        request.principal, stored.body if stored is not None else None, wanted,
-        "change a role so that it gives more than you hold", {"kind": "roles", "id": name})
-    record = app.store.update("roles", name, wanted, body.get("version"),
-                              request.principal)
+    refused = None  # type: Optional[GrantExceedsOwn]
+    # The role is read, compared with what was sent and written in one transaction. The
+    # ceiling is skipped only when the role that is stored at the moment of the write
+    # gives what was sent; a role read earlier may have been narrowed since, and
+    # writing its old permissions back would hand out what the caller does not hold.
+    with app.store.transaction():
+        stored = app.store.find("roles", name)
+        try:
+            app.auth.ceiling.check_role_change(
+                request.principal, stored.body if stored is not None else None, wanted,
+                "change a role so that it gives more than you hold",
+                {"kind": "roles", "id": name})
+        except GrantExceedsOwn as err:
+            # Nothing was written but the audit event of the refusal. The transaction
+            # ends here without an error, so that the event stays.
+            refused = err
+        else:
+            record = app.store.update("roles", name, wanted, body.get("version"),
+                                      request.principal)
+    if refused is not None:
+        raise refused
     return role_view(record.body, _role_users(app).get(name, 0), record)
 
 
 def delete_role(app: Any, request: Request) -> Any:
     name = request.params["id"]
     _not_builtin(name, "deleted")
-    app.store.get("roles", name)
-    holders = [record.body.get("username") for record in app.store.list_all("users")
-               if name in (record.body.get("roles") or [])]
-    holders += ["group %s" % record.body.get("name") for record in app.store.list_all("groups")
-                if name in (record.body.get("roles") or [])]
-    if holders:
-        raise ApiError.conflict(
-            "The role %s is still assigned to %s. Remove it from them first."
-            % (name, ", ".join(str(item) for item in holders[:10])), "role_in_use")
-    app.store.delete("roles", name, actor=request.principal)
+    # Who holds the role is counted and the role is removed in one transaction. Whatever
+    # gives a role (a change of a user, a new user, a service account) checks that the
+    # role exists and writes the name in a transaction of its own, so the two take
+    # turns: the role is refused to the one, or the deletion is refused here.
+    with app.store.transaction():
+        app.store.get("roles", name)
+        holders = [record.body.get("username") for record in app.store.list_all("users")
+                   if name in (record.body.get("roles") or [])]
+        holders += ["group %s" % record.body.get("name")
+                    for record in app.store.list_all("groups")
+                    if name in (record.body.get("roles") or [])]
+        if holders:
+            raise ApiError.conflict(
+                "The role %s is still assigned to %s. Remove it from them first."
+                % (name, ", ".join(str(item) for item in holders[:10])), "role_in_use")
+        app.store.delete("roles", name, actor=request.principal)
     return _deleted(name)
 
 
@@ -582,7 +617,13 @@ SETTING_CHECKS = {"alert_sla": _check_alert_sla, "entity_risk": _check_entity_ri
 def put_setting(app: Any, request: Request) -> Any:
     """Store the value of one setting: `{"value": ...}`. The settings whose form is
     known (`alert_sla`, `entity_risk`) are checked first, and a value they could not
-    use is refused with 400 and the path of what to change in `field`."""
+    use is refused with 400 and the path of what to change in `field`. With `version`
+    (the one `GET` gave) the value is stored only while the setting is still at that
+    version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+
+    A setting is one value for the whole of what it configures, so writing it back
+    from an older copy would undo what someone else changed or deleted since. Without
+    `version` the value replaces whatever is there."""
     body = request.json_object()
     if "value" not in body:
         raise ApiError.bad_request('Send the new value as {"value": ...}.', field="value")
@@ -590,7 +631,8 @@ def put_setting(app: Any, request: Request) -> Any:
     if check is not None:
         check(body["value"])
     return _setting_view(app.store.set_setting(request.params["name"], body["value"],
-                                               request.principal))
+                                               request.principal,
+                                               version=body.get("version")))
 
 
 def delete_setting(app: Any, request: Request) -> Any:

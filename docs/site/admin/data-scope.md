@@ -379,7 +379,7 @@ made is withheld from a caller with masks.
 | Changing alerts | `PATCH` on a hidden alert answers 404 and changes nothing. A bulk change lists hidden alerts under `failed` with "No such alert." |
 | Searching `_detections` | Refused. A detection carries text and sample events from any index, so a caller with a limited scope reads alerts through the alert list |
 | [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
-| Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does |
+| Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted |
 | [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
 | [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
 | [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
@@ -665,7 +665,13 @@ code and its tests; the calls were not made for this page.
 - A case is all or nothing: one linked alert that the caller does not see in full hides
   the whole case.
 - For a caller with a limited scope, lists of alerts, cases and playbook runs are
-  filtered record by record. Trailgrep reads up to 5,000 cases or runs to fill a page.
+  filtered record by record. The alert list is read on until a page is full, and its
+  `total` counts every alert the caller may see. For cases, one call reads up to 5,000
+  cases to fill its page (`TRAILGREP_CASES_SCOPE_SCAN`): a page can be short, or empty,
+  and still have a `next`, and following `next` reaches every case. The `total` of the
+  case list covers the newest 5,000 matching cases; when there are more, the answer
+  says `"partial": true` with a `note`. For playbook runs Trailgrep reads up to 5,000
+  runs to fill a page.
 - An alert made before Trailgrep recorded which index its events came from is hidden from
   every caller with a limited scope.
 - An alert made before Trailgrep recorded how its sample events were made is treated as

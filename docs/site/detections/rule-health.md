@@ -87,7 +87,7 @@ is muted, whether it caught up after downtime and whether it waits for a lookup 
 
 | Field | Meaning |
 |---|---|
-| `alerts_7d`, `alerts_per_day` | Alerts the rule opened in the last 7 days, and their daily average |
+| `alerts_7d`, `alerts_per_day` | Alerts the rule opened in the last 7 days, and their daily average. Every alert of those days is counted, however many alerts other rules opened since |
 | `closed_7d`, `closed_false_positive_share` | Alerts of those 7 days that were closed, and the share of them closed as false positive. `null` when none was closed |
 | `false_positive_share` | Alerts closed as false positive divided by all alerts of the 7 days |
 | `noisy` | The rule opens 20 or more alerts a day, or half or more of at least 5 judged alerts were false positives |
