@@ -28,7 +28,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from . import svg
 
 __all__ = ["render", "bundle", "render_html", "render_csv", "render_json", "slug", "stamp",
-           "base_name", "CONTENT_TYPES", "TABLE_ROWS", "STYLE", "esc", "table", "csv_bytes"]
+           "base_name", "CONTENT_TYPES", "TABLE_ROWS", "STYLE", "esc", "table", "csv_bytes",
+           "problem_of", "rows_of"]
 
 CONTENT_TYPES = {"html": "text/html; charset=utf-8", "csv": "text/csv; charset=utf-8",
                  "json": "application/json", "zip": "application/zip"}
@@ -137,11 +138,13 @@ def _is_number(value: Any) -> bool:
 # ------------------------------------------------------------------------------- HTML
 
 def _table(columns: Sequence[Any], rows: Sequence[Sequence[Any]], limit: int = TABLE_ROWS,
-           total: Optional[int] = None, held: Optional[int] = None) -> str:
+           total: Optional[int] = None, held: Optional[int] = None,
+           at_least: bool = False) -> str:
     """`rows` as an HTML table, `limit` of them at most. `total` is how many rows the
     query returned when that is more than `rows`, and `held` how many of them the CSV
     and JSON formats hold (every row given here, unless said): the note under a table
-    that is cut says where the other rows are, and does not promise rows no format has."""
+    that is cut says where the other rows are, and does not promise rows no format has.
+    `at_least`: `total` is a lower bound, and the note says "of at least"."""
     names = [item["name"] if isinstance(item, Mapping) else item for item in columns]
     numeric = [bool(rows) and all(_is_number(row[place]) or row[place] is None
                                   for row in rows if place < len(row))
@@ -173,8 +176,9 @@ def _table(columns: Sequence[Any], rows: Sequence[Sequence[Any]], limit: int = T
         else:
             where = ("This part keeps no more rows than its limit, in any format. Raise the "
                      "limit, or sort the query so that the rows that matter come first.")
-        out.append('<p class="note">Showing %s of %s rows. %s</p>'
-                   % (svg.number(shown), svg.number(count), where))
+        out.append('<p class="note">Showing %s of %s%s rows. %s</p>'
+                   % (svg.number(shown), "at least " if at_least and count == total else "",
+                      svg.number(count), where))
     if not rows:
         out.append(NO_ROWS)
     return "".join(out)
@@ -240,7 +244,8 @@ def _chart(block: Mapping[str, Any], label: Any = None) -> str:
         other = block.get("table")
         return _table(data.get("columns") or [], data.get("rows") or [],
                       len(data.get("rows") or []) or 1, data.get("total_rows"),
-                      len(other.get("rows") or []) if isinstance(other, Mapping) else None)
+                      len(other.get("rows") or []) if isinstance(other, Mapping) else None,
+                      data.get("at_least") is True)
     if kind == "pie":
         slices = data.get("slices") or []
         if not slices:
@@ -267,6 +272,45 @@ def _chart(block: Mapping[str, Any], label: Any = None) -> str:
                                          area=kind == "area") + more
 
 
+#: What a part says when it carries only the query's own word that it is partial.
+PARTIAL = ("The result does not cover every matching event: a read of the engine stopped "
+           "early, as at the scan limit. Its figures are a lower bound.")
+
+
+def problem_of(block: Mapping[str, Any]) -> Optional[str]:
+    """Why a block that ran does not hold every matching event, in words, or None. The
+    runner says it in `incomplete`; a block that has only the query's `meta.partial`
+    gets the general sentence, so that no format leaves it out."""
+    if block.get("status") != "ok":
+        return None
+    found = block.get("incomplete")
+    if isinstance(found, Mapping):
+        return str(found.get("message") or PARTIAL)
+    meta = block.get("meta")
+    if isinstance(meta, Mapping) and (meta.get("partial") or meta.get("unacknowledged")):
+        return PARTIAL
+    return None
+
+
+def rows_of(block: Mapping[str, Any]) -> Optional[Tuple[int, int, bool]]:
+    """`(rows kept, rows the query returned, the second is a lower bound)` for a block
+    that keeps fewer rows than its query returned, or None. Read from the table the
+    formats write, so a number said about a file is a number of that file."""
+    table = block.get("table")
+    if not isinstance(table, Mapping):
+        return None
+    rows = len(table.get("rows") or [])
+    total = _whole(table.get("total_rows"))
+    if total is None or total <= rows:
+        return None
+    return rows, total, table.get("at_least") is True
+
+
+def _count_words(found: Tuple[int, int, bool]) -> str:
+    return "%s of %s%s" % (svg.number(found[0]), "at least " if found[2] else "",
+                           svg.number(found[1]))
+
+
 def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> str:
     out = []
     if block.get("title"):
@@ -279,14 +323,26 @@ def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> 
                    % esc(error.get("message") or "unknown error"))
         return "".join(out)
     data = block.get("data") or {}
+    problem = problem_of(block)
+    if problem is not None:
+        # Before the drawing, and in the colour of a failure: it is read first.
+        out.append('<p class="error">Incomplete: %s</p>' % esc(problem))
     out.append(_chart(block, label))
     if data.get("note"):
         out.append('<p class="note">%s</p>' % esc(data["note"]))
     meta = block.get("meta") or {}
     facts = []
-    if meta.get("partial"):
-        facts.append("Partial: the scan limit was reached before every matching event was "
-                     "read, so the figures are a lower bound.")
+    cut = block.get("cut")
+    found = rows_of(block)
+    drawn = isinstance(cut, Mapping) and cut.get("figure") is True and found is not None \
+        and data.get("kind") != "table"
+    if drawn:
+        # The table says so itself; a chart or a number is told here, where it prints.
+        facts.append("%s the first %s rows the query returned. This part keeps no more rows "
+                     "than its limit, in any format. Raise the limit, or sort the query so "
+                     "that the rows that matter come first."
+                     % ("This number is taken from" if data.get("kind") == "stat"
+                        else "Drawn from", _count_words(found)))
     if meta.get("approximate"):
         facts.append("Approximate: distinct counts or percentiles are engine estimates.")
     if data.get("truncated") and data.get("kind") != "table":
@@ -297,7 +353,8 @@ def _block(block: Mapping[str, Any], heading: str = "h3", label: Any = None) -> 
     if table and data.get("kind") not in ("table", "stat", "map-table"):
         out.append("<details><summary>Data</summary>%s</details>"
                    % _table(table.get("columns") or [], table.get("rows") or [],
-                            total=_whole(table.get("total_rows"))))
+                            total=_whole(table.get("total_rows")),
+                            at_least=table.get("at_least") is True))
     return "".join(out)
 
 
@@ -381,10 +438,21 @@ def render_html(document: Mapping[str, Any]) -> bytes:
     if report.get("schedule_text"):
         facts.append(report["schedule_text"])
     out.append('<p class="meta">%s</p>' % " &middot; ".join(esc(item) for item in facts))
-    if document.get("errors"):
+    # The runner counts the incomplete parts among `errors` and says how many they are;
+    # a document that does not say is counted here, and its `errors` are all failures.
+    counted = _whole(document.get("incomplete"))
+    partial = counted if counted is not None else sum(
+        1 for section in document.get("sections") or []
+        for block in section.get("blocks") or [] if problem_of(block) is not None)
+    broken = (_whole(document.get("errors")) or 0) - (partial if counted is not None else 0)
+    if broken > 0:
         out.append('<p class="error">%s of this report could not be run. The reason is shown '
-                   'in its place.</p>' % ("One part" if document["errors"] == 1
-                                          else "%d parts" % document["errors"]))
+                   'in its place.</p>' % ("One part" if broken == 1 else "%d parts" % broken))
+    if partial:
+        out.append('<p class="error">%s of this report %s not cover every matching event, so '
+                   'this report is incomplete. The reason is shown with %s.</p>'
+                   % ("One part" if partial == 1 else "%d parts" % partial,
+                      "does" if partial == 1 else "do", "it" if partial == 1 else "each"))
     out.append(PRINT_HELP)
     out.append("</header>")
     out.extend(_section(section) for section in document.get("sections") or [])
@@ -423,7 +491,10 @@ def render_csv(document: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """One CSV file per block, numbered in report order. A block that failed gets a
     file with one `error` column, so a missing file never hides a failure. A block that
     kept fewer rows than its query returned is followed by a file that says how many,
-    so a file that is cut is never taken for the whole result."""
+    so a file that is cut is never taken for the whole result. A block whose query did
+    not read every matching event is followed by a file with the columns `incomplete`
+    and `reason`. A notice is a file of its own: the file of the rows stays a plain
+    table that a program reads without skipping a line."""
     files = []  # type: List[Dict[str, Any]]
 
     def add(title: Any, data: bytes) -> None:
@@ -454,11 +525,19 @@ def render_csv(document: Mapping[str, Any]) -> List[Dict[str, Any]]:
             table = block.get("table") or {}
             rows = table.get("rows") or []
             add(title, csv_bytes(table.get("columns") or [], rows))
-            total = _whole(table.get("total_rows"))
-            if total is not None and total > len(rows):
+            found = rows_of(block)
+            if found is not None:
+                # A lower bound gets columns of its own, so that it is never read as a count.
+                names = ["rows_kept", "rows_returned_at_least", "rows_left_out_at_least"] \
+                    if found[2] else ["rows_kept", "rows_returned", "rows_left_out"]
                 add("%s rows left out" % (title,),
-                    csv_bytes(["rows_kept", "rows_returned", "rows_left_out"],
-                              [[len(rows), total, total - len(rows)]]))
+                    csv_bytes(names, [[found[0], found[1], found[1] - found[0]]]))
+            problem = problem_of(block)
+            if problem is not None:
+                code = (block.get("incomplete") or {}).get("code") \
+                    if isinstance(block.get("incomplete"), Mapping) else None
+                add("%s incomplete" % (title,),
+                    csv_bytes(["incomplete", "reason"], [[code or "partial_result", problem]]))
     return files
 
 

@@ -12,7 +12,7 @@ a section title or a value that holds markup stays text.
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-__all__ = ["headline", "links", "message", "number", "MAX_MESSAGE_CHARS"]
+__all__ = ["headline", "links", "message", "number", "rows_said", "MAX_MESSAGE_CHARS"]
 
 #: Chat tools cut long messages; the section list is shortened to stay under this.
 MAX_MESSAGE_CHARS = 3000
@@ -52,8 +52,29 @@ def _returned(table: Mapping[str, Any]) -> int:
     return rows
 
 
+def _at_least(table: Mapping[str, Any]) -> bool:
+    return table.get("at_least") is True and _returned(table) > len(table.get("rows") or [])
+
+
+def rows_said(kept: Any, returned: Any, at_least: Any = False) -> str:
+    """`2 of 8 rows`, or `2 of at least 8 rows` when the second number is a lower
+    bound. The same words in every place that says how much of a result a part holds."""
+    return "%s of %s%s" % (format(int(kept or 0), ","), "at least " if at_least else "",
+                           _plural(int(returned or 0), "row"))
+
+
+def _incomplete(block: Mapping[str, Any]) -> bool:
+    meta = block.get("meta")
+    return block.get("status") == "ok" and (
+        isinstance(block.get("incomplete"), Mapping)
+        or (isinstance(meta, Mapping) and bool(meta.get("partial")
+                                               or meta.get("unacknowledged"))))
+
+
 def headline(section: Mapping[str, Any]) -> str:
-    """One line for a section: its title and the number that matters most."""
+    """One line for a section: its title and the number that matters most. A section
+    that keeps fewer rows than its query returned says how many of how many, and one
+    whose query did not read every matching event says that it is incomplete."""
     title = _cut(section.get("title") or section.get("id") or "Section")
     if section.get("status") == "skipped":
         return "%s: left out (%s)" % (title, _cut(section.get("note") or "no reason given",
@@ -72,17 +93,28 @@ def headline(section: Mapping[str, Any]) -> str:
     failed = sum(1 for block in blocks if block.get("status") != "ok")
     rows = sum(len((block.get("table") or {}).get("rows") or []) for block in blocks)
     returned = sum(_returned(block.get("table") or {}) for block in blocks)
+    bound = any(_at_least(block.get("table") or {}) for block in blocks)
+    partial = sum(1 for block in blocks if _incomplete(block))
     if section.get("source") == "dashboard":
-        text = "%s, %s" % (_plural(len(blocks), "panel"), _plural(rows, "row"))
+        text = "%s, %s" % (_plural(len(blocks), "panel"),
+                           rows_said(rows, returned, bound) if returned > rows
+                           else _plural(rows, "row"))
     elif len(blocks) == 1 and blocks[0].get("kind") == "stat" and not failed:
         text = number((blocks[0].get("data") or {}).get("value"))
+        cut = blocks[0].get("cut")
+        if returned > rows and isinstance(cut, Mapping) and cut.get("figure") is True:
+            # The number was worked out from the rows the section kept. (A count of
+            # events is the engine's own, whatever the limit, and says nothing here.)
+            text += " (from the first %s)" % rows_said(rows, returned, bound)
     else:
         text = _plural(rows, "row") if rows else "no rows"
         if returned > rows:
             # The section kept its limit of rows and the query returned more.
-            text = "%s of %s" % (format(rows, ","), _plural(returned, "row"))
+            text = rows_said(rows, returned, bound)
     if failed:
         text += ", %s failed" % _plural(failed, "part")
+    if partial:
+        text += ", incomplete (the query did not read every matching event)"
     return "%s: %s" % (title, text)
 
 
