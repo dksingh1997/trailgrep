@@ -429,8 +429,9 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
         lines.append("Created the index %s." % summary["index"])
     if summary.get("index_replaced"):
         lines.append("The index %s is not the one these files were ingested into before: "
-                     "that one was deleted. What was remembered about the files was for "
-                     "it, so every file is ingested again." % summary["index"])
+                     "it is a new index, or one in another search engine. What was "
+                     "remembered about the files is about the index they went into, so "
+                     "every file is ingested again." % summary["index"])
     files = summary.get("objects", 0)
     if files:
         lines.append("Ingested %d file%s, %d events (%s) into %s in %.1f s." % (

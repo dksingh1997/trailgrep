@@ -84,6 +84,12 @@ A problem with the data that does not decide the status is still listed in `warn
 and in `quality.problems`. A connection that is `quiet` and also gave up on a file says
 both.
 
+A push connection whose first events are stored and not indexed yet says "The first
+events were received and are being indexed." In the rare case that the server stored
+the events and could not write down that it received them, the connection goes on
+saying that it waits for the first event until they are indexed; see "Errors of the
+native endpoint" in [HTTP push](http-push.md). The events are stored all the same.
+
 ## What is measured
 
 | Field | Meaning |
