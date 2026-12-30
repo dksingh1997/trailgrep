@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { installDom, textOf, tick, findByText, fire, type } from "./fakedom.mjs";
 import { WEB, a11yProblems, fixture, makeCtx } from "./helpers.mjs";
 import { me, overlays, reset, toasts } from "./payloads/alerts/pagekit.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const { document } = installDom();
 const view = await import(join(WEB, "pages", "detections", "backtest.js"));
@@ -179,7 +179,7 @@ test("against the real server: check the last week of the demo data", async (t) 
   assert.deepEqual(app.currentNav(), ["Detections"]);
   type(form.querySelector('input[name="start"]'), "-3d");
   fire(form, "submit");
-  await app.until(() => app.main().querySelector(".detections-backtest-result"), "the result", 60000);
+  await app.until(() => app.main().querySelector(".detections-backtest-result"), "the result", SERVER_WORK_WAIT_MS);
   const sent = app.sent("POST", "/v1/rules/backtest").at(-1);
   assert.ok([200, 202].includes(sent.status), "the server took the request: " + sent.status);
   assert.deepEqual(JSON.parse(sent.body).source_types, ["aws:cloudtrail"]);
