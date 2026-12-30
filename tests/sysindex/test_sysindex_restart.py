@@ -518,13 +518,17 @@ def test_what_the_engine_settled_before_it_failed_is_not_sent_again(tmp_path, un
     engine = Partly(2, unknown)
     service = SysIndexService(store, engine, now=clock)
     service.start()
-    assert service.tick(clock.advance(5))["drained"] == 0
+    # What the engine has leaves the outbox at once when the rest is held: those two
+    # are not in the way of anything. After a plain failure the pass ends as it is.
+    gone = 2 if unknown else 0
+    assert service.tick(clock.advance(5))["drained"] == gone
+    assert store.audit_backlog() == 5 - gone
     if unknown and verdict:
         # The engine stored the rest after all, and says so when it is asked.
         FlakyEngine.ingest(engine, "audit", [
             {"event_id": event_id, "_time": "2026-12-24T09:00:00Z"} for event_id in order[2:]])
     engine.verdict = verdict
-    assert service.tick(clock.advance(5))["drained"] == 5
+    assert service.tick(clock.advance(5))["drained"] == 5 - gone
     assert engine.sent[:5] == order
     assert engine.sent[5:] == ([] if unknown and verdict else order[2:]), "sent a second time"
     assert _ids_of(engine) == sorted(order)

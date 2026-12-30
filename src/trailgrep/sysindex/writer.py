@@ -36,6 +36,12 @@ Rules the writer keeps:
   (`trailgrep.sysindex.journal`), with what `resolve` takes, and every such sending
   first asks the engine about the requests that are written down, whoever made them.
   The record goes in the transaction that takes the events out of the store.
+- Such a caller need not stop at a request the engine cannot tell of. `state` says of
+  each event of a `send` that was False whether it is written, held or neither, so
+  the caller takes the written ones out of the store, leaves the held ones there and
+  sends what waits behind them. It then sends a part of the place at a time, so it
+  says where each event waits (`where`) and whether the events of a record still do
+  (`present`): a record is not done with because one sending names none of its events.
 - What is buffered when the server stops is handed to its owner (`hand_over`), which
   keeps it in the store. From there it is written like the audit outbox: with
   `send(..., waiting=..., scope=...)`, a message at a time, and it leaves the store
@@ -657,15 +663,27 @@ class Writer(object):
         if void:
             self._close(buffer, void)
 
+    @staticmethod
+    def _places(where: Optional[Mapping], ids: List[Any]) -> Dict[str, Any]:
+        """What a record says about where its events wait in the store, as the
+        keyword of `Journal.claim`: their places, when the caller named one for
+        every one of them. A record that named some only would be taken for done
+        with once those have left the store."""
+        if where is None or not ids or any(item not in where for item in ids):
+            return {}
+        return {"where": [where[item] for item in ids]}
+
     def _note(self, buffer: _Buffer, events: List[Dict[str, Any]], pending: Dict[str, Any],
               rows: List[Tuple[int, int, int]], known: int, refused: int,
-              scope: Optional[str] = None) -> Optional[int]:
+              scope: Optional[str] = None, where: Optional[Mapping] = None) -> Optional[int]:
         """Write a request the engine cannot tell of down in the store, so that a
         process that starts later asks about it too. Returns the number of the record;
         None when it could not be written: the request is then held in memory only."""
         try:
-            seq = self.journal.claim(scope or buffer.name, self._ids(events), pending,
-                                     [row[0] for row in rows], None, known, refused)
+            ids = self._ids(events)
+            seq = self.journal.claim(scope or buffer.name, ids, pending,
+                                     [row[0] for row in rows], None, known, refused,
+                                     **self._places(where, ids))
         except Exception as err:  # noqa: BLE001 - the store is away, or the body too large
             self._say("sysindex: a request of the %s index that the engine cannot tell of "
                       "could not be written down in the store (%s: %s). It is held in "
@@ -679,21 +697,33 @@ class Writer(object):
         return seq
 
     def _recall(self, buffer: _Buffer, events: List[Dict[str, Any]],
-                scope: Optional[str] = None) -> bool:
+                scope: Optional[str] = None,
+                present: Optional[Callable[[Any], bool]] = None) -> bool:
         """Before events that wait in the store are sent: read what is written down
         about them (`scope`: where they wait; the index when it has one such place),
-        by this process or by another. A record that names none of these events is
-        about events that have left the store, and goes. The others are held, and
-        asked about before anything is sent (`_ask_again`). False when the store
-        cannot be read: nothing may be sent without knowing."""
+        by this process or by another. A record whose events have all left the store
+        says nothing any more, and goes. The others are held, and asked about before
+        anything is sent (`_ask_again`). False when the store cannot be read: nothing
+        may be sent without knowing.
+
+        present: asked with a record, it says whether one of its events still waits
+        in the store. Without it a record that names none of these events is taken for
+        one whose events have left, which is right where every sending holds the whole
+        place (a kept message). It is wrong for a caller that sends a part at a time:
+        the request the engine cannot tell of, whose events it leaves where they are,
+        would be done with at the first part that does not hold them, and its events
+        would be sent a second time."""
         try:
             rows = self.journal.rows(scope or buffer.name)
+            if present is None:
+                ids = set(self._ids(events))
+                stale = [row.seq for row in rows if not ids.intersection(row.ids)]
+            else:
+                stale = [row.seq for row in rows if not present(row)]
         except Exception as err:  # noqa: BLE001
             self._failed(buffer, "what was sent before could not be read from the store: "
                                  "%s: %s" % (type(err).__name__, err))
             return False
-        ids = set(self._ids(events))
-        stale = [row.seq for row in rows if not ids.intersection(row.ids)]
         with self._lock:
             for seq in stale:
                 buffer.claims.pop(seq, None)
@@ -731,7 +761,8 @@ class Writer(object):
     def _ingest(self, buffer: _Buffer, events: List[Dict[str, Any]],
                 items: Optional[List[Item]] = None,
                 waiting: Optional[Callable[[], bool]] = None,
-                scope: Optional[str] = None) -> Optional[int]:
+                scope: Optional[str] = None,
+                where: Optional[Mapping] = None) -> Optional[int]:
         """One engine request. Returns how many of its events, from the first, the
         engine has (stored, or refused for good); they are counted and remembered as
         written. All of them: the request went through. Fewer: it failed, and the rest
@@ -744,7 +775,8 @@ class Writer(object):
         that asks, whether they still do. Their request is written down in the journal
         before the engine makes any of them part of the index, when the engine can say
         beforehand what `resolve` will take (`checkpoint_publication`), and in any case
-        when it ends without the engine knowing what became of it."""
+        when it ends without the engine knowing what became of it. where: the place
+        of each event in the store, by `_id`, which is written down with the request."""
         durable = waiting is not None and self.journal is not None
         rows = []  # type: List[Tuple[int, int, int]]     # number, from, to
 
@@ -752,9 +784,10 @@ class Writer(object):
             # The engine is about to make events[known:taken] part of the index. An
             # error here keeps it from doing so: the engine cancels the publication.
             taken, _ = self._counts(pending, len(events))
-            seq = self.journal.claim(scope or buffer.name, self._ids(events[known:taken]),
-                                     pending, [row[0] for row in rows], waiting, known,
-                                     refused)
+            ids = self._ids(events[known:taken])
+            seq = self.journal.claim(scope or buffer.name, ids, pending,
+                                     [row[0] for row in rows], waiting, known, refused,
+                                     **self._places(where, ids))
             rows.append((seq, known, taken))
 
         observe = getattr(self.engine, "checkpoint_publication", None) if durable else None
@@ -781,7 +814,7 @@ class Writer(object):
                 self._written(buffer, events[:known], refused)
             if verdict is None:
                 seq = self._note(buffer, events[known:], pending, rows, known, refused,
-                                 scope) if durable else None
+                                 scope, where) if durable else None
                 self._claimed(buffer, [row for row in rows if row[2] <= known], events, known)
                 self._hold(buffer, pending, events[known:],
                            None if items is None else items[known:], seq, known, refused)
@@ -931,7 +964,9 @@ class Writer(object):
 
     def send(self, index: str, events: List[Dict[str, Any]],
              waiting: Optional[Callable[[], bool]] = None,
-             within: Optional[float] = None, scope: Optional[str] = None) -> bool:
+             within: Optional[float] = None, scope: Optional[str] = None,
+             where: Optional[Mapping] = None,
+             present: Optional[Callable[[Any], bool]] = None) -> bool:
         """Write events that are kept safe somewhere else (the store's audit outbox),
         without buffering them. Returns True when every event was written or was a repeat
         of one already written; on False the caller keeps them and tries again later.
@@ -948,12 +983,21 @@ class Writer(object):
         scope: a name for the place in the store where these events wait, when an
         index has more than one (the audit outbox is the index itself; a message a
         stopped server left has a scope of its own). The requests of a scope are
-        written down apart, so what is known of one place says nothing of another."""
+        written down apart, so what is known of one place says nothing of another.
+
+        where, present: for a caller that sends a part of the place at a time and
+        goes on past events it must leave there (`state`). where: the place of each
+        event in the store, by `_id`; it is written down with the request. present:
+        asked with a record of the journal (`Claim`) before anything is sent, it says
+        whether one of the record's events still waits in the store; a record of
+        which none does goes. Without `present` a record that names none of `events`
+        goes, which is right only where every `send` holds the whole place."""
         buffer = self._buffer(index)
         events = list(events)
         patience = self.flush_seconds if within is None else max(
             0.0, min(float(within), self.flush_seconds))
-        return self._run(buffer, lambda: self._send_direct(buffer, events, waiting, scope),
+        return self._run(buffer, lambda: self._send_direct(buffer, events, waiting, scope,
+                                                           where, present),
                          patience=patience, events=events, counted=True) is True
 
     def unsure(self, index: str, events: List[Dict[str, Any]]) -> bool:
@@ -964,11 +1008,35 @@ class Writer(object):
             return any(event.get("_id") in buffer.held_ids for event in events
                        if event.get("_id") is not None)
 
+    def state(self, index: str, events: List[Dict[str, Any]]) -> List[Optional[bool]]:
+        """What is known of each of these events, in their order, after a `send` of
+        them: True, the engine has it (this writer wrote it, or the engine said so
+        when it was asked); None, it is in a request the engine cannot tell of, and is
+        held; False, it is not written.
+
+        A caller whose `send` was False reads from this what it may take out of the
+        store, and what it leaves there while it sends the events behind: the held
+        ones are neither sent again on a guess nor in the way of the rest."""
+        buffer = self._buffer(index)
+        found = []      # type: List[Optional[bool]]
+        with self._lock:
+            claimed = set(item for ids in buffer.claims.values() for item in ids)
+            for event in events:
+                event_id = event.get("_id")
+                if event_id is not None and event_id in buffer.held_ids:
+                    found.append(None)
+                else:
+                    found.append(event_id is not None and (
+                        event_id in buffer.recent or event_id in buffer.kept
+                        or event_id in claimed))
+        return found
+
     def _send_direct(self, buffer: _Buffer, events: List[Dict[str, Any]],
                      waiting: Optional[Callable[[], bool]] = None,
-                     scope: Optional[str] = None) -> bool:
+                     scope: Optional[str] = None, where: Optional[Mapping] = None,
+                     present: Optional[Callable[[Any], bool]] = None) -> bool:
         if waiting is not None and self.journal is not None \
-                and not self._recall(buffer, events, scope):
+                and not self._recall(buffer, events, scope, present):
             return False
         if not self._ask_again(buffer):
             return False
@@ -985,7 +1053,7 @@ class Writer(object):
                 else:
                     fresh.append(event)
         for batch in self._batches(fresh):
-            if self._ingest(buffer, batch, None, waiting, scope) != len(batch):
+            if self._ingest(buffer, batch, None, waiting, scope, where) != len(batch):
                 return False
         return not held
 

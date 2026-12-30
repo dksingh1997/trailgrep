@@ -507,9 +507,16 @@ class SysIndexService(object):
     def drain_outbox(self, now: Optional[float] = None) -> int:
         """Move the store's audit outbox into the `_audit` index. Returns how many events
         were acknowledged. An event leaves the outbox only after the engine accepted it,
-        so an engine failure loses nothing; the next tick tries again. An event that
-        cannot be put into the shape of the index was not sent and stays in the outbox
-        too: the log says so at every pass, and the events behind it are written.
+        so an engine failure loses nothing; the next tick tries again.
+
+        Two kinds of event stay in the outbox while the pass reads on behind them,
+        oldest first, so that neither keeps a later event out of the index. An event
+        that cannot be put into the shape of the index was not sent: the log says so
+        at every pass. An event of a request the engine cannot tell of is held, asked
+        about at every pass and never sent again on a guess; what is behind it is
+        written again once the writer writes to the index (`unsure_seconds`). Asked
+        later, the engine says "stored", and the event leaves the outbox at that pass,
+        or "not stored", and it is sent then, once, from its place at the front.
 
         An event is stored once, also when the process stops or is killed between the
         engine's answer and the acknowledgement, and when a second process holds the
@@ -522,29 +529,43 @@ class SysIndexService(object):
         moment = self.now() if now is None else float(now)
         until = time.monotonic() + self.writer.flush_seconds
         moved = 0
+        behind = None       # type: Optional[int]      # the last outbox id that was read
+        head = None         # type: Optional[frozenset] # the `_id`s of the first read
         for _ in range(OUTBOX_ROUNDS):
             if time.monotonic() >= until:
                 break
-            waiting = self.store.drain_audit(OUTBOX_BATCH)
-            if not waiting:
+            read = self.store.drain_audit(OUTBOX_BATCH) if behind is None \
+                else self.store.drain_audit(OUTBOX_BATCH, after=behind)
+            if not read:
                 break
+            behind = read[-1]["id"]
             docs, ids = [], []
-            for event in waiting:
+            for event in read:
                 try:
                     docs.append(shapes.finish(shapes.audit_event(event, moment), moment))
                     ids.append(event["id"])
                 except ValueError as err:
                     self._problem("an audit outbox event could not be indexed and stays "
                                   "in the outbox: %s" % (err,))
-            if not ids:
-                break                   # nothing of what was read can be sent
-            if not self.writer.send(AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
-                                    within=until - time.monotonic()):
-                break
-            with self.store.transaction():
-                moved += self.store.ack_audit(ids)
-                self.writer.settled(AUDIT, docs)
-            if len(waiting) < OUTBOX_BATCH:
+            if head is None:
+                head = frozenset(doc["_id"] for doc in docs)
+            if ids and not self.writer.send(
+                    AUDIT, docs, waiting=lambda ids=ids: self._wait(ids),
+                    within=until - time.monotonic(),
+                    where=dict((doc["_id"], one) for doc, one in zip(docs, ids)),
+                    present=lambda row, head=head: self._waits(row, head)):
+                states = self.writer.state(AUDIT, docs)
+                if any(state is False for state in states):
+                    break               # the engine fails or is not through: next tick
+                # Every event of this read is written, or is one the engine cannot
+                # tell of. The written ones go; the pass reads on behind the others.
+                docs = [doc for doc, state in zip(docs, states) if state]
+                ids = [one for one, state in zip(ids, states) if state]
+            if ids:
+                with self.store.transaction():
+                    moved += self.store.ack_audit(ids)
+                    self.writer.settled(AUDIT, docs)
+            if len(read) < OUTBOX_BATCH:
                 break
         return moved
 
@@ -553,6 +574,19 @@ class SysIndexService(object):
         the writer in the transaction that writes a request down: events that another
         process has written and acknowledged meanwhile are not published again."""
         return len(self.store.audit_events(ids)) == len(ids)
+
+    def _waits(self, row: Any, head: frozenset) -> bool:
+        """Whether an event of a request that is written down (`journal.Claim`) still
+        waits in the audit outbox. Asked by the writer before it sends: a record whose
+        events have all left the outbox goes.
+
+        The record names the outbox rows of its events, and an outbox id is never
+        given twice. A record without them was written by a server that read no
+        further than the oldest events of the outbox, so its events, while they wait,
+        are among the first that a pass reads (`head`: their `_id`s)."""
+        if row.where is not None:
+            return bool(self.store.audit_events(row.where))
+        return bool(head.intersection(row.ids))
 
     def flush(self) -> bool:
         """Send everything that is buffered now. True when nothing is left waiting."""

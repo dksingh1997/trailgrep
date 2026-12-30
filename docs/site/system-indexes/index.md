@@ -153,6 +153,19 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   tell of, but a kill between the engine's answer and the removal from the store
   stores the batch a second time after the restart: two copies with the same `_id`.
   The same holds for what a stopped server left in the store.
+- **A batch the engine cannot confirm does not keep later audit events out of
+  `_audit`.** While the engine cannot say whether a batch of audit events from the
+  metadata store was stored, those events stay in the store, are asked about on every
+  pass and are never sent again on a guess. For `TRAILGREP_SYSINDEX_UNSURE_SECONDS`
+  nothing else is written to `_audit`. After that every pass reads on behind them and
+  copies the later events, oldest first, and each of those leaves the store when the
+  engine has it. When the engine can say what became of the batch, its events leave
+  the store too (it was stored), or are sent once, before anything newer (it was not).
+  A restart changes none of this: the request is written down in the store with the
+  places of its events, and the next server asks about it. An event that cannot be put
+  into the shape of the index stays in the same way, and what is behind it is copied.
+  A pass reads at most 10,000 events from the store, counting the ones that stay:
+  10,000 of those or more at the front would keep the later events waiting.
 - **Buffered events are sent at least once.** If the search engine stores a batch of
   usage or detection events but its answer is lost, the batch is sent again. Trailgrep
   remembers the last 20,000 event IDs per index and skips those.
@@ -160,7 +173,9 @@ out of `TRAILGREP_SYSINDEX_FLUSH_SECONDS`) and `trailgrep_sysindex_held_events`.
   half of a surrogate pair, for example a text that was cut in the middle of an emoji.
   The event is stored with the replacement character U+FFFD in its place. An audit
   event that cannot be put into the shape of the index for another reason is not sent
-  and stays in the metadata store, and the server log says so at every pass.
+  and stays in the metadata store, and the server log says so at every pass. The
+  events recorded after it are copied all the same: the pass reads on behind it, as
+  it does behind a batch the engine cannot confirm.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.
