@@ -47,7 +47,8 @@ from trailgrep.core import UTC, TimeError, parse_time, to_rfc3339
 
 from . import indicators as ind
 from .stix import TaxiiClient, TaxiiError, parse_stix, stix_indicators
-from .tables import LookupTableError, LookupTableStore, TableInfo, default_store
+from .tables import (LookupTableError, LookupTableMissing, LookupTableStore, TableInfo,
+                     default_store)
 
 COLUMNS = ("indicator", "type", "source", "first_seen", "last_seen", "confidence", "tags")
 FORMATS = ("plain", "csv", "feodo", "tor_exits", "cisa_kev", "misp", "stix", "taxii")
@@ -599,13 +600,22 @@ def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
     now_text = to_rfc3339(when)
     existing: Dict[str, Dict[str, str]] = {}
     previous: Dict[str, Any] = {}
-    if store.exists(feed.table):
-        info = store.info(feed.table)
+    # One look at the table, not a question whether it is there and then a look: it can
+    # be deleted between the two. A table that is there and cannot be read stays an error.
+    try:
+        info: Optional[TableInfo] = store.info(feed.table)
+    except LookupTableError:
+        info = None
+    if info is not None:
         if info.extra.get("feed") != feed.name:
             raise FeedError("feed %s: the lookup table %s exists and was not written by this "
                             "feed; choose another table name" % (feed.name, feed.table))
         previous = info.extra
-        for row in store.get(feed.table).rows():
+        try:
+            table = store.get(feed.table)
+        except LookupTableMissing:
+            table = None        # deleted this instant: the feed starts from nothing
+        for row in (table.rows() if table is not None else ()):
             if row.get("indicator"):
                 existing[row["indicator"]] = row
     fetched, facts = _fetch(feed, transport, now_text, previous)
@@ -620,8 +630,8 @@ def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
              "counts": counts, "by_type": count_types(rows.values())}
     extra.update(facts)
     data = table_bytes(rows)
-    changed = not (previous and store.info(feed.table).checksum
-                   == hashlib.sha256(data).hexdigest())
+    changed = not (previous and info is not None
+                   and info.checksum == hashlib.sha256(data).hexdigest())
     try:
         info = store.put(feed.table, data, kind="csv", key_column="indicator", key_type="cidr",
                          description=feed.title, extra=extra, now=when)
@@ -632,9 +642,11 @@ def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
 
 def is_due(feed: Feed, store: LookupTableStore, now: Any = None) -> bool:
     """True when the feed was never fetched or its interval has passed since the last fetch."""
-    if not store.exists(feed.table):
+    try:
+        info = store.info(feed.table)
+    except LookupTableError:
         return True
-    last = _seconds(store.info(feed.table).extra.get("fetched_at"))
+    last = _seconds(info.extra.get("fetched_at"))
     current = (datetime.now(UTC) if now is None else parse_time(now)).timestamp()
     return last is None or current - last >= feed.interval_seconds
 

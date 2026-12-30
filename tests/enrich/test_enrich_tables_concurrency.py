@@ -1,0 +1,734 @@
+"""Readers and writers of one lookup table at the same time, in one process and in two.
+
+Nothing here waits for time to pass or hopes for a lucky schedule. Every interleaving is
+forced at the exact step:
+
+- a slow reader is a store whose look at the metadata is followed, before it opens the
+  file the metadata names, by what another store on the same directory does
+  (`after_each_look`);
+- a writer is stopped where one of its files is put in place (`at_replace`), or while
+  it reads the upload (`Upload`);
+- whoever runs beside a writer that is in the middle of its write is a thread, or a
+  second process, that has finished or has come to the lock of the store before the
+  writer goes on (`beside`, `beside_in_a_process`).
+"""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from enrich_mmdb_writer import build
+from trailgrep.enrich import tables
+from trailgrep.enrich.tables import LookupTableError, LookupTableStore, TableHandle
+from trailgrep.enrich.threatintel import Feed, Response, is_due, refresh
+from trailgrep.ingest.transforms import apply_steps, compile_steps
+
+fcntl = pytest.importorskip("fcntl")
+
+NOW = "2026-12-20T10:00:00Z"
+SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(tables.__file__))))
+
+
+def content(number, kind="csv"):
+    """A table of 200 rows that all hold `number`."""
+    if kind == "mmdb":
+        return build({"198.51.100.0/24": {"value": str(number)}}, ip_version=4)
+    if kind == "jsonl":
+        return "".join('{"key": "k%d", "value": "%d"}\n' % (index, number)
+                       for index in range(200)).encode("ascii")
+    return ("key,value\n" + "".join("k%d,%d\n" % (index, number)
+                                    for index in range(200))).encode("ascii")
+
+
+def values(rows):
+    return sorted({row["value"] for row in rows})
+
+
+def version(data):
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+@pytest.fixture
+def store(tmp_path):
+    return LookupTableStore(tmp_path / "tables")
+
+
+@pytest.fixture
+def other(store):
+    """Another program's view of the same directory."""
+    return LookupTableStore(store.root)
+
+
+def folder_of(store, name="t"):
+    return os.path.join(store.root, name)
+
+
+def meta_of(store, name="t"):
+    with open(os.path.join(folder_of(store, name), "meta.json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def files_of(store, name="t"):
+    return sorted(os.listdir(folder_of(store, name)))
+
+
+def check_whole(store, name="t"):
+    """The table is whole: the metadata names a file that is there and holds what the
+    metadata says, and the file it names as the one before is there too. Returns the
+    metadata."""
+    meta = meta_of(store, name)
+    with open(os.path.join(folder_of(store, name), "data-%s.%s" % (meta["version"],
+                                                                   meta["kind"])), "rb") as handle:
+        assert hashlib.sha256(handle.read()).hexdigest() == meta["checksum"]
+    if meta.get("previous_version"):
+        assert "data-%s.%s" % (meta["previous_version"], meta["previous_kind"]) \
+            in files_of(store, name)
+    fresh = LookupTableStore(store.root)
+    assert fresh.get(name).info.version == meta["version"]
+    return meta
+
+
+def after_each_look(monkeypatch, store, actions):
+    """Make `store` a slow reader. Each time it has read a table's metadata, and before
+    it opens the file that the metadata names, the next of `actions` runs. Returns the
+    actions that have not run yet, and the looks it has taken."""
+    real = store._read_meta
+    waiting = list(actions)
+    looks = []
+
+    def read_meta(name):
+        looks.append(name)
+        found = real(name)
+        if waiting:
+            waiting.pop(0)()
+        return found
+
+    monkeypatch.setattr(store, "_read_meta", read_meta)
+    return waiting, looks
+
+
+def at_replace(monkeypatch, target, when, action):
+    """Run `action` once, in this thread's writer, when it puts a file in place whose
+    name starts with `target` (`data-` or `meta.json`): `before` or `after` the rename."""
+    real = os.replace
+    owner = threading.current_thread()
+    fired = []
+
+    def replace(source, destination, *args, **kwargs):
+        mine = threading.current_thread() is owner and not fired \
+            and os.path.basename(os.fspath(destination)).startswith(target)
+        if mine:
+            fired.append(when)
+        if mine and when == "before":
+            action()
+        real(source, destination, *args, **kwargs)
+        if mine and when == "after":
+            action()
+
+    monkeypatch.setattr(os, "replace", replace)
+    return fired
+
+
+#: Where a writer can be stopped in the middle of its write.
+STEPS = {
+    "before its data file is in place": ("data-", "before"),
+    "after its data file is in place": ("data-", "after"),
+    "after its metadata is in place": ("meta.json", "after"),
+}
+
+
+class Upload(object):
+    """An upload as an open file. `action` runs when the writer starts to read it: the
+    writer has begun, and has not yet put anything in place."""
+
+    def __init__(self, data, action):
+        self.data = data
+        self.action = action
+
+    def read(self, size=-1):
+        if self.action is not None:
+            action, self.action = self.action, None
+            action()
+        data, self.data = self.data, b""
+        return data
+
+
+class beside(object):
+    """Run `action` in another thread, beside a writer that is in the middle of its
+    write. Making one returns when the action has finished, or has come to the lock of
+    the store: where writers go one at a time it cannot get further before the writer in
+    the middle is done. `finish()` waits for it and returns what it returned."""
+
+    def __init__(self, monkeypatch, action):
+        self.there = threading.Event()
+        self.result = {}
+        real = fcntl.flock
+
+        def flock(handle, operation):
+            if threading.current_thread() is self.thread \
+                    and operation & fcntl.LOCK_EX and not operation & fcntl.LOCK_NB:
+                self.there.set()
+            return real(handle, operation)
+
+        def body():
+            try:
+                self.result["value"] = action()
+            except BaseException as err:  # noqa: BLE001 - reported by finish()
+                self.result["error"] = err
+            finally:
+                self.there.set()
+
+        self.thread = threading.Thread(target=body)
+        monkeypatch.setattr(fcntl, "flock", flock)
+        self.thread.start()
+        assert self.there.wait(120), "it neither finished nor came to the lock"
+
+    def finish(self):
+        self.thread.join(120)
+        assert not self.thread.is_alive(), "it never got the lock"
+        if "error" in self.result:
+            raise self.result["error"]
+        return self.result["value"]
+
+
+CHILD = r"""
+import fcntl, sys
+real = fcntl.flock
+def flock(handle, operation):
+    if operation & fcntl.LOCK_EX and not operation & fcntl.LOCK_NB:
+        sys.stdout.write("at the lock\n")
+        sys.stdout.flush()
+    return real(handle, operation)
+fcntl.flock = flock
+from trailgrep.enrich.tables import LookupTableStore
+store = LookupTableStore(sys.argv[1])
+action, number = sys.argv[2], sys.argv[3]
+if action == "put":
+    rows = "".join("k%d,%s\n" % (index, number) for index in range(200))
+    store.put("t", ("key,value\n" + rows).encode("ascii"), now=sys.argv[4])
+else:
+    store.delete("t")
+sys.stdout.write("done\n")
+sys.stdout.flush()
+"""
+
+
+class beside_in_a_process(object):
+    """As `beside`, with a second process on the same directory: it puts the table that
+    holds `number`, or deletes the table."""
+
+    def __init__(self, root, action, number=0):
+        env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1")
+        self.child = subprocess.Popen(
+            [sys.executable, "-B", "-c", CHILD, root, action, str(number), NOW],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, universal_newlines=True)
+        self.first = self.child.stdout.readline().strip()
+        assert self.first in ("at the lock", "done"), self.child.stderr.read()
+
+    def finish(self):
+        out, err = self.child.communicate(timeout=120)
+        assert self.child.returncode == 0, err
+        assert (self.first + "\n" + out).strip().endswith("done")
+
+
+# -- a reader against writers ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["csv", "jsonl", "mmdb"])
+@pytest.mark.parametrize("rounds", [1, 2, 7])
+def test_a_reader_that_is_outrun_again_and_again_still_gets_the_table(
+        store, other, monkeypatch, kind, rounds):
+    """Between the reader's look at the metadata and its opening of the file, two
+    replacements finish, and the file it was about to open is gone. That happens to it
+    `rounds` times in a row."""
+    other.put("t", content(0, kind))
+    number = [0]
+
+    def replace_twice():
+        for _ in range(2):
+            number[0] += 1
+            other.put("t", content(number[0], kind))
+
+    waiting, looks = after_each_look(monkeypatch, store, [replace_twice] * rounds)
+    table = store.get("t")
+    assert waiting == [] and len(looks) == rounds + 1
+    assert values(table.rows()) == [str(2 * rounds)]
+    assert table.info.version == version(content(2 * rounds, kind))
+    assert store.get("t") is table                    # and it is the one that is kept
+
+
+def test_every_reading_call_survives_being_outrun(store, other, monkeypatch):
+    """The other ways to a table's rows: `rows`, the mapping for queries, a handle, a
+    step that is compiled while its table is replaced. Each is a reader that has not
+    loaded the table yet, and is outrun twice in a row."""
+    other.put("t", content(0))
+    number = [0]
+
+    def replace_twice():
+        for _ in range(2):
+            number[0] += 1
+            other.put("t", content(number[0]))
+
+    def slow_reader():
+        reader = LookupTableStore(store.root)
+        waiting, _ = after_each_look(monkeypatch, reader, [replace_twice] * 2)
+        return reader, waiting
+
+    reader, waiting = slow_reader()
+    assert values(reader.rows("t")) == ["4"] and waiting == []
+    reader, waiting = slow_reader()
+    assert values(reader.lookups()["t"]) == ["8"] and waiting == []
+    reader, waiting = slow_reader()
+    assert values(reader.lookups().get("t")) == ["12"] and waiting == []
+    reader, waiting = slow_reader()
+    assert values(TableHandle(reader, "t").table().rows()) == ["16"] and waiting == []
+    reader, waiting = slow_reader()
+    assert values(reader.handle("t").table().rows()) == ["20"] and waiting == []
+    reader, waiting = slow_reader()
+    steps = compile_steps([{"type": "lookup", "table": "t", "field": "k", "target": "found"}],
+                          tables=reader)
+    assert waiting == []
+    assert apply_steps(steps, {"k": "k7"}, {}) == {"k": "k7", "found": {"value": "24"}}
+
+
+def test_a_reader_whose_table_is_deleted_under_it_is_told_there_is_no_such_table(
+        store, other, monkeypatch):
+    other.put("t", content(0))
+    waiting, _ = after_each_look(monkeypatch, store, [lambda: other.delete("t")])
+    with pytest.raises(LookupTableError, match="no lookup table named 't'"):
+        store.get("t")
+    assert waiting == []
+
+
+def test_a_reader_that_is_outrun_and_then_loses_the_table_to_a_delete(
+        store, other, monkeypatch):
+    """First two replacements, then a delete, each between a look and an open. The table
+    is gone, and that is the answer: not that its data file is missing."""
+    other.put("t", content(0))
+
+    def replace_twice():
+        other.put("t", content(1))
+        other.put("t", content(2))
+
+    waiting, looks = after_each_look(monkeypatch, store,
+                                     [replace_twice, lambda: other.delete("t")])
+    with pytest.raises(LookupTableError, match="no lookup table named 't'"):
+        store.rows("t")
+    assert waiting == [] and len(looks) == 3
+
+
+def test_a_reader_gets_the_table_that_was_made_again_after_a_delete(
+        store, other, monkeypatch):
+    other.put("t", content(0))
+
+    def delete_and_make_again():
+        assert other.delete("t") is True
+        other.put("t", content(5))
+
+    after_each_look(monkeypatch, store, [delete_and_make_again])
+    assert values(store.rows("t")) == ["5"]
+
+
+def test_the_same_table_put_back_is_not_taken_for_a_lost_file(store, other, monkeypatch):
+    """The reader finds its file gone, and before it looks again the very table it first
+    saw is put back, at the same time of day: metadata that says the same in every
+    field. It is another write of it, and its file is there."""
+    other.put("t", content(3), now=NOW)
+    other.put("t", content(1), now=NOW)
+    first = dict(meta_of(store), commit=None)
+    real = store._read_meta
+    script = [lambda: (other.put("t", content(2), now=NOW), other.put("t", content(3), now=NOW)),
+              lambda: other.put("t", content(1), now=NOW)]
+    seen = []
+
+    def read_meta(name):
+        if len(seen) == 1:
+            script[1]()                     # after the failed open, before the second look
+        found = real(name)
+        seen.append(dict(found[0], commit=None))
+        if len(seen) == 1:
+            script[0]()                     # after the first look, before the open
+        return found
+
+    monkeypatch.setattr(store, "_read_meta", read_meta)
+    assert values(store.rows("t")) == ["1"]
+    assert seen == [first, first]           # both looks said the same, word for word
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_table_whose_file_was_removed_by_hand_says_so_after_two_looks(
+        store, other, monkeypatch, marked):
+    """`marked` false: metadata as the code before the writer's mark wrote it."""
+    other.put("t", content(1))
+    other.put("t", content(2))
+    if not marked:
+        meta = meta_of(store)
+        meta.pop("commit", None)
+        with open(os.path.join(folder_of(store), "meta.json"), "w", encoding="utf-8") as out:
+            json.dump(meta, out, indent=1, sort_keys=True)
+    os.remove(other.path("t"))
+    waiting, looks = after_each_look(monkeypatch, store, [])
+    for call in (store.get, store.rows, lambda name: store.lookups()[name]):
+        del looks[:]
+        with pytest.raises((LookupTableError, KeyError)) as caught:
+            call("t")
+        assert len(looks) == 2                              # and not a third
+        if not isinstance(caught.value, KeyError):
+            assert "lookup table t: its data file is missing" in str(caught.value)
+    # An upload repairs it.
+    other.put("t", content(3))
+    assert values(store.rows("t")) == ["3"]
+
+
+def test_open_gives_the_metadata_and_the_file_of_one_version(store, other, monkeypatch):
+    other.put("t", content(0))
+
+    def replace_twice():
+        other.put("t", content(1))
+        other.put("t", content(2))
+
+    waiting, _ = after_each_look(monkeypatch, store, [replace_twice, replace_twice])
+    info, handle = store.open("t")
+    with handle:
+        # Whatever happens to the table now, the open file is still the whole of it.
+        other.put("t", content(8))
+        other.put("t", content(9))
+        other.delete("t")
+        data = handle.read()
+    assert waiting == []
+    assert hashlib.sha256(data).hexdigest() == info.checksum and data == content(2)
+    with pytest.raises(LookupTableError, match="no lookup table named 't'"):
+        store.open("t")
+
+
+# -- what a reader keeps ---------------------------------------------------------------
+
+
+def set_back(path, stat):
+    """Give a file the times of an earlier one, as a file system whose clock ticks once
+    a second gives to two writes within one second."""
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def test_a_replacement_within_one_tick_of_the_clock_is_seen(store, other):
+    """Two writes of the metadata with the same time and the same size: the reader of
+    another program must still see the second."""
+    path = os.path.join(folder_of(store), "meta.json")
+    other.put("t", content(0), now=NOW)
+    other.put("t", content(1), now=NOW)
+    assert values(store.rows("t")) == ["1"]
+    before = os.stat(path)
+    other.put("t", content(2), now=NOW)
+    set_back(path, before)
+    after = os.stat(path)
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+    assert values(store.rows("t")) == ["2"]
+    assert store.get("t").info.version == version(content(2))
+
+
+@pytest.mark.parametrize("one_tick", [False, True])
+def test_a_slow_reader_does_not_leave_an_old_table_behind_for_the_next(
+        store, other, monkeypatch, one_tick):
+    """A reader has read the old file and has not yet kept the table when the table is
+    replaced. What it keeps then is the old table. The next reader must get the new
+    one, also when both writes of the metadata have the same time and size."""
+    path = os.path.join(folder_of(store), "meta.json")
+    other.put("t", content(0), now=NOW)
+    other.put("t", content(1), now=NOW)
+    real = tables.read_csv
+    fired = []
+
+    def read_csv(handle, name):
+        found = real(handle, name)
+        if not fired:
+            fired.append(True)
+            before = os.stat(path)
+            store.put("t", content(2), now=NOW)     # this store's own put: it lets go of
+            if one_tick:                            # what it keeps, and the reader puts
+                set_back(path, before)              # the old table back afterwards
+        return found
+
+    monkeypatch.setattr(tables, "read_csv", read_csv)
+    assert values(store.rows("t")) == ["1"]         # the slow reader: the table it read
+    assert fired == [True]
+    assert values(store.rows("t")) == ["2"]
+    assert values(store.rows("t")) == ["2"]
+    assert store.get("t") is store.get("t")
+
+
+# -- a writer against a writer ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("step", sorted(STEPS))
+def test_two_writers_leave_a_whole_table(store, other, monkeypatch, step):
+    """One writer is stopped in the middle of its write, and another one puts another
+    table. Afterwards the metadata names a file that is there, and the table before the
+    current one is the other writer's: nothing either of them put is lost from view."""
+    store.put("t", content(1), now=NOW)
+    store.put("t", content(2), now=NOW)
+    second = []
+    at_replace(monkeypatch, STEPS[step][0], STEPS[step][1], lambda: second.append(
+        beside(monkeypatch, lambda: other.put("t", content(4), now=NOW))))
+    assert store.put("t", content(3), now=NOW).version == version(content(3))
+    assert second[0].finish().version == version(content(4))
+    meta = check_whole(store)
+    assert {meta["version"], meta.get("previous_version")} == {version(content(3)),
+                                                                version(content(4))}
+    assert values(store.rows("t")) == values(other.rows("t")) \
+        == ["3" if meta["version"] == version(content(3)) else "4"]
+    assert files_of(store) == sorted(["meta.json", "data-%s.csv" % version(content(3)),
+                                      "data-%s.csv" % version(content(4))])
+
+
+@pytest.mark.parametrize("step", sorted(STEPS))
+def test_two_writers_in_two_processes_leave_a_whole_table(store, monkeypatch, step):
+    store.put("t", content(1), now=NOW)
+    store.put("t", content(2), now=NOW)
+    second = []
+    at_replace(monkeypatch, STEPS[step][0], STEPS[step][1], lambda: second.append(
+        beside_in_a_process(store.root, "put", 4)))
+    assert store.put("t", content(3), now=NOW).version == version(content(3))
+    second[0].finish()
+    meta = check_whole(store)
+    assert {meta["version"], meta.get("previous_version")} == {version(content(3)),
+                                                                version(content(4))}
+    assert values(store.rows("t")) == ["3" if meta["version"] == version(content(3)) else "4"]
+
+
+def test_the_same_table_put_again_beside_another_writer(store, other, monkeypatch):
+    """The table that was there two versions ago is put again while another writer is
+    in the middle of putting a third one."""
+    store.put("t", content(1), now=NOW)
+    store.put("t", content(2), now=NOW)
+    second = []
+    at_replace(monkeypatch, "data-", "after", lambda: second.append(
+        beside(monkeypatch, lambda: other.put("t", content(1), now=NOW))))
+    store.put("t", content(3), now=NOW)
+    second[0].finish()
+    meta = check_whole(store)
+    assert {meta["version"], meta.get("previous_version")} == {version(content(1)),
+                                                                version(content(3))}
+
+
+def test_a_writer_keeps_the_options_of_the_table_it_replaces(store, other):
+    """Two uploads are under way at once. The one that is put in place second replaces
+    the table of the first, and it is that table's options it keeps and that table it
+    names as the one before: not those of the table that was there when it began."""
+    store.put("t", content(1), key_column="key", key_type="exact", description="one",
+              now=NOW)
+    info = store.put("t", Upload(content(3), lambda: other.put(
+        "t", content(2), key_column="value", key_type="ci", description="two", now=NOW)),
+        now=NOW)
+    assert (info.key_column, info.key_type, info.description) == ("value", "ci", "two")
+    meta = check_whole(store)
+    assert (meta["version"], meta["previous_version"]) == (version(content(3)),
+                                                           version(content(2)))
+
+
+def test_the_same_content_put_again_keeps_the_file_before(store):
+    """Putting the bytes the table already has changes nothing on disk but the time: the
+    file before stays, for a reader that is about to open it and for a rollback."""
+    names = []
+    for number in (1, 2, 3):
+        store.put("t", content(number))
+        names.append(os.path.basename(store.path("t")))
+    assert files_of(store) == sorted(["meta.json", names[1], names[2]])
+    info = store.put("t", content(3), now="2026-12-21T00:00:00Z")
+    assert info.updated == "2026-12-21T00:00:00.000Z"
+    assert files_of(store) == sorted(["meta.json", names[1], names[2]])
+    assert check_whole(store)["previous_version"] == version(content(2))
+    store.put("t", content(3))
+    store.put("t", content(3))
+    assert files_of(store) == sorted(["meta.json", names[1], names[2]])
+
+
+# -- a slow writer, a dead writer ------------------------------------------------------
+
+
+def uploads(store, name="t"):
+    return [entry for entry in files_of(store, name) if entry.startswith("tmp-")]
+
+
+def test_the_upload_of_a_slow_writer_is_not_cleaned_away(store, other):
+    """A writer's copy of its upload looks two hours old when another writer cleans the
+    folder. The writer is alive, and its copy stays."""
+    store.put("t", content(1))
+
+    def another_put_cleans_up():
+        (mine,) = uploads(store)
+        path = os.path.join(folder_of(store), mine)
+        old = os.stat(path).st_mtime - 7200
+        os.utime(path, (old, old))
+        other.put("t", content(2))
+        assert uploads(store) == [mine]
+
+    info = store.put("t", Upload(content(3), another_put_cleans_up))
+    assert info.version == version(content(3)) and values(store.rows("t")) == ["3"]
+    assert check_whole(store)["previous_version"] == version(content(2))
+    assert uploads(store) == []
+
+
+def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
+    store.put("t", content(1))
+    folder = folder_of(store)
+    for name, age in (("tmp-1-dead", 7200), ("tmp-1-young", 60), ("meta-1-dead.tmp", 7200),
+                      ("meta-1-young.tmp", 60)):
+        path = os.path.join(folder, name)
+        with open(path, "wb") as out:
+            out.write(b"left behind")
+        then = os.stat(path).st_mtime - age
+        os.utime(path, (then, then))
+    store.put("t", content(2))
+    assert files_of(store) == sorted([
+        "meta.json", "data-%s.csv" % version(content(1)), "data-%s.csv" % version(content(2)),
+        "tmp-1-young", "meta-1-young.tmp"])
+    # A delete takes what no writer holds, whatever its age.
+    assert store.delete("t") is True
+    assert not os.path.exists(folder)
+
+
+# -- a delete against a writer ---------------------------------------------------------
+
+
+def test_a_delete_while_an_upload_is_under_way_leaves_the_upload_alone(store, other):
+    """The table is deleted while a writer is still copying its upload. The writer is
+    not harmed: its table is there afterwards, as if it had come after the delete."""
+    store.put("t", content(1), key_type="ci", description="one")
+    deleted = []
+    info = store.put("t", Upload(content(2), lambda: deleted.append(other.delete("t"))))
+    assert deleted == [True]
+    assert info.version == version(content(2))
+    assert (info.key_type, info.description) == ("exact", "")      # nothing was there
+    meta = check_whole(store)
+    assert "previous_version" not in meta
+    assert files_of(store) == ["data-%s.csv" % version(content(2)), "meta.json"]
+    assert values(other.rows("t")) == ["2"]
+
+
+@pytest.mark.parametrize("step", sorted(STEPS))
+@pytest.mark.parametrize("process", [False, True])
+def test_a_delete_beside_a_writer_in_the_middle_of_its_write(store, other, monkeypatch, step,
+                                                             process):
+    """Neither fails, and what is left is a whole table or none: never metadata without
+    its file."""
+    store.put("t", content(1), now=NOW)
+    store.put("t", content(2), now=NOW)
+    second = []
+    at_replace(monkeypatch, STEPS[step][0], STEPS[step][1], lambda: second.append(
+        beside_in_a_process(store.root, "delete") if process
+        else beside(monkeypatch, lambda: other.delete("t"))))
+    assert store.put("t", content(3), now=NOW).version == version(content(3))
+    assert second[0].finish() in (None, True)
+    if store.exists("t"):
+        # The delete came first; the writer made the table anew.
+        meta = check_whole(store)
+        assert meta["version"] == version(content(3)) and "previous_version" not in meta
+        assert files_of(store) == ["data-%s.csv" % version(content(3)), "meta.json"]
+    else:
+        assert not os.path.exists(folder_of(store))
+        with pytest.raises(LookupTableError, match="no lookup table named 't'"):
+            other.get("t")
+    assert store.put("t", content(5)).rows == 200 and values(other.rows("t")) == ["5"]
+
+
+def test_delete_of_a_table_that_is_not_there_makes_nothing(store, tmp_path):
+    assert store.delete("t") is False
+    assert not os.path.exists(store.root)
+    store.put("a", content(1))
+    assert store.delete("t") is False and store.delete("a") is True
+    assert store.delete("a") is False
+    assert [entry for entry in os.listdir(store.root) if not entry.startswith(".")] == []
+    assert store.list() == []
+
+
+# -- options without content -----------------------------------------------------------
+
+
+def test_update_changes_options_and_leaves_the_content(store, other):
+    first = store.put("t", content(1), description="one", now=NOW)
+    held = other.get("t")
+    info = store.update("t", key_column="value", key_type="ci", description="two")
+    assert (info.key_column, info.key_type, info.description) == ("value", "ci", "two")
+    assert (info.version, info.updated, info.rows) == (first.version, first.updated, 200)
+    assert other.info("t").to_dict() == info.to_dict()
+    assert other.get("t") is not held and other.get("t").lookup("1")["key"] == "k0"
+    assert store.update("t").to_dict() == info.to_dict()            # nothing to change
+    for options, message in (({"key_column": "nope"}, "has no column 'nope'"),
+                             ({"key_type": "fuzzy"}, "unknown key type 'fuzzy'"),
+                             ({"key_column": "nope", "description": "three"}, "no column")):
+        with pytest.raises(LookupTableError, match=message):
+            store.update("t", **options)
+    assert other.info("t").to_dict() == info.to_dict()              # a refusal changes nothing
+    with pytest.raises(LookupTableError, match="no lookup table named 'nope'"):
+        store.update("nope", description="x")
+    assert not os.path.exists(folder_of(store, "nope"))
+    assert files_of(store) == ["data-%s.csv" % first.version, "meta.json"]
+    assert store.update("t", description="").description == ""     # as `put`: "" is a value
+    assert other.get("t").info.key_type == "ci"
+
+
+@pytest.mark.parametrize("step", sorted(STEPS))
+def test_update_beside_a_writer_does_not_bring_the_old_table_back(store, other, monkeypatch,
+                                                                  step):
+    """A change of options reads the metadata and writes it again. Beside a writer in the
+    middle of its write it must not write back the metadata of the table before."""
+    store.put("t", content(1), description="one", now=NOW)
+    store.put("t", content(2), now=NOW)
+    second = []
+    at_replace(monkeypatch, STEPS[step][0], STEPS[step][1], lambda: second.append(
+        beside(monkeypatch, lambda: other.update("t", description="two"))))
+    store.put("t", content(3), now=NOW)
+    assert second[0].finish().description == "two"
+    meta = check_whole(store)
+    assert (meta["version"], meta["previous_version"], meta["description"]) == (
+        version(content(3)), version(content(2)), "two")
+    assert values(other.rows("t")) == ["3"]
+
+
+# -- the mapping for queries -----------------------------------------------------------
+
+
+def test_the_mapping_leaves_out_a_table_deleted_while_it_is_listed(store, other):
+    store.put("a", content(1))
+    store.put("b", content(2))
+    store.put("c", content(3))
+    items = store.lookups().items()
+    assert next(items)[0] == "a"
+    other.delete("b")
+    assert [(name, values(rows)) for name, rows in items] == [("c", ["3"])]
+    # A table that is there and cannot be read is not passed over in silence.
+    os.remove(store.path("c"))
+    with pytest.raises(KeyError):
+        dict(LookupTableStore(store.root).lookups().items())
+
+
+# -- a threat feed whose table is deleted while it is refreshed --------------------------
+
+
+@pytest.mark.parametrize("look", [1, 2])
+def test_a_feed_refresh_survives_the_delete_of_its_table(store, other, monkeypatch, look):
+    """The table is deleted right after the refresh's first or second look at it. The
+    refresh does not fail: it writes the table anew from what the feed lists."""
+    feed = Feed("blocklist", "https://feeds.example.com/list.txt", "plain")
+
+    def transport(request):
+        return Response(200, b"198.51.100.1\n198.51.100.2\n")
+
+    first = refresh(feed, transport, "2026-12-10T00:00:00Z", store)
+    assert (first.added, first.total) == (2, 2)
+    waiting, _ = after_each_look(
+        monkeypatch, store, [lambda: None] * (look - 1) + [lambda: other.delete("blocklist")])
+    again = refresh(feed, transport, "2026-12-11T00:00:00Z", store)
+    assert waiting == [] and again.total == 2 and again.changed
+    assert sorted(row["indicator"] for row in other.rows("blocklist")) == [
+        "198.51.100.1", "198.51.100.2"]
+    assert check_whole(store, "blocklist")["extra"]["feed"] == "blocklist"
+    # The question whether a feed is due is one look too.
+    waiting.append(lambda: other.delete("blocklist"))
+    assert is_due(feed, store, "2026-12-11T00:00:01Z") in (True, False) and waiting == []
+    assert is_due(feed, store, "2026-12-11T00:00:01Z") is True

@@ -23,7 +23,6 @@ after uploaded tables of the same name.
 """
 
 import hashlib
-import json
 import os
 import threading
 from datetime import datetime
@@ -213,15 +212,16 @@ class LookupService(object):
             cached = self.cache.get((name, info.version))
             if cached is not None:
                 return cached, info.version
-            path = files.path(name)
-            if info.kind == "mmdb":
-                table = MmdbTable(info, MmdbReader.open(path))  # type: Any
-                weight = 1024 * 1024
-            else:
-                with open(path, "rb") as source:
+            # The metadata and the file of one version, whatever replaces the table now.
+            info, source = files.open(name)
+            with source:
+                if info.kind == "mmdb":
+                    table = MmdbTable(info, MmdbReader(source.read()))  # type: Any
+                    weight = 1024 * 1024
+                else:
                     _, rows = (read_csv if info.kind == "csv" else read_jsonl)(source, name)
-                table = RowTable(info, rows)
-                weight = estimate_memory(info.size, len(rows), len(info.columns))
+                    table = RowTable(info, rows)
+                    weight = estimate_memory(info.size, len(rows), len(info.columns))
         except (LookupTableError, MmdbError, OSError) as err:
             raise LookupsError(500, "lookup_table_unreadable",
                                "The lookup table %s cannot be read: %s. Upload it again."
@@ -341,24 +341,17 @@ class LookupService(object):
     def _sync_file_meta(self, name: str, body: Mapping) -> None:
         """Keep the key column, key type and description in the table's `meta.json` equal
         to the metadata record, so ingest-time enrichment uses the same defaults."""
-        if self.root is None:
+        if self.files is None:
             return
-        path = os.path.join(self.root, name, "meta.json")
+        # Through the file layer, which lets one writer at a time at the metadata: read
+        # and written here, beside a writer of the file layer (a threat feed, another
+        # process), it could bring back the metadata of a table that is gone.
         try:
-            with open(path, encoding="utf-8") as source:
-                meta = json.load(source)
-        except (OSError, ValueError):
-            return
-        wanted = {key: body.get(key) for key in ("key_column", "key_type", "description")}
-        if all(meta.get(key) == value for key, value in wanted.items()):
-            return
-        meta.update(wanted)
-        temp = "%s-%d-%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
-        with open(temp, "w", encoding="utf-8") as out:
-            json.dump(meta, out, indent=1, sort_keys=True)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp, path)
+            self.files.update(name, **{key: body.get(key) for key in (
+                "key_column", "key_type", "description")})
+        except LookupTableError as err:
+            if self.files.exists(name):
+                raise formats.plain(err, name)
 
     def _update(self, name: str, record: Any, changes: Mapping, actor: Any) -> Dict[str, Any]:
         """Change options without touching the content. The table lock is held."""
@@ -445,7 +438,7 @@ class LookupService(object):
                 raise LookupsError.invalid("There are no rows to add. Send at least one row "
                                            "with a value.", field="body")
             try:
-                with open(files.path(name), "rb") as source:
+                with files.open(name)[1] as source:
                     existing = source.read()
             except (LookupTableError, OSError) as err:
                 raise LookupsError(500, "lookup_table_unreadable",
