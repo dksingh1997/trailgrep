@@ -9,9 +9,11 @@ before. The search took the answer at its word and failed with "index not found"
 for an index that was there.
 
 The settings of an index cannot be there without its folder. So when the folder is
-said not to be there and the settings answer, the folder is listed again, after the
-same pauses and for as long as a writer looks for the reservation of its receipt. An
-index that is not there has no settings either, and is told so at once, as before.
+said not to be there, and the settings answer or a listing shows the folder, it is
+listed again: first as often as the settings of an index are asked for, and then
+after the same pauses and for as long as a writer looks for the reservation of its
+receipt. An index that is not there has no settings either, and is told so without
+a wait, as before.
 """
 
 import errno
@@ -155,22 +157,30 @@ def test_a_folder_that_stays_unlisted_is_an_error_and_not_a_missing_index(tmp_pa
     assert ids(engine) == ["3"]
 
 
-def test_with_no_wait_the_folder_is_listed_once(tmp_path, monkeypatch):
+def test_with_no_wait_the_folder_is_asked_for_as_often_as_the_settings_are(tmp_path,
+                                                                          monkeypatch):
+    # The looks at what says whether there is an index come first (`store.asked`);
+    # with no wait there are no others.
+    looks = getattr(store, "SETTINGS_LOOKS", 1)
     monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(store, "SETTINGS_PAUSE", 0.0, raising=False)
     engine = made_again(tmp_path)
-    asked = unlisted(monkeypatch, engine, 1)
+    asked = unlisted(monkeypatch, engine, looks)
     no_pause(monkeypatch)
     with pytest.raises(EngineError, match="cannot list the index") as caught:
         ids(engine)
-    assert caught.value.status != 404 and len(asked) == 1
+    assert caught.value.status != 404 and len(asked) == looks
+    assert ids(engine) == []
 
 
-def test_another_error_of_the_listing_is_not_waited_for(tmp_path, monkeypatch):
+def test_another_error_of_the_listing_is_not_looked_for_longer(tmp_path, monkeypatch):
+    looks = getattr(store, "SETTINGS_LOOKS", 1)
     monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT, raising=False)
+    monkeypatch.setattr(store, "SETTINGS_PAUSE", 0.0, raising=False)
     engine = made_again(tmp_path)
     asked = unlisted(monkeypatch, engine, None,
                      PermissionError(errno.EACCES, "Permission denied"))
     no_pause(monkeypatch)
     with pytest.raises(EngineError, match="cannot list the index") as caught:
         ids(engine)
-    assert caught.value.status != 404 and len(asked) == 1
+    assert caught.value.status != 404 and len(asked) == looks

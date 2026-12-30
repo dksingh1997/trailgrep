@@ -174,7 +174,8 @@ export function alerts(data, ctx) {
     // The server's `total_14d` is that sum too: it counts what its rows count.
     statTile({ label: "Alerts in 14 days", value: formatNumber(total) + (data.truncated ? "+" : ""), hint: data.truncated ? "Only the newest are counted" : "By UTC day, as charted below" }),
     medianTile(data, ctx),
-    h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Open now"), openList.firstChild ? openList : h("div", { class: "stat-hint" }, "None open")),
+    // `open_truncated`: the count of open alerts stopped early, so each number is a lower bound.
+    h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Open now"), openList.firstChild ? openList : h("div", { class: "stat-hint" }, data.open_truncated ? "None among the newest" : "None open"), data.open_truncated ? h("div", { class: "stat-hint", dataset: { cut: "true" } }, "At least: only the newest open alerts were counted") : null),
   );
   return card("alerts", "Alerts", h("div", null, tiles, frame), { action: more("All alerts", ctx.href("/alerts")) });
 }

@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { textOf, tick, fire, key, type, findByText } from "./fakedom.mjs";
 import { a11yProblems } from "./helpers.mjs";
-import { boot, store } from "./appkit.mjs";
+import { boot, store, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const PASSWORD = "walnut-tram-Signal-88"; // web/mockgen/realapp.py PASSWORD
 const panels = (app) => app.document.querySelectorAll("section[data-panel]").map((s) => s.dataset.panel);
@@ -201,7 +201,7 @@ test("first run: Load demo data loads the server's demo and the app opens on it"
   assert.equal(document.querySelector(".auth-demo-progress").getAttribute("role"), "status");
   assert.deepEqual(a11yProblems(document), []);
 
-  await app.until(() => /The workspace is ready/.test(textOf(document.body)), "the done step", 60000);
+  await app.until(() => /The workspace is ready/.test(textOf(document.body)), "the done step", SERVER_WORK_WAIT_MS);
   const looks = app.sent("GET", "/v1/demo").map((r) => JSON.parse(r.reply));
   assert.ok(looks.length >= 2, "the page asked how far the load was");
   assert.ok(looks.slice(1, -1).every((view) => view.state === "seeding" && typeof view.progress.stage === "string"));

@@ -54,6 +54,7 @@ import errno
 import json
 import os
 import shutil
+import stat
 import threading
 import time
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -81,6 +82,9 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "ADOPT", "DROP", "LISTING_TRIES", "LOOKS", "RECEIPT_WAIT_VARIABLE",
            "DEFAULT_RECEIPT_WAIT_SECONDS", "RECEIPT_WAIT_MOST", "RECEIPT_WAIT_SECONDS",
            "RECEIPT_FIRST_PAUSE", "RECEIPT_LONGEST_PAUSE",
+           "SETTINGS_LOOKS_VARIABLE", "DEFAULT_SETTINGS_LOOKS", "SETTINGS_LOOKS",
+           "SETTINGS_PAUSE_VARIABLE", "DEFAULT_SETTINGS_PAUSE", "SETTINGS_PAUSE", "asked",
+           "settings_stored", "settings_text",
            "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST",
            "WRITE_THREADS_VARIABLE", "WRITE_THREADS_MOST", "WRITE_AUTO_THREADS_VARIABLE",
            "WRITE_AUTO_THREADS", "WRITE_THREAD_BYTES_VARIABLE", "WRITE_THREAD_BYTES",
@@ -242,6 +246,123 @@ def _receipt_wait_seconds() -> float:
 
 
 RECEIPT_WAIT_SECONDS: float = _receipt_wait_seconds()
+
+
+#: How many times the file system is asked for the settings of an index, for its
+#: folder or for the folder of the engine before the engine believes that there is none,
+#: or gives up on an error (`asked`).
+SETTINGS_LOOKS_VARIABLE = "TRAILGREP_CHUNK_SETTINGS_LOOKS"
+DEFAULT_SETTINGS_LOOKS = 3
+#: Seconds before it is asked again after an answer that settled nothing: an error, or
+#: "no such file" for a file its folder lists.
+SETTINGS_PAUSE_VARIABLE = "TRAILGREP_CHUNK_SETTINGS_PAUSE"
+DEFAULT_SETTINGS_PAUSE = 0.05
+
+
+def _settings_looks() -> int:
+    """`TRAILGREP_CHUNK_SETTINGS_LOOKS`, read once when the program starts: from 2 to
+    20; the default when it is not set or is no whole number. One look would be no
+    second question at all."""
+    text = os.environ.get(SETTINGS_LOOKS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_SETTINGS_LOOKS
+    except ValueError:
+        found = DEFAULT_SETTINGS_LOOKS
+    return max(2, min(found, 20))
+
+
+def _settings_pause() -> float:
+    """`TRAILGREP_CHUNK_SETTINGS_PAUSE`, read once when the program starts: from 0 to
+    5 seconds; the default when it is not set or is no number."""
+    text = os.environ.get(SETTINGS_PAUSE_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_SETTINGS_PAUSE
+    except ValueError:
+        found = DEFAULT_SETTINGS_PAUSE
+    if found != found:
+        found = DEFAULT_SETTINGS_PAUSE
+    return max(0.0, min(found, 5.0))
+
+
+SETTINGS_LOOKS: int = _settings_looks()
+SETTINGS_PAUSE: float = _settings_pause()
+
+
+def _in_listing(path: str) -> bool:
+    """For `asked`: whether the folder a file is in lists it. A folder that is not
+    there, or that this process may not list, lists nothing."""
+    try:
+        return os.path.basename(path) in os.listdir(os.path.dirname(path))
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return False
+
+
+def asked(path: str, ask: Callable[[str], Any], failing: str,
+          lists: Callable[[str], bool] = _in_listing) -> Any:
+    """What `ask(path)` returns, for a file or folder that says whether there is an
+    index: its settings, its folder, the folder of the engine. `FileNotFoundError`
+    when there is none. `lists(path)` says whether a listing shows it; in a bucket
+    both are requests (`IndexBucket._settings_text`).
+
+    "No such file" is the answer of one moment. A shared file system gives it now and
+    then for a file that is there (a name it looked up before the file was made, a
+    file that is being replaced, an answer that came late), and any other error can be
+    over a moment later. Taken as it came, one such answer was "there is no such
+    index" for an index that holds events: a search of it answered nothing and said
+    so exactly, a merge wrote a commit record for no index and removed what it had
+    merged, a deletion removed nothing and said it was done, and the index was
+    created again over itself.
+
+    So it is asked `SETTINGS_LOOKS` times. An answer that comes is the answer. "No
+    such file" is one only when it is given every time and no listing shows the file
+    either, any of those times. Anything else settles nothing, and is asked again
+    `SETTINGS_PAUSE` seconds later. When the last look has not settled it this raises
+    an `EngineError` that is no 404, which starts with `failing`: the caller fails,
+    and concludes nothing about the index."""
+    doubt = ""
+    for left in range(SETTINGS_LOOKS - 1, -1, -1):
+        unsure = ""
+        try:
+            return ask(path)
+        except (FileNotFoundError, NotADirectoryError) as err:
+            try:
+                if lists(path):
+                    unsure = "%s, and a listing shows it" % (err,)
+            except OSError as other:
+                unsure = "%s, and what holds it cannot be listed: %s" % (err, other)
+        except OSError as err:
+            unsure = str(err)
+        if unsure:
+            doubt = unsure
+            if left and SETTINGS_PAUSE > 0:
+                time.sleep(SETTINGS_PAUSE)
+    if not doubt:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+    raise EngineError("chunk engine: %s: %s. It was asked %d times; whether it is there "
+                      "could not be found out, so nothing was concluded from it and "
+                      "nothing was changed. Run the call again."
+                      % (failing, doubt, SETTINGS_LOOKS))
+
+
+def settings_text(path: str) -> str:
+    """For `asked`: the text of a settings file."""
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def settings_stored(path: str, name: str) -> bool:
+    """Whether the settings file `path` of the index `name` is there, which is what
+    makes it an index. False only when the file system says so each time it is asked
+    and the folder does not list the file; an `EngineError` when it cannot be found
+    out (`asked`). An error was once taken for "no": the index was left out of a
+    search over a pattern, deleted without anything being deleted, and created again
+    over itself."""
+    try:
+        found = asked(path, os.stat, "the settings of the index %s cannot be looked at"
+                      % (name,))
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(found.st_mode)
 
 
 def COMMITS() -> int:  # noqa: N802 - reads as the constant it stands for
@@ -702,7 +823,7 @@ class IndexFolder(object):
         return uid_of(meta), by_receipt(meta)
 
     def exists(self) -> bool:
-        return os.path.isfile(self.meta_path)
+        return settings_stored(self.meta_path, self.name)
 
     def create(self) -> None:
         """Make the place the index is kept in, before its settings are written."""
@@ -727,8 +848,8 @@ class IndexFolder(object):
 
     def meta(self) -> Dict[str, Any]:
         try:
-            with open(self.meta_path, "r", encoding="utf-8") as handle:
-                found = json.load(handle)
+            found = json.loads(asked(self.meta_path, settings_text, "the settings of the "
+                                     "index %s cannot be read" % (self.name,)))
         except FileNotFoundError:
             raise EngineError("index %r not found" % (engine_index_id(self.name),), status=404)
         except (OSError, ValueError) as err:
@@ -880,31 +1001,50 @@ class IndexFolder(object):
     def _names(self) -> List[str]:
         """The names in the folder of the index.
 
-        A folder that is not there means that there is no such index. A shared
-        folder can say so for a moment of a folder that was removed and made again
+        A folder that is not there means that there is no such index, and "no such
+        file" is the answer of one moment (`asked`): the folder is asked
+        `SETTINGS_LOOKS` times, and is there when the folder of the engine lists it.
+
+        A shared folder can also say so of a folder that was removed and made again
         under its name: the shared folders of Docker Desktop did, for an index that
         had been deleted and created again, while the settings inside it could be
         read by their name. A search of the new index failed with "not found". The
-        settings cannot be there without the folder, so when they answer, the folder
-        is listed again, after the pauses of `_receipt_looks` and for as long. An
-        index that is not there has no settings either, and is told so at once."""
+        settings cannot be there without the folder. So when the folder is said not
+        to be there, and its settings answer or a listing shows it, the folder is
+        listed again, after the pauses of `_receipt_looks` and for as long. After
+        that the call fails, and does not say "not found". An index that is not
+        there has no settings either, and is told so without a pause. Another error
+        of the listing is not waited for longer than `asked` does."""
+        said: List[OSError] = []
+
+        def listed(path: str) -> List[str]:
+            try:
+                return os.listdir(path)
+            except OSError as err:
+                said[:] = [err]
+                raise
+
         looks: Optional[Iterator[bool]] = None
         while True:
+            failed: Optional[EngineError] = None
             try:
-                return os.listdir(self.path)
+                return asked(self.path, listed, "cannot list the index %s" % (self.name,))
             except FileNotFoundError:
-                if not os.path.isfile(self.meta_path):
+                # Said every time, and the folder of the engine does not list it.
+                if not self.exists():
                     raise EngineError("index %r not found" % (engine_index_id(self.name),),
                                       status=404)
-                if looks is None:
-                    looks = self._receipt_looks()
-                if not next(looks, False):
-                    raise EngineError("chunk engine: cannot list the index %s: its folder "
-                                      "is said not to be there, and its settings are in it"
-                                      % (self.name,))
-            except OSError as err:
-                raise EngineError("chunk engine: cannot list the index %s: %s"
-                                  % (self.name, err))
+            except EngineError as err:
+                # Not settled: an error, or "no such file" for a folder that is listed.
+                if not said or not isinstance(said[0], FileNotFoundError):
+                    raise
+                failed = err
+            if looks is None:
+                looks = self._receipt_looks()
+            if not next(looks, False):
+                raise failed or EngineError(
+                    "chunk engine: cannot list the index %s: its folder is said not to be "
+                    "there, and its settings are in it" % (self.name,))
 
     def _listed(self) -> List[str]:
         return self._entries()[0]
@@ -932,15 +1072,13 @@ class IndexFolder(object):
         the size it says, means the index is damaged, and this raises: answering with
         the rest would be an answer that lacks events and does not say so. So does an
         index that goes by records and has none. With `go_on` (`repair`) the look
-        comes back and says what is lost."""
-        try:
-            meta = self.meta()
-        except EngineError as err:
-            if err.status != 404:
-                raise
-            self._entries()       # a 404 of its own when there is no folder either
-            self._strange, self._loose, self._spare = [], [], []
-            return Survey([], [], [], (), None, (), None)   # no settings: no index
+        comes back and says what is lost.
+
+        Without settings there is no index, and this raises the 404 of `meta`. It
+        once answered with an empty look instead, and whoever asked took the index
+        for an empty one: a commit wrote a record for no index that named nothing, a
+        deletion found nothing to remove."""
+        meta = self.meta()
         uid, strict, gated = uid_of(meta), by_record(meta), by_receipt(meta)
         suspect: Any = None
         patience: Optional[Iterator[bool]] = None

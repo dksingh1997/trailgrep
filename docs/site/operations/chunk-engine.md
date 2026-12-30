@@ -197,18 +197,37 @@ What the engine does about it:
   A temporary file that cannot be removed afterwards is left for the next sweep, and
   a link that is said to have found its name taken is looked at: when the name
   holds the file that was linked, the link took it.
-
-- **The folder of an index is listed again when its settings can be read.** An
-  index is deleted by removing its folder, and created again by making a folder of
-  that name. The settings of an index cannot be there without its folder. So when
-  the listing says that there is no such folder, and the settings in it answer, the
-  folder is listed again with the same pauses for the same time. After that the
-  call fails with `cannot list the index` and does not say `not found`. An index
-  that is not there has no settings either, and is told so at once.
+- **"No such file" for the settings of an index is asked again before it is
+  believed.** The file `index.json` is what makes a folder an index. When the
+  engine is told that it is not there, or that the folder of the index or the
+  folder that holds all indexes is not there, it asks again, three times in all,
+  and each time it lists the folder that would hold what it asked for. It takes
+  "there is no such index" only from three such answers in a row and no listing
+  that shows the file. An error on one of these looks is asked again in the same
+  way. When three looks have not settled it, the call fails and says so, and
+  nothing is concluded: a search does not answer, nothing is merged, created or
+  deleted, and an ingest that asks what became of a batch is told that it cannot be
+  told yet, so the batch is not sent again. With the index in a bucket the settings
+  object is read in the same way, with a listing of its key as the second opinion.
+- **The folder of an index is listed again for as long as its settings can be
+  read.** An index is deleted by removing its folder, and created again by making a
+  folder of that name. The settings of an index cannot be there without its folder.
+  So when the three looks above end with "there is no such folder", and the settings
+  in it answer or a listing shows the folder, the folder is listed again with the
+  pauses and for the time a writer looks for its reservation. After that the call
+  fails with `cannot list the index` and does not say `not found`. An index that is
+  not there has no settings either, and is told so without a wait.
 
 `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` sets the time for the first two and the
 last, from 0 to 60 seconds. With `0` a writer looks once, a look at the index is
-taken twice and a folder is listed once, which is what they did before.
+taken twice and a folder is asked for three times and no longer.
+
+`TRAILGREP_CHUNK_SETTINGS_LOOKS` sets how many times the settings are asked for,
+from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PAUSE`
+sets how long the engine waits before it asks again after an answer that settled
+nothing, from 0 to 5 seconds; it is 0.05 seconds when the variable is not set.
+Answers that agree follow each other at once, so asking for an index that is not
+there costs a few calls and no wait. Both are read when a process starts.
 
 Until 30 December 2026 the writer looked once. It took the answer to mean that its
 publication had been cancelled, asked the engine what had become of it, and that
@@ -228,6 +247,21 @@ by reading and is closed, and was not seen to happen. And a search of an index t
 had been deleted and created again failed with `index ... not found`, once in a run
 that made the index again six times, although the index was there: the listing of
 its new folder had answered that there was no such folder.
+
+Until 30 December 2026 one "no such file" for `index.json` was also taken as it
+came, as "there is no such index" or as "the index is empty". A search of an index
+with stored events answered that it holds none and called the count exact. An
+ingest that asked what had become of a batch was told that the batch is not stored,
+and stored it a second time. A merge, and a deletion, wrote a commit record for no
+index and removed the segments: every later search ended with `the index ... is
+damaged`, after the ingest call that set the merge off had answered. A deletion
+answered that it was done with the events still there. One I/O error on a look at
+`index.json` left the index out of a search over a pattern such as `_index=a*`,
+which called its count exact, and made `delete_index` answer without deleting
+anything; two in a row made `create_index` create the index again over itself,
+empty. In a bucket one "not there" for the settings object did the same to the
+question about a batch and to `delete_index`. All of this was found by tests that
+give one wrong answer at each look in turn. It was not seen on a real disk.
 
 Measured on 30 December 2026 on one laptop with Docker Desktop on macOS, with
 writers and readers that call one index without a pause. Before the changes, with
@@ -844,6 +878,8 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_UNACKED_SECONDS` | `604800` | How long a segment of new events that has neither a receipt nor a void one is kept before the engine removes it, from 3,600 seconds to ten years. `trailgrep engine repair` counts such segments and takes them in or removes them. Read when a process starts |
 | none | `TRAILGREP_INGEST_RESOLVE_SECONDS` | `300` | How long `trailgrep collect`, a connection and an ingest node go on asking the engine what became of a batch whose ingest call could not tell, before they give up and leave the batch to the next run, from 0 to 86,400 seconds. `0` asks once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_CHECK_SECONDS` | `8` | How long an ingest call goes on asking whether the index is still the one it wrote its events for, when the store does not answer, from 0 to 600 seconds. After that the call fails and says that it cannot tell whether the events are stored |
+| none | `TRAILGREP_CHUNK_SETTINGS_LOOKS` | `3` | How many times the engine asks for the settings of an index, for its folder or for the folder of all indexes, before it takes "no such file" for "there is no such index", from 2 to 20. An error on such a look is asked again as often, and then the call fails. "Where the folder can be" on this page says what that guards against. Read when a process starts |
+| none | `TRAILGREP_CHUNK_SETTINGS_PAUSE` | `0.05` | How long the engine waits before it asks again after such a look settled nothing: an error, or "no such file" for a file that a listing shows. From 0 to 5 seconds. Answers that agree follow each other at once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_LIST_SECONDS` | `0` | Bucket only. How long a listing of an index is used again. `0` lists for every search. A kept listing is checked before each search with two small requests, so a deletion, a retention run or a merge on another machine, and an index that was deleted and created again, are seen at once and only new events are seen up to this many seconds late |
 | none | `TRAILGREP_CHUNK_GRACE_SECONDS` | `300` | Bucket only. How long a segment that a merge replaced stays in the bucket |
 | none | `TRAILGREP_CHUNK_FOOTERS_SEGMENTS` | `1024` | Bucket only. The most segments the footers object of an index lists, from 0 to 65,535. `0` writes and reads no such object |
