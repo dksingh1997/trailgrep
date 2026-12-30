@@ -118,7 +118,7 @@ from ...core.scrub import scrub
 from .. import EngineError, engine_index_id
 from .commit import PREFIX as COMMIT_PREFIX
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID
+from .receipt import PENDING, VOID, voided_among, voided_has, voided_lines, voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
@@ -261,6 +261,9 @@ _TOUCH_SECONDS = 600.0
 _NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
 #: Seconds for which the cache does not look again for room that it could not make.
 _ROOM_SECONDS = 5.0
+#: How often a sweep reads the record of the cancelled publications again and writes
+#: it again, when someone else wrote it in between (`IndexBucket._recorded`).
+_VOIDED_TRIES = 4
 _CRC = struct.Struct("<I")
 
 
@@ -2736,6 +2739,14 @@ class IndexBucket(IndexFolder):
             return None
         if committed:
             return True
+        if void is None:
+            # No receipt that says so. A sweep puts an old void receipt away and
+            # deletes it after that (`_recorded`): the receipt was asked for first,
+            # the record of the cancelled publications is asked second.
+            try:
+                void = True if self._voided(key[len(self.prefix):], uid) else None
+            except EngineError:
+                return None
         if void is True and committed is False:
             return False
         if void is True and committed is None:
@@ -2761,6 +2772,65 @@ class IndexBucket(IndexFolder):
         if found.confirms([segment_id]):
             return False
         return not any(segment.id == segment_id for segment in found.found)
+
+    def _voided(self, name: str, uid: Optional[str]) -> bool:
+        """Whether the void receipt under this name was put away: whether the record
+        of the cancelled publications of the index with this identity holds the name
+        (`_recorded`)."""
+        try:
+            return voided_has(self.bucket.get(self.prefix + voided_name(uid)), name)
+        except FileNotFoundError:
+            return False
+
+    def _recorded(self, uid: Optional[str], names: Sequence[str]) -> List[str]:
+        """Of some old void receipts, those that can be deleted because the record
+        of the cancelled publications of the index holds their names now, with the
+        lease held: what `IndexFolder._put_away` does in a folder.
+
+        The record is one object beside the receipts, with the identity of the index
+        in its name like them, so it goes with the index and is not read for a later
+        one of the name. It is written whole, with the new names at its end, and only
+        in the place of what was read (`objstore.put_if_match`), or of nothing: a
+        holder of the lease that lost it and writes late does not take out what the
+        next one added. A store that cannot write on a condition has the lease alone,
+        as for its commit records. A receipt whose segment is still stored stays, and
+        so does every one when the record cannot be read or written: the next sweep
+        tries again."""
+        seen = self._seen
+        stored = seen[1] if seen is not None else {}
+        old = []
+        for name in names:
+            parts = receipt_parts(name)
+            if parts is not None and parts[0] + SUFFIX not in stored:
+                old.append(name)
+        if not old:
+            return []
+        key = self.prefix + voided_name(uid)
+        try:
+            for _ in range(_VOIDED_TRIES):
+                self._renew()
+                try:
+                    data, tag = self.bucket.get_tagged(key)
+                    done: Optional[bool] = None
+                except FileNotFoundError:
+                    data, tag, done = b"", "", False
+                new = set(old) - voided_among(io.BytesIO(data), old)
+                if not new:
+                    return old
+                whole = data + voided_lines(new, data[-1:])
+                if done is False:
+                    done = self.bucket.put_if_absent(key, whole)
+                elif tag:
+                    done = self.bucket.put_if_match(key, whole, tag)
+                if done is None:
+                    self.bucket.put(key, whole)
+                    done = True
+                if done:
+                    return old
+        except EngineError as err:
+            log.warning("chunk engine: the cancelled publications of the index %s were not "
+                        "recorded, their receipts stay: %s", self.name, err)
+        return []
 
     def _cancel_receipt(self, key: str) -> Optional[bool]:
         """Cancel a pending reservation. Do not recreate a missing receipt.
@@ -2816,9 +2886,10 @@ class IndexBucket(IndexFolder):
 
     def _old_voids(self, names: Sequence[str], seconds: float = STALE_SECONDS) -> List[str]:
         """Of some receipts, those written `seconds` ago. A reservation that old is
-        cancelled: its writer is not about to publish. A void receipt is removed only
-        when it is older than `IndexFolder._void_age`: until then it is what tells
-        the writer of the cancelled publication to send its events again."""
+        cancelled: its writer is not about to publish. A void receipt is what tells
+        the writer of the cancelled publication to send its events again: one that
+        is older than `IndexFolder._void_age` is put away, and deleted only when its
+        name is in the record of the cancelled publications (`_recorded`)."""
         seen = self._seen
         written = seen[5] if seen is not None else {}
         now = time.time()
@@ -3057,7 +3128,8 @@ class IndexBucket(IndexFolder):
         due = self._due(looked.found, looked.removed) + looked.strange \
             + self._abandoned(looked)
         # Receipts nothing needs go before any segment does.
-        spare = looked.spare + looked.stray + self._old_voids(looked.voids, self._void_age())
+        spare = looked.spare + looked.stray \
+            + self._recorded(looked.uid, self._old_voids(looked.voids, self._void_age()))
         for name in self._old_voids(list(looked.publishing.values())):
             self._renew()
             self._cancel_receipt(self.prefix + name)

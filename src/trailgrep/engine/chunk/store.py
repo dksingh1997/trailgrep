@@ -62,7 +62,7 @@ from ... import measurements
 from .. import EngineError, engine_index_id
 from . import reference
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID
+from .receipt import PENDING, VOID, voided_among, voided_in, voided_lines, voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import (SUFFIX, ChunkInfo, Segment, Vanished, original_segment_id, sync_folder,
@@ -77,7 +77,7 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "VOID_VARIABLE", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
+           "UNACKED_SECONDS", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
            "ADOPT", "DROP", "LISTING_TRIES", "LOOKS", "RECEIPT_WAIT_VARIABLE",
            "DEFAULT_RECEIPT_WAIT_SECONDS", "RECEIPT_WAIT_MOST", "RECEIPT_WAIT_SECONDS",
            "RECEIPT_FIRST_PAUSE", "RECEIPT_LONGEST_PAUSE",
@@ -180,7 +180,7 @@ RECEIPTS: bool = _receipts()
 #: lost: so it is kept much longer than other leftovers, for `repair` to look at.
 UNACKED_VARIABLE = "TRAILGREP_CHUNK_UNACKED_SECONDS"
 DEFAULT_UNACKED_SECONDS = 7 * 86400.0
-#: The longest a segment without a receipt, or a void receipt, is kept: ten years.
+#: The longest a segment without a receipt is kept: ten years.
 KEPT_MOST = 3650 * 86400.0
 #: A segment without a receipt that is younger than this is being written: its receipt
 #: is on its way, and `repair` leaves it alone.
@@ -203,31 +203,15 @@ def _unacked_seconds() -> float:
 
 
 UNACKED_SECONDS: float = _unacked_seconds()
-#: A void receipt is the proof that a publication was cancelled (`receipt.py`). It is
-#: kept this long after it was written, so that the writer of the publication, or
-#: whoever took its work, can still be told what became of it: by default as long as
-#: a segment without a receipt is kept, and never shorter than that. Once it is gone,
-#: nothing that is stored tells a cancelled publication from one that was published,
-#: merged and merged again, so whoever asks then is told that it cannot be told
-#: (`IndexFolder.acknowledged`), and an operator settles it.
-VOID_VARIABLE = "TRAILGREP_CHUNK_VOID_SECONDS"
-
-
-def _void_seconds() -> float:
-    """`TRAILGREP_CHUNK_VOID_SECONDS`, read once when the program starts: from
-    `UNACKED_SECONDS` to ten years; `UNACKED_SECONDS` when it is not set or is no
-    number."""
-    text = os.environ.get(VOID_VARIABLE, "").strip()
-    try:
-        found = float(text) if text else UNACKED_SECONDS
-    except ValueError:
-        found = UNACKED_SECONDS
-    if found != found:
-        found = UNACKED_SECONDS
-    return max(UNACKED_SECONDS, min(found, KEPT_MOST))
-
-
-VOID_SECONDS: float = _void_seconds()
+#: A void receipt is the proof that a publication was cancelled (`receipt.py`), and
+#: the proof is never dropped: the writer of the publication, or whoever took its
+#: work, is told what became of it however late it asks. A void receipt that is this
+#: old, and whose segment is gone, is put away: its name goes into the one record of
+#: the cancelled publications of the index, and the receipt is removed
+#: (`IndexFolder._put_away`). The age changes where the proof is kept and nothing
+#: that anyone is told, so it has no setting of its own: it is the time a segment
+#: without a receipt is kept.
+VOID_SECONDS: float = UNACKED_SECONDS
 #: How long a writer goes on looking for the reservation of a receipt it has just
 #: made, when the folder says the file is not there (`IndexFolder._publish_receipt`).
 #: A shared or a network folder can say so for a moment of a file this process linked
@@ -1505,11 +1489,23 @@ class IndexFolder(object):
         A void receipt that stands is the proof of a cancellation by itself: only one
         of "publish" and "cancel" can replace a reservation, under the lock on its
         inode. So the answer is no whether the segment is still stored or a sweep has
-        removed it (`sweep` keeps the void receipt for `VOID_SECONDS`). A writer that
-        asked after the segment was removed was otherwise told "it cannot be told"
-        for ever. Without that lock a void receipt may have been made beside a receipt
-        that a commit record has since retired, so the segment must be seen to be
-        part of nothing as well."""
+        removed it. A writer that asked after the segment was removed was otherwise
+        told "it cannot be told" for ever. Without that lock a void receipt may have
+        been made beside a receipt that a commit record has since retired, so the
+        segment must be seen to be part of nothing as well.
+
+        The proof has no age at which it ends. A sweep puts an old void receipt away
+        into the record of the cancelled publications of the index and removes it
+        after that (`_put_away`); so the receipt is asked for first and the record
+        second, and the answer is no from either. Before, the receipt was removed
+        after seven days and nothing was kept in its place: a job that was started
+        again later than that was told "it cannot be told", because a cancelled
+        publication then looked like one that was published, merged twice and
+        emptied. That one is still told so: no record holds its name, and nothing
+        that is stored says what became of it.
+
+        The receipt is asked for by its name as well as in the look: the listing of
+        a shared folder can leave a file out that is there (`survey`)."""
         try:
             name = receipt_name(segment_id, size, uid)
             if fcntl is not None:
@@ -1525,12 +1521,88 @@ class IndexFolder(object):
             return False
         if found.confirms([segment_id]):
             return True
-        if name in found.voids and (
-                fcntl is not None
-                or any(segment.id == segment_id and segment.size == size
-                       for segment in found.loose)):
-            return False
+        if fcntl is None:
+            return False if name in found.voids and any(
+                segment.id == segment_id and segment.size == size
+                for segment in found.loose) else None
+        try:
+            if name in found.voids or self._void(name) or self._voided(name, uid):
+                return False
+        except OSError:
+            pass
         return None
+
+    def _void(self, name: str) -> bool:
+        """Whether the receipt under this name is a void one, asked of the file."""
+        try:
+            with open(os.path.join(self.path, name), "rb") as handle:
+                return handle.read(len(VOID) + 1) == VOID
+        except FileNotFoundError:
+            return False
+
+    def _voided(self, name: str, uid: Optional[str]) -> bool:
+        """Whether the void receipt under this name was put away: whether the record
+        of the cancelled publications of the index with this identity holds the name
+        (`_put_away`). The record is read a block at a time and is not kept."""
+        try:
+            with open(os.path.join(self.path, voided_name(uid)), "rb") as handle:
+                return voided_in(handle.read, name)
+        except FileNotFoundError:
+            return False
+
+    def _put_away(self, looked: Survey, now: float) -> None:
+        """Put the old void receipts of the index away, with the lock held.
+
+        A void receipt is the proof that a publication was cancelled, and whoever
+        asks about that publication must get that answer however late it asks. As a
+        file of its own it is a name in every listing of the index, for good. So a
+        void receipt that is older than `_void_age`, and whose segment is not stored
+        any more, is put away: its name is added to one record, a file of names
+        that is only ever added to (`receipt.voided_name`), the record is made to
+        last, and only then is the receipt removed. The proof is in one of the two
+        places at every moment, and `acknowledged` asks them in that order.
+
+        A receipt whose segment is still stored stays: without it the segment would
+        look like one that lost its receipt (`Survey.unacked`). So does every one
+        when the record cannot be written; the next sweep tries again. A name that
+        is in the record already, because its receipt could not be removed the time
+        before, is not added twice: the record is gone through once for that.
+
+        Where a reservation cannot be replaced under a lock on its inode a void
+        receipt proves nothing without its segment (`acknowledged`), and nothing
+        would read the record: there an old void receipt is removed, as before."""
+        old = []
+        for name in looked.voids:
+            parts = receipt_parts(name)
+            try:
+                written = os.stat(os.path.join(self.path, name)).st_mtime
+            except OSError:
+                continue
+            if parts is not None and now - written > self._void_age() \
+                    and not os.path.lexists(os.path.join(self.path, parts[0] + SUFFIX)):
+                old.append(name)
+        if not old:
+            return
+        if fcntl is not None:
+            try:
+                with open(os.path.join(self.path, voided_name(looked.uid)), "ab+") as record:
+                    record.seek(0)
+                    new = set(old) - voided_among(record, old)
+                    if new:
+                        size = record.seek(0, os.SEEK_END)
+                        if size:
+                            record.seek(size - 1)
+                        record.write(voided_lines(new, record.read(1)))
+                        record.flush()
+                    os.fsync(record.fileno())
+                sync_folder(self.path)
+            except OSError:
+                return
+        for name in old:
+            try:
+                os.unlink(os.path.join(self.path, name))
+            except OSError:
+                pass
 
     def _wrote(self, segment_id: str, replaces: Sequence[str]) -> None:
         """A segment was written. One that replaces others is part of the index for
@@ -1840,7 +1912,7 @@ class IndexFolder(object):
         return self._stale([item for item in looked.loose if item.id not in looked.publishing])
 
     def _void_age(self) -> float:
-        """How long a void receipt is kept after it was written (`VOID_SECONDS`)."""
+        """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
         return VOID_SECONDS
 
     def _older(self, segments: Sequence[Segment], seconds: float) -> List[Segment]:
@@ -1900,15 +1972,16 @@ class IndexFolder(object):
                     self._finish_receipt(name, VOID)
             except OSError:
                 pass
+        # A void receipt outlives the segment it kept out: it is what tells the
+        # writer of a cancelled publication to send its events again. An old one is
+        # put away, and its name is kept for as long as the index is.
+        self._put_away(looked, now)
         for name in names:
-            void = name in looked.voids
-            if not void and not name.endswith(".tmp"):
+            if not name.endswith(".tmp"):
                 continue
             path = os.path.join(self.path, name)
             try:
-                # A void receipt outlives the segment it kept out: it is what tells
-                # the writer of a cancelled publication to send its events again.
-                if now - os.stat(path).st_mtime > (self._void_age() if void else STALE_SECONDS):
+                if now - os.stat(path).st_mtime > STALE_SECONDS:
                     os.unlink(path)
             except OSError:
                 pass
