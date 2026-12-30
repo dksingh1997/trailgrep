@@ -253,8 +253,13 @@ class ServiceAccounts:
     def create_key(self, ident: str, name: str, actor: Any = None,
                    **options: Any) -> Tuple[str, Any]:
         """A new key for the account. Returns (key, record); the key is shown only
-        here. Options: roles, expires_at, expires_in_days, allowed_cidrs."""
-        return self.auth.keys.create(self.get(ident).id, name, actor=actor, **options)
+        here. Options: roles, expires_at, expires_in_days, allowed_cidrs.
+
+        That the id is a service account's is looked up in the transaction that
+        writes the key (`ApiKeys.create`), so an account deleted a moment ago gets
+        none."""
+        with self.auth.ceiling.deciding():
+            return self.auth.keys.create(self.get(ident).id, name, actor=actor, **options)
 
     def key(self, ident: str, key_id: Any) -> Any:
         """One key of the account. A key of anyone else is not found here."""

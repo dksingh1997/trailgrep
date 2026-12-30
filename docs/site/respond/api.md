@@ -472,6 +472,7 @@ and the run is cancelled.
   "reason": null,
   "changed_by": null,
   "changed_at": null,
+  "version": 0,
   "approval_expiry_hours": 168,
   "waiting_for_approval": 0
 }
@@ -499,6 +500,17 @@ expire first: the expiry keeps counting while the switch is off.
 
 A new `approval_expiry_hours` applies to runs that already wait. Lowering it can expire
 them at the next check, which comes within 30 seconds.
+
+A key you leave out keeps the value that is stored at the moment your change is
+written, not the value it had when your request arrived. Two changes of different keys
+at the same moment therefore both hold: a change of `approval_expiry_hours` that was
+on its way when someone switched all response actions off leaves them off.
+
+`version` in the answer counts the changes: 0 while nothing was ever changed. Send it
+back as `"version": N` to have a change refused when anyone changed the settings since
+you read them. The answer is then 409 `version_conflict` with `expected` and `actual`,
+and nothing is stored. Without `version` the keys you send are set whatever happened
+in between.
 
 ## Errors
 

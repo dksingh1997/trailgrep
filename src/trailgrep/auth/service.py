@@ -41,7 +41,8 @@ from .firstrun import FirstRun
 from .grants import GrantCeiling
 from .lockout import LOCKED_MESSAGE, Lockout
 from .mfa import ENROLL, VERIFY, Mfa
-from .passwords import burn, check_password, hash_password, needs_rehash, verify_password
+from .passwords import (MAX_PASSWORD_CHARS, burn, check_password, hash_password,
+                        needs_rehash, verify_password)
 from .rbac import USER, AccessControl, Principal, account_scope, is_service
 from .sessions import TOKEN_PREFIX, Sessions
 
@@ -101,16 +102,31 @@ class Auth:
                 raise ValidationError("role %r does not exist" % (name,), field=field)
         return names
 
+    def password_hash(self, password: Any) -> Optional[str]:
+        """The stored form of a new password, made ahead of the change that stores it.
+
+        Hashing is slow on purpose. Whoever calls `create_user` or `set_password` with
+        the store's write lock held (inside a transaction of its own) makes the hash
+        with this first and passes it as `hashed`: a hash made under the lock would
+        make every sign-in and every change wait for it. Nothing is checked here; the
+        call that stores the hash still checks the password, and refuses it, as it
+        does without one. None for what cannot be hashed, which that call then names."""
+        if not isinstance(password, str) or not 0 < len(password) <= MAX_PASSWORD_CHARS:
+            return None
+        return hash_password(password, self.settings()["password_iterations"])
+
     def create_user(self, username: str, password: Optional[str] = None,
                     roles: Sequence[str] = (), actor: Any = None,
-                    **fields: Any) -> Any:
+                    hashed: Optional[str] = None, **fields: Any) -> Any:
         """Create a user. Without a password the user can only sign in through single
         sign-on or act through API keys. Extra fields: email, display_name, type
         (`human` or `service`), source, external_id, active.
 
         A service account never has a password. When a person or a key creates the
         user, the roles must be ones the creator could hold themselves (see
-        `trailgrep.auth.grants`)."""
+        `trailgrep.auth.grants`).
+
+        hashed: `password_hash(password)`, from a caller that holds the write lock."""
         settings = self.settings()
         body = {"username": username, "roles": self._check_roles(roles), "active": True,
                 "type": "human", "source": "local"}  # type: Dict[str, Any]
@@ -125,7 +141,8 @@ class Auth:
             problem = check_password(password, username, settings)
             if problem:
                 raise WeakPassword(problem)
-            body["password_hash"] = hash_password(password, settings["password_iterations"])
+            body["password_hash"] = hashed if hashed is not None \
+                else hash_password(password, settings["password_iterations"])
         with self.store.transaction():
             # The roles were looked up before the password was hashed, which takes a
             # while. A role that was deleted since is refused here, in the transaction
@@ -161,7 +178,7 @@ class Auth:
 
     def set_password(self, user_id: str, password: str, actor: Any = None,
                      keep_session: Optional[str] = None, field: str = "password",
-                     checked: Any = None) -> int:
+                     checked: Any = None, hashed: Optional[str] = None) -> int:
         """Set a new password and end the user's other sessions (all of them, unless
         `keep_session` names the one the change was made from). Half-finished sign-ins
         that were started with the old password end too. `field` is the name of the
@@ -170,7 +187,9 @@ class Auth:
 
         checked: the record the current password was checked against, when the change
         depends on one (`change_password`). The new password is then written only if
-        the account still is that record and is not locked (see `_unchanged`)."""
+        the account still is that record and is not locked (see `_unchanged`).
+
+        hashed: `password_hash(password)`, from a caller that holds the write lock."""
         settings = self.settings()
         user = self.store.get("users", user_id)
         if is_service(user.body):
@@ -181,7 +200,8 @@ class Auth:
         problem = check_password(password, user.body.get("username"), settings)
         if problem:
             raise WeakPassword(problem, field)
-        encoded = hash_password(password, settings["password_iterations"])
+        encoded = hashed if hashed is not None \
+            else hash_password(password, settings["password_iterations"])
         with self.store.transaction():
             if checked is not None:
                 self._unchanged(checked)

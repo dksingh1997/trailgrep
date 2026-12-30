@@ -30,6 +30,13 @@ takes the write lock of the database, so two such requests take turns, between t
 threads of one server process and between the processes that share a data directory.
 The second one decides on what the first one left, never on a copy read before it.
 
+Who the caller is belongs to what is stored. The permission of a route is checked
+before its handler asks for the write lock, so EVERY handler here that writes asks
+again as the first statement inside its transaction (`_still_allowed`, `_caller_now`):
+a caller who was disabled, signed out or stripped of the right while the request waited
+for its turn changes nothing. A handler added here needs the same two lines; the test
+of the route table fails for one that has no row.
+
 A request that is refused inside such a transaction leaves nothing of what it had
 written, and still leaves its audit event (`_deciding`).
 """
@@ -121,7 +128,8 @@ def _caller_now(app: Any, request: Request) -> Any:
     return access
 
 
-def _still_allowed(app: Any, request: Request, permission: str) -> None:
+def _still_allowed(app: Any, request: Request, permission: str,
+                   resource: Any = None) -> None:
     """Ask the caller's right again, as the first statement inside the transaction.
 
     The permission of a route is checked before its handler asks for the write lock.
@@ -129,8 +137,11 @@ def _still_allowed(app: Any, request: Request, permission: str) -> None:
     their session, revokes their key or takes the right away was let in on what was
     stored before. With the write lock held the answer is the one that holds: 401
     when the caller is no longer active, 403 when the right is gone, and nothing is
-    changed. The server writes the audit event of the 403, as it does at the door."""
-    if not _caller_now(app, request).allowed(permission):
+    changed. The server writes the audit event of the 403, as it does at the door.
+
+    resource: for `keys:manage`, the user the key belongs to; everyone may manage
+    their own keys while the workspace allows that (`self_service_keys`)."""
+    if not _caller_now(app, request).allowed(permission, resource):
         raise ApiError.forbidden(
             "You no longer hold the permission %s: it was taken away while this request "
             "waited for its turn." % permission, needs=[permission])
@@ -354,11 +365,16 @@ def create_user(app: Any, request: Request) -> Any:
     if not isinstance(username, str) or not username.strip():
         raise ApiError.bad_request("A user needs a username or an email address.",
                                    field="username")
+    # The password is hashed before the write lock is asked for: the hash is slow on
+    # purpose, and under the lock every sign-in and every change would wait for it.
+    # Who the caller is, what they may give and whether the roles exist is asked
+    # after it, inside the transaction that writes the account.
+    hashed = app.auth.password_hash(body.get("password"))
     with _deciding(app, request):
         _still_allowed(app, request, "users:manage")
         record = app.auth.create_user(
             username.strip(), body.get("password"), roles=body.get("roles") or [],
-            actor=request.principal, email=body.get("email"),
+            actor=request.principal, hashed=hashed, email=body.get("email"),
             display_name=body.get("name") or body.get("display_name"),
             type=body.get("type"))
     shown = _users_shown(app, request, [record])[0]
@@ -378,6 +394,8 @@ def update_user(app: Any, request: Request) -> Any:
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
+    # Hashed before the write lock is asked for, as for a new user (`create_user`).
+    hashed = app.auth.password_hash(body.get("password"))
     with _deciding(app, request):
         _still_allowed(app, request, "users:manage")
         # Read with the write lock held: whether this user is an administrator is asked
@@ -403,7 +421,8 @@ def update_user(app: Any, request: Request) -> Any:
             app.store.patch("users", ident, changes, actor=actor)
         if isinstance(body.get("password"), str):
             keep = actor.session_id if actor.user_id == ident else None
-            app.auth.set_password(ident, body["password"], actor, keep_session=keep)
+            app.auth.set_password(ident, body["password"], actor, keep_session=keep,
+                                  hashed=hashed)
         if body.get("unlock"):
             app.auth.unlock_user(ident, actor)
         if active is False:
@@ -598,10 +617,16 @@ def create_key(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the key a name that says what it is for.",
                                    field="name")
-    key, record = app.auth.keys.create(
-        owner, body["name"].strip(), roles=body.get("roles"),
-        expires_at=body.get("expires_at"), expires_in_days=body.get("expires_in_days"),
-        actor=request.principal, allowed_cidrs=body.get("allowed_cidrs"))
+    # A key outlives the session it was made from. So the caller is asked again with
+    # the write lock held, and the key is made on what is stored at that moment
+    # (`ApiKeys.create`): a session that was ended while this request waited, or an
+    # account that was disabled, leaves no key behind.
+    with _deciding(app, request):
+        _still_allowed(app, request, "keys:manage", owner)
+        key, record = app.auth.keys.create(
+            owner, body["name"].strip(), roles=body.get("roles"),
+            expires_at=body.get("expires_at"), expires_in_days=body.get("expires_in_days"),
+            actor=request.principal, allowed_cidrs=body.get("allowed_cidrs"))
     shown = _key_shown(app, record, _names(app))
     shown["key"] = key  # shown once, here; only its hash is stored
     return Response.created(shown)
@@ -708,11 +733,13 @@ def create_service_account_key(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the key a name that says what it is for.",
                                    field="name")
-    key, record = app.auth.service_accounts.create_key(
-        request.params["id"], body["name"].strip(), request.principal,
-        roles=body.get("roles"), expires_at=body.get("expires_at"),
-        expires_in_days=body.get("expires_in_days"),
-        allowed_cidrs=body.get("allowed_cidrs"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "keys:manage")
+        key, record = app.auth.service_accounts.create_key(
+            request.params["id"], body["name"].strip(), request.principal,
+            roles=body.get("roles"), expires_at=body.get("expires_at"),
+            expires_in_days=body.get("expires_in_days"),
+            allowed_cidrs=body.get("allowed_cidrs"))
     shown = _key_shown(app, record, _names(app))
     shown["key"] = key  # shown once, here; only its hash is stored
     return Response.created(shown)
@@ -799,14 +826,18 @@ def put_setting(app: Any, request: Request) -> Any:
     check = SETTING_CHECKS.get(request.params["name"])
     if check is not None:
         check(body["value"])
-    return _setting_view(app.store.set_setting(request.params["name"], body["value"],
-                                               request.principal,
-                                               version=body.get("version")))
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.set_setting(request.params["name"], body["value"],
+                                       request.principal, version=body.get("version"))
+    return _setting_view(record)
 
 
 def delete_setting(app: Any, request: Request) -> Any:
     name = request.params["name"]
-    app.store.delete("settings", name, actor=request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        app.store.delete("settings", name, actor=request.principal)
     return _deleted(name)
 
 
@@ -827,21 +858,27 @@ def _sso_body(body: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def create_sso(app: Any, request: Request) -> Any:
-    record = app.store.create("sso_connections", _sso_body(request.json_object()),
-                              actor=request.principal)
+    body = _sso_body(request.json_object())
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.create("sso_connections", body, actor=request.principal)
     return Response.created(record_view(record), "/v1/sso-connections/%s" % record.id)
 
 
 def update_sso(app: Any, request: Request) -> Any:
     body = request.json_object()
-    record = app.store.update("sso_connections", request.params["id"], _sso_body(body),
-                              body.get("version"), request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.update("sso_connections", request.params["id"],
+                                  _sso_body(body), body.get("version"), request.principal)
     return record_view(record)
 
 
 def delete_sso(app: Any, request: Request) -> Any:
     ident = request.params["id"]
-    app.store.delete("sso_connections", ident, actor=request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        app.store.delete("sso_connections", ident, actor=request.principal)
     return _deleted(ident)
 
 
@@ -856,8 +893,10 @@ def create_scim_token(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the token a name, for example the identity "
                                    "provider it is for.", field="name")
-    token, record = Scim(app.auth).create_token(body["name"].strip(), request.principal,
-                                                body.get("expires_in_days"))
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        token, record = Scim(app.auth).create_token(
+            body["name"].strip(), request.principal, body.get("expires_in_days"))
     shown = record_view(record)
     shown["token"] = token  # shown once, here; only its hash is stored
     shown["base_url"] = app.config["public_url"].rstrip("/") + "/scim/v2"
@@ -867,8 +906,10 @@ def create_scim_token(app: Any, request: Request) -> Any:
 def revoke_scim_token(app: Any, request: Request) -> Any:
     from trailgrep.auth.scim import Scim
     ident = request.params["id"]
-    if not Scim(app.auth).revoke_token(ident, request.principal):
-        raise ApiError.not_found("SCIM token")
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        if not Scim(app.auth).revoke_token(ident, request.principal):
+            raise ApiError.not_found("SCIM token")
     return _deleted(ident)
 
 
@@ -888,12 +929,17 @@ def list_sessions(app: Any, request: Request) -> Any:
 
 
 def revoke_session(app: Any, request: Request) -> Any:
-    record = app.store.get("sessions", request.params["id"])
-    if record.body.get("user_id") != request.principal.user_id \
-            and not request.access.allowed("users:manage"):
-        raise ApiError.forbidden("Your role does not allow ending other people's sessions.",
-                                 needs=["users:manage"])
-    app.auth.sessions.revoke(record.id, request.principal)
+    with app.store.transaction():
+        # The caller is asked as it is stored now, with the write lock held: a session
+        # that was ended while this request waited ends no other session.
+        access = _caller_now(app, request)
+        record = app.store.get("sessions", request.params["id"])
+        if record.body.get("user_id") != request.principal.user_id \
+                and not access.allowed("users:manage"):
+            raise ApiError.forbidden(
+                "Your role does not allow ending other people's sessions.",
+                needs=["users:manage"])
+        app.auth.sessions.revoke(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -914,10 +960,13 @@ def revoke_user_sessions(app: Any, request: Request) -> Any:
     """End every session of a user: they are signed out everywhere at once. The session
     making this request is kept when it is the caller's own. API keys are not touched;
     revoke those one by one, or disable the user."""
-    user = app.store.get("users", request.params["id"])
-    keep = request.principal.session_id if user.id == request.principal.user_id else None
-    ended = app.auth.sessions.revoke_all(user.id, request.principal,
-                                         "revoked by an administrator", keep=keep)
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        user = app.store.get("users", request.params["id"])
+        keep = request.principal.session_id if user.id == request.principal.user_id \
+            else None
+        ended = app.auth.sessions.revoke_all(user.id, request.principal,
+                                             "revoked by an administrator", keep=keep)
     return {"revoked": ended, "user_id": user.id}
 
 
@@ -932,8 +981,12 @@ def reset_user_mfa(app: Any, request: Request) -> Any:
     if reason is not None and (not isinstance(reason, str) or len(reason) > 500):
         raise ApiError.bad_request("reason must be text of at most 500 characters.",
                                    field="reason")
-    user = app.store.get("users", request.params["id"])
-    removed = app.auth.mfa_reset(user.id, request.principal, reason)
+    # One transaction: the caller is asked again, and what the user holds is compared
+    # with what the caller holds (`Auth.mfa_reset`), with the write lock held.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        user = app.store.get("users", request.params["id"])
+        removed = app.auth.mfa_reset(user.id, request.principal, reason)
     return {"reset": bool(removed), "user_id": user.id, "mfa": app.auth.mfa.status(user.id)}
 
 

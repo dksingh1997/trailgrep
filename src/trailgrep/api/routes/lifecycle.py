@@ -129,7 +129,8 @@ def delete_events(app: Any, request: Any) -> Any:
 def get_budget(app: Any, request: Any) -> Any:
     """The ingest budget, GB ingested this month to date, the projection for the whole
     month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or
-    `exceeded`."""
+    `exceeded`. `version` is the version of the stored budget, to send back with `PUT`:
+    0 while no budget was ever saved."""
     return lifecycle(app).budget.view()
 
 
@@ -139,5 +140,10 @@ def put_budget(app: Any, request: Any) -> Any:
     announced once a month each (default 0.8 and 1.0). `on_exceed`: `notify`, or `pause`
     to pause every connection when the budget is reached. `budget_sink_id`: the alert
     destination that is told. `connection_caps`: `[{"connection_id", "daily_gb"}]`,
-    each pausing one connection for the rest of the UTC day."""
+    each pausing one connection for the rest of the UTC day.
+
+    Because the whole budget is replaced, send `version` as well (the one `GET` gave, 0
+    while no budget was ever saved): the budget is then replaced only while it is still
+    at that version, and otherwise the answer is 409 `version_conflict` and nothing is
+    stored. Without `version` the budget replaces whatever is there."""
     return lifecycle(app).budget.put(request, request.json_object())

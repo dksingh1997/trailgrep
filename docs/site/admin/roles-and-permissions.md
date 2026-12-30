@@ -525,11 +525,17 @@ between the server processes that share a data directory.
 | `DELETE /v1/roles/{id}` and a sign-in through a single sign-on connection that maps to that role | Either the sign-in gives the role and the deletion answers 409 `role_in_use`, or the role is deleted and the sign-in goes on without it |
 | `DELETE /v1/roles/{id}` and a change that makes a role mapping name that role (a single sign-on connection, the setting `scim`) or a SCIM request that gives a user a value for it | Either the mapping or the value is stored and the deletion answers 409 `role_in_use`, or the role is deleted first. Then the mapping or the value names a role that does not exist, which gives nothing |
 | A request that changes several things of one user, and one of them is refused | Nothing of the request is made. A refusal by the grant ceiling is in the audit log with what was asked and why |
-| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key to change a user, a role, a key or a service account is already on its way | The request on its way is answered 401 and changes nothing: nobody turns their own account on again. Each of these requests asks again who its caller is when its turn comes |
-| An administrator takes away the role that lets a person manage users, and a request of that person to change a user, a role or a service account is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
+| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key is already on its way to change a user, a role, an API key, a service account, a setting, a single sign-on connection or a SCIM token, to end a session or to reset someone's second sign-in step | The request on its way is answered 401 and changes nothing: nobody turns their own account on again, and a session that was ended leaves no API key behind. Every request of the administration API that changes something asks again who its caller is when its turn comes |
+| An administrator takes away the role that gave a person or a service account the permission for such a request (`users:manage`, `keys:manage`, `settings:write`), and the request is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
+| A request for an API key (`POST /v1/api-keys`, `POST /v1/service-accounts/{id}/keys`) and a change of what the key depends on: the roles of its owner, a role that is deleted, what its maker may hand out, or `self_service_keys`, `keys_for_other_people`, `require_mfa` and `api_key_max_days` in the setting `auth` | The key is made on what is stored at the moment it is written. If the change comes first, the key follows it: it is refused, or it carries only the roles its owner holds then and lives no longer than is allowed then. If the key comes first, the change finds it |
 
 A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
 send it again.
+
+A new password is hashed before its request takes its turn. Hashing is slow on
+purpose, and a request that creates a user or sets a password does not make sign-ins
+and other changes wait for it. What the request is allowed to do is still decided when
+its turn comes, on what is stored then.
 
 The only administrator cannot be deleted, turned off or stripped of the `admin` role
 through `/v1/service-accounts/{id}` either: an install whose owner has only the admin

@@ -26,15 +26,15 @@ An administrator (`*` on every index, no filter, no mask) passes every check.
 
 A refusal is written to the audit log with what was asked and why, before the error is
 raised. A request that reads, decides and writes in one store transaction would take
-that event back with everything else it wrote, so it runs in `ceiling.deciding()`
-instead of a plain transaction: the refusal undoes what the request wrote and stays in
-the log.
+that event back with everything else it wrote, so it runs in `deciding(store)` (or
+`ceiling.deciding()`, which is the same) instead of a plain transaction: the refusal
+undoes what the request wrote and stays in the log.
 """
 
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
-from .errors import GrantExceedsOwn
+from .errors import Forbidden, GrantExceedsOwn
 from .globs import index_pattern_covers
 from .permissions import expand
 from .rbac import API_KEY, USER, Principal
@@ -63,6 +63,40 @@ def _outside(role: Mapping[str, Any], narrow: Any, held: Sequence[Grant]) -> Opt
             return ("some fields of the indexes %s are masked for you, and this would "
                     "show them" % pattern)
     return None
+
+
+@contextmanager
+def deciding(store: Any) -> Iterator[None]:
+    """One store transaction for a block that reads, decides and writes, and that may
+    refuse part of the way with an audit event of the refusal.
+
+    A refusal has to undo everything the block wrote and has to stay in the audit
+    log. A plain `store.transaction()` cannot do both: it takes the event of the
+    refusal back with the rest. Here the block runs in a transaction of its own
+    inside the one that holds the write lock. A refusal undoes the inner one; its
+    event is written again into the outer one, which is committed; then the
+    refusal is raised to the caller. So the event is there exactly once, in the
+    same commit that ends the turn of the request, and nothing else is.
+
+    The refusals that are kept are the ones that carry their event: a `Forbidden`
+    with `audit = (actor, target, detail)`, as the ceiling raises it
+    (`GrantCeiling.check`) and as the making of an API key does. Every other error
+    undoes everything, as it does in `store.transaction()`. This may be used inside
+    another `deciding`; inside a plain transaction the event lasts only if that
+    transaction is committed."""
+    refused = None  # type: Optional[Forbidden]
+    with store.transaction():
+        try:
+            with store.transaction():
+                yield
+        except Forbidden as err:
+            event = getattr(err, "audit", None)
+            if event is None:
+                raise
+            refused = err
+            store.record_audit(event[0], "access.denied", event[1], "denied", event[2])
+    if refused is not None:
+        raise refused
 
 
 class GrantCeiling:
@@ -122,33 +156,11 @@ class GrantCeiling:
 
     @contextmanager
     def deciding(self) -> Iterator[None]:
-        """One store transaction for a block that reads, decides and writes, and that
-        the ceiling may refuse part of the way.
-
-        A refusal has to undo everything the block wrote and has to stay in the audit
-        log. A plain `store.transaction()` cannot do both: it takes the event of the
-        refusal back with the rest. Here the block runs in a transaction of its own
-        inside the one that holds the write lock. A refusal undoes the inner one; its
-        event is written again into the outer one, which is committed; then the
-        refusal is raised to the caller. So the event is there exactly once, in the
-        same commit that ends the turn of the request, and nothing else is.
-
-        Every other error undoes everything, as it does in `store.transaction()`. This
-        may be used inside another `deciding()`; inside a plain transaction the event
-        lasts only if that transaction is committed."""
-        refused = None  # type: Optional[GrantExceedsOwn]
-        with self.store.transaction():
-            try:
-                with self.store.transaction():
-                    yield
-            except GrantExceedsOwn as err:
-                refused = err
-                event = getattr(err, "audit", None)
-                if event is not None:
-                    self.store.record_audit(event[0], "access.denied", event[1], "denied",
-                                            event[2])
-        if refused is not None:
-            raise refused
+        """`deciding(store)` on the store of this ceiling: one transaction for a block
+        that reads, decides and writes, in which a refusal undoes what the block wrote
+        and keeps its audit event."""
+        with deciding(self.store):
+            yield
 
     def check_role_change(self, actor: Any, old: Any, new: Mapping[str, Any], what: str,
                           target: Any = None) -> None:
@@ -184,4 +196,4 @@ class GrantCeiling:
                               {"kind": "users", "id": user.id})
 
 
-__all__ = ["GrantCeiling"]
+__all__ = ["GrantCeiling", "deciding"]

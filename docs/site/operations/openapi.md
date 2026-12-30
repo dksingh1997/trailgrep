@@ -34,7 +34,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 
 ## Summaries by source
 
-151 of the 338 handlers have a docstring of their own. The other 187 fall back to a line written elsewhere, and 47 of those have no written line at all, so their summary is worked out from the method and the path.
+152 of the 338 handlers have a docstring of their own. The other 186 fall back to a line written elsewhere, and 47 of those have no written line at all, so their summary is worked out from the method and the path.
 
 | Group | Endpoints | Handler docstring | Table in docgen | Module docstring | Worked out from the path |
 |---|---|---|---|---|---|
@@ -52,7 +52,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 | [Dashboards](../api/reference/dashboards.md) | 15 | 3 | 0 | 11 | 1 |
 | [Scheduled reports](../api/reference/reports.md) | 12 | 1 | 7 | 4 | 0 |
 | [Compliance packs](../api/reference/compliance.md) | 5 | 1 | 0 | 4 | 0 |
-| [Response playbooks](../api/reference/playbooks.md) | 18 | 10 | 0 | 8 | 0 |
+| [Response playbooks](../api/reference/playbooks.md) | 18 | 11 | 0 | 7 | 0 |
 | [Health](../api/reference/health.md) | 8 | 0 | 0 | 8 | 0 |
 | [Usage](../api/reference/sysindex.md) | 3 | 3 | 0 | 0 | 0 |
 | [Administration](../api/reference/admin.md) | 40 | 15 | 13 | 0 | 12 |
@@ -63,7 +63,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 338 opera
 | [Demo data](../api/reference/demo.md) | 3 | 0 | 2 | 1 | 0 |
 | [intake](../api/reference/intake.md) | 18 | 18 | 0 | 0 | 0 |
 | [lifecycle](../api/reference/lifecycle.md) | 6 | 6 | 0 | 0 | 0 |
-| Total | 338 | 151 | 62 | 78 | 47 |
+| Total | 338 | 152 | 62 | 77 | 47 |
 
 ## Endpoints without a written summary
 
