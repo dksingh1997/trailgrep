@@ -886,6 +886,14 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
             if result["stopped"] and not failure:
                 failure.append(RuntimeError(result["stopped"]))
 
+        def written_down(records: List[Any]) -> None:
+            """The positions a worker process would resume from, saved before its
+            engine publishes: with them the next backfill asks the engine what became
+            of the request, and does not send its events again."""
+            # `checkpoint`, not `put`: the worker is still reading these objects, and
+            # a `put` would let go of them for a live run to read at the same time.
+            files.checkpoint(records)
+
         held: List[Any] = []   # one small object, sent last and waited for
 
         def tasks() -> Any:
@@ -917,8 +925,8 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
 
         with parallel.Crew(svc, rule, plan, store, settings, hook, workers,
                            relay_since=svc.now() - RELAY_SECONDS,
-                           max_rejects=rejected.PER_OBJECT if keeper is not None else 0
-                           ) as crew:
+                           max_rejects=rejected.PER_OBJECT if keeper is not None else 0,
+                           checkpoint=written_down) as crew:
             with lock:
                 progress.update(objects_total=total, bytes_total=stored, phase="reading",
                                 workers=crew.workers, mode=crew.mode)
