@@ -24,10 +24,13 @@ written to it has been through the connection's masks before it gets here.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
+
+from trailgrep.sqlitefile import wal_mode
 
 HOUR = 3600
 #: Hours of history kept per connection: four weeks, so weekly cycles can be learned.
@@ -67,7 +70,11 @@ def window_of(when: float) -> int:
 
 
 class RuntimeState(object):
-    """Runtime state of connections and backfills. Safe to share between threads.
+    """Runtime state of connections and backfills. Safe to share between threads, and
+    between the processes that open the same file: a server that only answers requests
+    beside the one that runs the connections, a standby. A change that reads before it
+    writes is one transaction of the database (`_writing`), and opening the file while
+    another process opens it is not an error (`_add_columns`).
 
     path: a SQLite file, or `:memory:`.
     """
@@ -75,10 +82,11 @@ class RuntimeState(object):
     def __init__(self, path: str = ":memory:"):
         self.path = path
         self._lock = threading.RLock()
+        self._depth = 0   # 1 and more while this object has a transaction open
         self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
                                    check_same_thread=False)
         if path != ":memory:":
-            self._db.execute("PRAGMA journal_mode=WAL")
+            wal_mode(self._db)
             self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("CREATE TABLE IF NOT EXISTS connection_state ("
                          "id TEXT PRIMARY KEY, body TEXT NOT NULL)")
@@ -89,12 +97,13 @@ class RuntimeState(object):
             "arrivals INTEGER NOT NULL DEFAULT 0, bad_records INTEGER NOT NULL DEFAULT 0, "
             "api_errors INTEGER NOT NULL DEFAULT 0, throttled INTEGER NOT NULL DEFAULT 0, "
             "files INTEGER NOT NULL DEFAULT 0, lags TEXT NOT NULL DEFAULT '[]', "
-            "PRIMARY KEY (id, hour))")
-        have = set(row[1] for row in self._db.execute("PRAGMA table_info(connection_hours)"))
-        for name in _QUALITY_COUNTERS:
-            if name not in have:
-                self._db.execute("ALTER TABLE connection_hours ADD COLUMN %s "
-                                 "INTEGER NOT NULL DEFAULT 0" % (name,))
+            + "".join("%s INTEGER NOT NULL DEFAULT 0, " % (name,)
+                      for name in _QUALITY_COUNTERS)
+            + "PRIMARY KEY (id, hour))")
+        # A new file has the columns from the start. Only a file of an earlier release
+        # is changed, and another process may be changing it at this very moment.
+        self._add_columns("connection_hours", _QUALITY_COUNTERS,
+                          "INTEGER NOT NULL DEFAULT 0")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS connection_delays ("
             "id TEXT NOT NULL, win INTEGER NOT NULL, events INTEGER NOT NULL DEFAULT 0, "
@@ -125,6 +134,56 @@ class RuntimeState(object):
         with self._lock:
             self._db.close()
 
+    def _columns(self, table: str) -> List[str]:
+        return [row[1] for row in self._db.execute("PRAGMA table_info(%s)" % (table,))]
+
+    def _add_columns(self, table: str, names: Any, kind: str) -> None:
+        """Add the columns a table of an earlier release does not have yet.
+
+        Two processes that start together on one data directory both find a column
+        missing and both add it. The one that comes second is refused ("duplicate
+        column name"), and that is not a failure: it looks again, and only a column
+        that is still not there stops the start."""
+        have = set(self._columns(table))
+        for name in names:
+            if name in have:
+                continue
+            try:
+                self._db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, kind))
+            except sqlite3.OperationalError:
+                if name not in self._columns(table):
+                    raise
+
+    @contextlib.contextmanager
+    def _writing(self) -> Iterator[None]:
+        """One change that reads before it writes, as one transaction.
+
+        The lock of this object keeps the threads of one process apart, and no more
+        than that. `BEGIN IMMEDIATE` takes the write lock of the database before
+        anything is read, so a second process that changes the same row waits (for as
+        long as the connection's timeout) and then reads what this one wrote, instead
+        of writing back what it read before. A change made inside a change joins the
+        transaction that is open."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            self._depth = 1
+            try:
+                yield
+                self._db.execute("COMMIT")
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
+            finally:
+                self._depth = 0
+
     # -- one JSON object per connection ------------------------------------------------
 
     def _read(self, table: str, ident: str) -> Dict[str, Any]:
@@ -142,8 +201,10 @@ class RuntimeState(object):
             return self._read("connection_state", connection_id)
 
     def update(self, connection_id: str, **changes: Any) -> Dict[str, Any]:
-        """Set fields (None removes one) and return the new state."""
-        with self._lock:
+        """Set fields (None removes one) and return the new state. Only the fields
+        that are named change: what another thread or process wrote to the others in
+        the meantime stays."""
+        with self._writing():
             body = self._read("connection_state", connection_id)
             for name, value in changes.items():
                 if value is None:
@@ -155,8 +216,9 @@ class RuntimeState(object):
 
     def mutate(self, connection_id: str,
                change: Callable[[Dict[str, Any]], Any]) -> Dict[str, Any]:
-        """Read, change in place and write one connection's state atomically."""
-        with self._lock:
+        """Read, change in place and write one connection's state atomically, also
+        against the other processes that have the file open. `change` is called once."""
+        with self._writing():
             body = self._read("connection_state", connection_id)
             change(body)
             self._write("connection_state", connection_id, body)
@@ -366,7 +428,7 @@ class RuntimeState(object):
             if name not in _COUNTERS and name not in _QUALITY_COUNTERS:
                 raise ValueError("unknown hourly counter %r" % (name,))
         hour = hour_of(when)
-        with self._lock:
+        with self._writing():
             row = self._db.execute(
                 "SELECT lags FROM connection_hours WHERE id = ? AND hour = ?",
                 (connection_id, hour)).fetchone()
@@ -433,7 +495,7 @@ class RuntimeState(object):
         if not values:
             return
         window = window_of(when)
-        with self._lock:
+        with self._writing():
             row = self._db.execute(
                 "SELECT events, samples FROM connection_delays WHERE id = ? AND win = ?",
                 (connection_id, window)).fetchone()
@@ -465,7 +527,10 @@ class RuntimeState(object):
             return self._read("backfill_progress", backfill_id)
 
     def update_backfill(self, backfill_id: str, **changes: Any) -> Dict[str, Any]:
-        with self._lock:
+        """Set fields of a backfill's progress and return it. One transaction, like
+        `update`: a cancel that a request writes is not undone by the progress the
+        backfill writes at the same moment in another process."""
+        with self._writing():
             body = self._read("backfill_progress", backfill_id)
             body.update(changes)
             self._write("backfill_progress", backfill_id, body)

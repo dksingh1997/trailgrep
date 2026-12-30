@@ -418,7 +418,7 @@ reports:
 | `lookups` | Lookup table definitions: columns, key and description. Never the rows |
 | `sinks` | Alert destinations, with their routing: severity, tags and rules |
 | `storage_accounts` | The cloud accounts that connections read from |
-| `connections` | Connections, with the index rules and collect rules that belong to them |
+| `connections` | Connections, with the index rules and collect rules that belong to them, whether the text of rejected records is kept (`keep_rejects`) and whether the connection is paused (`state`: `active` or `paused`). Both are always written, so `config diff` reports a connection that was paused, resumed or switched at the server. `apply` creates a paused connection paused: it never collects on the new server |
 | `index_rules`, `collect_rules` | The rules that do not belong to a connection |
 | `saved_queries` | Saved queries |
 | `dashboards` | Dashboards with their panels and variables |
@@ -586,7 +586,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 5, Trailgrep 0.1.0.
+Store schema version 6, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 
@@ -606,7 +606,7 @@ trailgrep restore --check trailgrep-backup.tar.gz
 ```
 
 ```text
-The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 5.
+The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 6.
   connections.db                  57.3 KB  sha256 7d052c74ed41c614
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
@@ -647,11 +647,15 @@ index from the bucket. Run the deep check outside a timed benchmark.
 trailgrep engine verify --index main --deep --json
 ```
 
-The command returns status 1 if an index fails validation, any receipt is
-unresolved or there are no indexes to check. It reports segment bytes, which
-exclude obsolete objects, sidecars and checkpoints. The check does not alter
-the data. Compare against an independent source manifest to detect a missing
-source file that was never indexed.
+The command returns status 1 if an index fails validation or any receipt is
+unresolved. Without `--index` it also returns status 1 when segments are stored
+under the name of an index that has no settings (`index.json`): no index is listed
+for them and nothing reads them, which is what a copy that came without the
+settings looks like. The row of such an index says `SettingsMissing`. An engine
+that holds nothing verifies with status 0 and prints `No indexes to verify.` The
+command reports segment bytes, which exclude obsolete objects, sidecars and
+checkpoints. The check does not alter the data. Compare against an independent
+source manifest to detect a missing source file that was never indexed.
 
 ## trailgrep engine show
 
@@ -836,10 +840,15 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
 That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice.
+that never completed in the index twice. A segment of new events whose receipt is a
+reservation or the proof of a cancellation is left out. One with no receipt at all
+is kept in the index, because the lost record may have named it: the line under the
+table counts those, and `"assumed"` in the JSON form lists each with its events and
+bytes.
 
 The column `WITHOUT RECEIPT` counts segments of new events that are stored without a
 receipt. They are not part of the index: their writer was stopped before it was

@@ -14,7 +14,7 @@ import { formatBytes, plural } from "../../lib/format.js";
 import { button, checkbox, errorPanel, input, notice, select, textarea, toast } from "../../components/index.js";
 import { errInfo, loadFailure, noAccess, pageHead, saveFile, section, stateSlot } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { DELIVERIES, FORMATS, PERIODS, SECTION_KINDS, WEEKDAYS, draftFromReport, draftProblems, isOwner, monthDays, reportBody, sectionDraft } from "./model.js";
+import { DELIVERIES, FORMATS, PERIODS, SECTION_KINDS, WEEKDAYS, draftFromReport, draftProblems, isOwner, monthDays, reportBody, runShortfall, sectionDraft } from "./model.js";
 
 const WORD = (text) => text[0].toUpperCase() + text.slice(1);
 const SOURCES = [
@@ -196,8 +196,14 @@ export function render(ctx) {
       const out = await ctx.api.previewReport(reportBody(draft));
       const files = out.files || [];
       const period = out.period ? "It covers " + out.period.start + " to " + out.period.end + "." : "";
+      // The preview answers with what a run would say: a result that does not cover
+      // every matching event, and rows that were left out. Neither is an all-clear.
+      const short = runShortfall(out);
+      const incomplete = Array.isArray(out.incomplete) ? out.incomplete.length : 0;
+      const failed = out.error ? "The preview failed: " + out.error + (incomplete > 1 ? " " + short.text : "") + (incomplete ? " A report with such a result fails when it runs and is not sent." : "") : "";
+      const ran = "The preview ran with your access to data and was not saved. " + period + (out.errors ? " " + plural(out.errors, "section", "sections") + " failed; the file says which." : "") + (short.text ? " " + ((out.cut || []).length ? "Not every row is in it: " : "") + short.text : "");
       previewSlot.replaceChildren(
-        notice(out.error ? "The preview failed: " + out.error : "The preview ran with your access to data and was not saved. " + period + (out.errors ? " " + plural(out.errors, "section", "sections") + " failed; the file says which." : ""), { tone: out.error || out.errors ? "warn" : "ok" }),
+        notice(failed || ran, { tone: out.error || out.errors || short.marks.length ? "warn" : "ok" }),
         h("div", { class: "reports-files" }, files.map((file) => button({ label: file.name, icon: "download", size: "sm", title: "Download " + file.name + " (" + formatBytes(file.bytes) + ")", onClick: () => saveFile(file.name, file.text || "", file.content_type) }))),
       );
     } catch (err) {

@@ -42,7 +42,6 @@ the other change.
 
 import errno
 import hashlib
-import json
 import os
 import threading
 import time
@@ -51,8 +50,8 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, to_rfc3339
 from trailgrep.enrich.mmdb import MmdbError, MmdbReader
-from trailgrep.enrich.tables import (LookupTableError, LookupTableStore, MmdbTable, RowTable,
-                                  read_csv, read_jsonl)
+from trailgrep.enrich.tables import (ANY, LookupTableChanged, LookupTableError,
+                                  LookupTableStore, MmdbTable, RowTable, read_csv, read_jsonl)
 from trailgrep.store import NotFoundError, VersionConflictError
 from trailgrep.store.records import actor_dict
 
@@ -381,15 +380,16 @@ class LookupService(object):
             cached = self.cache.get((name, info.version))
             if cached is not None:
                 return cached, info.version
-            path = files.path(name)
-            if info.kind == "mmdb":
-                table = MmdbTable(info, MmdbReader.open(path))  # type: Any
-                weight = 1024 * 1024
-            else:
-                with open(path, "rb") as source:
+            # The metadata and the file of one version, whatever replaces the table now.
+            info, source = files.open(name)
+            with source:
+                if info.kind == "mmdb":
+                    table = MmdbTable(info, MmdbReader(source.read()))  # type: Any
+                    weight = 1024 * 1024
+                else:
                     _, rows = (read_csv if info.kind == "csv" else read_jsonl)(source, name)
-                table = RowTable(info, rows)
-                weight = estimate_memory(info.size, len(rows), len(info.columns))
+                    table = RowTable(info, rows)
+                    weight = estimate_memory(info.size, len(rows), len(info.columns))
         except (LookupTableError, MmdbError, OSError) as err:
             raise LookupsError(500, "lookup_table_unreadable",
                                "The lookup table %s cannot be read: %s. Upload it again."
@@ -463,11 +463,18 @@ class LookupService(object):
         return self._public(saved)
 
     def _write(self, name: str, payload: Any, kind: str, key_column: Optional[str],
-               key_type: Optional[str], description: Optional[str]) -> Any:
+               key_type: Optional[str], description: Optional[str],
+               replaces: Any = ANY) -> Any:
+        """Write the table's file. `replaces`: the version of the file the payload was
+        made from, for a change that read the file; left out, whatever is there."""
         try:
             return self._files().put(name, payload, kind=kind, key_column=key_column,
                                      key_type=key_type, description=description,
-                                     now=self.now())
+                                     now=self.now(), replaces=replaces)
+        except LookupTableChanged:
+            # A writer of the file layer, which takes no gate (a threat feed), replaced
+            # the file after it was read here. What it put is not written over.
+            raise changed(name)
         except LookupTableError as err:
             raise formats.plain(err, name)
 
@@ -518,24 +525,17 @@ class LookupService(object):
     def _sync_file_meta(self, name: str, body: Mapping) -> None:
         """Keep the key column, key type and description in the table's `meta.json` equal
         to the metadata record, so ingest-time enrichment uses the same defaults."""
-        if self.root is None:
+        if self.files is None:
             return
-        path = os.path.join(self.root, name, "meta.json")
+        # Through the file layer, which lets one writer at a time at the metadata: read
+        # and written here, beside a writer of the file layer (a threat feed, another
+        # process), it could bring back the metadata of a table that is gone.
         try:
-            with open(path, encoding="utf-8") as source:
-                meta = json.load(source)
-        except (OSError, ValueError):
-            return
-        wanted = {key: body.get(key) for key in ("key_column", "key_type", "description")}
-        if all(meta.get(key) == value for key, value in wanted.items()):
-            return
-        meta.update(wanted)
-        temp = "%s-%d-%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
-        with open(temp, "w", encoding="utf-8") as out:
-            json.dump(meta, out, indent=1, sort_keys=True)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp, path)
+            self.files.update(name, **{key: body.get(key) for key in (
+                "key_column", "key_type", "description")})
+        except LookupTableError as err:
+            if self.files.exists(name):
+                raise formats.plain(err, name)
 
     def _update(self, name: str, record: Any, changes: Mapping, actor: Any) -> Dict[str, Any]:
         """Change options without touching the content. The gate of the table is held,
@@ -625,7 +625,8 @@ class LookupService(object):
                 raise LookupsError.invalid("There are no rows to add. Send at least one row "
                                            "with a value.", field="body")
             try:
-                with open(files.path(name), "rb") as source:
+                found, source = files.open(name)
+                with source:
                     existing = source.read()
             except (LookupTableError, OSError) as err:
                 raise LookupsError(500, "lookup_table_unreadable",
@@ -635,7 +636,7 @@ class LookupService(object):
                                        columns, rows)
             formats.check_size(len(payload), self.max_bytes)
             info = self._write(name, payload, old["format"], old.get("key_column"),
-                               old.get("key_type"), None)
+                               old.get("key_type"), None, replaces=found.version)
             saved = self._save(name, record, self._body(
                 name, info, hashlib.sha256(payload).hexdigest(), old, actor, None, _KEEP), actor)
             saved["appended"] = len(rows)

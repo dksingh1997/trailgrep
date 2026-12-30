@@ -980,6 +980,8 @@ class Evaluator(object):
         there. What was found is recorded either way."""
         plan = self.plans[rule.id]
         self._unread = None
+        if rule.is_new_value:
+            self.seen.settle(rule)      # what the window before this one found new stays
         try:
             if rule.is_correlation:
                 mode, outcomes = "correlation", self._correlation(rule, slot)
@@ -993,6 +995,10 @@ class Evaluator(object):
         except Exception as err:  # noqa: BLE001 - one failing rule must not stop the others
             self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                     "time": iso(now)}
+            if rule.is_new_value:
+                # Nothing of this window was recorded: what it found new is new again
+                # when the window is evaluated again.
+                self.seen.take_back(rule)
             return []
         unread = self._unread
         self.errors.pop(rule.id, None)
@@ -1003,6 +1009,9 @@ class Evaluator(object):
             except Exception as err:  # noqa: BLE001 - a store that refuses one record
                 self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                         "time": iso(now)}
+                if rule.is_new_value:
+                    # A value counts as seen once its detection is recorded, not before.
+                    self.seen.take_back(rule, outcome.key)
                 continue
             if detection is not None:
                 out.append(detection)
