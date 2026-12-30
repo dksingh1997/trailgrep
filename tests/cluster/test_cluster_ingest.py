@@ -1274,7 +1274,18 @@ def test_a_pressured_writer_yields_without_holding_a_part(tmp_path, monkeypatch,
             pressured.setattr(telemetry, "pressure", lambda: True)
         else:
             pressured.setenv(writerlimits.MIN_FREE, str(1 << 50))
-        report = Claimer(settings, threading.Event()).run()
+        # In a thread that is joined with a limit: a writer that never gives up is a
+        # test that fails, and not one that hangs.
+        stop, reports = threading.Event(), []
+        writer = threading.Thread(
+            target=lambda: reports.append(Claimer(settings, stop).run()), daemon=True)
+        writer.start()
+        writer.join(10)
+        gave_up = not writer.is_alive()
+        stop.set()
+        writer.join(10)
+        assert gave_up, "a pressured once-writer did not give up"
+        report, = reports
         assert report["events"] == 0 and not report["ok"]
         assert job_status(settings)["held"] == 0
     report = Claimer(settings, threading.Event()).run()
