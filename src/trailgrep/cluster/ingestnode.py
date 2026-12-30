@@ -1703,14 +1703,20 @@ class Claimer(object):
                 busy = True
                 continue
             self.monitor.acquired()
+            outcome = None
             try:
-                return self._work(number, parts[number], lease, report)
+                outcome = self._work(number, parts[number], lease, report)
+                return outcome
             finally:
                 try:
                     lease.release()
                 except Exception:  # noqa: BLE001 - it runs out by itself
                     self.monitor.inc("lease_failures_total")
-                self.monitor.released()
+                # A pass that failed with the lease held, or that an error ended,
+                # settled nothing: the receipts it found pending stay counted until
+                # a pass settles them or finds the part in other hands.
+                self.monitor.released(unsettled=outcome in (None, _FAILED))
+        self.monitor.settled()
         return _BUSY if busy else _IDLE
 
     # -- working ---------------------------------------------------------------------

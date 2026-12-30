@@ -118,9 +118,20 @@ class Progress:
         self.set("since", shared_time())
         self.touch()
 
-    def released(self) -> None:
+    def released(self, unsettled: bool = False) -> None:
+        """The part is given back. After a pass that failed with the lease held
+        (`unsettled`), the receipts it left pending stay on their gauge: the
+        publication is as unsettled as it was, and a gauge that fell to zero between
+        two tries would keep the alert on a stalled publication from ever holding.
+        The next pass counts them again, or `settled` takes them off."""
         for field in _GAUGES + ("since", "oldest_pending"):
-            self.set(field, 0)
+            if not (unsettled and field == "pending_receipts"):
+                self.set(field, 0)
+
+    def settled(self) -> None:
+        """A pass took no part: what an earlier pass left pending is in the hands of
+        another holder, who counts it, or it is done."""
+        self.set("pending_receipts", 0)
 
     def batch(self, start: float, committed: Optional[int]) -> None:
         elapsed = max(0.0, time.monotonic() - start)
