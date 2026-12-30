@@ -50,6 +50,9 @@ STORE_FILE = "trailgrep.db"
 _MAGIC = b"SQLite format 3\x00"
 _SIDE_FILES = ("-wal", "-shm", "-journal")
 _SKIP_FOLDERS = ("replaced-",)
+#: The folder a file system keeps for itself at the top of a volume. Only root reads it,
+#: and a data directory that is a volume has one.
+_SYSTEM_FOLDERS = ("lost+found",)
 _CHUNK = 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 #: The manifest key that holds the deployment's index prefix in the engine. Backups made
@@ -91,27 +94,40 @@ def _stamp(now: float) -> str:
 
 
 def _is_sqlite(path: str) -> bool:
-    try:
-        with open(path, "rb") as handle:
-            return handle.read(len(_MAGIC)) == _MAGIC
-    except OSError:
-        return False
+    """Whether the file starts as a SQLite database does. An `OSError` when its first
+    bytes cannot be read: then nobody can say."""
+    with open(path, "rb") as handle:
+        return handle.read(len(_MAGIC)) == _MAGIC
 
 
-def find_databases(data_dir: str) -> Tuple[List[str], Dict[str, int]]:
+def _why(err: OSError) -> str:
+    return err.strerror or type(err).__name__
+
+
+def find_databases(data_dir: str, unreadable: Optional[List[str]] = None
+                   ) -> Tuple[List[str], Dict[str, int]]:
     """`(relative paths of the SQLite databases, what else is there)`.
 
     A database is recognised by its first bytes, not by its name. Links are not
     followed, and the `-wal`, `-shm` and `-journal` files of a database belong to it and
     are neither databases nor "something else". The second value counts the other files:
     `{"files": n, "bytes": n}`.
+
+    A file whose first bytes cannot be read may be a database, and a folder that cannot
+    be listed may hold one. Each is added to `unreadable` as `path (reason)`, a folder
+    with a `/` after its path, and is not counted with the other files; `backup` gives
+    the list and refuses to write a backup that would leave one out. A caller that gives
+    no list gets such a file counted with the other files, as before. A file or a folder
+    that is gone since its folder was listed is nothing to back up and is passed over.
     """
     found = []  # type: List[str]
     other = {"files": 0, "bytes": 0}
-    for folder, dirs, names in os.walk(data_dir):
+    refused = []  # type: List[OSError]
+    for folder, dirs, names in os.walk(data_dir, onerror=refused.append):
         dirs[:] = sorted(name for name in dirs
                          if not os.path.islink(os.path.join(folder, name))
-                         and not name.startswith(_SKIP_FOLDERS))
+                         and not name.startswith(_SKIP_FOLDERS)
+                         and name not in _SYSTEM_FOLDERS)
         for name in sorted(names):
             path = os.path.join(folder, name)
             if os.path.islink(path) or not os.path.isfile(path):
@@ -119,14 +135,31 @@ def find_databases(data_dir: str) -> Tuple[List[str], Dict[str, int]]:
             if name.endswith(_SIDE_FILES) and os.path.isfile(
                     path[:-len([end for end in _SIDE_FILES if name.endswith(end)][0])]):
                 continue
-            if _is_sqlite(path):
-                found.append(os.path.relpath(path, data_dir).replace(os.sep, "/"))
+            relative = os.path.relpath(path, data_dir).replace(os.sep, "/")
+            try:
+                database = _is_sqlite(path)
+            except FileNotFoundError:
+                continue
+            except OSError as err:
+                if unreadable is not None:
+                    unreadable.append("%s (%s)" % (relative, _why(err)))
+                    continue
+                database = False
+            if database:
+                found.append(relative)
             else:
                 other["files"] += 1
                 try:
                     other["bytes"] += os.path.getsize(path)
                 except OSError:
                     pass
+    if unreadable is not None:
+        for err in refused:
+            if isinstance(err, FileNotFoundError) or not err.filename:
+                continue
+            relative = os.path.relpath(str(err.filename), data_dir).replace(os.sep, "/")
+            unreadable.append("%s/ (%s)" % (relative, _why(err)))
+        unreadable.sort()
     return found, other
 
 
@@ -196,9 +229,10 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
            verify_copy: bool = False) -> Dict[str, Any]:
     """Write a backup of `data_dir` to the file `target` and return its manifest.
 
-    Raises `BackupError` when the data directory holds no database, when `target`
-    exists (unless `force`) or cannot be written, and when a copy fails its integrity
-    check. The file appears under its name only when it is complete. `index_prefix` is
+    Raises `BackupError` when the data directory holds no database, when a file or a
+    folder in it cannot be read (it may be or hold a database, and is never left out
+    quietly), when `target` exists (unless `force`) or cannot be written, and when a copy
+    fails its integrity check. The file appears under its name only when it is complete. `index_prefix` is
     the deployment's prefix in the engine; without it, this process's own.
     """
     data_dir = os.path.abspath(data_dir)
@@ -213,7 +247,18 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
     if os.path.exists(target) and not force:
         raise BackupError("%s exists already. Choose another name, or pass --force to "
                           "replace it." % target)
-    names, other = find_databases(data_dir)
+    blocked = []  # type: List[str]
+    names, other = find_databases(data_dir, blocked)
+    if blocked:
+        # Left out, such a file would be missing from a backup that verifies.
+        raise BackupError(
+            "%s in %s cannot be read: %s. A backup cannot tell whether %s a database, "
+            "and would leave %s out. Nothing was written. Make %s readable to the user "
+            "that runs the backup, or move %s out of the data directory, then run this "
+            "again." % (("This", data_dir, blocked[0], "it is or holds", "it", "it", "it")
+                        if len(blocked) == 1 else
+                        ("These", data_dir, ", ".join(blocked), "they are or hold", "them",
+                         "them", "them")))
     if STORE_FILE not in names:
         raise BackupError("%s holds no %s, so there is nothing to back up. Is this the "
                           "data directory of a Trailgrep server?" % (data_dir, STORE_FILE))
