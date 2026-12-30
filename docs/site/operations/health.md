@@ -122,6 +122,7 @@ together:
   "indexes": 1,
   "system_indexes": 0,
   "per_index": [{"name": "okta-system", "events": null, "size_bytes": null}],
+  "indexes_listed": 1,
   "ingest_lag_seconds": 7900
 }
 ```
@@ -136,12 +137,22 @@ stopped answering for one, is `fail` like an engine that refuses: the summary re
 engine part of `GET /v1/status`, of Home, of the metric `trailgrep_engine_up` and of
 the engine alert below.
 
+`indexes` counts every index. `per_index` has a row for the first 200 by name and no
+more, with any engine. `indexes_listed` says how many rows that is, so when it is less
+than `indexes` the engine holds indexes that have no row.
+
 `events` and `size_bytes` at the top are sums over the indexes. With an engine that
-describes its indexes one call at a time (Quickwit), at most 200 indexes are asked
-about. When the sums do not cover every index, because there are more than 200 or
-because one could not be described, `partial` is `true`, `indexes_counted` says how many
-indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB (counted
-in 200 of them)". The built-in engine sums every index; `per_index` lists the first 200.
+describes its indexes one call at a time (Quickwit), the first 200 are the ones that
+are asked about. When the sums do not cover every index, because there are more than
+200 or because one could not be described, `partial` is `true`, `indexes_counted` says
+how many indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB
+(counted in 200 of them)". The built-in engine sums every index, however many there
+are.
+
+`TRAILGREP_HEALTH_INDEXES_DESCRIBED` sets the 200 (from 1 to 10,000; read when the
+server starts). With Quickwit each index that is asked about is one more call inside
+the time a check may take. If the engine check then ends as `unknown`, raise
+`TRAILGREP_HEALTH_CHECK_SECONDS` as well.
 
 ### Ingest
 
@@ -391,9 +402,12 @@ A watchdog thread checks every 30 seconds. It is not a scheduler job, so it stil
 when the scheduler has stopped. One alert is raised for each episode, however long it
 lasts, and a restart of the server during an episode does not raise a second one.
 
-Nothing the watchdog asks can stop it. An engine whose health call has not come back
-after `TRAILGREP_HEALTH_ENGINE_SECONDS` has failed that check, so an engine that hangs
-raises the alert after two checks, like one that refuses. The disk and the audit
+Nothing the watchdog asks about the four conditions can stop it. It asks the engine
+what the engine check asks, its health call and then the list of its indexes, and an
+engine that has not come back from either after `TRAILGREP_HEALTH_ENGINE_SECONDS` has
+failed that check. So an engine that hangs raises the alert after two checks, like one
+that refuses, and so does one that says it is healthy and then does not list its
+indexes; the alert says which of the two has not answered. The disk and the audit
 checks are waited for up to `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check
 did not finish stays as it was, has `checked: false` and says so in its `summary`, and
 the other conditions are still checked. The same holds for a check that could not be
@@ -402,6 +416,12 @@ engine or the disk, so no alert is raised for it. `GET /v1/health` never waits f
 watchdog:
 `platform.checking_since` is the time a check that is still under way began, and null
 between checks.
+
+An alert that is raised is written to the database of the data directory, and from
+there it goes to the alert destinations and to the `_detections` index. None of that
+waits for the engine, so the alert about an engine that answers nothing is raised all
+the same. The watchdog does wait for the database, as every request of the server
+does: `platform.checking_since` then shows since when.
 
 The watchdog's own thread is started when the process takes the worker lease. When the
 system has no thread for it at that moment, the process does not stay without a
@@ -415,6 +435,21 @@ reports a scheduler that stopped. The log says so at every refused start,
 metrics `trailgrep_platform_watchdog_expected`, `trailgrep_platform_watchdog_running`
 and `trailgrep_platform_watchdog_start_failures_total` say the same. Giving up the
 lease and stopping the server end the asking.
+
+`GET /v1/health` says it as well. `platform.watchdog` has `expected` (this process
+holds the worker lease, so the watchdog is meant to run in it), `running`, and
+`start_failures`, the starts of its thread that the system has refused since the
+process began. While the watchdog is expected and not running, the overall status is
+`degraded` and never `ok`, whatever the six checks found: the summary reads "The
+platform watchdog is not running", or ends with those words after the checks that
+have a problem, and the change is in the history. The watchdog is looked at when the
+answer is made, not with the checks, so the answer is `ok` again as soon as it runs.
+A process that does not hold the lease has `expected: false` and is not degraded by
+it.
+
+A server that is starting is not `degraded` for the moment in which the thread is
+being started: the watchdog counts as expected only once its start is over, whichever
+way it went.
 
 `GET /v1/health` reports the four conditions under `platform`. A real answer from the
 server code, with a disk that had 2 GB of 100 GB free; three conditions that were not

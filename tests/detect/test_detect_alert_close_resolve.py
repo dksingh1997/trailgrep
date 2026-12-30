@@ -17,7 +17,6 @@ import calendar
 import pytest
 
 from trailgrep.api.testing import call
-from trailgrep.detect.held import QUEUED
 from trailgrep.engine.fake import FakeEngine
 from trailgrep.server.app import App
 from trailgrep.sinks.model import Response
@@ -126,19 +125,19 @@ def test_closing_the_alert_tells_the_destination_that_it_is_resolved(running):
 
 
 def test_the_request_only_queues_it_and_the_worker_sends_it(running):
-    """The close is answered before anything is sent: the resolve waits in the queue and
-    in the journal like an opened alert, and the worker sends it."""
+    """The close is answered before anything is sent: the resolve waits in the journal
+    like an opened alert, as a row of its own kind, and the worker sends it."""
     app, sent = running
     alert_id = opened(app)
     deliverer = app.services["detect"].deliverer
     patch(app, alert_id, status="closed")
     assert events(sent) == ["alert.triggered"] and deliverer.pending == 1
-    waiting = deliverer.journal.rows(QUEUED)
-    assert [(row["body"]["action"], row["body"]["alert_id"]) for row in waiting] == [
+    waiting = deliverer.journal.rows()
+    assert [(row["kind"], row["body"]["alert_id"]) for row in waiting] == [
         ("resolve", alert_id)]
     everything_sent(app)
     assert events(sent) == ["alert.triggered", "alert.resolved"]
-    assert deliverer.pending == 0 and deliverer.journal.rows(QUEUED) == []
+    assert deliverer.pending == 0 and deliverer.journal.rows() == []
 
 
 def test_a_change_that_closes_nothing_tells_nobody(running):
