@@ -463,7 +463,7 @@ More of the same kind, each shown on the page that covers it:
 | Rows kept by a job | 10,000 by default, 100,000 at most | The job keeps the first rows, and its `more` is `true` |
 | Jobs queued or running for one owner | 10, or the server setting `query_jobs_max_per_owner` | `too_many_jobs` |
 | Jobs queued or running for all callers | 100, or the server setting `query_jobs_max_active` | `job_queue_full` |
-| Memory for the rows of all jobs | 512 MiB, or the server setting `query_jobs_max_result_bytes` | Finished results are dropped, oldest first: `result_dropped` in the job. A job that still does not fit keeps the rows that do, and its `more` is `true` |
+| Memory for the rows of all jobs | 512 MiB, or the server setting `query_jobs_max_result_bytes` | Finished results are dropped, first those of the caller that holds the most and of that caller the one read longest ago: `result_dropped` in the job. A job that still does not fit keeps the rows that do, and its `more` is `true` |
 | Time a finished job is kept | 1 hour | `not_found` |
 | Events one call of live tail returns | 50 by default, 500 at most | `more` is `true`, and the next call returns the next events. See [Live tail](live-tail.md#limits) |
 | History entries for one person | 200 | The oldest are removed |

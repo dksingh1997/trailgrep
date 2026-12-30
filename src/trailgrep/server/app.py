@@ -813,15 +813,27 @@ class App(object):
         if route.permission and not any(request.access.allowed(name)
                                         for name in route.permission):
             return None, None  # `dispatch` refuses it; a stored response is never a way in
+        from trailgrep.queryapi.held import mark_of
+        mark = mark_of(request.access)  # the data scope this request reads under
+        if mark is None:
+            return None, None  # no readable scope: nothing is stored and nothing replayed
         principal = request.principal
         caller = "%s:%s" % (principal.kind, principal.id)
         found = self.idempotency.begin(caller, key, fingerprint(
-            request.method, request.path, request.query_all, request.body))
+            request.method, request.path, request.query_all, request.body), mark)
         if found.state == "new":
             return None, (caller, key)
         if found.state == "replay":
             self.metrics.inc("trailgrep_http_idempotent_replays_total")
             return found.response, None
+        if found.state == "changed":
+            # The stored response was made under another data scope: it may hold events
+            # of an index, or a field, that this caller may not read any more.
+            return Response.error(ApiError.conflict(
+                "The first request with this Idempotency-Key succeeded, but your data "
+                "scope has changed since, so its response is not shown again. The "
+                "request was not run a second time. Look up what it made, or send it "
+                "again with a new key.", "idempotency_access_changed")), None
         if found.state == "busy":
             err = ApiError.conflict(
                 "A request with this Idempotency-Key is still running. Try again in a "
