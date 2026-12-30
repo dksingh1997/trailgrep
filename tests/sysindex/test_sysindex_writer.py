@@ -205,12 +205,12 @@ def test_a_batch_the_engine_cannot_tell_of_is_asked_about_before_it_is_sent_agai
     assert (counters["written"], counters["failures"]) == (3, 0)
 
 
-@pytest.mark.parametrize("verdict, accepted", [
-    (False, None), (None, None), (EngineError("still away"), None), (True, 2)])
-def test_a_batch_that_is_not_known_to_be_stored_is_kept_and_sent_again(verdict, accepted):
-    """Not stored, still not known, an engine that fails when asked, and one that says
-    it took fewer events than were sent: each is a failure like any other. The batch
-    stays in the buffer and the next flush sends it."""
+@pytest.mark.parametrize("verdict, accepted", [(False, None)])
+def test_a_batch_that_is_not_stored_is_kept_and_sent_again(verdict, accepted):
+    """The engine says that the batch is not stored: a failure like any other. The
+    batch stays in the buffer and the next flush sends it. An engine that still cannot
+    say, fails when asked, or took fewer events than were sent is another matter: see
+    test_sysindex_writer_unknown.py."""
     engine = Unsure(verdict, accepted)
     writer = _writer(engine, flush_events=100)
     for n in range(3):

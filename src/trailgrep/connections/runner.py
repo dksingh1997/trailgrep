@@ -186,7 +186,8 @@ class Worker(object):
         engine = MeteredEngine(
             svc.app.engine, lambda batch: self.on_batch(record.id, source_type, batch, live),
             clock=svc.now,
-            published=delay.published_reader(source_type) if method == "pull" else None)
+            published=delay.published_reader(source_type) if method == "pull" else None,
+            on_failure=lambda err, index, batch: self.not_counted(record.id, err, index, batch))
         if method == "s3":
             live.settings = store.reveal("storage_accounts", account.id).body if account else {}
             live.store = svc.clients.object_store(live.settings)
@@ -233,6 +234,16 @@ class Worker(object):
                 result.rejects, result.more_rejects = [], {}
 
     # -- metering ------------------------------------------------------------------------
+
+    def not_counted(self, connection_id: Optional[str], err: BaseException, index: str,
+                    batch: Optional[Batch]) -> None:
+        """Told by the meter that it failed for a request the engine accepted
+        (`MeteredEngine`). The events are indexed and are not sent again. What was not
+        counted is logged, so that the figures of the connection can be made up."""
+        what = "%d events of %d bytes" % (batch.events, batch.bytes) if batch is not None \
+            else "the events of a request"
+        self.svc.app.log("connections: %s were indexed in %s for %s and not counted: %s: %s"
+                         % (what, index, connection_id, type(err).__name__, err))
 
     def on_batch(self, connection_id: Optional[str], source_type: str, batch: Batch,
                  live: Optional[Live]) -> None:

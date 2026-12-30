@@ -13,6 +13,12 @@ count or stop counting. `MeteredEngine` wraps the engine and reports each reques
 engine accepted, never one it refused, so an event that is sent twice after an engine
 failure is billed once. A request the engine could not tell of, and that it later
 says is stored (`resolve`), is reported then: its events are not sent again.
+
+Counting comes after the engine's answer and is no part of it. A meter that fails (a
+state file that cannot be written, a store that is away) does not fail the request:
+the engine has the events, and a caller that was told otherwise would send them
+again. The failure is counted (`MeteredEngine.failures`) and handed to `on_failure`
+with what was not counted.
 """
 
 from __future__ import annotations
@@ -81,12 +87,19 @@ class MeteredEngine(object):
 
     def __init__(self, engine: Any, on_batch: Callable[[Batch], Any],
                  clock: Optional[Callable[[], float]] = None,
-                 published: Optional[Callable[[Dict[str, Any]], Optional[float]]] = None):
+                 published: Optional[Callable[[Dict[str, Any]], Optional[float]]] = None,
+                 on_failure: Optional[Callable[[BaseException, str, Optional[Batch]],
+                                               Any]] = None):
         self._engine = engine
         self._on_batch = on_batch
         self._clock = clock
         # Reads the vendor's publish time from an event, for sources that carry one.
         self._published = published
+        # Told when the meter failed for a request the engine has: the error, the index
+        # and what was not counted (None when it could not even be measured).
+        self._on_failure = on_failure
+        #: Requests the engine has and the meter failed to count.
+        self.failures = 0
         # Requests the engine failed without knowing whether they are stored: what its
         # error carried (`pending`), by identity, to what the request would be billed.
         self._unsure: Dict[int, Tuple[Any, Optional[Batch]]] = {}
@@ -101,12 +114,21 @@ class MeteredEngine(object):
         try:
             reply = self._engine.ingest(name, held, *args, **kwargs)
         except Exception as err:
-            self._remember(name, held, err)
+            try:
+                self._remember(name, held, err)
+            except Exception as failure:  # noqa: BLE001 - the caller needs the engine's error
+                self._failed(failure, name, None)
             raise                # nothing billed, unless `resolve` finds it stored
-        rejected = int(reply.get("rejected") or 0) if isinstance(reply, dict) else 0
-        batch = self._batch(name, held, rejected)
-        if batch is not None:
-            self._on_batch(batch)
+        # The engine has the events. Nothing from here on may turn its answer into a
+        # failure: whoever sent the events would send them again.
+        batch = None
+        try:
+            rejected = int(reply.get("rejected") or 0) if isinstance(reply, dict) else 0
+            batch = self._batch(name, held, rejected)
+            if batch is not None:
+                self._on_batch(batch)
+        except Exception as failure:  # noqa: BLE001 - counted and said, never raised
+            self._failed(failure, name, batch)
         return reply
 
     def resolve(self, name: str, pending: Any) -> Any:
@@ -120,8 +142,23 @@ class MeteredEngine(object):
                 kept = self._unsure.pop(id(pending), None)
             if verdict is True and kept is not None and kept[0] is pending \
                     and kept[1] is not None:
-                self._on_batch(kept[1])
+                try:
+                    self._on_batch(kept[1])
+                except Exception as failure:  # noqa: BLE001 - the verdict is the answer
+                    self._failed(failure, name, kept[1])
         return verdict
+
+    def _failed(self, failure: BaseException, name: str, batch: Optional[Batch]) -> None:
+        """The meter failed for a request whose answer the engine has given. Count it
+        and say it. Neither may fail in its turn: this runs where an error would be
+        taken for the engine's."""
+        with self._lock:
+            self.failures += 1
+        if self._on_failure is not None:
+            try:
+                self._on_failure(failure, name, batch)
+            except Exception:  # noqa: BLE001 - nowhere left to say it
+                pass
 
     def _remember(self, name: str, held: List[Dict[str, Any]], err: BaseException) -> None:
         """Keep what a request would be billed when the engine does not know whether
