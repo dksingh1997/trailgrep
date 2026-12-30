@@ -90,6 +90,20 @@ def test_the_arrays_are_read_whole_however_the_input_is_cut(chunk_bytes):
         [1, 2, 3, 4, 5, 6], 1)
 
 
+def test_a_run_that_keeps_the_rejected_text_reads_the_file_to_its_end_too():
+    """A connection's run is told of every bad record (`ParseStats.on_reject`). The
+    file is read to its end in that run as in any other."""
+    told = []
+    stats = ParseStats()
+    stats.on_reject = lambda *said: told.append(said[1])
+    text = ('[\n{"n": 1},\n{"n": 2, "tags": oops},\n{"n": 3}\n]\n'
+            '[{"n": 4}]\nend of export\n{"n": 5}\n')
+    records = list(parse_records(io.BytesIO(text.encode("utf-8")), "json_array",
+                                 "events.json", stats))
+    assert [record["n"] for record in records] == [1, 3, 4, 5]
+    assert stats.bad_records == 2 and len(told) == 2 and told[1] == "end of export"
+
+
 def test_what_was_one_bad_record_or_none_still_is():
     assert read('[{"n": 1}, {"n": 2}]\n', "json_array") == ([1, 2], 0)
     assert read('[\n{"n": 1},\n{"n": 2, "tags": oops},\n{"n": 3}\n]\n', "json_array") == (
