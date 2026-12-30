@@ -333,6 +333,34 @@ def test_a_restart_after_the_alert_was_recorded_does_not_raise_it_again(tmp_path
         state.close()
 
 
+def test_a_state_file_that_cannot_be_read_fails_the_rule_and_not_the_tick(tmp_path):
+    """The memory of a rule is read from the state file when the rule is first judged.
+    While that read fails the evaluation fails as any other does: the rule says so and
+    the tick goes on. Taking back what a failed window found must not read the file
+    again, or its failure would end the tick for every rule."""
+    state = DetectState(str(tmp_path / "detect.db"))
+    real, failed = state.seen, []
+
+    def seen(rule_id):
+        if len(failed) < 2:
+            failed.append(rule_id)
+            raise sqlite3.OperationalError("database is locked")
+        return real(rule_id)
+
+    state.seen = seen
+    try:
+        rule, store = first_seen(), DetectionStore()
+        evaluator = evaluator_for(rule, store, state=state)
+        for number in (1, 2):
+            evaluator.tick(T0 + 300 * number)
+            assert failed == [FIRST_SEEN] * number and FIRST_SEEN in evaluator.errors
+            assert store.all_alerts() == []
+        evaluator.tick(T0 + 900)
+        assert titles(store) == [TITLE] and FIRST_SEEN not in evaluator.errors
+    finally:
+        state.close()
+
+
 # --------------------------------------------------------------------------- other state
 
 

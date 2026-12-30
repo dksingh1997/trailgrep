@@ -173,8 +173,10 @@ class SeenSet(object):
 
     def settle(self, rule: Rule) -> None:
         """A new window of the rule is evaluated: what the one before it judged new
-        stays remembered."""
-        self.of(rule).pending = {}
+        stays remembered. Reads nothing: a rule that was not judged has nothing here."""
+        seen = self._rules.get(rule.id)
+        if seen is not None:
+            seen.pending = {}
 
     def take_back(self, rule: Rule, values: Optional[Sequence[str]] = None) -> None:
         """Forget again what the last `judge` of the rule remembered and returned as
@@ -185,8 +187,11 @@ class SeenSet(object):
         window is evaluated again, and it must find the combination new again: the
         alert would otherwise never be opened. What `judge` found new and raised
         nothing for (too little history) stays remembered: that was decided for good.
+        Reads nothing from the state file, so it cannot fail where an evaluation did.
         """
-        seen = self.of(rule)
+        seen = self._rules.get(rule.id)
+        if seen is None:
+            return
         keys = list(seen.pending) if values is None else [_hash(tuple(values))]
         for key in keys:
             if key not in seen.pending:
