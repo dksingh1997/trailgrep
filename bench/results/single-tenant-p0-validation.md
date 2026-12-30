@@ -141,7 +141,7 @@ These are in-process native engine measurements on macOS. The latest window pred
 | Web and site, each configuration | 145 Python, 662 web JavaScript and 11 site JavaScript tests passed |
 | Native Rust | 60 tests passed |
 | Revised soak configuration | All 10 focused tests passed, including the eight-hour default and override |
-| Monitoring | Historical figures: Prometheus configuration, 17 main rules, three optional canary rules and alert test fixtures passed promtool. The monitoring directory now holds 19 main rules, four canary rules and 24 Grafana panels |
+| Monitoring | Historical figures: Prometheus configuration, 17 main rules, three optional canary rules and alert test fixtures passed promtool. The monitoring directory now holds 20 main rules, four canary rules and 24 Grafana panels |
 | Disk pressure | The historical 32 MiB drill did not measure ENOSPC inside a writer. Zero events while paused, 100 after space returned, 200 final, zero replay and zero held leases |
 | Offline restore | Restored 96 snapshot events, resumed 47 pending and accepted 11 new events. Rejected injected damage to metadata, segment and checkpoint copies |
 

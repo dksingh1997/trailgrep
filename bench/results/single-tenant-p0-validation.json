@@ -7020,7 +7020,7 @@
     "optional_canary_rules": 3,
     "monitoring_evidence": "The two rule counts are those of the historical promtool run. The monitoring directory now holds the counts under current_monitoring.",
     "current_monitoring": {
-      "prometheus_rules": 19,
+      "prometheus_rules": 20,
       "optional_canary_rules": 4,
       "grafana_panels": 24
     }
