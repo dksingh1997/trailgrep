@@ -379,6 +379,27 @@ monitor and the writer must see the same files.
 - The metrics token cannot be limited to an address. Restrict who can reach the page
   at the network or the proxy if the token is not enough.
 
+### Readers the planner knows
+
+A planner that is told of search nodes reports three gauges about them.
+
+| Series | Meaning |
+|---|---|
+| `trailgrep_search_reader_addresses` | Addresses named in `TRAILGREP_CHUNK_SEARCH_NODES` |
+| `trailgrep_search_readers_known{state="ready"}` | Readers that took work at the last look |
+| `trailgrep_search_readers_known{state="busy"}` | Readers that answered the last look at capacity |
+| `trailgrep_search_readers_look_age_seconds` | Seconds since that look |
+
+A search makes the looks, at most one every 10 seconds. A scrape asks no reader.
+An idle planner therefore keeps the count of its last look, and the age grows.
+Before the first search both counts are zero and the age is absent. A plain HTTP
+address can stand for several readers, one for each address behind its name. An
+HTTPS address is one reader. A planner without search nodes reports none of these.
+
+To check the readers now, run `trailgrep engine show` with the planner's
+environment. It asks every named address and prints one line for each reader:
+its worker count, `at capacity` or `does not answer`.
+
 ### Planner connections to readers
 
 `trailgrep_search_reader_connections_total{kind="new"}` and

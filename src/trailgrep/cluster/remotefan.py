@@ -448,6 +448,48 @@ class RemoteFan(object):
             connection.close()
         return list(found)
 
+    def known(self) -> Dict[str, Any]:
+        """What the last look found, for the metrics page. Nothing is asked and nothing
+        is waited for: a search makes the looks, so an idle planner keeps the count of
+        its last one. `ready`: the nodes that take chunks. `busy`: those that answered
+        and take none for now. `age`: the seconds since that look, None before the
+        first."""
+        with self._lock:
+            ready, busy, looked = len(self._nodes), len(self._saturated), self._looked
+        return {"addresses": len(self.addresses), "ready": ready, "busy": busy,
+                "age": max(0.0, time.monotonic() - looked) if looked else None}
+
+    def survey(self) -> List[Dict[str, Any]]:
+        """Every address that was named, asked now and side by side, for `trailgrep
+        engine show`: the node behind it, whether a search node answers there, whether
+        it takes chunks and how many worker processes it has. An address whose name
+        gives no host is listed without a node. The searches are told nothing of it."""
+        def ask(place: Tuple[str, str, int, bool]) -> Dict[str, Any]:
+            name, host, port, secure = place
+            try:
+                status, _, body = self._request(host, port, secure, "GET", HEALTH_PATH, b"",
+                                                {}, _HEALTH_TIMEOUT)
+                said = _said(body) if status == 200 else None
+            except (OSError, http.client.HTTPException, ValueError):
+                said = None
+            workers = 0
+            there = (isinstance(said, dict) and said.get("role") == "search"
+                     and said.get("ok") is not False)
+            if there:
+                try:
+                    workers = int(said.get("workers") or 1)
+                except (TypeError, ValueError):
+                    there = False
+            return {"address": name, "node": "%s:%d" % (host, port), "answers": there,
+                    "ready": there and said.get("ready") is not False, "workers": workers}
+
+        places = self._places()
+        found = list(self._pool().map(ask, places))
+        reached = set(place[0] for place in places)
+        found.extend({"address": address, "node": None, "answers": False, "ready": False,
+                      "workers": 0} for address in self.addresses if address not in reached)
+        return found
+
     def _drop(self, node: _Node) -> None:
         with self._lock:
             self._nodes = [kept for kept in self._nodes if kept.place != node.place]

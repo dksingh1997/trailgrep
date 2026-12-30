@@ -360,7 +360,29 @@ HTTPS discovery treats each certificate name as one reader. The default
 `https://search:8291` reaches the service as a single target. For several
 independently monitored readers, give each replica a stable private DNS name
 covered by its certificate. Set `TLS_READERS` to a comma-separated list of those
-HTTPS URLs. Check that the planner discovers every expected reader.
+HTTPS URLs. `cluster.env.example` offers both `CLUSTER_TLS_DIR` and `TLS_READERS`.
+
+Check that the planner discovers every expected reader. This command asks every
+named address now and prints one line for each reader among its other lines:
+
+```sh
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml exec trailgrep trailgrep engine show
+```
+
+```text
+search nodes  2 of 2 answer
+search node   https://search-1.internal.example.com:8291 (search-1.internal.example.com:8291): 4 workers
+search node   https://search-2.internal.example.com:8291 (search-2.internal.example.com:8291): 4 workers
+```
+
+A reader that `does not answer` is down, unreachable or shows a certificate the
+planner does not trust. The planner's metrics page holds the same count for a
+monitor. `trailgrep_search_reader_addresses` is the number of named addresses.
+`trailgrep_search_readers_known{state="ready"}` is the number of readers that took
+work at the planner's last look, and `state="busy"` the number that answered at
+capacity. A search makes the looks, so run one query before reading the gauge.
+`trailgrep_search_readers_look_age_seconds` is the age of that look. Without the
+TLS file the same command prints one line for each address behind `search`.
 
 Use these same two files on every subsequent Compose invocation. Upgrade readers
 and the planner together so their signed request headers agree. This protects

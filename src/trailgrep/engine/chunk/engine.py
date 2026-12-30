@@ -419,6 +419,24 @@ class ChunkEngine(object):
             reference=not self.formats.compact, local=local, min_rows=self.scan_min_rows,
             footers=self.bucket.footers.get if self.bucket is not None else None)
 
+    def search_readers(self) -> Optional[Dict[str, Any]]:
+        """For the metrics page: what the last look at the search nodes found
+        (`RemoteFan.known`), or None when no node is named. Nothing is asked here, and
+        before the first search nothing was looked for."""
+        if not self.search_nodes:
+            return None
+        known = getattr(self._fan, "known", None)
+        if known is None:
+            return {"addresses": len(self.search_nodes), "ready": 0, "busy": 0, "age": None}
+        return known()
+
+    def survey_search_nodes(self) -> Optional[List[Dict[str, Any]]]:
+        """For `trailgrep engine show`: every search node that is named, asked now
+        (`RemoteFan.survey`), or None when no node is named."""
+        if not self.search_nodes:
+            return None
+        return self._fanned().survey()
+
     def close(self) -> None:
         """Stop the worker processes of this engine object, if it started any."""
         if self._maintenance is not None:

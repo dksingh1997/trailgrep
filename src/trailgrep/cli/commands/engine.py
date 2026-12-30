@@ -158,6 +158,17 @@ def _number(value: Any) -> str:
     return "-" if value is None else str(value)
 
 
+def _search_node(node: Dict[str, Any]) -> str:
+    """One line of `engine show` for one search node that the planner is told of."""
+    if node.get("node") is None:
+        return "%s: no host has this name" % node["address"]
+    where = "%s (%s)" % (node["address"], node["node"])
+    if not node["answers"]:
+        return "%s: does not answer" % where
+    workers = "%d worker%s" % (node["workers"], "" if node["workers"] == 1 else "s")
+    return "%s: %s%s" % (where, workers, "" if node["ready"] else ", at capacity")
+
+
 def _local(ctx: Context, what: str) -> None:
     if ctx.remote:
         raise UsageError("%s talks to the search engine itself, not to a server. Run it "
@@ -242,6 +253,18 @@ def engine_show(ctx: Context) -> int:
     if isinstance(writer, str):
         shown["chunk_writer"] = writer
         pairs.append(("chunk writer", CHUNK_READERS.get(writer, writer)))
+    survey = getattr(engine, "survey_search_nodes", None)
+    if callable(survey):                # the built-in engine, when search nodes are named
+        try:
+            nodes = survey()
+        except package.EngineError as err:
+            nodes = None
+            pairs.append(("search nodes", "could not be asked: %s" % output.one_line(err)))
+        if nodes is not None:
+            shown["search_nodes"] = nodes
+            pairs.append(("search nodes", "%d of %d answer"
+                          % (sum(1 for node in nodes if node["answers"]), len(nodes))))
+            pairs.extend(("search node", _search_node(node)) for node in nodes)
     if not shown["answers"]:
         ctx.emit(shown, output.record(pairs))
         raise CliError("The search engine (%s at %s) does not answer. Start it, or check "

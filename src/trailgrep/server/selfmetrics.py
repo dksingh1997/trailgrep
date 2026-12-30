@@ -151,6 +151,27 @@ def register_collectors(app: Any) -> None:
                        "Latest publication integrity survey, " + key.replace("_", " "),
                        [({}, value)]) for key, value in readings.items()]
 
+    def readers() -> List[Sample]:
+        # What the last look of a search found. A scrape asks no reader.
+        known = getattr(getattr(app, "engine", None), "search_readers", None)
+        found = known() if callable(known) else None
+        if not found:
+            return []
+        samples = [
+            Sample("trailgrep_search_reader_addresses", "gauge",
+                   "Search node addresses named in the planner's settings.",
+                   [({}, found["addresses"])]),
+            Sample("trailgrep_search_readers_known", "gauge",
+                   "Search nodes that answered the planner's last look: ready ones take "
+                   "chunks, busy ones answered and take none for now.",
+                   [({"state": "ready"}, found["ready"]), ({"state": "busy"}, found["busy"])]),
+        ]
+        if found["age"] is not None:
+            samples.append(Sample("trailgrep_search_readers_look_age_seconds", "gauge",
+                                  "Seconds since the planner last looked for its search "
+                                  "nodes. A search makes the looks.", [({}, found["age"])]))
+        return samples
+
     def read_store() -> Dict[str, Any]:
         store = app.store
         found = {"alerts": store.count("alerts"),
@@ -221,5 +242,5 @@ def register_collectors(app: Any) -> None:
                    "Size of the disk that holds the data directory.", [({}, found[1])]),
         ]
 
-    for collect in (build, scheduler, engine, store, process, disk, integrity):
+    for collect in (build, scheduler, engine, store, process, disk, integrity, readers):
         metrics.add_collector(collect, collect.__name__)
