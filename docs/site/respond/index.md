@@ -244,6 +244,14 @@ one of them, and each step of a run is carried out by the process that took it.
 Such a run is requested by `system`. Its low-risk steps run at once; its high-risk steps
 still wait for a person to approve them.
 
+An alert that [a check of past data](../detections/retro-hunt.md) opened with
+`open_alerts` is an alert like any other here, whether the check was asked for through
+the API or by an AI agent with the `backtest_rules` tool. A playbook that fits it starts
+when the alert is dated within the last hour and after the playbook was last saved. Its
+low-risk steps then run, a `notify` step included, also when the check was not asked to
+send the alerts it opens to a sink. Keep that in mind when you give a role
+`alerts:write`.
+
 > **Note** This path is tested from end to end on the server application with a stand-in for the search engine and for the network: one event goes into detection, the rule raises an alert, the playbook starts, its note and its `notify` message are delivered, and its `webhook` waits until a person approves.
 
 ## Values from the alert
