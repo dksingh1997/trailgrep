@@ -24,6 +24,10 @@ export function alertsNav(ctx, current) {
   );
 }
 
+// A queue left open goes stale while other people work it and the rules raise more. It
+// is read again this often while its tab is looked at, and when the tab is shown again.
+const REFRESH_MS = 60000;
+
 export function render(context) {
   let ctx = context;
   const head = pageHead({ title: "Alerts", subtitle: "What the detection rules raised. Work the queue from the top." });
@@ -42,6 +46,10 @@ export function render(context) {
   let key = JSON.stringify(filters);
   let rows = [];
   let tableEl = null;
+  let pages = 0; // pages of the queue on the page; none until a first one arrived
+  let busy = 0; // loads the user started that are still out
+  let refreshSeq = 0;
+  let destroyed = false;
 
   // Filters
   const statusPick = segmented({
@@ -117,10 +125,12 @@ export function render(context) {
   const toolbar = h("div", { class: "alerts-toolbar" }, canSelect ? selectAll : null, summary, h("p", { class: "alerts-keys muted" }, "Keys: Up and Down or k and j move, Enter opens, ", canSelect ? "x selects." : "Home and End jump."));
   const slot = stateSlot({ class: "alerts-list" });
   const more = moreButton({ load: (cursor) => load(cursor) });
+  const refreshNote = h("p", { class: "alerts-refresh-note muted", role: "status" }, "Could not refresh; showing the last result.");
+  refreshNote.hidden = true;
   // How the team answers alerts, above the queue; it loads and fails by itself.
   const metrics = typeof ctx.api.getAlertMetrics === "function" ? metricsStrip(ctx) : null;
   if (metrics) el.append(metrics);
-  el.append(filterBar, chips, bulk, toolbar, slot, h("div", { class: "alerts-more" }, more));
+  el.append(filterBar, chips, bulk, toolbar, refreshNote, slot, h("div", { class: "alerts-more" }, more));
 
   function ids() {
     return Array.from(selected);
@@ -197,7 +207,7 @@ export function render(context) {
     { key: "created_at", label: "Raised", width: 120, render: (row) => timeAgo(row.created_at) },
   ].filter(Boolean);
 
-  function draw() {
+  function draw(quiet) {
     drawSelection();
     summary.textContent = rows.length ? plural(rows.length, "alert", "alerts") + " shown" + (more.hidden ? "" : ", more to load") : "";
     toolbar.hidden = rows.length === 0;
@@ -221,7 +231,8 @@ export function render(context) {
       slot.show(tableEl);
     } else {
       tableEl.setRows(rows);
-      slot.show(tableEl);
+      // Shown again, the table would lose its place; a refresh leaves it where it is.
+      if (!quiet) slot.show(tableEl);
     }
   }
 
@@ -255,11 +266,17 @@ export function render(context) {
   }
 
   async function load(cursor) {
+    // What the user asked for goes first: a refresh that is out gives way to it.
+    busy += 1;
+    refreshSeq += 1;
+    ctx.api.cancel("alerts-refresh");
     if (!cursor) slot.loading();
     try {
       const page = await ctx.api.listAlerts(apiParams(filters, me, cursor), { cancelKey: "alerts" });
       const items = (page && page.items) || [];
       rows = cursor ? rows.concat(items) : items;
+      pages = cursor ? pages + 1 : 1;
+      refreshNote.hidden = true;
       more.setNext(page && page.next);
       draw();
       return page;
@@ -267,13 +284,63 @@ export function render(context) {
       if (err.cancelled) return null;
       if (cursor) throw err;
       rows = [];
+      pages = 0;
       tableEl = null;
       toolbar.hidden = true;
       more.setNext(null);
       drawSelection();
       slot.fail(loadFailure(ctx, { error: err, what: "Could not load alerts", forbidden: "see alerts", needs: "alerts:read", onRetry: () => load(null) }));
       return null;
+    } finally {
+      busy -= 1;
     }
+  }
+
+  // Reads again as many pages as are shown, with the filters as they are, and touches
+  // the page only when the answer differs. The selection is kept by id, and the table
+  // keeps its place and its row, which new rows would otherwise put back to the top.
+  async function refresh() {
+    const doc = globalThis.document;
+    if (destroyed || busy || !pages) return;
+    if (doc && doc.visibilityState === "hidden") return;
+    refreshSeq += 1;
+    const mine = refreshSeq;
+    try {
+      let items = [];
+      let next = null;
+      let read = 0;
+      do {
+        const page = await ctx.api.listAlerts(apiParams(filters, me, next), { cancelKey: "alerts-refresh" });
+        if (mine !== refreshSeq || destroyed) return;
+        items = items.concat((page && page.items) || []);
+        next = (page && page.next) || null;
+        read += 1;
+      } while (next && read < pages);
+      refreshNote.hidden = true;
+      const same = JSON.stringify(items) === JSON.stringify(rows) && !next === more.hidden;
+      pages = read;
+      more.setNext(next);
+      if (same) return;
+      const top = tableEl ? tableEl.scrollTop : 0;
+      const focused = tableEl && doc && doc.activeElement && doc.activeElement.closest ? doc.activeElement.closest("tr[data-index]") : null;
+      const at = focused && tableEl.contains(focused) ? Number(focused.dataset.index) : -1;
+      const atId = at >= 0 && rows[at] ? rows[at].id : null;
+      rows = items;
+      draw(true);
+      if (!tableEl) return;
+      if (at >= 0) {
+        const index = rows.findIndex((r) => r.id === atId);
+        tableEl.setActive(index >= 0 ? index : at);
+      }
+      tableEl.scrollTop = top;
+    } catch (err) {
+      if ((err && err.cancelled) || mine !== refreshSeq || destroyed) return;
+      refreshNote.hidden = false;
+    }
+  }
+
+  function onVisibility() {
+    if (globalThis.document.visibilityState !== "hidden") refresh();
   }
 
   function sync(query) {
@@ -302,6 +369,8 @@ export function render(context) {
 
   drawFilters();
   load(null);
+  const timer = setInterval(refresh, REFRESH_MS);
+  if (globalThis.document && globalThis.document.addEventListener) globalThis.document.addEventListener("visibilitychange", onVisibility);
 
   return {
     el,
@@ -310,8 +379,12 @@ export function render(context) {
       sync(ctx.query);
     },
     destroy() {
+      destroyed = true;
+      clearInterval(timer);
+      if (globalThis.document && globalThis.document.removeEventListener) globalThis.document.removeEventListener("visibilitychange", onVisibility);
       unsubscribe();
       ctx.api.cancel("alerts");
+      ctx.api.cancel("alerts-refresh");
       ctx.api.cancel("alert-metrics");
     },
   };

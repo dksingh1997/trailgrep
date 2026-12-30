@@ -20,6 +20,7 @@ import { resultsView } from "./results.js";
 import { fieldSidebar } from "./sidebar.js";
 
 const VALIDATE_MS = 250;
+const CHART_HINT = "Drag across the bars to zoom into that time.";
 
 export function render(ctx) {
   let current = ctx;
@@ -74,7 +75,11 @@ export function render(ctx) {
   const facts = h("div", { class: "search-facts", role: "status" });
   const chart = histogram({ buckets: [], spanSeconds: 3600, height: 110, label: "Events over time", onBrush: ({ startMs, endMs }) => current.store.set("timeRange", { start: toIso(startMs), end: toIso(endMs) }) });
   const chartMarks = h("div", { class: "search-histogram-marks" });
-  const chartCard = chartFrame({ title: "Events over time", subtitle: "Drag across the bars to zoom into that time.", chart, tableData: chart.tableData() });
+  const chartCard = chartFrame({ title: "Events over time", subtitle: CHART_HINT, chart, tableData: chart.tableData() });
+  // What stands in the chart's place after its request failed, or null. The chart and
+  // the results are two requests: a chart that could not be loaded must not go on
+  // showing the bars of the search before it above the results of this one.
+  let chartGone = null;
   const sidebar = fieldSidebar({
     onInclude: (field, value) => edit(includeValue(state.text, field, value)),
     onExclude: (field, value) => edit(excludeValue(state.text, field, value)),
@@ -233,6 +238,40 @@ export function render(ctx) {
     if (more.length) facts.appendChild(h("details", { class: "search-facts-more" }, h("summary", null, "Details"), h("ul", { class: "search-facts-detail" }, more.map((text) => h("li", null, text)))));
   }
 
+  // --- the chart above the results -------------------------------------------
+  function showChart(hist) {
+    if (chartGone) {
+      chartCard.setChart(chart);
+      chartCard.setSubtitle(CHART_HINT);
+      chartGone = null;
+    }
+    chart.update({ buckets: hist.buckets, spanSeconds: hist.span_seconds });
+    chartCard.setTableData(chart.tableData());
+    chart.setLoading(false);
+    // The bars of a read that stopped early are a lower bound: the chart says so.
+    const marks = truthMarks(hist.meta || { partial: hist.partial, more: hist.more });
+    if (marks) chartMarks.replaceChildren(marks);
+    else chartMarks.replaceChildren();
+  }
+
+  // The request for the chart failed. The bars, their table and their marks are those
+  // of another search: all three go, and the card says that there is no chart and why.
+  // An empty chart would say "No events in this time range", which nobody found out.
+  function showChartFailed(err) {
+    chart.update({ buckets: [] });
+    chart.setLoading(false);
+    chartMarks.replaceChildren();
+    // The editor and the results already say what is wrong with a query.
+    chartGone =
+      err && err.code === "invalid_query"
+        ? notice("No chart: the query has an error.", { tone: "warn" })
+        : notice("The chart could not be loaded. " + ((err && err.message) || "The server did not say why."), { tone: "danger", action: { label: "Try again", onClick: () => run() } });
+    chartGone.classList.add("search-histogram-failed");
+    chartCard.setChart(chartGone);
+    chartCard.setTableData(null);
+    chartCard.setSubtitle("");
+  }
+
   // --- live ----------------------------------------------------------------
   // While it is on, the histogram and the field list (both describe a finished search)
   // are put away, and Run starts the tail again with what is in the editor.
@@ -306,24 +345,23 @@ export function render(ctx) {
     pushHistory(storage, text);
     setRunning(true);
     results.setStale(true); // the previous result stays visible while this one loads
-    if (!more) chart.setLoading(true);
+    if (!more) {
+      chart.setLoading(true);
+      // What is known of the chart stays until the answer is in, shown as asked for again.
+      if (chartGone) chartGone.classList.add("is-stale");
+    }
     // An empty editor means every event; the server wants that written as `*`.
     const body = { query: queryText(text), start: range.start, end: range.end };
     // "Load more" is the same search with a higher limit: the chart above is unchanged.
     const histRequest = more ? Promise.resolve() : current.api.queryHistogram(body, { cancelKey: "search-histogram" }).then(
       (hist) => {
         if (mine !== runSeq || destroyed) return;
-        chart.update({ buckets: hist.buckets, spanSeconds: hist.span_seconds });
-        chartCard.setTableData(chart.tableData());
-        chart.setLoading(false);
-        // The bars of a read that stopped early are a lower bound: the chart says so.
-        const marks = truthMarks(hist.meta || { partial: hist.partial, more: hist.more });
-        if (marks) chartMarks.replaceChildren(marks);
-        else chartMarks.replaceChildren();
+        showChart(hist);
       },
       (err) => {
-        if ((err && err.cancelled) || mine !== runSeq) return;
-        chart.setLoading(false);
+        // Cancelled, or the answer for a search that a newer one replaced: not this chart's.
+        if ((err && err.cancelled) || mine !== runSeq || destroyed) return;
+        showChartFailed(err);
       },
     );
     try {
