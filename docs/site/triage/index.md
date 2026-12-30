@@ -32,8 +32,9 @@ detection rule ──> detection ──> alert ───────────
   alerts, related entities, notes.
 - A **case** collects the alerts that belong to one investigation and records the work:
   notes, tasks, pinned events and queries, and a timeline you can export.
-  `GET /v1/cases/metrics` gives the figures over all cases: opened, resolved, open now
-  and the time to resolve.
+  `GET /v1/cases/metrics` gives the figures of the cases: opened, resolved, open now
+  and the time to resolve. With more than 20,000 cases it counts the newest ones and
+  says so; see "Case figures" in [Cases](cases.md).
 
 ## The shortest example
 
