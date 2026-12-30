@@ -167,13 +167,22 @@ separately, so one UDP and one TCP listener can share a number; TCP and TLS cann
 
 | `status` | Meaning |
 |---|---|
-| `listening` | The port is open |
-| `failed` | The port could not be opened, or the listener's connection was deleted. `status_reason` says which and what to change. A failed listener is tried again every 30 seconds and never stops the server |
+| `listening` | The port is open and the server reads it |
+| `failed` | The port could not be opened, the server could not start the thread that reads it, or the listener's connection was deleted. `status_reason` says which and what to change. The port of a failed listener is closed, so a sender is refused and not left waiting. A failed listener is tried again every 30 seconds and never stops the server |
 | `disabled` | `enabled` is false |
 | `stopped` | The server process that opens the ports has not started this one yet. It does so within a few seconds |
 
 With more than one server process on a data directory, the one that does the background
 work opens the ports. The others show its last report.
+
+A server that is short of threads for a moment cannot start the thread a listener or a
+new TCP connection needs. A listener it could not start is `failed` and is tried
+again. A connection it could not start a thread for is closed and counted under
+`dropped.connection_limit`; the listener goes on taking connections, and the sender
+connects again. Should the thread of a listener ever end by itself, the server starts
+another one within five seconds and says so in `last_error`. The environment variable
+`TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS` (30, from 1 to 3600) changes how long a failed
+listener waits before it is tried again.
 
 ## Framing
 
@@ -228,7 +237,7 @@ dropped.
 | `dropped.not_allowed` | Datagrams and connections from an address outside `allow` |
 | `dropped.buffer_full` | UDP datagrams that arrived while the buffer was full |
 | `dropped.malformed` | Empty datagrams, broken framing, failed TLS handshakes |
-| `dropped.connection_limit` | TCP connections refused because the listener already held 256 |
+| `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
 | `dropped.no_receiver` | Lines for a connection that was deleted |
 | `dropped.not_stored` | Lines that storage refused until the listener was stopped |
 | `last_message_at` | When the last message arrived |
@@ -238,8 +247,13 @@ dropped.
 The counters start at zero when the server starts.
 
 A listener holds at most 20,000 lines or 16 MB in memory. Lines are written to storage
-about once a second. When storage is slow, or the connection is paused, the buffer
-fills and then:
+about once a second, by one thread for all listeners. When the server cannot start
+that thread, or the thread has ended, the lines are written every five seconds instead
+and the server asks for the thread again: at once for one that ended, and every
+`TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS` (5, from 0.1 to 3600) for one it could not
+start. The server's log says when that happens. A line is written to storage once,
+also when storing it is asked for from two sides at the same moment. When storage is
+slow, or the connection is paused, the buffer fills and then:
 
 - a UDP listener drops what arrives and counts it under `buffer_full`, because UDP has
   no way to tell a sender to wait;
