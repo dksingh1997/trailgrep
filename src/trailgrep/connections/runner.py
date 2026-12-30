@@ -110,6 +110,8 @@ class Live(object):
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        # Set by `Worker.forget` while a run holds the lock: the run drops it at its end.
+        self.stale = False
         self.signature: Any = None
         self.plan: Any = None
         self.store: Any = None
@@ -192,12 +194,41 @@ class Worker(object):
             return found
 
     def forget(self, connection_id: str) -> None:
-        """Drop what is cached for a connection (it was changed, paused or deleted)."""
+        """Drop what is cached for a connection (it was changed, paused or deleted).
+
+        A run that is under way keeps what it works with, and above all its lock: the
+        next tick must still find the connection taken. It drops it when it ends
+        (`_done`), and the run after that builds everything again."""
         with self._guard:
-            live = self._lives.pop(connection_id, None)
             self._buffers.pop(connection_id, None)
-        if live is not None:
+            live = self._lives.get(connection_id)
+            if live is None:
+                return
+            if not live.lock.acquire(False):
+                live.stale = True
+                return
+            del self._lives[connection_id]
+        try:
             self._close(live)
+        finally:
+            live.lock.release()
+
+    def _done(self, connection_id: str, live: Live) -> None:
+        """The end of a run: give the connection free, and first drop what `forget` had
+        to leave to the run. Under the guard, so that a `forget` either finds the run
+        still there or finds the connection free."""
+        with self._guard:
+            if not live.stale:
+                live.lock.release()
+                return
+        try:
+            self._close(live)
+        finally:
+            with self._guard:
+                live.stale = False
+                if self._lives.get(connection_id) is live:
+                    del self._lives[connection_id]
+                live.lock.release()
 
     def close(self) -> None:
         for connection_id in list(self._lives):
@@ -384,9 +415,10 @@ class Worker(object):
     def run(self, record: Any, now: Optional[float] = None) -> bool:
         """Do one connection's due work. Returns False when nothing was attempted: the
         previous run is still going, or the connection is backing off."""
-        live = self.live(record.id)
-        if not live.lock.acquire(False):
-            return False
+        with self._guard:   # with `forget`: never a run on what is being dropped
+            live = self._lives.setdefault(record.id, Live())
+            if not live.lock.acquire(False):
+                return False
         try:
             now = self.svc.now() if now is None else float(now)
             state = self.svc.state.get(record.id)
@@ -425,7 +457,7 @@ class Worker(object):
                                      "recorded: %s: %s" % (record.id, type(err).__name__, err))
             return True
         finally:
-            live.lock.release()
+            self._done(record.id, live)
 
     def _failed(self, record: Any, live: Live, err: BaseException, now: float,
                 stage: str) -> None:

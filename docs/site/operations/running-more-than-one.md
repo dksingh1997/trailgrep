@@ -287,6 +287,32 @@ While it does not run, `GET /v1/status` answers `degraded` and gives the reason 
 `reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
 retry setting.
 
+## Connections with more than one process
+
+The position of every connection (its cursor, its counters, its error streak, the
+progress of a backfill) is in `connections.db` in the data directory, and every process
+opens that file. The process that holds the lease runs the connections. Any process
+answers requests, and some requests write to the same state: rotating credentials and
+resuming clear the error streak, a pushed request counts what it received, a cancel
+marks a backfill. Each such change is one transaction that changes only its own fields,
+so a request answered by one process does not undo the cursor that the other process
+saved at the same moment, and no event is read from a vendor twice because of it.
+
+Two processes that start at the same moment on a new data directory, on one of an
+earlier release that has to be brought up to date, or on one that a restore brought
+back, both come up with their connections service, and both keep the state of their
+detections in the data directory. They open the same database files, and the one that
+comes second waits for the first, for up to 30 seconds. The same holds for two
+`trailgrep collect` commands that start together.
+
+When a process stops, or loses the lease, it starts no further run. Runs that were
+waiting for a free thread are dropped; the process that runs the connections next does
+them. Runs and backfills that are under way get 20 seconds in all to end, so that the
+lease is given up in time. The environment variable `TRAILGREP_CONNECTIONS_STOP_SECONDS`
+sets that time, from 0 (do not wait) to 600. A run that takes longer is left to end by
+itself and the log says how many there were. Nothing of it is lost: a run that is cut
+off continues from what it saved, as after a crash.
+
 ## What is kept by each process
 
 Some state is in the memory of each process and is not shared:
