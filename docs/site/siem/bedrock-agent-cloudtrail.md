@@ -19,7 +19,7 @@ _type=aws:cloudtrail eventSource=bedrock.amazonaws.com eventName=ConverseStream
 | stats count() as records by awsRegion, eventCategory, eventType
 ```
 
-An `AwsApiCall` describes the request. An `AwsServiceEvent` can describe the completed stream. If you collect both management and data events, inspect each category separately. Overlapping trails can also deliver copies of the same record.
+An `AwsApiCall` describes the request. An `AwsServiceEvent` can describe the completed stream. A trail that records both management and Bedrock data events can receive four rows for one stream, one call and one completion in each category. The completion carries the token counts. Only the API call went through the permission check. Overlapping trails can also deliver copies of the same record.
 
 Open the individual events to check which completion belongs to which request.
 

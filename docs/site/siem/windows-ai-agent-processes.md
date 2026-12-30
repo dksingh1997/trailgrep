@@ -12,7 +12,7 @@ Consider a developer who asks an agent to summarize a build failure. A network a
 
 ## Start with the process that made the connection
 
-If Sysmon recorded the network connection, open event 3 and copy the computer name, UTC time and `ProcessGuid`. Find an event 1 with that GUID on the same computer. Expand the time range backward if the shell was already running when the agent started. Windows can reuse a numeric process ID after a process exits.
+Sysmon's network connection logging is disabled by default. Check which configuration was active at the time. If you have a network connection event (ID 3), copy its computer name, UTC time and `ProcessGuid`. Find the process creation event (ID 1) with that GUID on the same computer. Expand the time range backward if the shell was already running when the agent started. Windows can reuse a numeric process ID after a process exits.
 
 This Trailgrep search uses the flat NXLog fields in the [Windows Sysmon sample](../ingestion/sources/windows-sysmon.md). Replace the host with the affected computer. With Winlogbeat, check `winlog.computer_name` and look under `winlog.event_data` for the process fields.
 

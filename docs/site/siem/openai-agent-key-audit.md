@@ -10,7 +10,7 @@ When an agent stops working after a key change, look up the ID of the key the wo
 
 ## Two changes before the billing run
 
-Imagine a billing assistant that starts receiving authorization errors at 10:20 UTC. The on-call engineer finds two nearby records. Someone archived a project named `billing-assistant`. A few minutes later, a user changed an API key.
+Imagine a billing assistant that starts receiving authorization errors at 10:20 UTC. The on-call engineer finds two nearby records. Someone archived a project named `billing-assistant` at 09:47:26. At 10:19:50, just ten seconds before the first reported failure, a user changed an API key.
 
 The project name looks like an obvious lead. But the billing team recently retired a pilot with the same name. Pull the project ID and key ID for the failed job from the deployment inventory and compare them with the affected objects. Record which [secret version the launcher retrieved](1password-agent-vault.md) if you have that evidence. Keep the key value out of the ticket.
 
@@ -21,14 +21,14 @@ Use the [OpenAI audit log connector](../ingestion/sources/openai-audit.md) in Tr
 ```query
 _type=openai:audit type=api_key.*
 | sort _time
-| table _time, type, actor.type, ecs.user.name, ecs.user.access_key.id, ecs.resource.name, project.id
+| table _time, id, type, actor.type, ecs.user.name, ecs.user.access_key.id, ecs.resource.name, project.id
 ```
 
-In the connector's sample data, the `api_key.updated` event occurs at 10:19:50 UTC. A user session belonging to `bob@example.com` requested a change to the key with ID `key_Yh63MmP4cD`. The actor key column is empty because Bob used a session. The affected key appears under `ecs.resource.name`.
+In the connector's sample data, the `api_key.updated` event occurs at 10:19:50 UTC. A user session belonging to `bob@example.com` requested a change to the key with ID `key_Yh63MmP4cD`. The actor key column is empty because Bob used a session. The affected key appears under `ecs.resource.name`. Save the audit event's own `id` with the finding so a reviewer can reopen the change without a copy of the credential.
 
 Now replace `type=api_key.*` with `type=project.archived`. The sample actor is an API key. The resource is a project with ID `proj_abc`. If the failed worker belongs to a different project, investigate the key change first.
 
-Open the original key event and inspect `changes_requested` inside `api_key.updated`. Compare it with the previous grant, the approved change and the permissions in effect now. The requested scope alone won't tell you which permission the worker lost. Look for the corresponding rejection in the application's request log. An organization audit entry doesn't tell you which invoice the model processed.
+Open the original key event and inspect `changes_requested` inside `api_key.updated`. Compare it with the previous grant, the approved change and the permissions in effect now. The requested scope alone won't tell you whether the worker lost a permission. Look for the corresponding rejection in the application's request log. An organization audit entry doesn't tell you which invoice the model processed.
 
 ## Finish the rotation
 

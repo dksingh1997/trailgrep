@@ -33,7 +33,7 @@ _type=gcp:audit protoPayload.serviceName=aiplatform.googleapis.com
 | table _time, insertId, protoPayload.methodName, protoPayload.authenticationInfo.principalEmail, protoPayload.status.code
 ```
 
-Find the same `insertId` within the project and log you checked earlier. Compare the method with the client operation. A token-count request and a text-generation request answer different questions about the application.
+Find the same `insertId` within the project and log you checked earlier. Include the timestamp in the comparison so a reused identifier doesn't join unrelated requests. Compare the method with the client operation. A token-count request and a text-generation request answer different questions about the application.
 
 ## Can you identify the person behind the request?
 

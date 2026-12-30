@@ -40,7 +40,7 @@ Open the record and inspect each object's `objectName` alongside its own `column
 
 Check the view definition in effect when the query ran. If it filters out accounts on hold, Snowflake used the flag to compute eligibility. The count returned no individual flag values. For the preview, check the returned column names, masking applied and which fields the tool included in the [model request](llm-data-leakage.md). Avoid copying customer rows into the case.
 
-Access History requires Enterprise Edition or higher. Trailgrep waits three hours from query start before collecting those records, while query history has a 45-minute delay from statement completion. An early empty search leaves the column question open.
+Access History requires Enterprise Edition or higher. Trailgrep waits three hours from query start before collecting those records, while query history has a 45-minute delay from statement completion. For a query that ran from 09:00 to 09:02 UTC, that puts the earliest collection times at 12:00 and 09:47 respectively. Allow for polling and delivery too. A result in only one feed at 10:00 is expected.
 
 ## Test the role with a row preview
 

@@ -46,7 +46,9 @@ alert:
 
 The count of attempts gives the responder context. Only the distinct name count decides whether the rule matches. The same group can match again during the next 30 minutes, but [deduplication](../detections/deduplication.md) suppresses another alert for that group.
 
-This rule covers the exact operation and error code shown. Check your own logs for other failure codes and batch reads. A caller that rotates role session names can also spread requests across several ARNs. Grouping by the issuing role instead may combine multiple people, so test that change with two users of the same role.
+This rule covers the exact operation and error code shown. Check your own logs for other failure codes and batch reads. Also inspect how clients pass a parameter name. If one records a full ARN and another uses a path for the same parameter, this rule counts two strings. Test both forms before treating the number as a count of resources.
+
+A caller that rotates role session names can also spread requests across several ARNs. Grouping by the issuing role instead may combine multiple people, so test that change with two users of the same role.
 
 ## Try to break the rule
 
@@ -59,6 +61,8 @@ Copy a denied event, sanitize the identifiers and vary only the fields under tes
 | The third request comes from a different caller | No match for either caller |
 | The third request occurs at exactly 10:10 | No match yet. Check the next evaluation while the earlier requests are still in range |
 | The third event lacks the parameter name | No match. Flag the missing field in a separate [logging check](siem-logging.md) |
+
+Add one delivery test outside the table. Hold the third event until just after the first evaluation, then release it with its original timestamp. Check [how the rule handles late events](../detections/streaming-and-scheduled.md) and whether the next evaluation records the group once.
 
 [Inline tests](../detections/testing-rules.md) check one evaluation at a time. Backtest over a release cycle to see how often groups repeat. Check for partial results, then [run in staging](../detections/staging-and-promotion.md) through a real deployment. Staging records detections without opening alerts for this rule. Inspect any active correlation rules that use those detections, since they can still notify responders.
 

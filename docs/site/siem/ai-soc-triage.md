@@ -22,13 +22,13 @@ _type=aws:cloudtrail eventName=StopLogging
 In the time picker, set the start to that timestamp and the end to four minutes later. Count reads against the backup bucket.
 
 ```query
-_type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-corp-db-backups
+_type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-corp-db-backups not errorCode:*
 | stats count() as reads, earliest() as first, latest() as last
 ```
 
 Now move just the end to twenty minutes after the stop. The first search finds zero reads. The second finds 48. In this scenario an organization trail kept recording after the account trail stopped, and the first read came just over four minutes later.
 
-In a real account, verify which trails covered the bucket and whether S3 data events were enabled during the interval. If the stopped trail was the only one recording reads, widening the search won't recover the missing evidence.
+In a real account, inspect any requests the error filter removed. A denied request can explain an attempt without establishing a download. Verify which trails covered the bucket and whether S3 data events were enabled during the interval. If the stopped trail was the only one recording reads, widening the search won't recover the missing evidence.
 
 ## Check the run behind the note
 

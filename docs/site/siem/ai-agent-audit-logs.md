@@ -1,6 +1,6 @@
 ---
 title: "AI agent audit logs that explain what a tool actually did"
-description: "Use run, operation and attempt IDs to tell whether a tool retry changed a ticket twice. Try a small example with JSON events."
+description: "Follow three JSON events through an AI tool retry to see how run, operation and attempt IDs connect to a single saved ticket revision."
 order: 170
 ---
 
@@ -41,7 +41,7 @@ run_id=r7 operation_id=op4
 | table _time, attempt_id, event, ticket, revision_id
 ```
 
-The first attempt saved revision `v8`. The retry returned that same revision. The ticket history should show one change. If the gateway had timed out and you had no ticket record, the outcome would still be unknown. Search by the operation ID across runs before authorizing another attempt.
+The first attempt saved revision `v8`. The retry returned that same revision. To test the failure case, replace the last event with a second `saved` event for attempt `a2` and revision `v9`. Check which fields changed between revisions before blaming the retry. The ticket history should show one change. If the gateway had timed out and you had no ticket record, the outcome would still be unknown. Search by the operation ID across runs before authorizing another attempt.
 
 ## What to leave out
 

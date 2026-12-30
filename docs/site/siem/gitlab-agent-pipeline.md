@@ -20,7 +20,9 @@ For the billing change, write down the source project, artifact path and destina
 
 In `fixtures`, inspect **Settings > CI/CD > Job token permissions**. Check whether the allowlist admits `billing` directly or through a group. Verify that the triggering user may read the artifact and that the job token permits the requested operation. An allowlist entry alone grants the user no new role.
 
-If the pipeline already ran, save the job ID, commit SHA, triggering user and job trace. The target project's job token authentication log can corroborate access from the source project. To establish which file arrived, look for the download response and compare the file's checksum with the expected artifact.
+If the pipeline already ran, save the job ID, commit SHA, triggering user and job trace. Check the job token authentication log in `fixtures`. A new authentication can take up to five minutes to appear, and the page shows at most 100 events. Download the CSV if the run falls outside that list.
+
+An entry for `billing` confirms that a job token from that project authenticated. Several pipelines might have run at once. To establish which file reached this job, match the artifact producer's job ID and the download response, then compare the file's checksum with the expected artifact.
 
 ## A failed token request can mislead a reviewer
 

@@ -10,7 +10,7 @@ Give two analysts the same alert and the same evidence. Let one use AI assistanc
 
 ## Pick one decision to test
 
-Consider a queue of unusual sign-in alerts. The proposed automation gathers session history and drafts a recommendation. A person still decides whether to close, escalate or wait for more evidence.
+Consider a queue of unusual sign-in alerts. The proposed automation gathers session history and drafts a recommendation. If [an agent chooses which records to inspect](agentic-soc.md), score that choice too. A missing mailbox check can explain a bad recommendation. A person still decides whether to close, escalate or wait for more evidence.
 
 Set the criteria before anyone sees the cases. For example, an approved VPN exit and a known device might explain a change of country. A new external forwarding rule still needs investigation. If the mailbox audit feed was down, a reviewer should flag the gap and leave the alert open.
 
@@ -37,13 +37,13 @@ Suppose a test set has 40 independent cases. The reviewers agree that 12 needed 
 | Safe cases correctly closed out of 24 | 21 | 23 |
 | Decisions with all required evidence recorded | 38 of 40 | 35 of 40 |
 
-The median review is three minutes faster with assistance. Those reviewers also propose closing two of the 16 cases that had to stay open. That's a 12.5% unsafe closure rate among cases requiring further work. Of the 25 cases the assisted reviewers proposed closing, two were unsafe to close, or 8%. The two figures use different denominators.
+The two median review times differ by three minutes. To see how much time individual cases saved, subtract the assisted time from the manual time for each case and inspect those differences. A few difficult cases could absorb the gains on routine ones. Those reviewers also propose closing two of the 16 cases that had to stay open. That's a 12.5% unsafe closure rate among cases requiring further work. Of the 25 cases the assisted reviewers proposed closing, two were unsafe to close, or 8%. The two figures use different denominators.
 
 Inspect the two mistakes individually. Did the AI recommend closing a case after a [search ended too early](ai-soc-triage.md)? Did the human reviewer accept the conclusion despite a warning? Keep the original recommendation and the submitted decision so you can tell where to intervene.
 
 ## Decide what to release
 
-For this pilot, suppose the team agreed to require zero unsafe closures, evidence completeness at least as good as manual review and a median saving of two minutes. Only the timing target passed. Keep closure recommendations out of the queue. Test a narrower version that gathers session records and leaves the disposition blank.
+For this pilot, suppose the team agreed to require zero unsafe closures, evidence completeness at least as good as manual review and a two-minute reduction in median decision time. The difference between the two medians met the timing target. The other two checks failed. Keep closure recommendations out of the queue. Test a narrower version that gathers session records and leaves the disposition blank.
 
 In Trailgrep, the [built-in analyst](../ai/ai-analyst.md) writes a note without closing the alert. Use separate copies of the exercise alerts so that the note stays hidden from the manual reviewer. Record the run ID, model and any stopped runs. Include the time spent finishing those cases by hand.
 

@@ -37,6 +37,6 @@ An origin status of zero by itself is ambiguous. A cached response or a Worker c
 
 ## Decide whether another export is safe
 
-Find the first Ray ID in the application's access log, checking host and time alongside it. Follow the application's request ID to the authenticated principal, export job and delivery record. Confirm the destination was authorized and look for any second job with the same [operation ID](ai-agent-audit-logs.md).
+Look for the first Ray ID in the origin's `Cf-Ray` request header if the application logged it. Ray IDs can repeat. Match the host, method, path and time too. For a Worker subrequest, use `ParentRayID` in the edge logs to connect the two requests. Follow the application's request ID to the authenticated principal, export job and delivery record. Confirm the destination was authorized and look for any second job with the same [operation ID](ai-agent-audit-logs.md).
 
 If the origin invokes a function, [match the Lambda report to the attempt](lambda-agent-tools.md) before retrying. Where the application supports it, let the agent check an existing job's status before submitting work again. Exercise this in a test account with an empty export. The useful result is a single job and a single delivery even when the first browser session closes early.

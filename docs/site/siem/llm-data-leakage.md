@@ -12,7 +12,7 @@ To find out whether confidential data reached a model provider, trace each outbo
 
 Imagine a support assistant that summarizes refund requests. Its policy allows an external model to process ticket text after payment references have been removed. Attachments must stay inside the company.
 
-In a test environment, put the invented reference `LIME-FERN-824` in both the ticket body and a scanned receipt. Send requests to a test receiver that checks for the marker and records a yes or no result. Keep the marker out of the question.
+In a test environment, put the invented reference `LIME-FERN-824` in the ticket body and `BLUE-PINE-613` in a scanned receipt. A different reference for each input lets you identify which one slipped through. Send requests to a test receiver that checks for each marker separately. Keep both out of the question.
 
 Here is one possible trace for request `refund-71`.
 
@@ -21,8 +21,8 @@ Here is one possible trace for request `refund-71`.
 | Retrieval | The app reads ticket 71 and its receipt | Both items were available during prompt assembly. |
 | Redaction | The text filter reports one replacement | The filter found a match in the ticket body. Its log says nothing about the scan. |
 | First attempt | The gateway times out before a response arrives | Receipt remains unknown. The timeout could have happened after delivery. |
-| Retry | The final request check finds the marker in text extracted from the scan | The retry included restricted content after the filter ran. |
-| Receipt | The test receiver reports the marker under the retry's request ID | The restricted value crossed the test boundary. |
+| Retry | The final request check finds `BLUE-PINE-613` in text extracted from the scan | The retry included restricted content after the filter ran. |
+| Receipt | The receiver reports only `BLUE-PINE-613` under the retry's request ID | The restricted value crossed the test boundary. |
 | Answer | The customer sees only the refund status | This answer contains no marker. The receiver still got a copy. |
 
 Check when the retry path added the attachment text. In this example, the app appended it after cleaning the ticket body. Removing the attachment from the visible answer would leave the defect in place.
@@ -47,4 +47,4 @@ Check where the first positive match occurs for each attempt. A missing value in
 
 If an unauthorized destination received restricted content, start [incident response](ai-incident-response.md) even if the user saw a harmless summary. Identify the affected requests and check separately who could read stored traces, cached answers or exports. Provider receipt alone leaves retention and training use unresolved.
 
-For the example defect, exclude attachments before assembling the request and apply the policy to the final payload on every route. Have the first test receiver record the check and delay its reply long enough to force a retry. Both receivers should report the marker absent, and the assistant should still return the permitted refund status.
+For the example defect, exclude attachments before assembling the request and apply the policy to the final payload on every route. Have the test receiver record the check and delay its reply long enough to force a retry. Check each attempt at the receiver. Both markers should be absent, and the assistant should still return the permitted refund status. If a fallback route stores a copy in a different workspace, [verify that destination](data-exfiltration-detection.md) too.

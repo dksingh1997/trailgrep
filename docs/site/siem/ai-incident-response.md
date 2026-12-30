@@ -31,7 +31,7 @@ Here's a fictional timeline. The payment service in this example accepts an idem
 
 There are two failures to fix. A draft workflow reached a payment operation. The retry also supplied a fresh key, so the payment service saw a second operation. Either issue can survive a model upgrade.
 
-If the ledger showed only R1, the duplicate receipts would send you to the notification queue instead. Preserve that distinction in the incident report. Two emails don't justify reversing a payment.
+If the ledger showed only R1, the duplicate receipts would send you to the notification queue. The single payment would still exceed the draft permission. Preserve that distinction in the incident report. Two emails don't justify reversing a payment.
 
 ## Find the rest of the affected orders
 
@@ -41,6 +41,6 @@ If your application emits [structured agent logs](ai-agent-audit-logs.md), bring
 
 ## Decide when to resume
 
-Rehearse two tests with a simulated payment service. A draft-only run must be denied at the gateway before it can change a balance. An approved test refund must still produce exactly one ledger entry when the service commits the refund and the first response is deliberately delayed.
+Add two recovery checks to the [incident response playbook](incident-response-playbooks.md) and rehearse them with a simulated payment service. A draft-only run must be denied at the gateway before it can change a balance. An approved test refund must still produce exactly one ledger entry when the service commits the refund and the first response is deliberately delayed.
 
 Review pending jobs individually before releasing the queue. Some may already have succeeded. Have the payment owner confirm the ledger after the first resumed batch, and leave a named operator ready to pause it again.

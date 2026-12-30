@@ -25,17 +25,17 @@ Suppose your team needs to investigate cloud activity from 90 days ago. A respon
 
 ## Look for differences within a product
 
-You can apply the same test to a self-hosted option such as Trailgrep. In a trial using Quickwit, create two indexes with the same retention period and load identical CloudTrail records. Choose the `lean` [index profile](../ingestion/index-profiles.md) for one and `slim` for the other. Keep the older test events comfortably inside the [retention period](../operations/retention-and-deletion.md).
+You can apply the same test to [open-source SIEMs](open-source-siem-comparison.md) on your shortlist. In a trial using Quickwit, create two indexes with the same retention period and load identical CloudTrail records. Choose the `lean` [index profile](../ingestion/index-profiles.md) for one and `slim` for the other. Keep the older test events comfortably inside the [retention period](../operations/retention-and-deletion.md).
 
 Run this query against each index separately, changing the index name to match your setup. Set the time picker to cover the old records.
 
 ```query
 _index=trial-lean _type=aws:cloudtrail eventName=CreateAccessKey
-| stats count() as creations by userIdentity.arn
+| stats count() as attempts by userIdentity.arn
 ```
 
-On Quickwit, `slim` keeps value columns for normalized fields but omits them for source fields such as `userIdentity.arn`. Trailgrep may have to read individual events to group by that field. Compare index size, elapsed time and [query metadata](../query/performance.md), especially `meta.scanned` and `meta.partial`. Open the matching events to verify the known ID. A fast partial result leaves the requirement unproven.
+On Quickwit, `slim` keeps value columns for normalized fields but omits them for source fields such as `userIdentity.arn`. Trailgrep may have to read individual events to group by that field. Compare index size, elapsed time and [query metadata](../query/performance.md), especially `meta.scanned` and `meta.partial`. Open the matching events to verify the known ID and inspect `errorCode`. This search counts attempted key creations, including requests that failed. A fast partial result leaves the requirement unproven.
 
 ## Record the reason for each decision
 
-Suppose the analyst finds the 90-day-old record in eight minutes, including the restore. Keep that edition on the shortlist if the team can also afford three restores during a busy week. If the price is missing, have the buyer obtain it before the [hands-on SIEM trial](choosing-a-siem.md).
+Suppose the analyst finds the 90-day-old record in eight minutes, including the restore. Keep that edition on the shortlist if the team can also afford three restores during a busy week. Ask the buyer to [price that month under each contract](siem-pricing.md) before the [hands-on SIEM trial](choosing-a-siem.md).

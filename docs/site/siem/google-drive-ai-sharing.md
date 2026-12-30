@@ -27,10 +27,12 @@ Open each matching activity. Find the event whose own `parameters` contain `doc_
 | `change_user_access` | Check `target_user` and the old and new access levels. A named supplier or a group can have access even with general link sharing restricted. |
 | `view` or `download` | Check the actor and time. An unidentified viewer gives you no basis for naming the supplier. |
 
+In the connector's samples, the search finds a download by `carol@example.com`. That event alone gives you no sharing history. For the supplier's case, you'll also need the changes that took effect around delivery.
+
 Suppose visibility changed from `private` to `people_with_link` at 14:02, the recap went out at 14:05 and the owner restricted the file at 14:11. Report nine minutes of link access, including six after the mailing. Without a matching read, whether the supplier opened the spreadsheet remains unknown. Recheck delayed Workspace activity and compare the [workflow's tool calls](ai-agent-audit-logs.md) with the permission changes before assigning responsibility.
 
 ## Keep a failed share from turning into a public link
 
-Restore the approved permissions and check grants inherited from the folder. Review other recaps from the same run for links to the same file. If the assistant distributed the recap through Microsoft 365, [check delivery for each recipient](microsoft-365-agent-mail.md).
+Restore the approved permissions and check grants inherited from the folder. If a group had access, verify its membership during the exposure window. A supplier removed from the group today may still have been a member when the recap arrived. Review other recaps from the same run for links to the same file. If the assistant distributed the recap through Microsoft 365, [check delivery for each recipient](microsoft-365-agent-mail.md). For a link copied from a private Slack discussion, [check whether the bot could read earlier messages](slack-ai-app-access.md) in that channel.
 
 Give the recap writer a way to insert existing links without permission to widen access. Test with a dummy spreadsheet and a controlled external mailbox. When the recipient lacks access, the workflow should flag the link for the owner. Confirm the file stays restricted and the test recipient still cannot open it.

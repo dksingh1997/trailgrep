@@ -20,15 +20,15 @@ Imagine Maya calls the help desk. She declined several sign-in requests during a
 | Alert | A signal that meets a rule or other detection criterion | Ten pushes went to one user in a short period. |
 | Security incident | A security issue that calls for a coordinated response | Maya confirms she didn't initiate the new session. That session had access to production. |
 
-A single incident can generate dozens of alerts. Conversely, a person can report an incident before any rule fires. The help desk call belongs in the timeline either way.
+One incident can generate dozens of alerts. Maya's call could also be the first warning the team gets. Add it to the timeline even if the SIEM hasn't raised an alert.
 
 ## How a SIEM connects two systems
 
-An identity service knows when someone signs in. A cloud provider knows which account requested a file. The SIEM keeps both sets of records so the analyst can follow a user, role or session across that boundary.
+An identity service knows when someone signs in. A cloud provider can record which account requested a file. The SIEM keeps both sets of records so the analyst can follow a user, role or session across that boundary.
 
-First, the team needs to [collect the right events](siem-logging.md). A sign-in log alone will never tell you which files a role read. Then a [detection rule](siem-detection-engineering.md) can bring a suspicious sequence to an analyst. The analyst opens the underlying records, checks their order and decides whether to involve the account owner or incident team.
+First, the team needs to [collect the right events](siem-logging.md). To trace file reads, collect the application's access records as well as sign-ins. Then a [detection rule](siem-detection-engineering.md) can bring a suspicious sequence to an analyst. The analyst opens the underlying records, checks their order and decides whether to involve the account owner or incident team.
 
-## Read the two kinds of success yourself
+## Did Maya approve a sign-in or just receive a prompt?
 
 In Trailgrep's fictional [demo workspace](../getting-started/demo-data.md), select the last 14 days and run this search. It narrows Maya's activity to the address involved in the exercise.
 
@@ -37,7 +37,7 @@ _type=okta:system actor.alternateId=maya.patel@example.com client.ipAddress=203.
 | stats count() as events by eventType, outcome.result
 ```
 
-You'll find ten successful `system.push.send_factor_verify_push` events. Those are ten sends. Find the rows for `user.authentication.auth_via_mfa`. Four failed and one succeeded. A separate `user.session.start` record shows that a session began.
+You'll find ten successful `system.push.send_factor_verify_push` events. Those are ten sends. A [push fatigue investigation](mfa-fatigue-detection.md) counts them separately from approvals. Find the rows for `user.authentication.auth_via_mfa`. Four failed and one succeeded. A separate `user.session.start` record shows that a session began.
 
 Replace the line starting with `| stats` with `| sort _time | table _time, eventType, outcome.result`. The last push, successful verification and new session now appear in sequence. The four denials and four failed verifications refer to the same four attempts. Adding them together would double the number you report.
 

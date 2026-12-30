@@ -17,12 +17,12 @@ Set the time range to include the original setup and the cleanup. Search the [Ok
 ```query
 _type=okta:system eventType=(app.oauth2.admin.consent.grant app.oauth2.admin.consent.revoke)
 | sort _time
-| table _time, actor.alternateId, eventType, outcome.result, target.displayName
+| table _time, uuid, actor.alternateId, eventType, outcome.result, target.id, target.displayName
 ```
 
-Open the matching events and inspect each object in `target`. A single row can list the application and the scope together. Record the client identifier where available, the scope, the Okta organization and the administrator. If a revoke event names only the app, check its grants directly before marking a particular scope removed.
+Open the matching events and inspect each object in `target`. A single row can list the application and the scope together. Use the event `uuid` to reopen the record and read each target's type and ID together. Separate columns of names and IDs can lose that pairing when one object lacks a name. Record the client identifier where available, the scope, the Okta organization and the administrator. If a revoke event names only the app, check its grants directly before marking a particular scope removed.
 
-Suppose both clients have the display name `Help Desk Assistant`. The grant at 10:12 matches the production client ID. The successful revoke at 10:34 matches the sandbox client. Production still lists the management scope. Check the role assignments and the users those roles cover to establish which accounts were exposed.
+Suppose both clients have the display name `Help Desk Assistant`. The grant at 10:12 matches the production client ID. The successful revoke at 10:34 matches the sandbox client. Production still lists the management scope. Check the role assignments and the users those roles cover to establish which accounts were exposed. If neither client belongs to the approved deployment, [check for an unapproved assistant](shadow-ai-detection.md) before attributing the grant to the help desk.
 
 ## Did the assistant change a user?
 
@@ -32,6 +32,6 @@ Pick a reported account change. Check the affected user's ID, the actor and the 
 
 ## Verify the cleanup
 
-Have the app owner revoke the extra grant on the production client and review any unnecessary role assignments. Check outstanding tokens separately. A fresh token test says nothing about a token a worker already holds.
+Have the app owner revoke the extra grant on the production client and review any unnecessary role assignments. Check outstanding tokens separately. A fresh token test says nothing about a token a worker already holds. Trace any jobs queued before 10:35 and verify when their cached credentials expire or are revoked.
 
 With the owner, request just `okta.users.manage` through the integration's normal authentication path. Verify that Okta refuses that scope. Repeat with the approved read scope and confirm a lookup of a test user succeeds. If both requests fail because the client cannot authenticate, the scope test is inconclusive.
