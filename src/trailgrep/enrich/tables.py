@@ -37,7 +37,7 @@ import time
 from datetime import datetime
 from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
-from trailgrep.core import UTC, to_rfc3339
+from trailgrep.core import UTC, jsondepth, to_rfc3339
 
 from .cidr import CidrIndex, parse_ip
 from .mmdb import METADATA_MARKER, MmdbError, MmdbReader, flatten_record
@@ -287,7 +287,7 @@ def read_jsonl(handle: BinaryIO, name: str) -> Tuple[List[str], List[Row]]:
         if not raw.strip():
             continue
         try:
-            value = json.loads(raw.decode("utf-8"))
+            value = jsondepth.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, RecursionError) as err:
             raise LookupTableError("lookup table %s: line %d is not valid JSON: %s"
                                    % (name, number, err))

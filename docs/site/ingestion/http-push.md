@@ -133,10 +133,11 @@ A sample can be a JSON object, or the same object as text.
 A gzip body is accepted with the header `Content-Encoding: gzip`. Any other encoding
 answers 415.
 
-Each item is checked on its own. An item that is not a JSON object, or is larger than
-the event limit, is rejected and reported in `errors` with its position; the other items
-are accepted. `accepted` events are written to storage before the answer is sent, so a
-200 means the events are safe even if the server stops right after.
+Each item is checked on its own. An item that is not a JSON object, is larger than the
+event limit or is nested deeper than the limit, is rejected and reported in `errors`
+with its position; the other items are accepted. `accepted` events are written to
+storage before the answer is sent, so a 200 means the events are safe even if the server
+stops right after.
 
 A rejected item is also kept, with its position and the start of its text, in the
 connection's list of [rejected records](rejected-records.md).
@@ -238,6 +239,7 @@ same request again would fail the same way.
 | Body size, after decompression | 33,554,432 bytes (32 MiB) |
 | Events in one request | 50,000 |
 | Size of one event | 1,048,576 bytes (1 MiB) |
+| Nesting of one event | 128 levels of objects and arrays, unless [set otherwise](formats.md) |
 | Time until an accepted event is searchable | The connection's `interval`, 10 seconds by default, plus the search engine's commit time |
 
 - Push is at-least-once from the sender's side. A request that is sent twice is stored

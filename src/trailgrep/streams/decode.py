@@ -18,6 +18,8 @@ import json
 import zlib
 from typing import Any, Dict, List
 
+from trailgrep.core import jsondepth
+
 # A record may not inflate to more than this, so a tiny hostile record cannot fill memory.
 MAX_INFLATED_BYTES = 64 * 1024 * 1024
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -74,8 +76,10 @@ def cloudwatch_events(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         event: Dict[str, Any] = {}
         if isinstance(message, str) and message[:1] == "{":
             try:
-                parsed = json.loads(message)
-            except ValueError:
+                parsed = jsondepth.loads(message)
+            except (ValueError, RecursionError):
+                # RecursionError: nested deeper than `jsondepth.MAX_DEPTH`, or than the
+                # decoder goes. Kept as text, like a line that is not JSON.
                 parsed = None
             if isinstance(parsed, dict):
                 event = parsed
@@ -105,8 +109,16 @@ def decode_payload(data: bytes) -> List[Dict[str, Any]]:
     if text[0] in "{[":
         try:
             value = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             value = None
+        # Nested deeper than an event may be (a list may be one level deeper than the
+        # events it holds): read line by line, as a payload that is not one JSON value
+        # is, and as one deeper than the decoder goes always was.
+        if value is not None:
+            deepest = jsondepth.MAX_DEPTH + (1 if isinstance(value, list) else 0)
+            if jsondepth.brackets(text) > deepest \
+                    and jsondepth.is_deep(text, value, 0, None, deepest):
+                value = None
         if _is_cloudwatch(value):
             return cloudwatch_events(value)
         if isinstance(value, dict):
@@ -121,8 +133,8 @@ def decode_payload(data: bytes) -> List[Dict[str, Any]]:
         parsed: Any = line
         if line[0] == "{":
             try:
-                parsed = json.loads(line)
-            except ValueError:
+                parsed = jsondepth.loads(line)
+            except (ValueError, RecursionError):
                 parsed = line
         events.append(_as_event(parsed))
     return events

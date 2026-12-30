@@ -61,6 +61,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
+from trailgrep.core import jsondepth
 
 from . import door
 from . import protobuf as pb
@@ -73,6 +74,13 @@ _JSON_TYPES = (JSON,)
 
 #: How deep an AnyValue may nest (arrays and key-value lists inside each other).
 MAX_DEPTH = 32
+# How deep the JSON of a request may nest before the whole request is refused. It is
+# not the limit on an event: an OTLP value takes up to four levels of JSON for one of
+# its own (`kvlistValue`, `values`, the entry, its `value`), and a value past
+# `MAX_DEPTH` is refused with its record below, as the protobuf form of the same
+# request is, while the records beside it are kept. So the request may nest as deep as
+# `TRAILGREP_JSON_MAX_DEPTH` can be set at most, which every JSON decoder reads.
+JSON_BODY_DEPTH = jsondepth.MOST_MAX_DEPTH
 #: How many reasons a partial success spells out.
 MAX_NOTES = 3
 MAX_ID_BYTES = 64
@@ -571,7 +579,7 @@ def decode_json(data: bytes, max_events: int = MAX_EVENTS,
         raise OtlpError("The body is not valid UTF-8. Send OTLP/JSON encoded as UTF-8, "
                         "or protobuf with Content-Type application/x-protobuf.")
     try:
-        document = json.loads(text) if text.strip() else {}
+        document = jsondepth.loads(text, JSON_BODY_DEPTH) if text.strip() else {}
     except RecursionError:
         raise OtlpError("The JSON body is nested too deeply to read.")
     except ValueError as err:

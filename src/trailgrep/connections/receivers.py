@@ -33,6 +33,8 @@ import zlib
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
+from trailgrep.core import jsondepth
+
 from .senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
 
 GZIP_MAGIC = b"\x1f\x8b"
@@ -190,9 +192,7 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
         raise PushRejected(400, "invalid_request",
                            "The body is empty. Send one JSON object, a JSON array of "
                            "objects, or one JSON object per line.")
-    items: List[Any] = []
-    broken: Dict[int, str] = {}
-    lines: Dict[int, str] = {}   # the text of each broken line, when `refused` wants it
+    limit = jsondepth.MAX_DEPTH
     whole: Any = None
     parsed_whole = False
     if text[0] in "[{":
@@ -201,36 +201,100 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
             parsed_whole = True
         except (ValueError, RecursionError):
             parsed_whole = False
-    if parsed_whole and isinstance(whole, list):
-        items = whole
-    elif parsed_whole and isinstance(whole, dict):
-        items = [whole]
-    else:
-        for line in text.split("\n"):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                items.append(json.loads(line))
-            except (ValueError, RecursionError):
-                # RecursionError: an item nested deeper than the decoder goes.
-                broken[len(items)] = "not valid JSON"
-                if refused is not None and len(lines) < MAX_REFUSED_TEXTS:
-                    lines[len(items)] = line
-                items.append(None)
+    if parsed_whole and isinstance(whole, (list, dict)):
+        items = whole if isinstance(whole, list) else [whole]
+        # A body with an item nested deeper than every decoder reads is read line by
+        # line: that is what a decoder that gives up on it has always made of it, and
+        # one that does read it must not answer differently. So `_judge` says None
+        # for such a body, and a body with too many items is refused for that only
+        # when it is not one of those.
+        if len(items) <= MAX_EVENTS:
+            judged = _judge(items, {}, {}, refused is not None, limit)
+        elif _beyond_reach(text, whole, 1 if isinstance(whole, list) else 0):
+            judged = None
+        else:
+            raise too_large("The request holds %d events." % (len(items),))
+        if judged is not None:
+            records, errors, told = judged
+            if refused is not None:
+                refused.extend(told)
+            return records, errors, len(items)
+    items = []
+    broken: Dict[int, str] = {}
+    lines: Dict[int, str] = {}   # the text of each broken line, when `refused` wants it
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            items.append(jsondepth.loads(line, limit))
+        except (ValueError, RecursionError):
+            # RecursionError: an item nested deeper than the limit, or than the
+            # decoder goes.
+            broken[len(items)] = "not valid JSON"
+            if refused is not None and len(lines) < MAX_REFUSED_TEXTS:
+                lines[len(items)] = line
+            items.append(None)
     if len(items) > MAX_EVENTS:
         raise too_large("The request holds %d events." % (len(items),))
+    judged = _judge(items, broken, lines, refused is not None, None)
+    assert judged is not None   # what a line holds was measured when it was read
+    records, errors, told = judged
+    if refused is not None:
+        refused.extend(told)
+    return records, errors, len(items)
+
+
+def _beyond_reach(text: str, value: Any, around: int = 0) -> bool:
+    """Whether `value`, which `text` is the JSON of, nests deeper than every decoder
+    reads, `around` levels of its own not counted."""
+    reach = jsondepth.MOST_MAX_DEPTH + around
+    return jsondepth.brackets(text) > reach and jsondepth.is_deep(text, value, 0, None, reach)
+
+
+def _judge(items: List[Any], broken: Dict[int, str], lines: Dict[int, str], telling: bool,
+           limit: Optional[int]
+           ) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]],
+                               List[Tuple[int, str, Optional[str]]]]]:
+    """Sort the items of a JSON receiver body: `(records, errors, told)`, where `told`
+    is what the caller's `refused` list gets.
+
+    limit: how deep an item may nest, or None when the items were measured as they
+        were read. An item deeper than that is refused like one that is not JSON, and
+        the items beside it are taken. None is returned when an item is deeper than
+        every decoder reads: the caller then reads the body line by line.
+    """
     records: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
+    told: List[Tuple[int, str, Optional[str]]] = []
     for position, item in enumerate(items):
         why = broken.get(position)
         code = "invalid_json"
         if why is None and not isinstance(item, dict):
             why, code = "not a JSON object", "not_an_object"
+            if limit is not None and isinstance(item, list):
+                try:
+                    written = json.dumps(item, separators=(",", ":"))
+                except RecursionError:      # deeper than the encoder goes
+                    return None
+                if _beyond_reach(written, item):
+                    return None
         if why is None and not item:
             why, code = "an empty object", "empty_object"
-        if why is None and len(json.dumps(item, separators=(",", ":"))) > MAX_EVENT_BYTES:
-            why, code = "larger than %d KB" % (MAX_EVENT_BYTES // 1024,), "record_too_large"
+        if why is None:
+            try:
+                written = json.dumps(item, separators=(",", ":"))
+            except RecursionError:
+                return None
+            # Never fewer brackets than levels, so few of them settle it.
+            if limit is not None and jsondepth.brackets(written) > limit \
+                    and jsondepth.is_deep(written, item, 0, None, limit):
+                if _beyond_reach(written, item):
+                    return None
+                why = "not valid JSON"
+            elif len(written) > MAX_EVENT_BYTES:
+                why, code = "larger than %d KB" % (MAX_EVENT_BYTES // 1024,), \
+                    "record_too_large"
         if why is None:
             records.append(item)
             continue
@@ -238,13 +302,13 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
             errors.append({"item": position + 1, "error": why})
         else:
             errors.append({"item": position + 1})
-        if refused is not None:
+        if telling:
             text = lines.get(position)
-            if text is None and position not in broken and len(refused) < MAX_REFUSED_TEXTS:
+            if text is None and position not in broken and len(told) < MAX_REFUSED_TEXTS:
                 text = json.dumps(item, separators=(",", ":"), ensure_ascii=False,
                                   default=str)
-            refused.append((position + 1, code, text))
-    return records, errors, len(items)
+            told.append((position + 1, code, text))
+    return records, errors, told
 
 
 def _hec_metadata(source: Mapping[str, Any]) -> Dict[str, Any]:
@@ -287,7 +351,7 @@ def json_line(text: str) -> Optional[Dict[str, Any]]:
     if line[:1] != "{" or line[-1:] != "}":
         return None
     try:
-        found = json.loads(line)
+        found = jsondepth.loads(line)
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) and found else None
@@ -315,7 +379,9 @@ def parse_hec_events(data: bytes, read_line: Optional[ReadLine] = None,
         if position >= length:
             break
         try:
-            item, position = _DECODER.raw_decode(text, position)
+            # The envelope may be one level deeper than the event it carries.
+            item, position = jsondepth.raw_decode(_DECODER, text, position,
+                                                  jsondepth.MAX_DEPTH + 1)
         except (ValueError, RecursionError):
             raise hec_invalid(HEC_INVALID_DATA, number)
         if not isinstance(item, dict):
