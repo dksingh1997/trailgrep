@@ -411,6 +411,56 @@ def test_an_alert_and_a_case_say_which_of_their_lists_are_shown_in_part():
     assert "not_all_shown" not in ok(client, "get_alert", {"id": small})
 
 
+def test_a_case_says_which_of_its_pins_are_shown_in_part():
+    """The newest 20 pinned queries and the origins of the newest 10 pinned events were
+    shown, and nothing said that there were more."""
+    app = make_app({})
+    pins = [{"id": "pin_q%d" % number, "kind": "query", "title": "Query %d" % number,
+             "query": "eventName=Action%d" % number} for number in range(25)]
+    pins += [{"id": "pin_e%d" % number, "kind": "event", "event": {"n": number},
+              "origin": {"index": "idx", "event_id": "%016x" % number}}
+             for number in range(14)]
+    case_id = app.store.create("cases", {"title": "Pins", "severity": "low",
+                                         "status": "open", "pins": pins}).id
+    case = ok(client_of(app), "get_case", {"id": case_id})
+    assert len(case["pinned_queries"]) == 20 and len(case["pinned_event_origins"]) == 10
+    assert case["pinned_events"] == 14
+    assert case["not_all_shown"] == ["pinned_event_origins: the newest 10 of 14",
+                                     "pinned_queries: the newest 20 of 25"]
+    few = app.store.create("cases", {"title": "Few", "severity": "low", "status": "open",
+                                     "pins": pins[:3]}).id
+    assert "not_all_shown" not in ok(client_of(app), "get_case", {"id": few})
+
+
+def test_a_backtest_says_how_many_days_it_does_not_list():
+    """The last 31 days that fired were listed; the earlier ones were dropped without a
+    word, so the list read as every day of the range."""
+    events = [{"_time": stamp(3600 + day * 86400), "_id": "%016x" % (day + 1),
+               "_type": "aws:cloudtrail", "eventName": "CreateAccessKey",
+               "who": "user%d" % day} for day in range(40)]
+    app = make_app({"idx": events})
+    app.store.create("rules", dict(RULE))
+    payload = ok(client_of(app), "backtest_rule", {"rule_id": RULE["id"], "start": "-41d"})
+    assert len(payload["days"]) == 31 and payload["days_not_listed"] == 9
+    assert "days_not_listed" in payload["note"]
+    short = backtest(backtest_with_exceptions(late_first=True, count=0))
+    assert "days_not_listed" not in short and "days_not_listed" not in short["note"]
+
+
+def test_notes_that_are_not_shown_are_counted():
+    """A result kept three of the server's notes and a rule of a bulk backtest two."""
+    from trailgrep.mcp.tools_search import _meta_flags
+    notes = ["note %d" % number for number in range(5)]
+    flags = _meta_flags({"matched": 1, "scanned": 1, "notes": notes})
+    assert flags["notes"] == notes[:3] and flags["notes_not_shown"] == 2
+    assert "notes_not_shown" not in _meta_flags({"matched": 1, "scanned": 1,
+                                                 "notes": notes[:3]})
+    row = {"rule_id": "r", "name": "R", "would_raise": 0, "notes": notes[:4]}
+    line = _rule_line(row)
+    assert line["notes"] == notes[:2] and line["notes_not_shown"] == 2
+    assert "notes_not_shown" not in _rule_line(dict(row, notes=notes[:2]))
+
+
 def test_a_rule_of_a_bulk_backtest_keeps_the_mark_of_a_lower_bound():
     row = {"rule_id": "r", "name": "R", "would_raise": 2, "suppressed": 7,
            "suppressed_is_lower_bound": True, "group_count": 1}

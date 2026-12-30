@@ -600,13 +600,17 @@ def get_case(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         total = len(case.get(name) or []) if isinstance(case.get(name), list) else 0
         return (min(total, most), total, which)
 
+    pins = _pins(ctx, case)
+    pinned_queries = len([pin for pin in pins if pin.get("kind") != "event"])
+    pinned_events = len(pins) - pinned_queries
     cut_lists(out, alert_ids=part("alerts", 50, "the first"), notes=part("notes", 20),
-              tasks=part("tasks", 20), activity=part("activity", 20))
+              tasks=part("tasks", 20), activity=part("activity", 20),
+              pinned_queries=(min(pinned_queries, 20), pinned_queries, "the newest"),
+              pinned_event_origins=(min(pinned_events, 10), pinned_events, "the newest"))
     out["notes"] = _notes(case.get("notes"), last=20)
     tasks = _short(case.get("tasks"), ("title", "done", "assignee"))
     if tasks:
         out["tasks"] = tasks
-    pins = _pins(ctx, case)
     queries = _short([pin for pin in pins if pin.get("kind") != "event"],
                      ("title", "query", "start", "end", "note", "id", "kind", "at",
                       "pinned_by", "hidden", "hidden_note"))
