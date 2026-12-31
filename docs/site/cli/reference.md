@@ -1126,7 +1126,7 @@ Say that the API keys, users and roles were looked at after a restore.
 trailgrep admin acknowledge-restore
 ```
 
-After `trailgrep restore` into a data directory that did not hold the store of the workspace, or with --credentials-as-of-backup, keys, users and roles are as of the backup: what was revoked or removed since is valid again, and the status of the server is degraded. Look through them (trailgrep keys list, trailgrep users list), take away what should not be there, then run this command.
+After `trailgrep restore` into a data directory that did not hold the store of the workspace, keys, users and roles are as of the backup and nothing says what was revoked or removed since: the API keys, passwords, single sign-on connections and SCIM tokens of the backup are held and none of them signs in. Look through them (trailgrep keys list, trailgrep users list), take away what should not be there (trailgrep keys revoke), then run this command: it releases them, and what was taken away stays away. It needs the data directory and no key. After a restore with --credentials-as-of-backup nothing is held: what was revoked or removed since is valid again, the status of the server is degraded, and this command says that it was looked at.
 
 ## trailgrep auth
 
@@ -1314,9 +1314,9 @@ trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
 | `<file>` | A file `trailgrep backup` wrote |
 | `--force` | Restore into a data directory that is not empty (what is replaced is kept in a replaced-<time> folder inside it), and restore a backup that was made under another index prefix |
 | `--check` | Only check the backup file; write nothing |
-| `--credentials-as-of-backup` | Leave API keys, users and roles exactly as the backup has them: what was revoked, removed or narrowed since comes back and is listed (to get a deleted user back) |
+| `--credentials-as-of-backup` | Leave API keys, users and roles exactly as the backup has them: what was revoked, removed or narrowed since comes back and is listed (to get a deleted user back), and nothing is held where there is no store to compare with |
 
-Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given. An API key that was revoked, a user that was removed or disabled and a role that was narrowed since the backup stay so when the data directory still holds the store they were taken away in; the command lists them. Every session of the backup is ended.
+Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given. An API key that was revoked, a user that was removed or disabled and a role that was narrowed since the backup stay so when the data directory still holds the store they were taken away in; the command lists them. Into a data directory without that store nothing says what was taken away, so the API keys, passwords, single sign-on connections and SCIM tokens of the backup are held: none of them signs in until an administrator has looked through them and released them with `trailgrep admin acknowledge-restore`. The administrator key of the environment (TRAILGREP_ADMIN_API_KEY) is not held, and neither are the tokens of push receivers. Every session of the backup is ended.
 
 ## trailgrep engine
 

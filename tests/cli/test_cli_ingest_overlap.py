@@ -13,11 +13,12 @@ import sqlite3
 import subprocess
 import sys
 
+import pytest
+
 from cli_testlib import NOW, REPO, Cli
 
 from trailgrep.engine import EngineError
 from trailgrep.ingest import state as state_module
-from trailgrep.ingest.runner import IngestRunner
 from trailgrep.ingest.state import SqliteFileState
 from trailgrep.objstore import LocalStore
 
@@ -170,6 +171,18 @@ def test_the_second_run_says_which_file_it_left_and_to_whom(tmp_path):
     assert "Nothing was ingested from the 1 matching files" in second[0].out
     assert "ingested before" not in second[0].out
     assert "no file was found" not in second[0].out
+    # How long a run that died is waited for is said with its number and its setting.
+    assert ("a later run reads it once the claim is %d seconds old "
+            "(TRAILGREP_INGEST_CLAIM_SECONDS)" % state_module.CLAIM_SECONDS) in second[0].out
+
+
+def test_the_answer_as_json_says_how_old_a_claim_must_be_to_be_taken_over(tmp_path):
+    cli = Cli(tmp_path)
+    folder = app_logs(cli)
+    second = during_the_first_request(cli, lambda: cli.run("ingest", folder, *INGEST))
+    first = cli.ok("ingest", folder, *INGEST).json()
+    assert second[0].json()["held_seconds"] == int(state_module.CLAIM_SECONDS)
+    assert "held_seconds" not in first
 
 
 def test_of_several_processes_that_claim_one_file_exactly_one_gets_it(tmp_path):
@@ -272,16 +285,93 @@ def test_a_run_that_the_engine_stopped_gives_its_claims_back(tmp_path):
     assert addresses(cli) == THREE
 
 
-def test_a_run_killed_after_its_file_was_recorded_leaves_nothing_to_read_twice(
-        tmp_path, monkeypatch):
-    """The events are in the index and the record is written; the process dies before
-    it gives its claim back. The next run goes by the record."""
+def test_a_claim_left_on_a_file_that_is_recorded_leaves_nothing_to_read_twice(tmp_path):
+    """The events are in the index and the record is written, and there is a claim on
+    the file all the same: a run of a version that wrote the record first and gave
+    the claim back after it died in between. The next run goes by the record."""
     cli = Cli(tmp_path)
     folder = app_logs(cli)
-    with monkeypatch.context() as killed:
-        killed.setattr(IngestRunner, "_let_go", lambda self, *args, **options: None)
-        assert cli.ok("ingest", folder, *INGEST).json()["events"] == 3
+    assert cli.ok("ingest", folder, *INGEST).json()["events"] == 3
+    other = SqliteFileState(database(cli))
+    assert other.claim(kept_under(cli), "app.jsonl", etag(folder, "app.jsonl"),
+                       "elsewhere:7:dead") is None
+    other.close()
     assert claims(cli) == ["app.jsonl"]          # what the dead run left behind
     again = cli.ok("ingest", folder, *INGEST).json()
     assert again["events"] == 0 and "held" not in again
     assert addresses(cli) == THREE
+
+
+def test_a_run_that_is_interrupted_gives_its_claims_back(tmp_path):
+    cli = Cli(tmp_path)
+    folder = app_logs(cli)
+    real = cli.engine.ingest
+
+    def interrupted(*args, **options):
+        raise KeyboardInterrupt()
+
+    cli.engine.ingest = interrupted
+    stopped = cli.run("ingest", folder, *INGEST)
+    assert stopped.code == 130 and claims(cli) == [], stopped
+    cli.engine.ingest = real
+    assert cli.ok("ingest", folder, *INGEST).json()["events"] == 3   # at once
+    assert addresses(cli) == THREE
+
+
+# -- with --watch ----------------------------------------------------------------------
+
+
+def interrupt(seconds):
+    """What a command with `--watch` sleeps with here: its first round is its last."""
+    raise KeyboardInterrupt()
+
+
+def notes(result):
+    return [line for line in result.err.splitlines() if line.startswith("note: ")]
+
+
+@pytest.mark.parametrize("words", [(), ("--watch",)], ids=["a one-off run", "a watcher"])
+def test_beside_a_command_that_watches_a_second_one_stores_nothing_twice(tmp_path, words):
+    cli = Cli(tmp_path, sleep=interrupt)
+    folder = app_logs(cli)
+    second = during_the_first_request(
+        cli, lambda: cli.run("ingest", folder, *(INGEST + words)))
+    first = cli.run("ingest", folder, *INGEST, "--watch")
+    assert first.code == 0 and second[0].code == 0, (first, second[0])
+    assert addresses(cli) == THREE
+    assert (first.json()["objects"], first.json()["events"]) == (1, 3)
+    assert (second[0].json()["objects"], second[0].json()["held"]) == (0, 1)
+    assert claims(cli) == []
+
+
+def test_a_command_that_watches_says_which_file_it_left_when_it_leaves_it(tmp_path):
+    """Not only in the answer at its end, which may be days away. It is said once,
+    and the file is read in the round after the other run let it go."""
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 2:
+            other.release(*slot)                 # the other run is done with the file
+        if len(naps) == 3:
+            raise KeyboardInterrupt()
+
+    cli = Cli(tmp_path, sleep=nap)
+    folder = app_logs(cli)
+    assert cli.ok("ingest", folder, *INGEST).json()["events"] == 3
+    app_logs(cli, "later.jsonl", (40, 50))
+    other = SqliteFileState(database(cli))       # another run: its own state object
+    slot = (kept_under(cli), "later.jsonl", etag(folder, "later.jsonl"), "elsewhere:7:two")
+    assert other.claim(*slot) is None
+    watched = cli.run("ingest", folder, *INGEST, "--watch")
+    other.close()
+    assert watched.code == 0 and len(naps) == 3, watched
+    said = notes(watched)
+    assert len(said) == 1, (
+        "the file was left in the first two rounds of three; the command said so "
+        "%d times while it ran: %s" % (len(said), said))
+    assert "1 file was left to another `trailgrep ingest`" in said[0]
+    assert "later.jsonl" in said[0] and "process 7 on elsewhere" in said[0]
+    answer = watched.json()
+    assert (answer["objects"], answer["events"]) == (1, 2) and "held" not in answer
+    assert addresses(cli) == THREE + ["203.0.113.40", "203.0.113.50"]

@@ -117,13 +117,20 @@ stored as `landed/collect/cr_.../custom_json/2026/12/20/12/....ndjson.gz` in the
 | `gs://bucket/prefix` | Google Cloud Storage. Option: `endpoint` |
 | `az://container/prefix` | Azure Blob Storage. Options: `account`, `endpoint` |
 
-The server needs to list, read and write objects under the prefix. Retention also
-needs the permission to delete them.
+The server needs to list, read, write and delete objects under the prefix. A push
+request deletes the file it wrote under `arriving/` when it has moved it or was
+refused, and retention deletes old landed objects.
 
 > **Note** No bucket was contacted while this page was written. The URL forms are the
 > ones the object store module accepts, and retention was tested against a folder
 > store. The sweep lists and deletes through the same interface for every kind of
 > store.
+
+A push request writes its events next to them first, under `arriving/` in the same
+store, and moves the file to its key under `collect/` when the request is accepted.
+A file under `collect/` is therefore of a request that was accepted, and nothing reads
+a file under `arriving/`. See
+[A request that was not accepted](#a-request-that-was-not-accepted).
 
 Give the landed objects a bucket or a prefix of their own. Do not point `objstore_url`
 at the bucket and prefix that a bucket connection reads.
@@ -148,15 +155,22 @@ An object is deleted only when all of these hold:
 
 Everything else is left alone:
 
-- The sweep lists only `collect/` in the store of `objstore_url`. It never opens the
-  storage account of a bucket connection, so the files of a bucket connection are never
-  deleted by Trailgrep, at any setting.
+- The sweep lists only `collect/` and `arriving/` in the store of `objstore_url`. It
+  never opens the storage account of a bucket connection, so the files of a bucket
+  connection are never deleted by Trailgrep, at any setting.
 - A file under `collect/` whose key does not match the layout is not deleted, even
   when it is old. That covers a file you put there by hand, a key with another ending
   and a key with a date that does not exist.
 - A test keeps a folder that is at once the object store and the folder of a bucket
   connection. After the sweep the landed objects are gone, and the connection's own
   files and seven look-alike keys are unchanged, byte for byte.
+
+The sweep also deletes what push requests left under `arriving/`: a file there whose
+name has the layout Trailgrep writes, whose hour ended more than the retention ago and
+that was last modified more than the retention ago. Such a file was never accepted and
+is never indexed, so the fourth condition does not apply to it. It is counted by
+itself, as `provisional`, and a backfill is not told that it is gone. Any other file
+under `arriving/` is left alone.
 
 One object that cannot be deleted does not stop the sweep. The failure is logged, the
 other objects are deleted, and the object is tried again an hour later.
@@ -184,6 +198,7 @@ _index=_audit action=landed_objects.delete | table _time, outcome, detail.retent
 | `removed`, `bytes` | How many objects were deleted and their stored size |
 | `failed` | Objects that could not be deleted |
 | `kept_pending` | Old objects that were kept because they were not indexed yet |
+| `provisional` | Old files under `arriving/` that were deleted. They are not among `removed` |
 | `prefixes` | For up to 50 prefixes: the prefix, the number of objects, their bytes, and the oldest and newest hour deleted |
 | `prefixes_total` | The number of prefixes that objects were deleted under |
 
@@ -307,7 +322,8 @@ A request that is answered 503 because the list could not be written to leaves n
 its objects on the list: nothing of it is indexed, and the events are stored once when
 the sender sends the request again. The objects that were already written for the
 refused request are taken out of the store again. One that cannot be removed just then
-stays there, is named in the log, and is not read by the connection.
+stays there under `arriving/`, is named in the log, and is not read by anything. The
+connection removes it at its next look.
 
 ## A buffer file that no list names
 
@@ -326,18 +342,21 @@ every event names the file it came from:
   read on after them. A file that was indexed to its end is not indexed again.
 - The index holds nothing of the file. The file is put on the list and indexed.
 
-A file of the second kind is not always one whose sender was answered 200. Each buffer
-file of a request is written down in `connections.db` as on its way before it is
-written, and that ends when the file is on the list. A file that is still written
-down as on its way belongs to a request that was never answered 200: a process that
-was killed, or a refused request whose file could not be removed. Such a file is left
-alone, and its sender sends the events again. When the database is older than the
-file, or new, nothing is written down about the file and the two cannot be told
-apart. Trailgrep then indexes the file, because losing events that a sender was told
-are stored is the greater harm. If the request was in fact never answered and was sent
-again, those events are in the index twice. So it is said: the server log names the
-files, and the health of the connection shows for 24 hours how many files were taken
-in this way.
+Only a file under `collect/` is taken in this way. A file of a request that was not
+accepted is not under `collect/`, whatever the database knows or has forgotten; see
+[A request that was not accepted](#a-request-that-was-not-accepted). Two kinds of file
+are left that the look cannot tell from an accepted one, and their events are in the
+index twice when the sender sent them again:
+
+- A request whose process was killed after its file was moved to `collect/` and before
+  the sender got its 200. The move is the last step before the answer.
+- A file that an earlier version left under `collect/` for a request it did not
+  accept, when the database that knew of the file was replaced before this version
+  had looked through the folder with it. See
+  [Files of an earlier version](#files-of-an-earlier-version).
+
+So it is said: the server log names the files that were taken in, and the health of
+the connection shows for 24 hours how many there were.
 
 Where a look ended is kept with the connection, so the next one starts there and not
 at the oldest file. A look reads at most 336 hours of the folder and 20,000 files in
@@ -349,8 +368,10 @@ After `trailgrep restore`, the first run of each push connection looks through i
 folder before it indexes anything. It also asks the index about the files that the
 restored list names: a file that waited when the backup was written may have been
 indexed since, and is then not indexed again. A request that was being stored while
-the backup was written is in the backup as on its way and was answered 200 afterwards;
-its file is asked about like the others. The restore note keeps its part `buffers`
+the backup was written is in the backup half done. When it was answered 200 afterwards
+its file is under `collect/` and is asked about like the others. When it was refused,
+or its process was killed, its file is under `arriving/` and is left out, also when
+the restored list names it. The restore note keeps its part `buffers`
 open until every push connection that is not paused has looked through its folder to
 the end. See [Backup and restore](../operations/backup-and-restore.md).
 
@@ -360,6 +381,81 @@ connection has not looked through yet.
 API pull and stream connections are not looked through. Their position is in the same
 database as their list and goes back with it, so the vendor is asked again and the
 stream is read again from the position in the backup.
+
+## A request that was not accepted
+
+A push request is stored in steps, and the place of its file says how far it got. That
+is in the object store and not in `connections.db`, so it holds on any database: the
+server's own, one that `trailgrep restore` put back, or a new one.
+
+1. The events are written as a file under a provisional name:
+
+    ```text
+    arriving/<collect rule id>/<source folder>/<yyyy>-<mm>-<dd>-<hh>-<uuid>.ndjson.gz
+    ```
+
+2. The object is put on the list of what waits to be indexed.
+3. The file is moved to its key under `collect/`. From here on the request is
+   accepted.
+4. The sender is answered 200.
+
+A request that is refused at any step is answered 503 and takes back what it did. A
+process can be killed between any two steps. What is found afterwards:
+
+| What is in the store | What it means | What happens |
+|---|---|---|
+| A file under `arriving/`, its object on no list | The request was refused and the file could not be removed, or the process was killed before step 2 | Never indexed. The connection deletes it |
+| A file under `arriving/`, its object on the list | The process was killed between steps 2 and 3, or a refused request could take back neither | Never indexed. From the connection's next run on it is not counted in `pending_objects`, and it is no missing file. The connection takes the object off the list and deletes the file |
+| A file under `collect/`, its object on the list | Accepted | Indexed |
+| A file under `collect/`, its object on no list | Accepted, and the list was lost or is older | Indexed once; see [A buffer file that no list names](#a-buffer-file-that-no-list-names) |
+
+The sender of a request that was not answered 200 sends it again, and the events are
+stored once. This holds in either order of the retry and a restore.
+
+One window is left. A process that is killed between steps 3 and 4 has stored the
+events, and the sender, which got no answer, sends them again: they are in the index
+twice. No order of the steps removes this. It is the at-least-once of a push; see the
+limits of [HTTP push](http-push.md). Step 3 is the last one so that the window is as
+short as it can be. In a folder store it is one rename, with no write to a database
+after it. A request of more than 8 MiB is several files, which are moved one after
+the other: a process that is killed between two of the moves has stored a part of the
+request.
+
+Files under `arriving/` do not pile up:
+
+- The file of a refused request is deleted at the connection's next look.
+- Any other file is deleted at the first look after the hour in its name has been
+  over for 10 minutes. No request can be at work on it by then: a request that is, finds its file gone and
+  is answered 503. The environment variable `TRAILGREP_CONNECTIONS_ARRIVING_SECONDS`
+  sets the time, from 10 to 86400 seconds, read when the server starts; the default
+  is 600.
+- A connection that is paused or deleted is not looked through. What it left under
+  `arriving/` is deleted by [retention](#retention), when that is on.
+
+The Splunk HEC, OpenTelemetry and Elasticsearch-compatible endpoints and the syslog
+listeners store a request the same way. API pull and stream connections have no sender
+to answer and write their files under `collect/` at once.
+
+### Files of an earlier version
+
+An earlier version wrote the file under `collect/` at once. That a request was not
+accepted was written down in `connections.db` only: each file was written down as on
+its way before it was written, until it was on the list, and as given up when its
+request was refused and the file could not be removed.
+
+This version reads those files as before. A file that was accepted is indexed once,
+also after a restore. A file that is written down as given up, or that has been on its
+way for more than an hour and 10 minutes, is not indexed, and the connection deletes
+it at its next look, so that no later restore can take it for an accepted file. The
+file of a refused request goes at the first run after the upgrade.
+
+What cannot be told: such a file after a restore of a backup from before its request,
+when this version has never run on the database that knew of it. It is then indexed
+like an accepted file. After an upgrade, start the server on its own databases and
+let each push connection run before you restore an older backup. When a server
+process was killed shortly before the upgrade, wait for a look that comes more than
+an hour and 10 minutes after the kill: a connection looks when the server starts and
+once an hour after that.
 
 ## A buffer file that was put back
 
@@ -422,12 +518,22 @@ the backfill after the folder was back indexed its three events.
 
 ## Limits
 
-- A buffer file that no list names and that the index holds nothing of is indexed
-  without knowing whether its request was answered. Files that an earlier version left
-  behind for a refused request are among them, once, at the first look after the
-  upgrade.
-- A file that is written down as on its way stays in the store until retention
-  deletes it.
+- A buffer file under `collect/` that no list names and that the index holds nothing
+  of is indexed without knowing whether its sender got the answer. A request whose
+  process was killed between the move of its file and the answer is among them, and
+  so is a file that an earlier version left behind for a request it did not accept,
+  when an older database is restored before this version has looked through the
+  folder.
+- A file under `arriving/` of a connection that is paused or deleted stays in the
+  store until retention deletes it. With retention off it stays.
+- In a bucket there is no rename: the file is copied to its key and deleted under
+  `arriving/`. That is two requests and not one step, so the window between the move
+  and the answer is longer there. It was tested with a store that has no rename, and
+  not against a bucket.
+- A file that could not get its key, could not be put back under `arriving/` and
+  could not be removed, all in one refused request, stays under `collect/`. Only
+  `connections.db` says that it was refused, and the connection deletes it at its
+  next look. A restore before that look takes it for an accepted file.
 - Reading a lost file again is built for Kafka. A Kinesis stream could be read again
   from a sequence number; that is not built.
 - A file that a Kafka stream connection wrote with an earlier version has no record of
@@ -447,7 +553,7 @@ the backfill after the folder was back indexed its three events.
 - A buffer file that was put back is told by its key. A file that somebody writes
   under the key of a buffer file with other events is taken for that buffer file: of a
   push or a stream connection it is read on after as many events as were indexed of
-  the first one. Do not write files of your own under `collect/`.
+  the first one. Do not write files of your own under `collect/` or `arriving/`.
 - Retention is one number for the whole server. There is no setting for one connection
   or one source type.
 - Age is counted in whole hours of arrival, not from the time inside the events. A

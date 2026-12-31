@@ -7,13 +7,17 @@ is its business (UDP drops and counts, TCP stops reading until `wait_room` says 
 
 A batch leaves the queue only after it was stored (`peek`, store, `drop`), so a failed
 write keeps the lines for the next try.
+
+Two ways in pass the bound, and neither is for a line that arrives: `restore` puts back
+the lines a listener kept on disk when it last stopped (`trailgrep.intake.spool`), and
+`force` takes the lines its connections had read when it stops.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import deque
-from typing import Any, Deque, List, Tuple
+from typing import Any, Deque, List, Sequence, Tuple
 
 MAX_LINES = 20000
 MAX_BYTES = 16 * 1024 * 1024
@@ -50,6 +54,24 @@ class LineBuffer(object):
             self._bytes += size
             return True
 
+    def restore(self, items: Sequence[Tuple[Any, int]]) -> None:
+        """Put lines back at the front, oldest first, each with its size: the lines a
+        listener kept on disk when it last stopped. They were within the bound when
+        they were kept, so they are not held to it again; a line that arrives while
+        they fill the queue is told no, as always."""
+        with self._room:
+            for item, size in reversed(items):
+                self._items.appendleft((item, size))
+                self._bytes += size
+
+    def force(self, item: Any, size: int) -> None:
+        """Add one line past the bound. For a listener that has stopped: a line a
+        connection had read and that waited for room is taken in, and nothing arrives
+        behind it any more that the bound would have to hold back."""
+        with self._room:
+            self._items.append((item, size))
+            self._bytes += size
+
     def wait_room(self, timeout: float, size: int = 1) -> bool:
         """Wait up to `timeout` seconds for space for a line of `size` bytes. True when
         there is room for it. Pass the size of the line that is waiting: a queue that
@@ -61,7 +83,7 @@ class LineBuffer(object):
                 self._room.wait(timeout)
             return self._fits(size)
 
-    def peek(self, max_lines: int, max_bytes: int) -> List[Any]:
+    def peek(self, max_lines: int, max_bytes: float) -> List[Any]:
         """The oldest lines, up to the two limits and at least one. They stay in the
         queue until `drop`."""
         taken: List[Any] = []

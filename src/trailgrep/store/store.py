@@ -85,6 +85,11 @@ class Store(AuditMixin, UsageMixin):
         #: The connection of every thread that opened one, with the thread.
         self._conns = []  # type: List[Tuple[threading.Thread, sqlite3.Connection]]
         self._conns_lock = threading.Lock()
+        #: id(connection): how many blocks its thread is in that work on it now.
+        self._busy = {}  # type: Dict[int, int]
+        #: id(connection): a connection that was at work when the store was closed. Its
+        #: thread closes it when it is done with what it does.
+        self._late = {}  # type: Dict[int, sqlite3.Connection]
         self._memory_lock = threading.RLock()
         self._shared = None  # type: Optional[sqlite3.Connection]
         self._closed = False
@@ -131,7 +136,11 @@ class Store(AuditMixin, UsageMixin):
     def _conn(self) -> sqlite3.Connection:
         """This thread's connection (one shared connection for ":memory:")."""
         if self._closed:
-            raise StoreError("store is closed")
+            # A thread that was at work when the store was closed ends what it does.
+            conn = None if self._memory else getattr(self._local, "conn", None)
+            if conn is None or not self._busy.get(id(conn)):
+                raise StoreError("store is closed")
+            return conn
         if self._memory:
             if self._shared is None:
                 self._shared = self._connect()
@@ -156,18 +165,70 @@ class Store(AuditMixin, UsageMixin):
         return conn
 
     def close(self) -> None:
-        """Close every connection this store opened, on any thread."""
-        self._closed = True
-        with self._conns_lock:
-            conns, self._conns = [conn for _, conn in self._conns], []
-        if self._shared is not None:
-            conns.append(self._shared)
-            self._shared = None
+        """Close every connection this store opened, on any thread.
+
+        A connection another thread is at work on is not closed under it: SQLite does
+        not allow that, and the process would end with it. That thread ends what it
+        does (a transaction it is in is committed or undone as it would have been),
+        closes the connection itself and is told "store is closed" when it asks for
+        the store again. Nothing new is begun once this was called."""
+        # In memory there is one connection for all threads, and a thread that works on
+        # it holds the lock: the close waits for it, for as long as a writer would.
+        held = self._memory and self._memory_lock.acquire(
+            timeout=max(0.0, float(self.busy_timeout)))
+        try:
+            with self._conns_lock:
+                self._closed = True
+                opened, self._conns = self._conns, []
+                conns = []
+                for _thread, conn in opened:
+                    if self._busy.get(id(conn)):
+                        self._late[id(conn)] = conn
+                    else:
+                        conns.append(conn)
+            shared, self._shared = self._shared, None
+            if shared is not None:
+                self._shut(shared)
+        finally:
+            if held:
+                self._memory_lock.release()
         for conn in conns:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+            self._shut(conn)
+
+    @staticmethod
+    def _shut(conn: sqlite3.Connection) -> None:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+    @contextmanager
+    def _using(self) -> Iterator[sqlite3.Connection]:
+        """This thread's connection, for a block that works on it. `close` on another
+        thread leaves the connection open until the block is over; then it is closed
+        here."""
+        conn = self._conn()
+        if self._memory:
+            yield conn
+            return
+        key = id(conn)
+        with self._conns_lock:
+            if self._closed and not self._busy.get(key):
+                raise StoreError("store is closed")
+            self._busy[key] = self._busy.get(key, 0) + 1
+        try:
+            yield conn
+        finally:
+            late = None
+            with self._conns_lock:
+                left = self._busy.get(key, 1) - 1
+                if left > 0:
+                    self._busy[key] = left
+                else:
+                    self._busy.pop(key, None)
+                    late = self._late.pop(key, None)
+            if late is not None:
+                self._shut(late)
 
     def __enter__(self) -> "Store":
         return self
@@ -187,7 +248,12 @@ class Store(AuditMixin, UsageMixin):
         wait=False gives up at once instead of waiting; it only matters for the
         outermost block.
         """
-        conn = self._conn()
+        with self._using() as conn:
+            with self._transaction(conn, wait) as conn:
+                yield conn
+
+    @contextmanager
+    def _transaction(self, conn: sqlite3.Connection, wait: bool) -> Iterator[sqlite3.Connection]:
         depth = getattr(self._local, "depth", 0)
         if depth == 0:
             timing = measurements.LockTiming("metadata")
@@ -255,7 +321,8 @@ class Store(AuditMixin, UsageMixin):
             with self._memory_lock:
                 yield self._conn()
         else:
-            yield self._conn()
+            with self._using() as conn:
+                yield conn
 
     def _ensure_tables(self, conn: sqlite3.Connection) -> None:
         """Give kinds registered by other packages their table, and a table that is older

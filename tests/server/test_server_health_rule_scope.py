@@ -159,9 +159,12 @@ def test_the_history_of_the_rules_part_is_told_without_counts_of_alerts(world, p
     assert set(told(people["all"])) == {"1 running, 1 with errors, 1 noisy"}
     for name in ("main", "secret", "none"):
         assert set(told(people[name])) == {"1 running, 1 with errors"}, name
-    # What is wrong with the rule is run state, and is told to everyone.
-    assert brief(people["main"])[0]["fix"] == brief(admin)[0]["fix"]
-    assert "the query failed" in brief(people["main"])[0]["fix"]
+    # That the rule fails is run state, and is told to everyone. Why it fails can repeat
+    # values of the events it read: in brief that is quoted to a caller who sees
+    # everything as stored, and to nobody else.
+    assert "the query failed" in brief(admin)[0]["fix"]
+    assert "the query failed" not in brief(people["main"])[0]["fix"]
+    assert "it fails when it runs" in brief(people["main"])[0]["fix"]
 
 
 def test_a_rule_never_fired_for_a_caller_who_sees_none_of_its_alerts(world, people, admin,

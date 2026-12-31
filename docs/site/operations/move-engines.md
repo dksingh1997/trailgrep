@@ -170,6 +170,15 @@ Use `--index` to move one index, or several: `--index cloudtrail --index okta`.
   and `--json` lists the days in `source_changes`. An index that was made on the
   engine in use during the move is listed with the status `new`: it was not copied.
   See "When the engine in use changed".
+- **Every answer was whole.** The built-in engine says so when an answer leaves out
+  events that are stored: segments of the index have no receipt, or the engine
+  could not tell whether they have (see [The chunk engine](chunk-engine.md)). An
+  index that is answered that way, on either engine, is not counted and not copied
+  from: it is reported as failed with `the engine said that its answer leaves out
+  events that are stored in the index`. Run `trailgrep engine verify` on that
+  engine, which names the index, and run the move again. Until 31 December 2026 the
+  command copied and counted what it was answered, and called a copy verified
+  that was short of those events.
 - **The settings.** The index profile and the retention are the same on both. A commit
   timeout that differs is reported as a note, not as a failure.
 - **Rejections.** The new engine refused no event.

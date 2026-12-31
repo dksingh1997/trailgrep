@@ -361,7 +361,9 @@ def test_the_flag_brings_back_what_was_taken_away_lists_it_and_waits(tmp_path):
         app.close()
 
 
-def test_a_restore_into_an_empty_directory_says_that_access_is_as_of_the_backup(tmp_path):
+def test_a_restore_into_an_empty_directory_holds_the_keys_and_users_of_the_backup(tmp_path):
+    """Nothing says what was revoked since the backup, so nothing of the backup signs in
+    until an administrator has looked (`test_server_restore_held.py` has the rest)."""
     data, new, clock = tmp_path / "data", tmp_path / "new", Clock()
     app, root, user_id, key_id, key, _ = _server_with_ann(data, clock)
     backup(data, tmp_path / "night.tar.gz")
@@ -371,17 +373,22 @@ def test_a_restore_into_an_empty_directory_says_that_access_is_as_of_the_backup(
     said = restore(new, tmp_path / "night.tar.gz", force=False).replace(str(tmp_path), "~")
     assert "Keys, users and roles are as of the backup's time, " in said
     assert ": 2 API keys and 2 users." in said
-    assert "The data directory held no store, so nothing says what was taken away since " \
-           "then: an API key that was revoked or a user that was removed after the backup " \
-           "is valid again." in said
-    assert "acknowledge it: trailgrep admin acknowledge-restore. Until then the status " \
+    assert "The data directory held no store, so nothing says what was revoked or removed " \
+           "since then. The keys and users of the backup are held: no API key, password, " \
+           "single sign-on connection or SCIM token of the backup signs in until an " \
+           "administrator releases them." in said
+    assert "is valid again" not in said
+    assert "then release them: trailgrep admin acknowledge-restore. Until then the status " \
            "of the server is degraded." in said
     app = start(new, clock)
     try:
-        assert Caller(app, key).get("/v1/me").status == 200     # nothing said it was revoked
+        refused = Caller(app, key).get("/v1/me")       # nothing said it was revoked
+        assert refused.status == 401
+        assert refused.json_body()["error"]["code"] == "credentials_held"
         status = status_of(Caller(app))
         assert status["status"] == "degraded"
         assert "2 API keys and 2 users" in status["reasons"]["restore.access"]
+        assert "are held" in status["reasons"]["restore.access"]
         assert "credentials" in _open_parts(app)
         assert "restore_access" in _attention(Caller(app))
     finally:
@@ -390,6 +397,7 @@ def test_a_restore_into_an_empty_directory_says_that_access_is_as_of_the_backup(
     code, out, err = cli("--data-dir", str(new), "admin", "acknowledge-restore")
     assert code == 0, err
     assert out.startswith("Acknowledged: the keys, users and roles of the backup made ")
+    assert "Released, and no longer held: 1 API key and 2 users." in out
     code, out, err = cli("--data-dir", str(new), "admin", "acknowledge-restore")
     assert code == 0 and out.startswith("Nothing waits: "), (out, err)
     app = start(new, clock)
@@ -397,13 +405,56 @@ def test_a_restore_into_an_empty_directory_says_that_access_is_as_of_the_backup(
         assert "restore.access" not in status_of(Caller(app))["reasons"]
         assert "credentials" not in _open_parts(app)
         assert len(waiting(app, "workspace.restore_acknowledged")) == 1
+        # Nobody took it away before the release, so it is what the backup has.
+        assert Caller(app, key).get("/v1/me").status == 200
+    finally:
+        app.close()
+
+
+def test_the_flag_into_an_empty_directory_takes_the_backup_as_it_is(tmp_path):
+    """`--credentials-as-of-backup` is the word of the operator: nothing is held, and
+    the server waits for somebody to look, as before there was a hold."""
+    data, new, clock = tmp_path / "data", tmp_path / "new", Clock()
+    app, root, user_id, key_id, key, _ = _server_with_ann(data, clock)
+    backup(data, tmp_path / "night.tar.gz")
+    assert root.delete("/v1/api-keys/%s" % key_id).status == 200
+    app.close()
+
+    said = restore(new, tmp_path / "night.tar.gz", "--credentials-as-of-backup",
+                   force=False).replace(str(tmp_path), "~")
+    assert "Keys, users and roles are exactly as the backup has them" in said
+    assert "(--credentials-as-of-backup): 2 API keys and 2 users." in said
+    assert "The data directory held no store, so what came back cannot be listed: an API " \
+           "key that was revoked or a user that was removed after the backup is valid " \
+           "again, as you asked." in said
+    assert "held" not in said.replace("The data directory held no store", "")
+    assert "acknowledge it: trailgrep admin acknowledge-restore. Until then the status " \
+           "of the server is degraded." in said
+    app = start(new, clock)
+    try:
+        assert Caller(app, key).get("/v1/me").status == 200     # as it was asked for
+        assert Client(app).login(ANN, PASSWORD).status == 200
+        status = status_of(Caller(app))
+        assert status["status"] == "degraded"
+        assert "--credentials-as-of-backup" in status["reasons"]["restore.access"]
+        assert "are held" not in status["reasons"]["restore.access"]
+        assert "credentials" in _open_parts(app)
+        assert "restore_access" in _attention(Caller(app))
+        # The key of the backup may say that it was looked at: it is not held.
+        done = ok(Caller(app, key).post("/v1/admin/restore/acknowledge", {}))
+        assert done["acknowledged"] is True and "released" not in done["restore"]
+        assert done["restore"]["held"] is False
+        assert status_of(Caller(app))["status"] == "ok"
+        assert Caller(app, key).get("/v1/me").status == 200
     finally:
         app.close()
 
 
 def test_a_store_of_another_workspace_takes_nothing_away(tmp_path):
     """The data directory holds a store that never had the keys of the backup. Taken at
-    its word, every key and user of the backup would be removed."""
+    its word, every key and user of the backup would be removed. It is not compared, and
+    so the keys and users of the backup are held like those of a restore into an empty
+    data directory."""
     data, other, clock = tmp_path / "data", tmp_path / "other", Clock()
     app, root, user_id, key_id, key, _ = _server_with_ann(data, clock)
     backup(data, tmp_path / "night.tar.gz")
@@ -418,12 +469,18 @@ def test_a_store_of_another_workspace_takes_nothing_away(tmp_path):
     assert found["why_not_compared"].startswith("The store that was there ")
     assert "workspace" in found["why_not_compared"]
     assert found["changes"] == [] and found["unsettled"] is True
+    assert found["held"] is True
     assert found["counts"]["api_keys"] == 2 and found["counts"]["users"] == 2
     app = start(other, clock)
     try:
+        # Nothing was removed on the word of the other store, and nothing signs in.
+        assert app.store.exists("api_keys", key_id) and app.store.exists("users", user_id)
+        assert Caller(app, key).get("/v1/me").status == 401
+        assert Client(app).login(ANN, PASSWORD).status == 401
+        assert status_of(Caller(app))["status"] == "degraded"
+        ok(Caller(app).post("/v1/admin/restore/acknowledge", {}))
         assert Caller(app, key).get("/v1/me").status == 200
         assert Client(app).login(ANN, PASSWORD).status == 200
-        assert status_of(Caller(app))["status"] == "degraded"
     finally:
         app.close()
 
@@ -431,7 +488,8 @@ def test_a_store_of_another_workspace_takes_nothing_away(tmp_path):
 def test_an_earlier_state_of_the_workspace_takes_nothing_away(tmp_path):
     """The store that is there was itself restored from Monday's backup. Tuesday's
     backup holds a key that was made on Tuesday: the store that is there lacks it
-    because it never had it, not because somebody revoked it."""
+    because it never had it, not because somebody revoked it. So the key is not removed;
+    it is held with the others, because that store says nothing of Tuesday."""
     data, clock = tmp_path / "data", Clock()
     app, root, user_id, key_id, key, _ = _server_with_ann(data, clock)
     backup(data, tmp_path / "monday.tar.gz", now=clock.now)
@@ -443,15 +501,20 @@ def test_an_earlier_state_of_the_workspace_takes_nothing_away(tmp_path):
     clock.advance(3600)
     first = restored(data, tmp_path / "monday.tar.gz", now=clock.now)["access"]
     assert first["mode"] == "carried_over" and first["made_since"] == {"api_keys": 1}
+    assert first["held"] is False
 
     clock.advance(3600)
     found = restored(data, tmp_path / "tuesday.tar.gz", now=clock.now)["access"]
     assert found["mode"] == "not_compared" and found["changes"] == []
     assert "an earlier state of the workspace" in found["why_not_compared"]
+    assert found["held"] is True
     app = start(data, clock)
     try:
-        assert Caller(app, tuesday["key"]).get("/v1/me").status == 200
+        assert app.store.exists("api_keys", tuesday["id"])
+        assert Caller(app, tuesday["key"]).get("/v1/me").status == 401
         assert "restore.access" in status_of(Caller(app))["reasons"]
+        ok(Caller(app).post("/v1/admin/restore/acknowledge", {}))
+        assert Caller(app, tuesday["key"]).get("/v1/me").status == 200
     finally:
         app.close()
 

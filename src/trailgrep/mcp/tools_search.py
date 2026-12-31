@@ -96,6 +96,10 @@ def _meta_flags(meta: Dict[str, Any]) -> Dict[str, Any]:
         # The events read so far, not the events that match: never left to be taken for
         # the total (`trailgrep.query.Result`).
         out["matched_exact"] = False
+        if out["matched"] is None:
+            # A `head` stopped the read: the server gives the number as `at_least`.
+            # Here a lower bound is `matched` with `matched_exact: false`, always.
+            out["matched"] = meta.get("at_least")
     if meta.get("partial"):
         out["partial"] = SCAN_STOPPED
     if meta.get("approximate"):

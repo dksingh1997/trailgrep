@@ -146,14 +146,23 @@ def _moment(app: Any, value: Any, name: str) -> Optional[float]:
                                    % name, field=name)
 
 
+def _no_alert(alert: Any) -> None:
+    """What `_counted` gives for a caller who may not read alerts: none is theirs."""
+    return None
+
+
 def _counted(request: Any) -> Any:
-    """What a count of alerts made for this caller counts: None for a caller whose data
-    scope is not limited (every alert), else `Visibility.alert`, which gives an alert
+    """What a count of alerts made for this caller counts: None for a caller who sees
+    every alert as stored (every alert), else `Visibility.alert`, which gives an alert
     only when the caller may see it. The numbers a rule carries (the rule list, a rule's
     page, the noise and health reports) are counts of alerts, and so never say more
-    than the caller's alert list does."""
+    than the caller's alert list does. That list is refused to a caller without
+    `alerts:read`, so for them no alert is counted: every rule reads as one whose
+    alerts are all hidden, which is one that has not fired."""
+    if not request.access.allowed("alerts:read"):
+        return _no_alert
     view = _view(request)
-    return None if view.unrestricted else view.alert
+    return None if view.as_stored else view.alert
 
 
 def _rule_page(request: Any, service: Any, rule: Any, record: Any,
@@ -163,7 +172,8 @@ def _rule_page(request: Any, service: Any, rule: Any, record: Any,
     versions = history.state.versions(rule.id) if history is not None else []
     view = rule_view(rule, record,
                      service.alert_stats(visible=_counted(request)).get(rule.id),
-                     len(service.rulebook.exceptions(rule.id)), service.health_of(rule.id),
+                     len(service.rulebook.exceptions(rule.id)),
+                     service.health_of(rule.id, view=_view(request)),
                      service.tuning_of(rule), versions[0]["version"] if versions else None)
     if notes:
         view["notes"] = notes
@@ -197,6 +207,7 @@ def list_rules(app: Any, request: Any) -> Any:
     kinds, tags = request.list_query("type"), request.list_query("tag")
     text = (request.str_query("q") or "").lower()
     stats = service.alert_stats(visible=_counted(request))
+    view = _view(request)
     counts: Dict[str, int] = {}
     for record in service.rulebook.exceptions():
         rule_id = record.body.get("rule_id")
@@ -206,7 +217,8 @@ def list_rules(app: Any, request: Any) -> Any:
     now = app.now()
     for rule, record in loaded:
         row = rule_summary(rule, record, stats.get(rule.id), counts.get(rule.id, 0),
-                           service.health_of(rule.id), service.tuning_summary(rule, now))
+                           service.health_of(rule.id, view=view),
+                           service.tuning_summary(rule, now))
         if statuses and rule.status not in statuses or severities and rule.severity not in severities:
             continue
         if kinds and row["type"] not in kinds or tags and not set(tags) <= set(rule.tags):
@@ -292,7 +304,7 @@ def get_rule_health(app: Any, request: Any) -> Any:
     whether it is muted, and what its last catch-up did. Rules with problems come first,
     then noisy ones. `?noisy=true` keeps the noisy rules only. The alerts counted are the
     ones the caller may see."""
-    rows = _detect(app).rule_health(visible=_counted(request))
+    rows = _detect(app).rule_health(visible=_counted(request), view=_view(request))
     if request.bool_query("noisy"):
         rows = [row for row in rows if row.get("noisy")]
     rows.sort(key=lambda row: (not row.get("last_error"), not row.get("noisy"),
@@ -365,7 +377,7 @@ def backtest_rule(app: Any, request: Any) -> Any:
     if body.get("step") is not None:
         options["step"] = body["step"]
     view = _view(request)
-    if not view.unrestricted:
+    if not view.as_stored:
         options["detections"] = _VisibleDetections(service.detections, view)
     begin = time.perf_counter()
     try:
@@ -470,7 +482,7 @@ def backtest_rules(app: Any, request: Any) -> Any:
         options["threat_tables"] = service.threat_tables()
     rules, left_out = hunt.select(loaded, options)
     rules = [effective_rule(rule, service.overrides.get(rule.id)) for rule in rules]
-    detections = None if view.unrestricted else _VisibleDetections(service.detections, view)
+    detections = None if view.as_stored else _VisibleDetections(service.detections, view)
     source = getattr(request, "source", "api")
     opening = threading.Lock()
     left = [MAX_OPENED]
@@ -825,7 +837,7 @@ def _case_change(app: Any, request: Any, view: Any, changes: Dict[str, Any],
         raise ApiError.forbidden("Linking an alert to a case, or unlinking it, changes "
                                  "the case. Your role does not allow changing cases.")
     case_id = changes["case_id"]
-    if view.unrestricted:
+    if view.as_stored:
         return
     linking = isinstance(case_id, str) and bool(case_id.strip())
     if linking:
@@ -939,7 +951,7 @@ def list_alerts(app: Any, request: Any) -> Any:
     view = _view(request)
     sla = _Sla(app)
     try:
-        if view.unrestricted and wanted is None:
+        if view.as_stored and wanted is None:
             items, cursor = service.detections.list_alerts(
                 limit=limit, cursor=request.str_query("cursor"), **filters)
             total = service.detections.count_alerts(**filters)
@@ -1071,7 +1083,7 @@ def update_alerts(app: Any, request: Any) -> Any:
     sla = _Sla(app)
     updated, failed = [], []
     for alert_id in dict.fromkeys(ids):
-        if not view.unrestricted \
+        if not view.as_stored \
                 and view.alert(service.detections.get_alert(alert_id)) is None:
             failed.append({"id": alert_id, "error": "No such alert."})   # outside their scope
             continue

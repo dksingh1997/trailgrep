@@ -86,7 +86,9 @@ class Rows(list):
     For a query that returns events, each row is one event. For a query that ends in a
     table (`stats`, `top`, `table` ...), each row maps a column name to its value and
     `columns` lists the names in order. `meta` is the result's metadata: `matched`,
-    `scanned`, `partial`, `more`, `indexes`, `notes` and the timings.
+    `scanned`, `partial`, `more`, `indexes`, `notes` and the timings. `meta["matched"]`
+    is None when a `head` in the query had its rows before every event was checked:
+    nobody counted, and `meta["at_least"]` is how many had matched by then.
     """
 
     def __init__(self, items: Any = (), columns: Optional[List[str]] = None,
@@ -686,7 +688,13 @@ class Client(object):
         """Say that the API keys, users and roles a restore gave back were looked at.
 
         After a restore the status carries the reason `restore.access` until this is
-        called. Needs `settings:write`."""
+        called. Needs `settings:write`.
+
+        Where the restore held the credentials of the backup (a data directory without
+        the store of the workspace), this releases them. A client whose own key is
+        held gets `ApiError` with the code `credentials_held` from every call, also
+        from this one: release with the administrator key of the server's environment,
+        or on the server with `trailgrep admin acknowledge-restore`."""
         return self.post("/v1/admin/restore/acknowledge", {})
 
     def home(self) -> Dict[str, Any]:

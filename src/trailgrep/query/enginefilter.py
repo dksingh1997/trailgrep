@@ -1140,8 +1140,10 @@ class _Compiler(object):
                 return self.exists_superset(name, "a prefix next to a number is checked after "
                                                   "the engine")
             return self.column_form(name, text_form)
-        if _DIGITS.match(prefix) and prefix[0] != "0":
-            return self.column_form(name, _should([text_form] + _digit_prefix_ranges(name, int(prefix))))
+        # Also a prefix of digits alone. Ranges by the decade ([5, 6), [50, 60), ...) do
+        # not hold every number that starts with those digits: not a whole number of 19
+        # digits or more, and not a float that is written with an exponent (1.5e-05
+        # starts with 1), so they left such events out of an answer that was called exact.
         return self.exists_superset(name, "a prefix that a number can start with is checked "
                                           "after the engine")
 
@@ -1454,17 +1456,6 @@ def _numbers_may_satisfy(op: str, text: str) -> bool:
     if first < "-":
         return op in (">", ">=")
     return True
-
-
-def _digit_prefix_ranges(name: str, prefix: int) -> List[Dict[str, Any]]:
-    """Numeric ranges holding the non-negative numbers whose decimal form starts with
-    the digits of `prefix`: [5, 6), [50, 60), [500, 600), ..."""
-    out = []
-    scale = 1
-    while prefix * scale <= 10 ** 18:
-        out.append(_range(name, {"gte": prefix * scale, "lt": (prefix + 1) * scale}))
-        scale *= 10
-    return out
 
 
 def _wildcard(name: str, glob: str) -> Dict[str, Any]:

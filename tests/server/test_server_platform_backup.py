@@ -14,6 +14,7 @@ from server_testlib import ADMIN, NOW, SECRET_KEY, Client, make_app
 from trailgrep.cli.context import Deps
 from trailgrep.cli.main import main as cli_main
 from trailgrep.server import backup as engine
+from trailgrep.server import restoreaccess
 from trailgrep.server.backup import BackupError
 
 
@@ -362,6 +363,12 @@ def test_a_server_restored_from_its_backup_knows_its_users(tmp_path):
     second = make_app(tmp_path / "two")
     try:
         client = Client(second)
+        # The second machine had no store to compare the backup with: the account is
+        # known, and waits until an administrator releases the accounts of the backup.
+        held = client.login(ADMIN)
+        assert held.status == 401
+        assert held.json_body()["error"]["code"] == "credentials_held"
+        restoreaccess.acknowledge(second.store)
         assert client.login(ADMIN).status == 200
         roles = client.get("/v1/roles").json_body()
         assert "night-shift" in [role["name"] for role in roles["items"]]

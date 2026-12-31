@@ -18,9 +18,9 @@ const HOW = { export: "exported", job: "run as a job" };
 // "Last 24 hours · run 3 times · 435 events · 5 minutes ago"
 // The server remembers how many events the filter matched. Behind a stage (`| where`,
 // `| head 10`, `| stats`) that is not what the query gave, and the line says whose count
-// it is. A run that stopped before it had counted them all has no total: the line then
-// says how many it had found as "at least", and never leaves the number out as if the
-// run had none.
+// it is. A run that stopped before it had counted them all (at its limit, or at a
+// `head` that had its rows) has no total: the line then says how many it had found as
+// "at least", and never leaves the number out as if the run had none.
 export function historyFacts(row) {
   const out = [];
   if (row.range) out.push(rangeLabel(row.range));

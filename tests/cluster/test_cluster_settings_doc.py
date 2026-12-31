@@ -532,6 +532,11 @@ def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
         store.UNACKED_AFTER
     assert fixed["looks_at_an_index_before_a_search_says_it_cannot_tell"] == store.LOOKS
     assert "%d looks at most" % store.LOOKS in doc["a_receipt_the_listing_leaves_out"]
+    # A search that finds a receipt after it has run takes its look again, so often.
+    assert fixed["looks_at_an_index_before_a_search_that_found_a_receipt_afterwards_"
+                 "says_it_is_not_whole"] == store.RECEIPT_LOOKS
+    assert "%d looks for a late receipt at most" % store.RECEIPT_LOOKS \
+        in doc["a_receipt_the_listing_leaves_out"]
     assert fixed["pauses_between_two_looks_at_the_index_seconds"] == [
         chunk_engine._CHECK_PAUSE, chunk_engine._CHECK_LONGEST]
     assert fixed["pauses_between_two_questions_of_the_ingest_runner_seconds"] == [

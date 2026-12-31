@@ -244,9 +244,10 @@ def _source_item(row: Mapping[str, Any]) -> Dict[str, Any]:
 def check_sources(app: Any, now: float) -> Dict[str, Any]:
     """The sources: every connection's status, and what the intake service says is
     wrong with the syslog listeners that feed them (`IntakeService.trouble()`). A
-    listener that is `failed` takes nothing in and a flusher that is not there stores
-    late; no connection reports either, so they are said here and the check is at
-    least `warn` while they last."""
+    listener that is `failed` takes nothing in, a flusher that is not there stores
+    late, and kept lines that could not be read were not stored; no connection reports
+    any of them, so they are said here and the check is at least `warn` while they
+    last."""
     found = _connection_sources(app, now)
     report = getattr(app.services.get("intake"), "trouble", None)
     wrong = list(report()) if callable(report) else []
@@ -361,24 +362,37 @@ def _takes(method: Any, name: str) -> bool:
 
 
 def _rule_rows(app: Any, service: Any, now: float,
-               visible: Any = None) -> Optional[List[Dict[str, Any]]]:
+               visible: Any = None, view: Any = None) -> Optional[List[Dict[str, Any]]]:
     """Rule run state. From `detect.rule_health()` when the service has it; otherwise
     from the evaluator's `errors` and `last_run` maps joined with the stored rules.
 
     `visible` is `Visibility.alert` of a caller whose data scope is limited. What a row
     says of alerts then counts only the alerts it gives: the detect service counts that
     way (`rule_health(visible=...)`). From a service that cannot, the rows come without
-    those figures, for a count of every alert is not shown to such a caller."""
-    if visible is not None:
+    those figures, for a count of every alert is not shown to such a caller.
+
+    `view` is that caller's `Visibility`. What a rule's evaluation made from events (the
+    text of its last failure, what a first-seen rule has seen, what a catch-up found) is
+    for a caller who reads whole every index the rule names: the detect service decides
+    that (`rule_health(view=...)`). From a service that cannot, the rows come without
+    them: a failure is told, and not its text."""
+    if visible is not None or view is not None:
         method = getattr(service, "rule_health", None)
-        if callable(method) and _takes(method, "visible"):
-            return _rows(method(visible=visible))
-        rows = _rule_rows(app, service, now)
+        if callable(method) and _takes(method, "visible") and _takes(method, "view"):
+            return _rows(method(visible=visible, view=view))
+        if callable(method) and _takes(method, "visible") and visible is not None:
+            rows = _rows(method(visible=visible))
+        else:
+            rows = _rule_rows(app, service, now)
+            for row in rows or []:
+                for name in _ALERT_FIGURES:
+                    row.pop(name, None)
+                if row.get("status") == "never_fired":
+                    row["status"] = None
         for row in rows or []:
-            for name in _ALERT_FIGURES:
-                row.pop(name, None)
-            if row.get("status") == "never_fired":
-                row["status"] = None
+            if row.get("last_error"):
+                row["last_error"] = _ERROR_WITHHELD
+            row["seen"] = row["catch_up"] = None
         return rows
     found, value = _call_first(service, ("rule_health", "rules_health"))
     if found:
@@ -411,6 +425,11 @@ def _rule_rows(app: Any, service: Any, now: float,
             and body.get("status") == "active",
         })
     return rows
+
+
+#: What stands for the text of a rule's failure in a row made for one caller by a detect
+#: service that cannot say whether the caller reads the indexes the rule names.
+_ERROR_WITHHELD = "The rule failed at its last evaluation."
 
 
 def _flag(value: Any) -> Optional[bool]:
@@ -494,9 +513,10 @@ def _impaired(result: Dict[str, Any], service: Any) -> Dict[str, Any]:
     return result
 
 
-def check_rules(app: Any, now: float, visible: Any = None) -> Dict[str, Any]:
-    """Rules that fail when they run, run slowly, or have never fired. `visible`: see
-    `_rule_rows`; None counts every alert, which is the reading all callers share."""
+def check_rules(app: Any, now: float, visible: Any = None, view: Any = None) -> Dict[str, Any]:
+    """Rules that fail when they run, run slowly, or have never fired. `visible` and
+    `view`: see `_rule_rows`; None counts every alert and tells everything, which is the
+    reading all callers share."""
     name, path = "Detection rules", "/detections"
     service = app.services.get("detect")
     if service is None and _did_not_start(app, "detect"):
@@ -510,7 +530,7 @@ def check_rules(app: Any, now: float, visible: Any = None) -> Dict[str, Any]:
                     "The detect service is not running, so rules are not being evaluated.",
                     "Start the server with the detect service. The server log says why a "
                     "service did not start.", path=path, items=[], total=0, counts={})
-    rows = _rule_rows(app, service, now, visible)
+    rows = _rule_rows(app, service, now, visible, view)
     if rows is None:
         return make("rules", name, "unknown", "The detect service does not report rule runs.",
                     None, path=path, items=[], total=0, counts={})
@@ -595,7 +615,10 @@ def rules_in_brief(result: Mapping[str, Any]) -> Dict[str, Any]:
     items = result.get("items")
     if not isinstance(items, list) or not items:
         return out
-    summary, fix, _, _ = _rule_words(items, alerts=False)
+    # The fix quotes the error of a rule, which can repeat values of the events the rule
+    # read: in brief the rule is named and its error is not quoted.
+    summary, fix, _, _ = _rule_words([dict(item, last_error=None) for item in items],
+                                     alerts=False)
     why = result.get("impaired")
     if isinstance(why, str) and why:
         summary, fix = _IMPAIRED_SUMMARY % summary, _IMPAIRED_FIX % why
@@ -627,12 +650,13 @@ def rules_unnamed(result: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def rules_for(app: Any, now: float, visible: Any) -> Dict[str, Any]:
+def rules_for(app: Any, now: float, visible: Any, view: Any = None) -> Dict[str, Any]:
     """`check_rules` for one caller whose data scope is limited (`visible` is their
-    `Visibility.alert`), made when they ask. As in `run_check`, an error becomes
-    `unknown` with the error in words; the shared reading is not shown in its place."""
+    `Visibility.alert`, `view` their `Visibility`), made when they ask. As in `run_check`,
+    an error becomes `unknown` with the error in words; the shared reading is not shown
+    in its place."""
     try:
-        return check_rules(app, now, visible)
+        return check_rules(app, now, visible, view)
     except Exception as err:  # noqa: BLE001 - health answers, and not with a guess
         log = getattr(app, "log", None)
         if callable(log):

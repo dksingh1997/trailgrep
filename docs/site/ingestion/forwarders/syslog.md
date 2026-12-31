@@ -57,7 +57,7 @@ curl -X POST http://127.0.0.1:8280/v1/intake/listeners \
   "counters": {
     "received": 0, "accepted": 0, "stored": 0,
     "dropped": {"too_large": 0, "not_allowed": 0, "buffer_full": 0, "malformed": 0, "connection_limit": 0, "no_receiver": 0, "not_stored": 0},
-    "dropped_total": 0, "last_message_at": null, "connections": 0, "buffered": 0
+    "dropped_total": 0, "last_message_at": null, "connections": 0, "buffered": 0, "kept": 0
   }
 }
 ```
@@ -158,6 +158,8 @@ certificate; the snippets from the API include those lines.
 `PUT` replaces the settings. A new port, address, protocol or certificate closes the
 old socket and opens a new one; a new name, allow list or receiver takes effect without
 that. `DELETE` closes the port. Listeners are stored, so they are back after a restart.
+The lines a listener holds when its socket is closed for any of these are not lost:
+see "When a listener stops" below.
 
 The allow list is a permission, also for a sender that is already connected. When the
 list changes, every open TCP or TLS connection from an address the new list does not
@@ -252,11 +254,12 @@ dropped.
 | `dropped.malformed` | Empty datagrams, broken framing, failed TLS handshakes |
 | `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
 | `dropped.no_receiver` | Lines for a connection that was deleted |
-| `dropped.not_stored` | Lines that storage refused until the listener was stopped |
+| `dropped.not_stored` | Lines that storage refused until the listener was stopped, and that could not be kept on disk for its next start either. See "When a listener stops" below |
 | `dropped.not_writable` | Lines that can never be written to storage: a line that is a JSON object with half of a surrogate pair in it (`"\ud800"`), for a connection whose source type reads JSON. The line is left out and kept in the connection's [rejected records](../rejected-records.md); the lines before and after it are stored. The counter is listed once this has happened |
 | `last_message_at` | When the last message arrived |
 | `connections` | Open TCP or TLS connections |
 | `buffered` | Lines waiting to be stored |
+| `kept` | Lines that were taken in before the listener last stopped, could not be stored then, and are on disk until they are stored. They are not dropped and are in no `dropped` counter. While the listener runs they are also among `buffered` |
 
 The counters start at zero when the server starts.
 
@@ -279,6 +282,86 @@ slow, or the connection is paused, the buffer fills and then:
   by its bytes, and it uses no processor time while it waits.
 
 So use TCP or TLS where losing lines matters.
+
+## When a listener stops
+
+A listener stops when the server stops (an upgrade, a restart, Ctrl-C or `SIGTERM`),
+and when it is changed, disabled or deleted while the server runs. A stop loses no
+line that the listener has taken in:
+
+1. The port and the open connections are closed. A sender over TCP or TLS sees that
+   and connects again when the listener is back.
+2. The lines in the buffer are written to storage, as at any other moment. When the
+   server stops, the listeners stop before the part of the server that stores, so it
+   still takes the lines.
+3. The lines that cannot be stored at that moment are kept on disk. That is the case
+   when the connection is paused, when storage refuses them, or when the part of the
+   server that stores is not running. They are written to
+   `intake-spool/<listener id>.spool` in the data directory, and the server's log says
+   how many.
+4. After the next start they are stored first, before the lines that arrive: every
+   line once, in the order it was received, with the `received_at`, `peer`,
+   `transport` and `listener_id` it had. A line is taken off the disk only after
+   storage has taken it.
+
+`counters.kept` says how many lines of a listener are on disk. It is also shown for a
+listener that is `stopped` or `disabled`.
+
+What happens to the kept lines when the listener is not what it was:
+
+| Since the stop | The kept lines |
+|---|---|
+| Nothing changed, or the listener's port, address, protocol, certificate or allow list changed | The listener stores them when it starts. `transport` stays the protocol each line arrived over |
+| The listener was given another receiver | They go to the receiver the listener has now |
+| The listener was disabled or deleted, or it cannot start because its receiver is gone | They go to the receiver they were taken in for. A listener that is enabled again before that takes them back |
+| That receiver is gone as well, because its connection was deleted | They are dropped. The log says how many and for which listener. A listener that is enabled also counts them under `dropped.no_receiver`; one that is disabled or deleted shows no counters |
+| The connection is still paused, or storage still refuses | They stay on disk. A second stop adds the lines of that run behind them, in order |
+
+A listener that is changed while the server runs is stopped and started at once, and
+takes its lines with it.
+
+### What a stop does not keep
+
+- **A kill is not a stop.** After `SIGKILL`, a kill by the system for lack of memory,
+  or a power loss, the lines that were only in the buffer are gone. With storage that
+  takes lines that is at most what arrived in about a second. With a paused connection
+  or storage that refuses it can be the whole buffer, 20,000 lines or 16 MB for each
+  listener. Lines that were already on disk from an earlier stop survive a kill. Give
+  the server the time it needs to stop: a supervisor that kills it after a short wait
+  turns a stop into a kill.
+- **A line that had not ended.** Over TCP and TLS, the start of a line that the sender
+  had not finished when the listener stopped is not a line. It is discarded with the
+  connection and is in no counter. The whole lines that a connection had delivered
+  before it are stored or kept. A sender with a queue of its own sends the unfinished
+  line again when it connects again.
+- **More than the buffer holds.** The file of a listener holds at most what its buffer
+  holds, 20,000 lines or 16 MB. While kept lines wait, they fill the buffer of the
+  listener: a UDP listener counts what does not fit under `dropped.buffer_full`, and a
+  TCP or TLS listener makes its senders wait. Lines past the bound at a stop, which can
+  only be the last lines a TCP or TLS connection had delivered to a full buffer, are
+  counted under `dropped.not_stored`, and the log says why.
+- **A server without a data directory.** It has no disk to keep lines on. What it
+  cannot store at a stop is counted under `dropped.not_stored` and written to the log.
+  The same holds when the file cannot be written, for example on a full disk.
+- **The same lines twice, in one case.** When the server is killed in the moment after
+  storage took kept lines and before their file was written again, the lines of that
+  one write, at most 5,000, are stored a second time after the next start. No line is
+  lost by it.
+
+### A file of kept lines that cannot be read
+
+The file is written under another name and then renamed, so a kill while it is written
+leaves the file that was there before. A file that is damaged all the same, for
+example by a failing disk, is not read in part: its checksum or its count of lines
+does not hold. The listener starts without it. The file is moved to
+`intake-spool/<listener id>.unreadable-1` (then `-2` and so on), the log and the
+listener's `last_error` say so, and the sources check of the
+[health answer](../../operations/health.md) is at least `degraded` and names the file
+until you delete it or move it away. Its lines were not stored.
+
+With more than one server process on a data directory, only the process that opens the
+ports reads and writes `intake-spool/`. The folder is not part of a
+[backup](../../operations/backup-and-restore.md).
 
 ## TLS
 
@@ -316,7 +399,9 @@ you should do only when the server process is allowed to bind such ports. Otherw
 ## What was tested
 
 Framing, sizes, allow lists and the listener's lifecycle are tested with bytes and
-with scripted sockets, and the reading threads with a socket pair. A test that opens
+with scripted sockets, and the reading threads with a socket pair. What a stop keeps
+is tested the same way, with a kill played as a server that is left as it is and
+another one started on its data directory; no server process was killed for it. A test that opens
 real UDP, TCP and TLS ports on 127.0.0.1 exists and is run separately. None of this
 was run against rsyslog, syslog-ng, Fluent Bit, Vector or a real device; the settings
 above were written from their documentation and source, and the syslog-ng lines from

@@ -202,6 +202,7 @@ class Request(object):
                 raise ApiError.bad_request("The YAML body does not parse: %s" % (err,))
             except RecursionError:
                 raise ApiError.bad_request(_TOO_DEEP % "YAML")
+            self._whole_text(b"\\" in raw, "YAML")
             return self._json
         try:
             self._json = jsondepth.loads(self.text())
@@ -220,7 +221,23 @@ class Request(object):
             # `jsondepth.TooDeep` for one deeper than `TRAILGREP_JSON_MAX_DEPTH`, so
             # that the same body is refused on every Python.
             raise ApiError.bad_request(_TOO_DEEP % "JSON")
+        self._whole_text(b"\\u" in raw, "JSON")
         return self._json
+
+    def _whole_text(self, escapes: bool, kind: str) -> None:
+        """Refuse a body with half of a surrogate pair (`"\\ud83d"`: what is left of an
+        emoji that was cut in the middle). It is not text: UTF-8 cannot hold it, so a name
+        saved with it could not be written back in any answer. Only an escape can make
+        one (the body itself is UTF-8), so a body without escapes is not looked at."""
+        if not escapes:
+            return
+        try:
+            json.dumps(self._json, ensure_ascii=False, default=str).encode("utf-8")
+        except UnicodeEncodeError:
+            self._json = _UNSET
+            raise ApiError.bad_request(_HALF_PAIR % kind)
+        except (TypeError, ValueError, RecursionError):
+            pass        # not for this check to judge; the handler reads the value
 
     def json_object(self, required: bool = True) -> Dict[str, Any]:
         """The parsed body, which must be an object. An absent optional body is `{}`."""
@@ -273,6 +290,20 @@ class Request(object):
 
 _UNSET = object()
 Body = Union[bytes, Iterable[bytes]]
+_HALF_PAIR = ("The %s body holds half of a surrogate pair (an escape from `\\ud800` to "
+              "`\\udfff` without its other half), which is not text. Send the whole "
+              "character, or leave it out.")
+
+
+def utf8(text: str) -> bytes:
+    """The bytes of an answer body, for any text: this cannot fail.
+
+    Half of a surrogate pair is text that UTF-8 cannot hold. A stored event or name may
+    hold one (a line of a file, a record written before request bodies were checked),
+    and an answer that failed on it could not list, search or remove what holds it. It
+    is written as its escape, `\\ud83d`: inside a JSON string that is the same text
+    again for the reader, and in CSV or plain text it shows what is there."""
+    return text.encode("utf-8", "backslashreplace")
 
 
 class Response(object):
@@ -296,8 +327,8 @@ class Response(object):
     @classmethod
     def json(cls, value: Any, status: int = 200,
              headers: Optional[List[Tuple[str, str]]] = None) -> "Response":
-        body = json.dumps(value, separators=(",", ":"), ensure_ascii=False,
-                          default=_json_default).encode("utf-8")
+        body = utf8(json.dumps(value, separators=(",", ":"), ensure_ascii=False,
+                               default=_json_default))
         return cls(status, body, "application/json", headers)
 
     @classmethod
@@ -311,7 +342,7 @@ class Response(object):
     @classmethod
     def text(cls, value: str, status: int = 200, content_type: str = "text/plain; charset=utf-8",
              headers: Optional[List[Tuple[str, str]]] = None) -> "Response":
-        return cls(status, value.encode("utf-8"), content_type, headers)
+        return cls(status, utf8(value), content_type, headers)
 
     @classmethod
     def stream(cls, chunks: Iterable[bytes], content_type: str,

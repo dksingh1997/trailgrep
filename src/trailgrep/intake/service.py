@@ -6,7 +6,9 @@ request handlers and need no service; they are in `otlp` and `elastic`.
     start()   bind every enabled listener and start the flusher thread
     tick()    bring the running listeners in line with the stored ones, retry the
               ones that failed to bind, publish their state for other processes
-    stop()    close the sockets and store what was buffered
+    stop()    close the sockets and store what was buffered; what cannot be stored
+              now is kept on disk and stored after the next start
+              (`trailgrep.intake.spool`)
 
 The flusher is the thread that stores what the listeners have buffered, about once a
 second. When it cannot be started ("can't start new thread"), or has ended although
@@ -16,8 +18,8 @@ again, at most every `FLUSHER_RETRY_SECONDS`
 
 What the threads do is shown, not only logged: `state()` is what the metrics page
 reads (`trailgrep.server.selfmetrics`), and `trouble()` says in words what is wrong
-now, a listener that is `failed` or a flusher that is not there, for the health answer
-(`trailgrep.health.checks.check_sources`).
+now, a listener that is `failed`, a flusher that is not there or kept lines that could
+not be read, for the health answer (`trailgrep.health.checks.check_sources`).
 
 Only a started service binds sockets. The server starts services in the process that
 does the background work, so with several processes on one data directory there is
@@ -36,6 +38,7 @@ from . import endpoints
 from .errors import bad, not_found
 from .listener import FAILED
 from .listeners import Listeners
+from .spool import FOLDER as SPOOL_FOLDER
 
 NAME = "intake"
 TICK_SECONDS = 5
@@ -151,8 +154,9 @@ class IntakeService(object):
 
     def trouble(self) -> List[Dict[str, str]]:
         """What is wrong with the syslog intake now, for the health answer: an entry
-        for the listeners that are `failed` and one for a flusher that should run and
-        does not. Each has `headline` (a few words), `summary` and `fix`. Empty when
+        for the listeners that are `failed`, one for a flusher that should run and
+        does not, and one for files of kept lines that could not be read and were set
+        aside. Each has `headline` (a few words), `summary` and `fix`. Empty when
         nothing is wrong. A process that does not run the listeners says what the one
         that does last reported, as `GET /v1/intake/listeners` does."""
         found = []  # type: List[Dict[str, str]]
@@ -194,6 +198,24 @@ class IntakeService(object):
                        "memory or at its limit of threads: see the server log. Until "
                        "then a busy UDP listener can fill its buffer and drop lines "
                        "(`dropped.buffer_full`)."})
+        aside = self.listeners.unreadable()
+        if aside:
+            one = len(aside) == 1
+            named = ", ".join(aside[:TROUBLE_NAMED])
+            if len(aside) > TROUBLE_NAMED:
+                named += " and %d more" % (len(aside) - TROUBLE_NAMED,)
+            found.append({
+                "headline": "kept syslog lines could not be read",
+                "summary": "%d file%s of syslog lines that were kept when a listener "
+                           "stopped could not be read and %s set aside: %s"
+                           % (len(aside), "" if one else "s", "was" if one else "were",
+                              named),
+                "fix": "The lines in %s not stored. The server log says why %s could "
+                       "not be read. %s in the folder `%s` of the data directory: look "
+                       "at %s, then delete or move %s, and this goes away."
+                       % ("it were" if one else "them were", "it" if one else "each",
+                          "It is" if one else "They are", SPOOL_FOLDER,
+                          "it" if one else "them", "it" if one else "them")})
         return found
 
     def _now(self) -> float:

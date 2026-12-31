@@ -171,6 +171,12 @@ A key for a service account takes the same fields as any key: `name`, and option
 `roles` (some of the account's roles), `expires_at` or `expires_in_days`, and
 `allowed_cidrs`. See [API keys](api-keys.md) for each of them.
 
+After `trailgrep restore` into a data directory without a store, the keys of service
+accounts are held like every key of the backup, until an administrator has released
+them: a pipeline gets 401 `credentials_held` and sends again after the release. See
+"Keys, users and sessions after a restore" in
+[Backup and restore](../operations/backup-and-restore.md).
+
 Every key records who made it. `created_by_id` and `created_by_name` on the key are that
 person, also when they made it with another key. What the key does is written to the
 audit log under the service account's name, with the person who made the key next to it.

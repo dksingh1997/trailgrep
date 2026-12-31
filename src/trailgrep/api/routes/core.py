@@ -191,9 +191,11 @@ def metrics(app: Any, request: Request) -> Any:
     The page is one for the whole server: it counts every alert, every event that was
     ingested or read by a query and every audit event, whatever index they are of. So
     a caller who signed in reads it only when their data scope hides nothing; one whose
-    roles show them a part of the data is refused, as for a figure of a whole index."""
+    roles show them a part of the data is refused, as for a figure of a whole index.
+    The built-in indexes are a part of the data: an alert that the audit log made is
+    counted here too, so the caller must read each of them (`Visibility.as_stored`)."""
     from trailgrep.server.visibility import Visibility
-    if not Visibility.of(request).unrestricted:
+    if not Visibility.of(request).as_stored:
         raise ApiError.forbidden(
             "The metrics page counts the alerts and the events of the whole server, and "
             "your role shows you a part of the data, so the page is not shown to you. "
@@ -241,11 +243,19 @@ def restore_acknowledge(app: Any, request: Request) -> Any:
     restore that left them as of the backup (`trailgrep restore` into a data directory
     without the store of that workspace, or with `--credentials-as-of-backup`). Until
     then `GET /v1/status` is `degraded` with the reason `restore.access`, and health
-    lists the part `credentials` as not settled. The body is empty. Answers
-    `acknowledged` (false, with nothing changed, when nothing waited, so the call is
-    safe to repeat) and `restore`: what the last restore did with access, or null on a
-    workspace that was not restored. The audit log gets
-    `workspace.restore_acknowledged`."""
+    lists the part `credentials` as not settled. After a restore into a data directory
+    without that store the credentials of the backup are held (an API key, a password,
+    a single sign-on connection and a SCIM token of the backup is refused with 401
+    `credentials_held`), and this call is their release. So it is made with a
+    credential that is not held: the administrator key of the environment
+    (`TRAILGREP_ADMIN_API_KEY`) or one made since the restore; on the server,
+    `trailgrep admin acknowledge-restore` needs none. What was deleted while they were
+    held stays deleted. The body is empty. Answers `acknowledged` (false, with nothing
+    changed, when nothing waited, so the call is safe to repeat) and `restore`: what
+    the last restore did with access, with `held` and, after a release, `released`,
+    the number of API keys, users, SCIM tokens and single sign-on connections it let
+    in; null on a workspace that was not restored. The audit log gets
+    `workspace.restore_acknowledged` with who did it and the same numbers."""
     from trailgrep.server import restoreaccess
     done = restoreaccess.acknowledge(app.store, request.principal)
     if not done["acknowledged"]:

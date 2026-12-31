@@ -233,7 +233,9 @@ def _heading(names: Sequence[Any], guard: bool) -> List[str]:
 def _csv(rows: Sequence[Sequence[str]]) -> bytes:
     out = io.StringIO()
     csv.writer(out, lineterminator="\r\n").writerows(rows)
-    return out.getvalue().encode("utf-8")
+    # A stored event may hold half of a surrogate pair, which UTF-8 cannot hold: it is
+    # written as its escape (`\\ud83d`), so that the export cannot break off on it.
+    return out.getvalue().encode("utf-8", "backslashreplace")
 
 
 def _event_columns(events: Sequence[Dict[str, Any]]) -> List[str]:
@@ -246,7 +248,8 @@ def _event_columns(events: Sequence[Dict[str, Any]]) -> List[str]:
 
 def _jsonl(records: Sequence[Any]) -> bytes:
     return b"".join(json.dumps(record, separators=(",", ":"), ensure_ascii=False,
-                               default=str).encode("utf-8") + b"\n" for record in records)
+                               default=str).encode("utf-8", "backslashreplace") + b"\n"
+                    for record in records)
 
 
 STOPPED_NOTE = ("The query stopped before it had read every matching event%s; narrow the "

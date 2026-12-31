@@ -32,7 +32,7 @@ message that says to name the engine.
 | `trailgrep demo [--size 200MB] [--remove]` | Generate sample logs, ingest them, load the starter rules, print the URL. `--remove` takes the demo data out again |
 | `trailgrep sources list [--category <name>]` / `trailgrep sources show <type>` | Built-in source types and their setup notes |
 | `trailgrep index list` / `trailgrep index create <name> [--profile <profile>] [--retention-days N] [--description <text>]` / `trailgrep index describe <name>` / `trailgrep index delete <name> [--yes]` | Manage indexes. The profile is `full`, `lean` (the default), `compact` or `slim` |
-| `trailgrep ingest <path or s3://url> --source <type> --index <name> [--profile <profile>] [--watch] [--interval <seconds>] [--workers N] [--all-files]` | Read log files, parse, normalize and index them. The index is created when missing, with the profile given (default `lean`) |
+| `trailgrep ingest <path or s3://url> --source <type> --index <name> [--profile <profile>] [--watch] [--interval <seconds>] [--workers N] [--all-files] [--retry-failed]` | Read log files, parse, normalize and index them. The index is created when missing, with the profile given (default `lean`). A file that failed three times for what it holds is given up and named by every run; `--retry-failed` reads such files again |
 | `trailgrep backfill start --rule <id> [--from <t>] [--to <t>]` / `trailgrep backfill status [<id>]` | Index older objects for an index rule |
 | `trailgrep collect run [--rule <id>]` | Run the due work of every connection once: pull collectors, new files and pending backfills (the server does this on a schedule) |
 | `trailgrep query '<text>' [--start -1h] [--end now] [--limit 100] [--max-scan N] [--format table\|json\|csv]` | Run a query |
@@ -103,6 +103,12 @@ trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
   (a key revoked, a user deleted) taken away and lists it; `--credentials-as-of-backup`
   leaves keys, users and roles as the backup has them. Every session of the backup is
   ended, and the restore is one audit event, `workspace.restored`.
+- `restore` into a data directory without that store has nothing to compare with: the
+  API keys, users, single sign-on connections and SCIM tokens of the backup are held
+  (401 `credentials_held`) until `trailgrep admin acknowledge-restore` or
+  `POST /v1/admin/restore/acknowledge` by a caller who is not held releases them. The
+  key of `TRAILGREP_ADMIN_API_KEY`, what is made after the restore and the tokens of
+  push receivers are not held. With `--credentials-as-of-backup` nothing is held.
 
 ## 4. Times and exit codes
 

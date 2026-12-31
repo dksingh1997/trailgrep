@@ -327,7 +327,8 @@ def test_what_a_deletion_left_behind_is_asked_about_until_it_is_cleared(
         with pytest.raises(EngineError) as unknown:
             first.ingest("t", BATCH)
     pending = unknown.value.pending
-    os.unlink(os.path.join(folder, "index.json"))
+    # As a deletion takes the settings away: renamed to its mark, in one step.
+    os.replace(os.path.join(folder, "index.json"), os.path.join(folder, store.GONE_FILE))
     assert opened(tmp_path).resolve("t", pending) is None
     assert opened(tmp_path).resolve("t", pending) is None, "and it stays so"
     if way == "created again":

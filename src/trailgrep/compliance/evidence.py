@@ -148,6 +148,8 @@ def _stopped(meta: Mapping[str, Any]) -> bool:
 def _said(meta: Mapping[str, Any]) -> Dict[str, Any]:
     """What a query said about its result, as an item keeps it."""
     out = {name: meta.get(name) for name in _META}  # type: Dict[str, Any]
+    if "at_least" in meta:
+        out["at_least"] = meta["at_least"]  # beside a `matched` of None: nobody counted
     out["notes"] = [" ".join(str(note).split()) for note in meta.get("notes") or [] if note]
     if meta.get("unacknowledged"):
         out["unacknowledged"] = True

@@ -58,6 +58,12 @@ which one event that arrives on that day while another of that day is deleted ch
 no number that is looked at again. Anything else that happens before the last count is
 seen, and what happens after it happens after the move.
 
+An answer that is not whole. An engine can say that an answer leaves out events that
+are stored: the built-in one does when segments of new events have no receipt, or when
+it could not tell whether they have (`_whole`). Such an answer is not counted and not
+copied from, on either side: the index gets the status `failed` and what the engine
+said, and nothing more of it is written.
+
 What a copied event is. A search hit holds the event as the engine stores it: every
 field, with `_time`, `_type`, `_id`, `_file`, `_ingest_time` and `_long`. It does not
 hold `_all`, the text a bare search term looks in, because no engine stores that field.
@@ -139,6 +145,25 @@ class MoveError(RuntimeError):
 # --------------------------------------------------------------------------- reading
 
 
+def _whole(response: Any, name: str) -> Any:
+    """The answer of a search, when the engine says that it holds every event of the
+    index it was asked for; EngineError when it says that it does not.
+
+    The built-in engine marks an answer `partial` and `unacknowledged` when segments
+    of new events are stored without a receipt, or when it could not tell whether
+    they have one (`ChunkEngine.search`). The events of such a segment are in neither
+    the pages nor the counts, so a copy made from them was called verified without
+    events that the source had acknowledged."""
+    if isinstance(response, dict) and (response.get("unacknowledged")
+                                       or response.get("partial")):
+        raise EngineError(
+            "the engine said that its answer leaves out events that are stored in the "
+            "index %s: segments of it have no receipt, or the engine could not tell "
+            "whether they have. `trailgrep engine verify` names them. A copy made now "
+            "could miss their events" % (name,), status=503)
+    return response
+
+
 def _total(response: Any) -> int:
     total = ((response or {}).get("hits") or {}).get("total")
     if isinstance(total, dict):
@@ -148,8 +173,8 @@ def _total(response: Any) -> int:
 
 def count_documents(engine: Any, name: str) -> int:
     """How many events the index holds now."""
-    return _total(engine.search([name], {"size": 0, "track_total_hits": True,
-                                         "query": _EVERYTHING}))
+    return _total(_whole(engine.search([name], {"size": 0, "track_total_hits": True,
+                                                "query": _EVERYTHING}), name))
 
 
 def _census(engine: Any, name: str, by_day: bool = False
@@ -166,7 +191,7 @@ def _census(engine: Any, name: str, by_day: bool = False
     body = {"size": 0, "track_total_hits": True, "query": _EVERYTHING,
             "aggs": {"days": {"date_histogram": {"field": "_time", "fixed_interval": "1d"}}}}
     try:
-        found = engine.search([name], body)
+        found = _whole(engine.search([name], body), name)
     except EngineError:
         if by_day:
             raise
@@ -205,7 +230,8 @@ def _pages(engine: Any, name: str, start: Optional[int], end: Optional[int],
         body = {"query": _EVERYTHING, "size": size, "sort": SORT}  # type: Dict[str, Any]
         if after is not None:
             body["search_after"] = after
-        hits = ((engine.search([name], body, start, end) or {}).get("hits") or {}).get("hits") or []
+        hits = ((_whole(engine.search([name], body, start, end), name) or {}).get("hits")
+                or {}).get("hits") or []
         if len(hits) < size:
             if hits:
                 yield [hit["_source"] for hit in hits]

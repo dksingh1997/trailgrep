@@ -632,8 +632,11 @@ def test_a_segment_sealed_during_a_search_of_a_folder_is_not_a_lost_receipt(
     """Where a receipt cannot be reserved (no `fcntl`), it follows its segment, and a
     reader may look between the two. The search can then outlive the receipt and the
     commit that names the segment and removes it: no receipt is stored, and the record
-    says what became of the segment. The answer is the index as it was before the
-    segment, and it is exact."""
+    says what became of the segment. The answer is exact and not called partial. It
+    was once the index as it was before the segment. Nothing that is stored tells
+    that from a receipt the look was wrongly told is not there, so the search is run
+    again by a new look and answers with the segment
+    (tests/engine/test_engine_receipt_asked_repeatedly.py)."""
     from trailgrep.engine.chunk import search as chunk_search
 
     monkeypatch.setattr(store, "fcntl", None)
@@ -664,7 +667,7 @@ def test_a_segment_sealed_during_a_search_of_a_folder_is_not_a_lost_receipt(
     monkeypatch.setattr(folder, "_acknowledge", pause)
     chunk.ingest("t", [event(2)])
     found, = previous
-    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert found["hits"]["total"] == {"value": 2, "relation": "eq"}
     assert not found.get("partial") and not found.get("unacknowledged")
     assert ids(chunk) == ["1", "2"]
 

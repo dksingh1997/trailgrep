@@ -668,6 +668,9 @@ class App(object):
                 "rows": len(rows) if rows is not None else 0,
                 "events_scanned": scanned,
                 "duration_ms": int(round(seconds * 1000.0))}  # type: Dict[str, Any]
+            if "at_least" in meta:
+                # `matched` is None: a `head` stopped the read before it had counted.
+                detail["at_least"] = meta["at_least"]
             if size is not None:
                 detail["bytes_scanned"] = size
                 detail["bytes_scanned_estimated"] = estimated

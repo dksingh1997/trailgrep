@@ -131,6 +131,7 @@ A key that is not a field. The message offers the likely spelling:
 | Code | Status | Meaning |
 |---|---|---|
 | `unauthenticated` | 401 | No credentials, or a key or session that is not valid |
+| `credentials_held` | 401 | The key or the password is the right one, and it is held since the workspace was restored from a backup into a data directory without a store. An administrator releases it; the message says how. See [Backup and restore](../operations/backup-and-restore.md) |
 | `forbidden` | 403 | The caller lacks the permission in `needs`, or the record is outside the caller's data scope |
 | `csrf_failed` | 403 | A browser session sent a change without the `X-CSRF-Token` header |
 

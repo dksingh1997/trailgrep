@@ -159,6 +159,12 @@ Send the token in one of these ways:
 
 A token in the URL is not accepted, because URLs end up in proxy and access logs.
 
+A token is not among the credentials that `trailgrep restore` holds after a restore
+into a data directory without a store: the receiver takes events with the token of the
+backup at once. A token that was replaced after that backup is accepted again, and
+the one that replaced it is not; rotate it once more. See
+[Backup and restore](../operations/backup-and-restore.md).
+
 To replace a token, call `POST /v1/connections/{id}/rotate`. The old and the new token
 both work until the first event arrives with the new one; then the old one stops. An
 event has arrived when a request with the new token was accepted and its events were
@@ -283,6 +289,11 @@ of the event.
   same two-line body twice in the harness gave four events. If your sender retries after
   a timeout, give each event an id of your own and remove repeats at query time with
   `dedup`.
+- A server process that is killed in the moment after it stored a request and before
+  it sent the 200 has stored the events, and the sender does not know. Its retry stores
+  them a second time. Nothing else of a request that was not answered 200 is ever
+  indexed, also not after a restore of an older backup: see "A request that was not
+  accepted" in [Landed objects](landed-objects.md).
 - There is no per-token rate limit. Protect the endpoint with your load balancer if
   senders are not under your control.
 - A raw HEC line of plain text carries no time for a source type that reads JSON. It

@@ -384,7 +384,10 @@ class ChunkEngine(object):
         if not indexes:
             raise EngineError("no index to search")
         plan = self._plan(body, start, end)
-        for attempt in range(_VANISHED_TRIES):
+        vanished = 0
+        looks = store.RECEIPT_LOOKS
+        while True:
+            looks -= 1
             sources = []
             uncertain = []
             unproven = False
@@ -396,17 +399,31 @@ class ChunkEngine(object):
                     low, high = time_bounds(plan.query)
                     inside = [segment for segment in view.unacked
                               if segment.in_time(low, high)]
-                    uncertain.extend((folder, segment) for segment in inside)
+                    if inside:
+                        uncertain.append((folder, inside))
                     # A look that could not be told from one across a commit: what it
                     # left out may be published, and a later look cannot say it was not.
                     unproven = unproven or bool(inside and view.doubted)
             try:
                 answer = search.run(plan, body, sources, self.formats.decode,
                                     self.formats.token_hash, self._fanned())
-                # Only a listing that caught a segment between publication steps
-                # needs a second look. Never add a newer segment to this snapshot.
-                if unproven or any(owner.missing_receipt(segment)
-                                   for owner, segment in uncertain):
+                # Only a look that has a segment without a receipt is asked about
+                # again. Never add a newer segment to this snapshot: a segment whose
+                # receipt says "published" by now may have been published before the
+                # look (`IndexFolder.left_out`), so the look is taken again and the
+                # search run again, `store.RECEIPT_LOOKS` looks at most.
+                late = False
+                for owner, segments in () if unproven else uncertain:
+                    said = owner.left_out(segments)
+                    if store.ABSENT in said:
+                        unproven = True
+                        break
+                    late = late or store.LATE in said
+                if late and not unproven and looks:
+                    for name in indexes:
+                        self._folder(name, must_exist=False).refresh()
+                    continue
+                if unproven or late:
                     answer["partial"] = True
                     answer["unacknowledged"] = True
                     total = answer["hits"]["total"]
@@ -420,13 +437,14 @@ class ChunkEngine(object):
                 # A segment was merged away or deleted after the index was listed (an
                 # object in a bucket, or a file a worker process opens by its path):
                 # what it held is in the segments listed now.
-                if attempt == _VANISHED_TRIES - 1:
+                vanished += 1
+                if vanished == _VANISHED_TRIES:
                     raise
+                looks += 1                 # not a look that a late receipt cost
                 for name in indexes:
                     self._folder(name, must_exist=False).refresh()
             except EngineError as err:
                 raise _renamed(err)
-        raise EngineError("chunk engine: the search could not be run")  # not reached
 
     def _fanned(self) -> Any:
         """What reads the chunks of a search side by side: the search nodes when some
@@ -685,7 +703,11 @@ class ChunkEngine(object):
         high = None if end is None else int(end) * 1000000000
         found: Dict[str, int] = {}
         for name in indexes or []:
-            for segment in self._folder(name).live():
+            # With the segments of the look that have no receipt: one of them may be
+            # published, with a receipt the look was not shown (`IndexFolder.left_out`),
+            # and a kind too many is allowed here where one too few is not.
+            view = self._folder(name).read_view()
+            for segment in view.live() + view.unacked:
                 if not segment.in_time(low, high):
                     continue
                 for path, mask in segment.kinds.items():
@@ -696,27 +718,37 @@ class ChunkEngine(object):
                     for path, mask in found.items() if mask)
 
     def describe(self, name: str) -> Dict[str, Any]:
-        live = self._folder(name).live()
+        """The figures of the index (`Engine.describe`), with `num_published_splits`.
+        `num_unacknowledged_splits` is there when segments of new events are stored
+        that the figures leave out: they have no receipt, or the look that was taken
+        cannot say whether they have (`IndexFolder.settled_view`). The figures are
+        then those of the rest."""
+        view, left = self._folder(name).settled_view()
+        live = view.live()
         lows = [segment.min_ns for segment in live if segment.min_ns is not None]
         highs = [segment.max_ns for segment in live if segment.max_ns is not None]
-        return {"num_published_docs": sum(segment.rows for segment in live),
-                "size_published_splits": sum(segment.size for segment in live),
-                "min_timestamp": min(lows) // 1000000000 if lows else None,
-                "max_timestamp": max(highs) // 1000000000 if highs else None,
-                "num_published_splits": len(live)}
+        found = {"num_published_docs": sum(segment.rows for segment in live),
+                 "size_published_splits": sum(segment.size for segment in live),
+                 "min_timestamp": min(lows) // 1000000000 if lows else None,
+                 "max_timestamp": max(highs) // 1000000000 if highs else None,
+                 "num_published_splits": len(live)}
+        if left:
+            found["num_unacknowledged_splits"] = len(left)
+        return found
 
     def verify_index(self, name: str, deep: bool = False) -> Dict[str, Any]:
         """Read-only inventory of one publication view. Deep verification reads all bytes."""
         folder = self._folder(name)
         # Not counted, and not verified: a segment whose receipt says "published"
-        # and that the look is without (`IndexFolder.checked_view`).
+        # and that the look is without, and one that has no receipt, or of which the
+        # look cannot say (`IndexFolder.checked_view`). The look is taken again
+        # before a segment whose receipt is there is counted so.
         view, late = folder.checked_view()
         # Not verified either: what can be read as two different indexes, each of
         # them made of segments that are whole (`IndexFolder.undecided`). The
         # sentences that say what was found are in the answer when there are any.
         undecided = folder.undecided(view)
-        unresolved = len(late) + len(undecided) + sum(
-            1 for part in view.unacked if view.doubted or folder.missing_receipt(part))
+        unresolved = len(late) + len(undecided)
         sizes: Dict[str, Any] = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
                                  "unresolved": unresolved}
         if undecided:
@@ -746,10 +778,15 @@ class ChunkEngine(object):
 
     def storage(self, name: str) -> Dict[str, int]:
         """Bytes on disk by what they hold: `chunks` (the events), `token_index`,
-        `footers`, and `total`. Not part of the engine contract."""
+        `footers`, and `total`. `unacknowledged_segments` is there when segments of
+        new events are stored that are not counted here (`describe`). Not part of the
+        engine contract."""
         out = {"chunks": 0, "token_index": 0, "footers": 0, "total": 0, "segments": 0,
                "chunk_count": 0, "events": 0}
-        for segment in self._folder(name).live():
+        view, left = self._folder(name).settled_view()
+        if left:
+            out["unacknowledged_segments"] = len(left)
+        for segment in view.live():
             chunks = sum(info.length for info in segment.chunks)
             index = segment.token_index_size
             out["chunks"] += chunks
@@ -793,7 +830,11 @@ class ChunkEngine(object):
                 return self._create(folder, name, caps, commit_timeout_secs, retention_days,
                                     exist_ok)
             except EngineError as err:
-                if err.status not in (404, 409) and not isinstance(err, remote.LeaseLost):
+                # The events of an index that lost its settings are under the name:
+                # that does not change by itself, and is said as it is.
+                if isinstance(err, store.SettingsLost) or (
+                        err.status not in (404, 409)
+                        and not isinstance(err, remote.LeaseLost)):
                     raise
                 last = err
         if folder.exists():
@@ -827,6 +868,13 @@ class ChunkEngine(object):
             if not folder.exists():
                 if self.bucket is not None:
                     folder.create()
+                else:
+                    # Segments that a commit record names, no settings and no mark
+                    # of a deletion: an index that lost its settings. It is not
+                    # started over (in a bucket `create` says the same).
+                    held = folder.stranded()
+                    if held:
+                        raise store.settings_lost(name, held)
                 # `uid` is this creation of the index: every segment written for it
                 # names it, and one that names another is not read (`store.py`).
                 # `commits`: the index goes by commit records from the start, so that
@@ -1553,7 +1601,20 @@ class ChunkEngine(object):
             # A segment without a receipt is invisible to remove_rows. Record its
             # identity so a later repair cannot reintroduce deleted rows, even when
             # the two writers' clocks differ.
-            task["unacknowledged"] = sorted(segment.id for segment in folder.survey().unacked)
+            looked, left = folder.settled_view(folder.survey)
+            # One whose receipt says "published" when it is asked for by its name,
+            # after every look that left the segment out, is part of the index, and
+            # the deletion would pass over its events and say that it is done.
+            hidden = [segment.id for segment, said in left if said == store.LATE]
+            if hidden:
+                raise EngineError(
+                    "chunk engine: the index %s holds %d published segments (%s) that "
+                    "%d looks at it left out: their receipts are not listed and were "
+                    "said not to be there, and are there when they are asked for again. "
+                    "A deletion would pass over their events, so no event was deleted. "
+                    "Run it again." % (name, len(hidden), ", ".join(hidden[:3]),
+                                       store.RECEIPT_LOOKS), status=503)
+            task["unacknowledged"] = sorted(segment.id for segment in looked.unacked)
             if start is not None:
                 task["start"] = start
             if end is not None:
@@ -1606,12 +1667,13 @@ class ChunkEngine(object):
     def splits(self, name: str) -> List[Dict[str, Any]]:
         """The segments that hold events, in the shape of Quickwit's splits. A deletion
         is applied before `delete_matching` returns, so every segment has had every
-        task: `delete_opstamp` is past the newest one."""
+        task: `delete_opstamp` is past the newest one. A segment whose receipt the
+        look was not shown is looked for again first (`IndexFolder.settled_view`)."""
         folder = self._folder(name)
         applied = max(int(folder.meta().get("opstamp") or 0), int(time.time() * 1000)) + 1
         return [{"split_id": segment.id, "state": "Published", "delete_opstamp": applied,
                  "create_timestamp": int(segment.created), "num_docs": segment.rows}
-                for segment in folder.live() if segment.rows]
+                for segment in folder.settled_view()[0].live() if segment.rows]
 
     def count_delete_query(self, name: str, query: str, start: Optional[int] = None,
                            end: Optional[int] = None, within: Any = None) -> int:

@@ -114,6 +114,16 @@ Status 401, and the same answer for all of them, so that a caller cannot tell wh
 {"error": {"code": "unauthenticated", "message": "invalid or expired API key"}}
 ```
 
+A key that is the right one, in a workspace that was restored from a backup into a data
+directory without a store. Status 401 with a code of its own, so that a program can tell
+it from a key that is wrong; the message says how an administrator releases the keys
+of the backup (see "Keys, users and sessions after a restore" in
+[Backup and restore](../operations/backup-and-restore.md)):
+
+```json
+{"error": {"code": "credentials_held", "message": "This API key is held. The workspace was restored from a backup made 2026-12-24T07:14:21Z, and nothing says what was revoked or removed after that backup, so no API key, password, single sign-on connection or SCIM token of the backup signs in until an administrator has released them: `trailgrep admin acknowledge-restore` on the server, or POST /v1/admin/restore/acknowledge with the administrator key of the environment (TRAILGREP_ADMIN_API_KEY)."}}
+```
+
 A valid caller without the permission. Status 403, with the permission that is missing:
 
 ```json
@@ -126,7 +136,7 @@ A valid caller without the permission. Status 403, with the permission that is m
 }
 ```
 
-All three are real answers of the server code. Refused calls are recorded in the audit
+All four are real answers of the server code. Refused calls are recorded in the audit
 log; see [Audit log](../admin/audit.md).
 
 ## Permissions and data scope

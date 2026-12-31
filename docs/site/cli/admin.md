@@ -754,20 +754,31 @@ holds among the built-in roles. The rotation is in the audit log as `secrets.rot
 ## trailgrep admin acknowledge-restore
 
 After `trailgrep restore` into a data directory that did not hold the store of the
-workspace, or with `--credentials-as-of-backup`, API keys, users and roles are as of
-the backup: what was revoked or removed since then is valid again. The status of the
-server is `degraded` with the reason `restore.access` until an administrator has
-looked through them. Look (`trailgrep keys list`, `trailgrep users list`), take away
-what should not be there, then say so:
+workspace, API keys, users and roles are as of the backup and nothing says what was
+revoked or removed since then. So the keys and users of the backup are held: no API
+key, password, single sign-on connection or SCIM token of the backup signs in, and
+the status of the server is `degraded` with the reason `restore.access`. Look
+(`trailgrep keys list`, `trailgrep users list`), take away what should not be there
+(`trailgrep keys revoke`), then release the rest:
 
 ```bash
 trailgrep admin acknowledge-restore
 ```
 
 ```text
-Acknowledged: the keys, users and roles of the backup made 2026-12-24T07:14:21Z, restored 2026-12-24T11:00:00.000000Z, were looked at.
+Acknowledged: the keys, users and roles of the backup made 2026-12-24T07:14:21Z, restored 2026-12-24T11:00:00.000000Z, were looked at. Released, and no longer held: 3 API keys and 6 users.
 ```
 
-The audit log records it as `workspace.restore_acknowledged`. Running the command
+On the server the command needs the data directory and no key. With `--api-url` it
+needs a key that is not held: the administrator key of the environment
+(`TRAILGREP_ADMIN_API_KEY`) or one made since the restore. What was revoked or deleted
+while they were held stays so.
+
+After a restore with `--credentials-as-of-backup` nothing is held: what was revoked or
+removed since the backup is valid again, the status is `degraded` all the same, and
+the command says that the keys and users were looked at.
+
+The audit log records it as `workspace.restore_acknowledged`, with who did it and how
+many keys and users were released. Running the command
 again changes nothing and says that nothing waits. See
 "Keys, users and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).

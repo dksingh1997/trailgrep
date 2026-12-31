@@ -148,3 +148,12 @@ def buffer_files(data_dir):
     """The buffer files in the data directory, as paths from it."""
     root = data_dir / "objects" / "collect"
     return sorted(str(path.relative_to(data_dir)) for path in root.rglob("*.ndjson.gz"))
+
+
+def provisional_files(data_dir):
+    """The files of push requests that were not accepted, or are not yet: they are
+    there under their provisional names, in a folder of their own. As paths from the
+    data directory."""
+    root = data_dir / "objects" / "arriving"
+    return sorted(str(path.relative_to(data_dir)) for path in root.rglob("*")
+                  if path.is_file())

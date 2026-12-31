@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from trailgrep.store import NotFoundError, ValidationError
 
 from . import oidc
+from . import restorehold
 from .errors import AuthError, SsoError
 from .http import Transport
 from .rbac import Principal
@@ -146,6 +147,15 @@ class SingleSignOn:
                            % (ref,), "unknown_connection", 404)
         return self.store.reveal("sso_connections", record.id) if reveal else record
 
+    def _not_held(self, kind: str, ident: str, what: str) -> None:
+        """Raise `CredentialsHeld` for a connection or an account that came out of a
+        backup and waits for an administrator (`trailgrep.auth.restorehold`). A
+        connection that was deleted after the backup would otherwise admit, and
+        create, whoever its provider names."""
+        held = restorehold.refusal(self.store, kind, ident, what)
+        if held is not None:
+            raise held
+
     def begin_login(self, connection: str, redirect_uri: str,
                     login_hint: Optional[str] = None,
                     transport: Optional[Transport] = None) -> Tuple[str, str]:
@@ -217,6 +227,9 @@ class SingleSignOn:
         now = self.store.now()
         identity = oidc.finish_login(connection.body, pending.body, params, transport,
                                      self.cache, now)
+        # Asked once the provider has named somebody, so that only a person it vouches
+        # for is told that the connection is held: no account is made or changed.
+        self._not_held("sso_connections", connection.id, "single sign-on connection")
         user, created, roles, kept = self._provision(connection, identity)
         token, session = self.auth.sessions.create(user.id, "sso", ip, user_agent)
         principal = Principal("user", user_id=user.id, username=user.body.get("username"),
@@ -314,6 +327,9 @@ class SingleSignOn:
                 raise SsoError("this account is disabled", "account_disabled", 403)
             if user.body.get("type") == "service":
                 raise SsoError("a service account cannot sign in", "account_conflict", 409)
+            # Before anything is written on it: the account of the backup stays as it
+            # is, roles and link, until it is released.
+            self._not_held("users", user.id, "account")
             mapped = roles
 
             def as_mapped(body: Dict[str, Any]) -> None:

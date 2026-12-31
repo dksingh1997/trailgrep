@@ -12,17 +12,58 @@ of two states. They look the same in the store and call for opposite answers:
     `connections.db` was put back from a backup that is older than the file, or was
     lost. The sender has thrown the events away, so the file must be indexed.
 
-What tells them apart is written down before the file is. Every buffer object of a push
-request is announced (`RuntimeState.arriving`), in the same database as the list, and
-the announcement ends in the transaction that puts the object on the list. So:
+What tells them apart must not be in the database: a restore replaces the database
+and leaves the files. It is the name of the file. A buffer object of a push request
+is written under a provisional name, in a folder of its own that nothing reads
+(`landed.PROVISIONAL_ROOT`, `runtime.Written`), then put on the list, and then moved
+to its own name under `collect/`, as the last step before the answer:
 
-    announced, not on the list    nobody was told of it: the list is written before
-                                  the answer is. It is not indexed.
-    not announced, not on the     the database knows nothing of the file, so it is older
-    list, never read              than the file. Whether the file was acknowledged
-                                  cannot be told any more. To lose events a sender was
-                                  told are stored is the greater harm, so the file is
-                                  indexed, and the connection's health says so (`look`).
+    written        a provisional file. The request may still be refused.
+    on the list    the list names the object; its file is provisional (`finishing`).
+    final          the file has its own name: the request is accepted.
+    answered       200.
+
+A process can die between any two of them, and a database from before any of them
+can be put back afterwards. What is found then is read like this:
+
+    a provisional file            its request was refused, or its process died before
+                                  the file was final. Nobody was told that it is
+                                  stored, and the sender sends the events again. It is
+                                  never indexed, and it is deleted when no request can
+                                  be at work on it any more (`_left_behind`).
+    on the list, provisional      the same, between the list and the final name. The
+                                  object is taken off the list with its file, once no
+                                  request can be at work on it (`finishing`).
+    final, on the list            accepted. It is indexed.
+    final, not on the list,       accepted, and the list lost the file. It is indexed,
+    never read                    and the connection's health says so (`look`).
+
+The one doubt that is left is a process that dies after a file was final and before
+the answer was sent. Its events are stored and its sender sends them again: the
+at-least-once of every push, which no order of the steps takes away. The final name
+is the last step so that this is as short as it can be: a rename, then the answer.
+A request of more than one buffer file (more than 8 MiB of events) is final when its
+first file is, and so a process that dies between two of its renames has stored a
+part of it.
+
+Files of an earlier version have no provisional name: such a file was written under
+its own name at once, and what told it apart was an announcement in the database
+(`RuntimeState.arriving`), made before the file was written and ended in the
+transaction that put it on the list. That is still gone by for a file under its own
+name, and each object is still announced:
+
+    final, announced, not on      a file of an earlier version that nobody was told
+    the list                      of: its request was refused and the file could not
+                                  be removed, or its process was killed. It is not
+                                  indexed, and the next look removes it, once no
+                                  request can be at work on it (`_given_up`): after
+                                  that no database, however old, finds it.
+    final, not announced, not     the database knows nothing of the file. Written by
+    on the list, never read       this version, it was accepted. Written by an earlier
+                                  one, under a database that is older than the file,
+                                  that cannot be told any more. To lose events a
+                                  sender was told are stored is the greater harm, so
+                                  the file is indexed, and health says so.
 
 `look` goes through the folder of a push connection, hour by hour from where the last
 look ended, when the process first runs the connection and every `LOOK_SECONDS` after
@@ -44,9 +85,10 @@ retention of landed objects deletes nothing of it at or after that hour (`unsett
 while the backup was written is announced in the backup, and was answered 200 after it:
 at the first look after a restore the announcements that came back with the database
 are dropped, and their files are asked about like any file the database does not know.
-That look comes before anything of the connection is indexed, and asks about the files
-the restored list names as well: one that waited when the backup was written may have
-been indexed since.
+Such a file has its own name when its request was accepted, and a provisional one when
+it was not. That look comes before anything of the connection is indexed, and asks
+about the files the restored list names as well: one that waited when the backup was
+written may have been indexed since.
 The part is settled when every push connection that runs has looked through its folder
 to the end since the restore (`settle`). Until then health names the part by itself.
 
@@ -57,9 +99,12 @@ of theirs that no list names holds events that come a second time, and it is lef
 where it is.
 
 `TRAILGREP_CONNECTIONS_ARRIVING_SECONDS` (10 to 86400, default 600) is how long a
-request may be at work between the announcement of a file and the list, and
+request may be at work between the announcement of a file and its final name, counted
+from the end of the hour the file is in, and
 `TRAILGREP_CONNECTIONS_UNLISTED_SECONDS` (60 to 604800, default 3600) how often a
-folder is looked through. Both are read when the program starts.
+folder is looked through. Both are read when the program starts. A provisional file
+that no look reaches, because its connection is paused or deleted, is deleted by the
+retention of landed objects, when that is on (`landed.sweep`).
 """
 
 from __future__ import annotations
@@ -77,6 +122,7 @@ from trailgrep.ingest.push import object_key
 
 from . import landed
 from .ingestrules import collect_prefix
+from .state import GIVEN_UP
 
 HOUR = 3600.0
 #: How long a request may be at work between the announcement of a buffer object and
@@ -108,6 +154,9 @@ STATE_KEY = "unlisted"
 #: "file"}` (`sentence`).
 NOTE_KEY = "unlisted_taken"
 NOTE_SECONDS = 24 * HOUR
+#: Where it keeps the buffer objects that are on its list while their files have not
+#: got their final names (`finishing`): the keys. They are not counted as waiting.
+FINISHING_KEY = "finishing"
 #: The part of a restore that is settled here (`trailgrep.server.restored`).
 PART = "buffers"
 #: Files named in one line of the log.
@@ -352,6 +401,152 @@ def _furthest(worker: Any, live: Any, key: str,
     return best
 
 
+def _left_behind(state: Any, record: Any, live: Any, folder: str, now: float) -> int:
+    """Delete the files that push requests of this connection left under a provisional
+    name, once their hour is over for `ARRIVING_SECONDS`: no request can be at work
+    on them any more. Returns how many were deleted.
+
+    None of them was accepted, whatever the database says or has forgotten. A request
+    that is at work after all that time finds its file gone and is refused. A file
+    whose object is on the list is left to the run that reads the list (`finishing`).
+    One that cannot be deleted stays; it is not indexed, and the next look tries
+    again."""
+    names: Dict[str, str] = {}
+    for info in live.store.list(landed.provisional_folder(folder)):
+        key = landed.provisional_object(info.key)
+        found = landed.landed_hour(key) if key is not None else None
+        if found is not None and found[2] + HOUR + ARRIVING_SECONDS <= now:
+            names[info.key] = key
+    if not names:
+        return 0
+    listed = state.listed(record.id, sorted(names.values()))
+    removed = 0
+    for name in sorted(names):
+        if names[name] in listed:
+            continue
+        try:
+            live.store.delete(name)
+        except Exception:  # noqa: BLE001 - it is not indexed; the next look
+            continue
+        removed += 1
+    return removed
+
+
+def _given_up(state: Any, record: Any, live: Any, now: float) -> int:
+    """Remove the buffer files that the database knows were never accepted, under
+    whatever name they are: those written down as given up, which are of requests
+    that were refused and whose files could not be removed then; and those that were
+    announced `HOUR + ARRIVING_SECONDS` ago and never put on the list, which are of
+    requests whose process was killed. Returns how many files were removed.
+
+    An earlier version wrote such a file under its own name, and only what is written
+    down here tells it from a file that was accepted: a restore of an older database
+    would take it in. So it is removed while that is still known.
+
+    An object that is still on its way after all that time is given up first
+    (`RuntimeState.withdraw`): from then on it cannot be put on the list, and a
+    request that is at work on it after all is refused. That an object was given up
+    is kept for a day (`RuntimeState.removed_arriving`). A file that cannot be removed
+    stays as it is, and is tried again by the next look."""
+    found = state.arrivals(record.id, before=now - HOUR - ARRIVING_SECONDS)
+    late = [key for key, mark in found.items() if not mark]
+    given = set(state.withdraw(record.id, late)) if late else set()
+    keys = sorted(key for key, mark in found.items() if mark == GIVEN_UP or key in given)
+    if not keys:
+        return 0
+    listed = state.listed(record.id, keys)
+    store = live.store
+    gone: List[str] = []
+    removed = 0
+    for key in keys:
+        if key in listed:
+            continue  # refused, and neither the list nor the file could be taken back
+        try:
+            for name in (landed.provisional_key(key), key):
+                if store.exists(name):
+                    store.delete(name)
+                    removed += 1
+        except Exception:  # noqa: BLE001 - written down as given up; the next look
+            continue
+        gone.append(key)
+    state.removed_arriving(record.id, gone, now)
+    return removed
+
+
+def finishing(worker: Any, connection_id: str, live: Any, missing: List[str],
+              now: float) -> List[str]:
+    """Of the buffer objects that are on the list of a push connection and not in the
+    store: those that are really missing. The others are there under their provisional
+    names, and are left out of the run.
+
+    Such an object is of a request that is between the list and the final name, at
+    this moment, or was when its process was killed. It is not missing, and it is not
+    indexed: nobody was told that it is stored. While its hour is not over for
+    `ARRIVING_SECONDS` the request may be at work, and the object waits; they are
+    noted on `live.finishing`, for the connection's health. After that it is given
+    up. The provisional file is deleted first, which stops a request that is at work
+    after all (`trailgrep.objstore.move`): an object that has its own name by then
+    was accepted and stays on the list, and any other is taken off it.
+
+    A request can take its step between the look for the object and this one. Then
+    the provisional file is not there either: the object has its own name now, and
+    the next run reads it; or the request was refused, which takes the object off the
+    list before it deletes the file. Neither is missing."""
+    store, state = live.store, worker.svc.state
+    rest: List[str] = []
+    waiting: List[str] = []
+    dropped: List[str] = []
+    for key in missing:
+        found = landed.landed_hour(key)
+        name = landed.provisional_key(key)
+        if found is None:
+            rest.append(key)
+        elif not store.exists(name):
+            if not store.exists(key) and state.listed(connection_id, [key]):
+                rest.append(key)
+        elif found[2] + HOUR + ARRIVING_SECONDS > now:
+            waiting.append(key)
+        else:
+            store.delete(name)
+            if not store.exists(key):
+                dropped.append(key)
+    if dropped:
+        state.remove_pending(connection_id, dropped)
+        worker.svc.app.log(
+            "connections: %s: %d buffer file(s) were on the list of what waits to be "
+            "indexed and never got their final names (%s): the request that wrote them "
+            "was not answered, or was refused. They are taken off the list and out of "
+            "the store, and nothing of them is indexed."
+            % (connection_id, len(dropped), _names(dropped)))
+    if live.finishing is not None:
+        live.finishing.extend(key for key in waiting if key not in live.finishing)
+    return rest
+
+
+def note_finishing(svc: Any, connection_id: str, saved: Any, waiting: List[str]) -> None:
+    """Keep, for the connection's health, which objects on its list wait for their
+    final names (`FINISHING_KEY`): they are not counted as waiting to be indexed.
+    Written only when it changed. Never raises: the count is then off by them until
+    the next run."""
+    before = sorted(str(key) for key in saved) if isinstance(saved, list) else []
+    if before == sorted(waiting):
+        return
+    try:
+        svc.state.update(connection_id, **{FINISHING_KEY: sorted(waiting) or None})
+    except Exception:  # noqa: BLE001 - the next run writes it
+        pass
+
+
+def waiting_count(state: Any, connection_id: str, saved: Mapping[str, Any]) -> int:
+    """How many buffer objects of a connection wait to be indexed: those on its list,
+    without the ones whose files have not got their final names (`finishing`)."""
+    noted = saved.get(FINISHING_KEY)
+    count = state.pending_count(connection_id)
+    if isinstance(noted, list) and noted and count:
+        count -= len(state.listed(connection_id, noted))
+    return max(0, count)
+
+
 def _hour_settled(worker: Any, record: Any, live: Any, folder: str, hour: float,
                   restoring: bool, budget: Dict[str, int], counts: Dict[str, Any]) -> None:
     """Settle the buffer files of one hour: when this returns, every file of the hour
@@ -466,11 +661,16 @@ def look(worker: Any, record: Any, live: Any, now: float) -> int:
         # not know. What a refused request left behind stays given up.
         state.forget_arriving(record.id, [key for key, mark in
                                           state.arrivals(record.id).items() if not mark])
-    counts: Dict[str, Any] = {"taken": 0, "back": 0, "held": 0, "moved": 0, "files": []}
+    counts: Dict[str, Any] = {"taken": 0, "back": 0, "held": 0, "moved": 0, "files": [],
+                              "left": 0}
     budget = {"objects": 0, "asked": 0}
     hour, hours = start, 0
     failed: Optional[BaseException] = None
     try:
+        # What was never accepted goes first: by what the database knows of it, and
+        # by its name. Neither is among the files that the hours below take in.
+        counts["left"] += _given_up(state, record, live, now)
+        counts["left"] += _left_behind(state, record, live, folder, now)
         while hour <= last and hours < LOOK_HOURS and budget["objects"] < LOOK_OBJECTS \
                 and budget["asked"] < ASK_PER_RUN:
             _hour_settled(worker, record, live, folder, hour, waits, budget, counts)
@@ -519,6 +719,12 @@ def look(worker: Any, record: Any, live: Any, now: float) -> int:
                " Of %d file(s) on the list the index held more than the restored "
                "database had written down, and they are read on from there."
                % (counts["moved"],) if counts["moved"] else ""))
+    if counts["left"]:
+        svc.app.log(
+            "connections: %s (%s): %d buffer file(s) of push requests that were never "
+            "accepted were removed from Trailgrep's store: the requests were refused, "
+            "or their process was killed before the answer. Nothing of them was indexed."
+            % (record.body.get("name"), record.id, counts["left"]))
     if failed is not None:
         raise failed
     if complete:
@@ -527,6 +733,7 @@ def look(worker: Any, record: Any, live: Any, now: float) -> int:
 
 
 __all__ = ["ARRIVING_SECONDS", "ARRIVING_VARIABLE", "ASK_FILES", "ASK_PER_RUN",
-           "DEFAULT_ARRIVING_SECONDS", "DEFAULT_LOOK_SECONDS", "LOOK_HOURS", "LOOK_OBJECTS",
-           "LOOK_SECONDS", "LOOK_VARIABLE", "NOTE_KEY", "NOTE_SECONDS", "PART", "STATE_KEY",
-           "due", "look", "restoring", "sentence", "settle", "settle_safely", "unsettled"]
+           "DEFAULT_ARRIVING_SECONDS", "DEFAULT_LOOK_SECONDS", "FINISHING_KEY", "LOOK_HOURS",
+           "LOOK_OBJECTS", "LOOK_SECONDS", "LOOK_VARIABLE", "NOTE_KEY", "NOTE_SECONDS", "PART",
+           "STATE_KEY", "due", "finishing", "look", "note_finishing", "restoring", "sentence",
+           "settle", "settle_safely", "unsettled", "waiting_count"]

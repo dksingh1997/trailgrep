@@ -33,6 +33,7 @@
   "dropped_total": 0,
   "last_message_at": null,
   "connections": 0,
-  "buffered": 0
+  "buffered": 0,
+  "kept": 0
  }
 }

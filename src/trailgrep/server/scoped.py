@@ -8,6 +8,13 @@ What it enforces (docs/spec/product.md, section 7):
   read. Without `_index` that is every ordinary index the caller may read; the built-in
   indexes (`_audit`, `_usage`, `_detections`) are read only when named, and only with the
   permission that grants them. Naming an index outside the scope is refused.
+- **Detections made from a built-in index.** A detection keeps text and sample events of
+  the index its rule read. One made from `_audit` or `_usage` is left out of a search
+  of `_detections` for a caller who does not read that index whole, as it is left out
+  of their alert list (`_made_from_hidden`). The filter that leaves them out is
+  AND-NOT-ed into the query and every subquery that reads `_detections` alone, after
+  the caller's own words were checked; a query that reads it together with other
+  indexes gets it as a restriction of that one index.
 - **Restriction filter.** The filter of the caller's roles is AND-ed into the query and
   every subquery by the executor.
 - **Masked fields.** A query that names a masked field is refused. Masked fields are
@@ -49,6 +56,7 @@ clears `exact`, sets `more` and adds a note. A query that has no index to read i
 to `NO_INDEX`, a stand-in that is never shown: the note quotes what the caller wrote.
 """
 
+import copy
 import dataclasses
 import fnmatch
 import time
@@ -72,6 +80,10 @@ SYSTEM_INDEXES = {"_audit": "audit", "_usage": "usage", "_detections": "detectio
 SYSTEM_PERMISSIONS = {"_audit": "audit:read", "_usage": "usage:read",
                       "_detections": "alerts:read"}
 _RESERVED = {name: alias for alias, name in SYSTEM_INDEXES.items()}
+#: Where a detection in the `_detections` index says which indexes its events came from:
+#: the indexes it names and the index of each sample event it keeps
+#: (`trailgrep.detect.alerting.provenance`).
+_MADE_FROM = ("provenance.indexes", "samples._index")
 #: An index pattern that matches no index name; stands for "nothing readable".
 NO_INDEX = "~none*"
 #: What a caller reads in place of any note that would hold `NO_INDEX`.
@@ -215,6 +227,61 @@ def readable_indexes(scope: Any, engine_names: Sequence[str]) -> Dict[str, Any]:
             if index_scope.allowed:
                 found[name] = index_scope
     return found
+
+
+def _made_from_hidden(scope: Any) -> Optional[str]:
+    """A filter that matches the detections made from a built-in index this caller does
+    not read whole (`_audit`, `_usage`), or None when they read both whole.
+
+    Reading `_detections` takes `alerts:read`, and a detection made from audit events
+    carries them: its title, its group values and its samples. `Visibility.alert` keeps
+    such an alert from a caller without `audit:read`; this keeps the detection from
+    their searches, by what the detection says of its origin (`_MADE_FROM`). A rule
+    that names the index is held to the name as it wrote it (`_audit`), a read to the
+    engine's name (`audit`), so both are looked for. A role that grants the index with
+    a filter or with masks reads a part of it, and no filter here can say which
+    detections that part made: all of them are left out."""
+    names = []  # type: List[str]
+    for alias in sorted(SYSTEM_INDEXES):
+        if alias == "_detections":
+            continue
+        try:
+            found = scope.for_index(alias)
+            whole = found.allowed and not found.restriction_filters and not found.mask_sets
+        except Exception:  # noqa: BLE001 - a scope that cannot be read reads none of it
+            whole = False
+        if not whole:
+            names.extend((SYSTEM_INDEXES[alias], alias))
+    if not names:
+        return None
+    listed = ", ".join('"%s"' % name for name in names)
+    return " or ".join("%s in (%s)" % (field, listed) for field in _MADE_FROM)
+
+
+def _hidden_node(hidden: str, parse: Callable[[str], Any]) -> Any:
+    """The filter node of `_made_from_hidden`. Fails closed: when the filter cannot be
+    read the query is not run, it does not show the detections."""
+    try:
+        parsed = parse(hidden)
+    except Exception:  # noqa: BLE001 - never run without the filter
+        parsed = None
+    if parsed is None or parsed.stages or parsed.indexes or parsed.lets \
+            or isinstance(parsed.filter, ast.MatchAll):
+        raise Refused(
+            "The built-in index _detections cannot be searched for you at the moment: "
+            "what to leave out of it could not be worked out, so the query was not run.",
+            reason="the filter on _detections does not parse", index="_detections")
+    return parsed.filter
+
+
+def _without_hidden(index_scope: Any, hidden: str) -> Any:
+    """The scope of the `_detections` index with the detections `hidden` matches left
+    out: the caller's own restriction filters, each with `and not (hidden)`."""
+    kept = copy.copy(index_scope)
+    kept.restriction_filters = ["(%s) and not (%s)" % (text, hidden)
+                                for text in index_scope.restriction_filters] \
+        or ["not (%s)" % hidden]
+    return kept
 
 
 def _choose(patterns: Sequence[str], scope: Any, readable: Dict[str, Any],
@@ -460,15 +527,24 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
         parse = parse_query
     engine_names = sorted(engine.list_indexes())
     readable = readable_indexes(scope, engine_names)
+    detections = SYSTEM_INDEXES["_detections"]
+    # What to leave out of `_detections` for this caller, and whether a query in here
+    # reads that index together with others: see "Detections made from a built-in index".
+    hidden = _made_from_hidden(scope) if detections in readable else None
+    together = []  # type: List[bool]
     touched = set()  # type: Set[str]
     written = tuple(getattr(query, "indexes", None) or ())  # `_index` as the caller wrote it
 
     def pin(node: ast.Query) -> ast.Query:
         names = _choose(node.indexes, scope, readable, engine_names)
         touched.update(names)
+        if detections in names and len(names) > 1:
+            together.append(True)
         return dataclasses.replace(node, indexes=tuple(names) or (NO_INDEX,))
 
     query = _map_queries(query, pin)
+    if hidden is not None and together:
+        readable[detections] = _without_hidden(readable[detections], hidden)
     buckets = {}  # type: Dict[Any, Tuple[List[str], Any]]
     for name in sorted(touched):
         index_scope = readable[name]
@@ -496,6 +572,15 @@ def run_scoped(query: Any, engine: Any, scope: Any, execute: Callable[..., Resul
         seen = _for_engine(own, hiding)
         query = dataclasses.replace(
             query, filter=ast.MatchAll() if isinstance(seen, bool) else seen)
+    if hidden is not None and not together and detections in touched:
+        made_from = _hidden_node(hidden, parse)
+
+        def leave_out(node: ast.Query) -> ast.Query:
+            if tuple(node.indexes or ()) != (detections,):
+                return node
+            return dataclasses.replace(node, filter=_without(node.filter, [made_from]))
+
+        query = _map_queries(query, leave_out)
     query, apart = hide_pending(query, exclusions, parse)
     split = None  # type: Optional[List[Tuple[List[str], List[Any]]]]
     if apart:
@@ -625,6 +710,9 @@ def _run_in_memory(query: ast.Query, engine: Any,
       unread. `matched` then counts the events read so far and not the events that
       match, and nobody may take it for the total (an export decides from it whether
       its file is cut).
+    - `matched`: None when it would be the events read so far and `more` does not say
+      so: a `head` had its rows with matching events left unread. `at_least` then holds
+      that number, as in the executor's `meta`.
 
     Under a mask with a free-text term the engine also matches inside hidden fields, so
     nothing the engine says about its own hits is passed on from such a scan: not its
@@ -637,9 +725,13 @@ def _run_in_memory(query: ast.Query, engine: Any,
     event_only = _event_only(query)
     ceiling = max(int(limit), 0)
     want = ceiling
+    limited = True  # the limit decides how many events come back, not `head`
     if event_only and query.stages:
-        want = min(want, max(int(query.stages[0].n), 0))
-    limited = want >= ceiling  # the limit decides how many events come back, not `head`
+        asked = max(int(query.stages[0].n), 0)
+        want = min(want, asked)
+        # `head n` up to the limit asked for n events and gets them: nothing is cut
+        # short, as for the executor. Only a `head` above the limit leaves rows out.
+        limited = asked > ceiling
     matches = compile_predicate(query.filter if own is None else own) if recheck else None
     meta = new_meta()
     notes = []  # type: List[str]
@@ -730,6 +822,12 @@ def _run_in_memory(query: ast.Query, engine: Any,
         notes.append(APART_NOTE)
     if recheck:
         notes.append("free-text terms were matched against the fields your role can see")
+    if not counted and not meta["more"]:
+        # A `head` had its rows and the scans stopped there. The result is whole, so
+        # nothing else says that `matched` is the events read by then: there is no
+        # count (`trailgrep.query.execute`, `_uncounted`).
+        meta["at_least"] = meta["matched"]
+        meta["matched"] = None
     meta["notes"] = notes
     meta["total_ms"] = int(round((time.time() - began) * 1000.0))
     return result

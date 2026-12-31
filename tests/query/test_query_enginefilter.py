@@ -470,10 +470,13 @@ def test_equals_prefix(engine):
     assert query == {"range": {"userAgent": {"gte": "aws-cli", "lt": "aws-clj"}}}
     assert exact and ids == ["1", "3", "4"]
     assert run(engine, T("userAgent", "=", V("AWS*")))[2] == []
+    # A prefix of digits on a field that holds numbers is checked row by row: ranges by
+    # the decade ([4, 5), [40, 50), [400, 500), ...) hold no number of 19 digits and no
+    # float written with an exponent, and were called exact. `run` holds the filter to
+    # the predicate, which finds 403 as a number and as text.
     query, exact, ids = run(engine, T("status", "=", V("4*")))
-    assert exact and ids == ["4", "5"]  # 403 as a number and as text
-    assert query["bool"]["should"][0] == {"range": {"status": {"gte": "4", "lt": "5"}}}
-    assert query["bool"]["should"][3] == {"range": {"status": {"gte": 400, "lt": 500}}}
+    assert query == {"exists": {"field": "status"}} and not exact
+    assert {"4", "5"} <= set(ids)
 
 
 def test_equals_other_globs(engine):

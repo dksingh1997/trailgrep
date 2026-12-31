@@ -271,6 +271,13 @@ is described under
 > remove access at once, use [SCIM](scim.md), which revokes sessions and API keys when
 > the provider deactivates the user, or disable the user in Trailgrep.
 
+After `trailgrep restore` into a data directory without a store, the connections and
+the users of the backup are held until an administrator has released them: a sign-in
+through such a connection, or one that ends at such a user, is sent back to the sign-in
+page with the reason, and no account is made or changed. A connection that was deleted
+after the backup therefore lets nobody in before somebody has looked. See "Keys, users
+and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).
+
 ## What is checked
 
 Every sign-in must pass all of these. A failure is audited with its reason and creates

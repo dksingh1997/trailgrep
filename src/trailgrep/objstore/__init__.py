@@ -194,6 +194,39 @@ def put_if_match(store: Any, key: str, data: bytes, etag: str) -> Optional[bool]
     return conditional(key, data, etag)
 
 
+def move(store: Any, source: str, target: str) -> bool:
+    """Give the object under `source` the key `target`. Raises FileNotFoundError when
+    no object is under `source`, and then none is under `target` because of this call.
+
+    True: it was one step of the store (`move` on the store; a local folder renames
+    the file), so the object was under one of the two keys at every moment and is
+    under `target` only from then on. False: the store has no such step (a bucket, a
+    store of a plugin without the method). The object was then copied to `target` and
+    deleted under `source`; between the two it is under both keys, and it stays under
+    both when the delete fails, which is not an error here: `target` holds it whole.
+
+    Whoever deletes the object under `source` stops a move that has not finished: one
+    that copies looks for the source once more after the copy, and takes the copy
+    away again when the source is gone. So after such a delete, an object that is
+    not under `target` will not come to be there.
+    """
+    mover = getattr(store, "move", None)
+    if mover is not None:
+        mover(source, target)
+        return True
+    with contextlib.closing(store.open(source)) as stream:
+        data = stream.read()
+    store.put(target, data)
+    if not store.exists(source):
+        store.delete(target)
+        raise FileNotFoundError("%s was deleted while it was moved to %s" % (source, target))
+    try:
+        store.delete(source)
+    except Exception:  # noqa: BLE001 - the object is under `target`, whole
+        pass
+    return False
+
+
 #: The pauses, in seconds, before a small object that changes (a lease, the state of
 #: a job, a receipt, a commit record) is read again from its first byte, after a read
 #: that broke and could not be resumed: two more reads at most.
@@ -563,6 +596,14 @@ class LocalStore(object):
             except OSError:
                 pass
             raise
+
+    def move(self, source: str, target: str) -> None:
+        """Give the object under `source` the key `target` (see `move`). It is one
+        step of the file system: the object is under one of the two keys at every
+        moment, whole, and whoever asks afterwards finds it under `target` only."""
+        path = self._path(target)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.replace(self._path(source), path)
 
     def read_tagged(self, key: str) -> Tuple[bytes, str]:
         """The object, and the etag `list` gives for exactly the file that was read
@@ -1067,7 +1108,7 @@ from .gcs import GcsStore  # noqa: E402
 
 __all__ = [
     "AzureBlobStore", "GcsStore", "InvalidKey", "LocalStore", "ObjectChanged", "ObjectInfo",
-    "ObjectStore", "ObjectStoreError", "S3Store", "list_folded", "open_listed", "open_store",
-    "put_if_absent", "put_if_match", "read_current", "read_range", "read_tagged",
+    "ObjectStore", "ObjectStoreError", "S3Store", "list_folded", "move", "open_listed",
+    "open_store", "put_if_absent", "put_if_match", "read_current", "read_range", "read_tagged",
     "register_scheme", "store_schemes",
 ]

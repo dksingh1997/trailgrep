@@ -74,12 +74,24 @@ _INDEX = "_index"
 #: part keeps those words under `_LIMITED`, which is not a part of the answer.
 #: The rows of the part name the rules and quote their errors, which is what the rule
 #: list shows: a caller without `rules:read` is given the part without rows, and without
-#: the fix that names a rule (`rules_unnamed`).
+#: the fix that names a rule (`rules_unnamed`). A caller without `alerts:read` is shown
+#: no alert anywhere, so for them the part counts none.
 _LIMITED = "_limited"
 
 
 def _stamp(now: float) -> str:
     return timestamp(now)[:19] + "Z"
+
+
+#: What the Home item about failing rules says to a caller who may not read rules.
+_UNNAMED_RULES = ("Someone whose role reads rules (`rules:read`) sees which rules these "
+                  "are and what to do about each.")
+
+
+def _no_alert(alert: Any) -> None:
+    """What `HealthService._counted` gives for a caller who may not read alerts: none
+    of them is theirs to see."""
+    return None
 
 
 def _sentence(text: str) -> str:
@@ -414,21 +426,25 @@ class HealthService(object):
         asks."""
         return request is None or cls._may(request, "rules:read")
 
-    @staticmethod
-    def _counted(request: Any) -> Any:
+    @classmethod
+    def _counted(cls, request: Any) -> Any:
         """What a count of alerts made for the caller of `request` counts: None when
-        their data scope is not limited, and when nobody asks (every alert, as in the
+        they see every alert as stored, and when nobody asks (every alert, as in the
         reading all callers share), else `Visibility.alert`, which gives an alert only
-        when they may see it."""
+        when they may see it. A caller who may not read alerts (`alerts:read`) is given
+        none: the alert list is refused to them, and what the rules part says of alerts
+        says no more. Every rule then reads as one whose alerts are all hidden."""
         if request is None:
             return None
+        if not cls._may(request, "alerts:read"):
+            return _no_alert
         from trailgrep.server.visibility import Visibility
         view = Visibility.of(request)
-        return None if view.unrestricted else view.alert
+        return None if view.as_stored else view.alert
 
     def _rules_for(self, request: Any) -> Optional[Dict[str, Any]]:
         """The rules part made for the caller of `request` alone, or None when the
-        reading all callers share is theirs to see: their data scope is not limited, or
+        reading all callers share is theirs to see: they see every alert as stored, or
         that reading has no rows and so says nothing of alerts (no rule runs, the
         detect service is not there, the check did not finish). Every alert of the last
         days is read for it, as for `GET /v1/rules/health`, so no lock is held."""
@@ -440,7 +456,8 @@ class HealthService(object):
         if not shared.get("items"):
             return None
         now = float(self.app.now())
-        mine = rules_for(self.app, now, visible)
+        from trailgrep.server.visibility import Visibility
+        mine = rules_for(self.app, now, visible, Visibility.of(request))
         mine["checked_at"] = _stamp(now)
         return mine
 
@@ -531,7 +548,7 @@ class HealthService(object):
                     "since": row.get("last_event_at"),
                     "link": link("/connections/%s" % row.get("connection_id")),
                     "action": "Open connection"})
-        if self._may(request, "health:read", "rules:read"):
+        if self._names_rules(request):
             rows = [row for row in (self.check("rules") or {}).get("items") or []
                     if row.get("status") == "error"]
             for row in rows[:ATTENTION_LIMIT]:
@@ -543,6 +560,20 @@ class HealthService(object):
                     "since": row.get("last_error_at") or row.get("last_run_at"),
                     "link": link("/detections/%s" % row.get("rule_id")),
                     "action": "Fix rule"})
+        elif self._may(request, "health:read"):
+            # The rule list is refused to this caller, so no rule is named and no error
+            # is quoted here either: one item says how many rules fail, as the rules
+            # part of `GET /v1/health` does for them (`rules_unnamed`).
+            part = self.check("rules", request=request) or {}
+            failing = int((part.get("counts") or {}).get("error") or 0)
+            if failing:
+                items.append({
+                    "kind": "rule_error", "severity": "warning",
+                    "title": "%s failing" % ("1 rule is" if failing == 1
+                                             else "%d rules are" % failing),
+                    "detail": _UNNAMED_RULES, "count": failing,
+                    "since": part.get("since"), "link": link(PAGE),
+                    "action": "Open system health"})
         if self._may(request, "health:read", "sinks:read"):
             rows = [row for row in (self.check("sinks") or {}).get("items") or []
                     if row.get("status") in ("failing", "degraded")]

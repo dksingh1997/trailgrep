@@ -109,11 +109,52 @@ Two runs for the same files may overlap, for example when a timer starts the nex
 while the one before is still working. A run claims each file in the data directory
 before it reads it. A run that finds a file claimed leaves it to the run that holds
 it and reads the other files. It says which files it left and to which process, and
-its status is still 0; with `--json` the result has `held`, `held_files` and
-`held_by`. A claim is given back when the file is done and when the run ends. A run
-that was killed gives nothing back: the files it held are left alone until its claim
-is 15 minutes old, and then the next run reads them. `TRAILGREP_INGEST_CLAIM_SECONDS`
-changes that time, from 60 seconds to 7 days.
+its status is still 0; with `--json` the result has `held`, `held_files`, `held_by`
+and `held_seconds`. With `--watch` it says so in the round in which it leaves a file,
+and reads the file in a later round, when the other run has let it go.
+
+A run keeps its claims for as long as it works: it renews them all the time, however
+long one file or one request takes. A claim is given back when the file is done and
+when the run ends. That includes a run that is interrupted with
+Ctrl-C, and one that is ended with `SIGTERM` or `SIGHUP` (the time limit of a timer,
+a container that stops, a terminal that closes): the next run reads its files at
+once. A run that was killed outright gives nothing back. The files it held are left
+alone until its claim is 5 minutes old, and then the next run reads them.
+`TRAILGREP_INGEST_CLAIM_SECONDS` changes that time, from 60 seconds to 7 days, and
+`held_seconds` in the result is that time. A run that works renews its claims five
+times within it, which is every 60 seconds when nothing is set.
+`TRAILGREP_INGEST_CLAIM_BEAT_SECONDS` sets the seconds from one renewal to the next,
+from 1 to a third of that time: a larger value is cut to that, so that one renewal
+that fails or comes late does not cost a claim.
+
+A run that cannot write to the data directory ends with status 1 and names what
+failed: a disk that is full, a state database that another program holds locked. It
+does not go on without writing down what it did, and with `--workers` it ends its
+worker processes first. A renewal that fails is tried again at the next one. When
+none has worked for as long as a claim may get old, another run may take the files
+over, so the run sends nothing more and ends with status 1. What it had written down
+stays, and the next run reads the rest.
+
+A process that was stopped as a whole for longer than that (a machine that was
+suspended, a debugger) renews nothing, and another run may take its files over
+meanwhile. When it goes on it finds that out before it sends or writes anything: it
+looks at its claims before every request to the search engine, and it writes down
+what it did with a file only while the file is its own. It then sends nothing more
+and ends with status 1. The files belong to the run that took them over; run the
+command again and it reads what is left. With the built-in engine no event is
+stored twice that way. An engine that gives no receipt cannot say what it has of a
+file that was not written down yet. The run that takes such a file over reads it
+from its first event, as a run does after a kill, so what the stopped run had sent
+of that file is stored twice, with the same `_id`. A request that was on its way
+when the process was stopped is part of that: it cannot be taken back.
+
+The claims are as sound as the file locking under the data directory, so every run
+for one data directory is on one host
+([Where this is safe](../operations/running-more-than-one.md#where-this-is-safe)).
+How old a claim is, is judged by the clock of that host. When the clock is set
+forward by more than that time while two runs overlap, the one that holds a file can
+lose it to the other, and stops as described above. A run that hangs keeps its files
+for as long as its process is there: a run that leaves files to it names the process.
 
 A file that cannot be opened, because a permission is missing or a mount is away, is
 tried again by every run. A file that fails three times for what it holds is given
@@ -121,6 +162,8 @@ up. From then on every run names it, says that it is not in the index, and ends 
 status 1; with `--json` the result has `given_up` and `given_up_files`. The command
 never says of such a file that it was ingested. A given-up file is read again when
 it changes (another size or modification time), or when you pass `--retry-failed`.
+With `--watch` the command says that a file is given up in the round in which that
+happens, and not only when it ends.
 
 What it remembers is kept for each index apart. A folder that is ingested into two
 search engines in turn, with `--engine-url`, is read once for each of them, and a run

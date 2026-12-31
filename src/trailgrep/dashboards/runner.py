@@ -384,6 +384,8 @@ class Runner(object):
             out["data"] = data
             # as the query reported it: nothing here rounds, renames or drops a value
             out["meta"] = {key: meta.get(key) for key in _META_KEYS}
+            if "at_least" in meta:
+                out["meta"]["at_least"] = meta["at_least"]  # beside a `matched` of None
             # a result that does not cover everything says so on the panel itself
             out["partial"] = meta.get("partial") is True
             out["notes"] = [str(note) for note in (meta.get("notes") or [])]

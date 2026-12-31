@@ -174,6 +174,18 @@ def parse_nodes(text: Any) -> List[str]:
     return out
 
 
+def _stale(sock: Any) -> bool:
+    """Whether a socket nothing was asked on is of no use: the other side closed it, or
+    there is something to read on it. Asked with poll() where there is one: select()
+    refuses a descriptor numbered 1024 or more, and a process that holds many files and
+    sockets would use none of its spare sockets again."""
+    if hasattr(select, "poll"):
+        watch = select.poll()
+        watch.register(sock, select.POLLIN | select.POLLPRI | select.POLLERR | select.POLLHUP)
+        return bool(watch.poll(0))
+    return bool(select.select([sock], [], [], 0)[0])
+
+
 class _Down(Exception):
     """A node did not give an answer that can be used: its chunks go elsewhere."""
 
@@ -909,7 +921,7 @@ class RemoteFan(object):
             if now - returned < _IDLE_SECONDS and now - opened < REFRESH_SECONDS:
                 try:
                     # A FIN or unexpected unread bytes invalidate an idle socket.
-                    if not select.select([connection.sock], [], [], 0)[0]:
+                    if not _stale(connection.sock):
                         return opened, connection
                 except (OSError, ValueError, TypeError):
                     pass

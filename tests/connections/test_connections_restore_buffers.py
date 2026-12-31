@@ -17,9 +17,11 @@ in while the engine was away. The sender got 200 and has thrown them away.
 
 Now a push connection looks through its folder for files that are on no list, asks the
 index which of them it holds, and takes in the others. What tells such a file from one
-that a refused request or a killed process left behind is written down before the file
-is: each buffer file of a request is announced in `connections.db`, and the
-announcement ends when the file is on the list.
+that a refused request or a killed process left behind is the name of the file: a
+buffer file of a request is written under a provisional name and gets its final name
+only when it is on the list (`test_connections_refused_restore.py`). Each is still
+announced in `connections.db` as well, and the announcement ends when the file is on
+the list: that is what a file of an earlier version is told by.
 
 A whole server on a temp data directory with the built-in engine; no socket.
 """
@@ -29,7 +31,8 @@ import sqlite3
 import pytest
 
 from connections_whole_server import (Caller, Clock, backup, buffer_files, count, held, ok,
-                                      push, push_connection, restore, runs, start)
+                                      provisional_files, push, push_connection, restore,
+                                      runs, start)
 from trailgrep.connections import landed
 from trailgrep.connections.runtime import Written
 from trailgrep.connections.state import RuntimeState
@@ -270,7 +273,9 @@ def test_a_file_that_a_refused_request_left_behind_is_not_taken_in(tmp_path, mon
     monkeypatch.setattr(Written, "remove", lambda self: list(self.keys))
     push(app, receiver, after(4), expect=503)
     monkeypatch.undo()
-    assert len(buffer_files(data)) == 2
+    # The file of the first day, and the one the refused request left: that one never
+    # got its final name.
+    assert len(buffer_files(data)) == 1 and len(provisional_files(data)) == 1
     app.close()
 
     app = start(data, clock)

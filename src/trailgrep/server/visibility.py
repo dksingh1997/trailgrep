@@ -43,7 +43,18 @@ actor`, `eval team = "a"`). The alert says which it is (`provenance.samples`, wr
 - a sample whose `_index` the query wrote does not say which index it came from: the
   filter and the masks of every index the alert names apply to it.
 
-A caller whose roles read every index with no filter and no masks sees alerts as stored.
+The built-in indexes (`_audit`, `_usage`, `_detections`) are matched by no index pattern,
+`*` neither: a permission grants each (`audit:read`, `usage:read`, `alerts:read`). An alert
+names one as the engine does (`audit`: what was read) or as its rule writes it (`_audit`),
+and no other index can take either name. Such an alert is shown only to a caller who
+holds that permission, and the filter and the masks of the roles that grant it are the
+ones the alert is judged by. An alert made from `_detections` is made from other
+alerts, which carry text from any index: beside `alerts:read` it needs roles that read
+every index with no filter and no masks, as a search of `_detections` does.
+
+A caller whose roles read every index with no filter and no masks sees as stored every
+alert that names no built-in index, and the others when they read that index whole
+(`as_stored`: all three of them, so every alert there is).
 All of it fails closed: an index that cannot be resolved, a filter that does not parse, or
 an alert made before origins were recorded, is treated as not visible.
 
@@ -61,7 +72,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from . import derived, related
 
-__all__ = ["Visibility", "REDACTED_NOTE", "OPEN", "scope_mark"]
+__all__ = ["Visibility", "REDACTED_NOTE", "OPEN", "scope_mark", "built_in_index"]
 
 #: The fingerprint of a caller whose data scope is not limited.
 OPEN = "open"
@@ -69,6 +80,29 @@ OPEN = "open"
 _UNKNOWN = object()
 REDACTED_NOTE = ("Some details of this alert are hidden because your role hides fields the "
                  "rule uses.")
+
+
+#: The built-in index a search of `_detections` reads the alerts of.
+_DETECTIONS = "_detections"
+_NAMES = {}  # type: Dict[str, str]
+
+
+def built_in_index(name: Any) -> Optional[str]:
+    """The built-in index that an index name on a stored record stands for, as a query
+    writes it (`_audit`), or None for an ordinary index.
+
+    A record names a built-in index in one of two ways: as the engine holds it
+    (`audit`, what a read says and what `_index` of an event is) or as a query writes
+    it (`_audit`, what a rule names). A user index can take neither name. Any other
+    name that begins with `_` is no index a role can read: it is answered as it is
+    written, and no scope grants it."""
+    if not isinstance(name, str) or not name:
+        return None
+    if not _NAMES:
+        from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+        for written in SYSTEM_INDEX_PERMISSIONS:
+            _NAMES[written] = _NAMES[written[1:]] = written
+    return _NAMES.get(name) or (name if name.startswith("_") else None)
 
 
 def scope_mark(index_scope: Any) -> str:
@@ -294,6 +328,12 @@ class Visibility(object):
         self._parse = parse
         self._entries = {}  # type: Dict[str, Optional[_Entry]]
         self.unrestricted = scope is None or self._open(scope)
+        #: True when this caller sees every alert as it is stored: not limited, and
+        #: reads whole every built-in index an alert can be made from. Whoever shows
+        #: alerts, or counts them, without asking `alert` for each one asks this
+        #: first; `unrestricted` says nothing of the built-in indexes.
+        self.as_stored = scope is None or (self.unrestricted and self._whole_built_in())
+        self._whole = None  # type: Optional[Dict[str, bool]]
 
     @classmethod
     def of(cls, request: Any) -> "Visibility":
@@ -353,6 +393,26 @@ class Visibility(object):
             return found
         except Exception:  # noqa: BLE001 - a scope that cannot be read reads none of them
             return None
+
+    def _whole_built_in(self) -> bool:
+        """True when the caller reads every built-in index whole. A scope that cannot
+        be read reads none."""
+        from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+        found = self._built_in()
+        return found is not None and all(found.get(name) is True
+                                         for name in SYSTEM_INDEX_PERMISSIONS)
+
+    def _reads_whole(self, index: str) -> bool:
+        """For a caller who is not limited: True when they read every event of the
+        index that a record names like this, with every field. That is so for each
+        ordinary index, and for a built-in one when its permission is theirs with no
+        filter and no masks."""
+        name = built_in_index(index)
+        if name is None:
+            return True
+        if self._whole is None:
+            self._whole = self._built_in() or {}
+        return self._whole.get(name) is True
 
     def fingerprint(self) -> Optional[str]:
         """A name for what this caller's data scope lets through, to keep with output
@@ -430,15 +490,25 @@ class Visibility(object):
 
     # -- per index ----------------------------------------------------------------------
 
+    def _scope_of(self, index: str) -> Any:
+        """The caller's scope for an index as a stored record names it. A built-in index
+        is asked about under the name a permission grants it by (`_audit` for `audit`):
+        under the engine's name an index pattern would match it, and no pattern reaches
+        a built-in index."""
+        return self.scope.for_index(built_in_index(index) or index)
+
     def _for(self, index: str) -> Optional[_Entry]:
         """The caller's entry for an index, or None when they may not read it or its
-        restriction filter cannot be applied."""
+        restriction filter cannot be applied. For a built-in index the permission of
+        that index decides (`_scope_of`), and for `_detections` the caller must also
+        be one who is not limited: a detection carries text and sample events of any
+        index, which is why a search of `_detections` is refused to anyone else."""
         if index in self._entries:
             return self._entries[index]
         entry = None  # type: Optional[_Entry]
         try:
-            scope = self.scope.for_index(index)
-            if scope.allowed:
+            scope = self._scope_of(index)
+            if scope.allowed and (self.unrestricted or built_in_index(index) != _DETECTIONS):
                 entry = _Entry(scope, *self._compiled(scope.restriction_filter))
         except Exception:  # noqa: BLE001 - whatever went wrong, the index is not shown
             entry = None
@@ -471,8 +541,13 @@ class Visibility(object):
         return compile_predicate(parsed.filter), reads, parsed.filter
 
     def reads(self, index: str) -> bool:
-        """True when the caller may read this index at all."""
-        return self.unrestricted or self._for(index) is not None
+        """True when the caller may read this index at all. A built-in index is read
+        with its permission, by nobody through an index pattern."""
+        if self.scope is None:
+            return True
+        if self.unrestricted and built_in_index(index) is None:
+            return True
+        return self._for(index) is not None
 
     def every_event(self, index: str, whole: bool = False) -> bool:
         """True when the caller sees every event of this index: they may read it and
@@ -492,16 +567,53 @@ class Visibility(object):
         except Exception:  # noqa: BLE001 - a scope that cannot be read sees a part
             return False
 
+    def reads_whole(self, names: Any) -> bool:
+        """True when the caller reads whole every index of `names`, as a rule names them
+        (`trailgrep.detect.alerting.named_indexes`): every event of each, with every field.
+
+        What the server keeps of a rule's own evaluation (the text of its last failure,
+        what a first-seen rule remembers, what a catch-up found) is made from every
+        event the rule read, as the system. It is for a caller this is true for. A
+        built-in index is read whole with its permission and no filter and no masks
+        (`_detections` by a caller who is not limited besides). `*`, and any other
+        pattern, stands for indexes nobody can list here: only a caller who is not
+        limited reads them all. No names at all, or a scope that cannot be read, gives
+        False."""
+        if self.scope is None:
+            return True
+        try:
+            names = [name for name in names or ()]
+        except TypeError:
+            return False
+        if not names:
+            return False
+        for name in names:
+            if not isinstance(name, str) or not name:
+                return False
+            built_in = built_in_index(name)
+            if built_in is not None:
+                if not self._reads_whole(name) or (built_in == _DETECTIONS
+                                                   and not self.unrestricted):
+                    return False
+            elif self.unrestricted:
+                continue
+            elif "*" in name or "?" in name or not self.every_event(name, whole=True):
+                return False
+        return True
+
     # -- events -------------------------------------------------------------------------
 
     def event(self, index: Optional[str], event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """An event kept on a record (a sample, a piece of evidence) as the caller may see
         it: None when its index is unknown or unreadable or the caller's filter hides it,
-        else the event without the masked fields."""
-        if self.unrestricted:
+        else the event without the masked fields. An event of a built-in index is
+        for a caller who holds the permission of that index."""
+        if self.scope is None:
             return event
         if not isinstance(index, str) or not index:
             index = event.get("_index") if isinstance(event, dict) else None
+        if self.unrestricted and built_in_index(index) is None:
+            return event
         if not isinstance(index, str) or not index:
             return None
         entry = self._for(index)
@@ -515,7 +627,7 @@ class Visibility(object):
     def alert(self, alert: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """A stored alert as the caller may see it, or None. The result is a copy when
         anything was removed; `redacted` then lists what."""
-        if alert is None or self.unrestricted:
+        if alert is None or self.as_stored:
             return alert
         origin = alert.get("provenance")
         origin = origin if isinstance(origin, dict) else {}
@@ -523,6 +635,12 @@ class Visibility(object):
         indexes = {str(name) for name in origin.get("indexes") or [] if isinstance(name, str)}
         indexes.update(sample["_index"] for sample in samples
                        if isinstance(sample.get("_index"), str))
+        if self.unrestricted and all(self._reads_whole(name) for name in indexes):
+            # Every ordinary index is theirs to read whole, and so is each built-in
+            # one the alert names: the alert as it is stored. `*` among the names
+            # stands for every ordinary index; a rule reads a built-in index only by
+            # naming it, and then the alert names it too.
+            return alert
         if not indexes:
             return None
         entries = [self._for(index) for index in sorted(indexes)]
@@ -653,7 +771,7 @@ class Visibility(object):
     def alert_in_full(self, store: Any, alert_id: Any) -> bool:
         """True when the caller may see the stored alert `alert_id` with nothing withheld.
         An alert that no longer exists has nothing to hide."""
-        if self.unrestricted:
+        if self.as_stored:
             return True
         found = store.find("alerts", alert_id) if isinstance(alert_id, str) else None
         if found is None:
@@ -667,8 +785,12 @@ class Visibility(object):
         A case keeps copies of things made from events: its linked alerts and its pinned
         events. A caller with a limited scope sees the case only when they may see every
         one of those in full (`_pinned` for an event); notes and tasks are written by
-        people, and the permission `cases:read` is what grants them."""
-        if self.unrestricted:
+        people, and the permission `cases:read` is what grants them.
+
+        A caller who is not limited sees every ordinary index whole, so for them only
+        what came from a built-in index is in question: a linked alert that names one
+        (`alert`), and a pinned event that says it is of one, wherever it says so."""
+        if self.as_stored:
             return True
         body = getattr(record, "body", None) or {}
         for alert_id in body.get("alerts") or []:
@@ -676,7 +798,12 @@ class Visibility(object):
                 return False
         for pin in body.get("pins") or []:
             event = pin.get("event") if isinstance(pin, dict) else None
-            if isinstance(event, dict) and not self._pinned(pin, event):
+            if not isinstance(event, dict):
+                continue
+            if self.unrestricted and all(self._reads_whole(name)
+                                         for name in _pin_indexes(pin, event)):
+                continue
+            if not self._pinned(pin, event):
                 return False
         return True
 
@@ -690,7 +817,7 @@ class Visibility(object):
         if self.scope is None:          # the system principal: nothing is hidden from it
             return {"index": index, "whole": True, "scope": OPEN}
         try:
-            scope = self.scope.for_index(index)
+            scope = self._scope_of(index)
             if not scope.allowed:
                 return None
             return {"index": index, "whole": not scope.mask_sets, "scope": scope_mark(scope)}
@@ -728,7 +855,7 @@ class Visibility(object):
 
     def alerts(self, alerts: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """The alerts of `alerts` the caller may see, each as they may see it."""
-        if self.unrestricted:
+        if self.as_stored:
             return list(alerts)
         out = []
         for alert in alerts:
@@ -736,6 +863,18 @@ class Visibility(object):
             if shown is not None:
                 out.append(shown)
         return out
+
+
+def _pin_indexes(pin: Dict[str, Any], event: Dict[str, Any]) -> List[str]:
+    """Every index a pinned event says it is of: where the server read it (`stored`),
+    what the event itself carries and what whoever pinned it said (`origin`)."""
+    found = []
+    for holder, key in ((pin.get("stored"), "index"), (event, "_index"),
+                        (pin.get("origin"), "index")):
+        name = holder.get(key) if isinstance(holder, dict) else None
+        if isinstance(name, str) and name and name not in found:
+            found.append(name)
+    return found
 
 
 def _passes(entry: _Entry, event: Dict[str, Any]) -> bool:
