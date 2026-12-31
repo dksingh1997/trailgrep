@@ -180,6 +180,7 @@ READ_ELSEWHERE = {
     "TRAILGREP_HOME_ALERT_SCAN": "trailgrep/server/home.py",
     "TRAILGREP_HOME_OPEN_ALERT_SCAN": "trailgrep/server/home.py",
     "TRAILGREP_INDEX_GATE_WAIT_SECONDS": "trailgrep/lifecycle/holds.py",
+    "TRAILGREP_INGEST_CLAIM_BEAT_SECONDS": "trailgrep/ingest/state.py",
     "TRAILGREP_INGEST_CLAIM_SECONDS": "trailgrep/cli/commands/collect.py",   # also in trailgrep/ingest/runner.py, trailgrep/ingest/state.py
     "TRAILGREP_INGEST_WORKER_KILL_SECONDS": "trailgrep/ingest/runner.py",
     "TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS": "trailgrep/intake/service.py",

@@ -122,7 +122,18 @@ once. A run that was killed outright gives nothing back. The files it held are l
 alone until its claim is 5 minutes old, and then the next run reads them.
 `TRAILGREP_INGEST_CLAIM_SECONDS` changes that time, from 60 seconds to 7 days, and
 `held_seconds` in the result is that time. A run that works renews its claims five
-times within it.
+times within it, which is every 60 seconds when nothing is set.
+`TRAILGREP_INGEST_CLAIM_BEAT_SECONDS` sets the seconds from one renewal to the next,
+from 1 to a third of that time: a larger value is cut to that, so that one renewal
+that fails or comes late does not cost a claim.
+
+A run that cannot write to the data directory ends with status 1 and names what
+failed: a disk that is full, a state database that another program holds locked. It
+does not go on without writing down what it did, and with `--workers` it ends its
+worker processes first. A renewal that fails is tried again at the next one. When
+none has worked for as long as a claim may get old, another run may take the files
+over, so the run sends nothing more and ends with status 1. What it had written down
+stays, and the next run reads the rest.
 
 A process that was stopped as a whole for longer than that (a machine that was
 suspended, a debugger) renews nothing, and another run may take its files over

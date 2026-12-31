@@ -45,8 +45,15 @@ CLAIM_VARIABLE = "TRAILGREP_INGEST_CLAIM_SECONDS"
 DEFAULT_CLAIM_SECONDS = 300.0
 CLAIM_SECONDS_LEAST = 60.0
 CLAIM_SECONDS_MOST = 7 * 86400.0
-#: How many times a run renews its claims within `CLAIM_SECONDS`.
+#: How many times a run renews its claims within `CLAIM_SECONDS` when nothing else
+#: is set.
 CLAIM_BEATS = 5
+#: How often a run renews its claims: seconds, from one second to a third of
+#: `CLAIM_SECONDS`, so that one renewal that fails or comes late does not cost a
+#: claim. A larger value is cut to that. Not set: `CLAIM_SECONDS / CLAIM_BEATS`.
+BEAT_VARIABLE = "TRAILGREP_INGEST_CLAIM_BEAT_SECONDS"
+BEAT_SECONDS_LEAST = 1.0
+CLAIM_BEATS_LEAST = 3
 #: How long the end of a run waits for a renewal that is under way before it gives
 #: the claims back all the same: longer than the database waits for a lock.
 KEEPER_END_SECONDS = 60.0
@@ -73,9 +80,25 @@ CLAIM_SECONDS: float = _claim_seconds()
 Lost = List[Tuple[Tuple[str, str, str], Optional[Tuple[str, float]]]]
 
 
+def _beat_setting() -> Optional[float]:
+    """`TRAILGREP_INGEST_CLAIM_BEAT_SECONDS`, read once when the program starts; None
+    when it is not set or is no number."""
+    text = os.environ.get(BEAT_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else None
+    except ValueError:
+        found = None
+    return None if found is None or found != found else found
+
+
+BEAT_SECONDS: Optional[float] = _beat_setting()
+
+
 def _beat_seconds() -> float:
-    """Seconds from one renewal of a run's claims to the next."""
-    return CLAIM_SECONDS / CLAIM_BEATS
+    """Seconds from one renewal of a run's claims to the next: what the setting says,
+    never less than a second and never more than a third of `CLAIM_SECONDS`."""
+    wanted = CLAIM_SECONDS / CLAIM_BEATS if BEAT_SECONDS is None else BEAT_SECONDS
+    return min(max(wanted, BEAT_SECONDS_LEAST), CLAIM_SECONDS / CLAIM_BEATS_LEAST)
 
 
 class ClaimKeeper(object):
