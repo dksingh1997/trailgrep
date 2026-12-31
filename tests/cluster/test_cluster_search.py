@@ -2275,6 +2275,11 @@ def test_a_spare_socket_with_bytes_nobody_asked_for_is_not_used(monkeypatch, wit
         monkeypatch.delattr(remotefan.select, "poll", raising=False)
     ours, theirs = socket.socketpair()
     try:
+        if without_poll and ours.fileno() >= 1024:
+            # select() cannot be asked about this one. `_borrow` closes such a socket.
+            with pytest.raises(ValueError):
+                remotefan._stale(ours)
+            return
         assert not remotefan._stale(ours)
         theirs.sendall(b"x")
         assert _settled(lambda: remotefan._stale(ours))
