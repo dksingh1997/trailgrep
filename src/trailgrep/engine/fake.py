@@ -466,18 +466,50 @@ def _compile_terms(body: Any) -> Matcher:
     return lambda doc: any(test(doc) for test in tests)
 
 
-def _glob_to_regex(pattern: str, insensitive: bool) -> "re.Pattern":
-    out = []
+def _glob_test(pattern: str, insensitive: bool) -> Callable[[str], bool]:
+    """The wildcard pattern as a test of a whole string. The pattern is cut at its stars:
+    the first piece stands at the start, the last at the end, and each piece between them
+    is taken at the first place it fits. One regex with `.*` for each star gives the same
+    answers but tries every way to place the pieces: n letters and k stars cost n**k steps."""
+    flags = re.DOTALL | (re.IGNORECASE if insensitive else 0)
+    pieces: List[List[str]] = [[]]
     i = 0
     while i < len(pattern):
         ch = pattern[i]
         if ch == "\\" and i + 1 < len(pattern):
-            out.append(re.escape(pattern[i + 1]))
+            pieces[-1].append(re.escape(pattern[i + 1]))
             i += 2
             continue
-        out.append(".*" if ch == "*" else "." if ch == "?" else re.escape(ch))
+        if ch == "*":
+            pieces.append([])
+        else:
+            pieces[-1].append("." if ch == "?" else re.escape(ch))
         i += 1
-    return re.compile("".join(out), re.DOTALL | (re.IGNORECASE if insensitive else 0))
+    # Every item of a piece is one character of the text, so a piece has a fixed length.
+    sizes = [len(piece) for piece in pieces]
+    compiled = [re.compile("".join(piece), flags) for piece in pieces]
+    if len(pieces) == 1:
+        whole = compiled[0].fullmatch
+        return lambda text: whole(text) is not None
+    first, last = compiled[0].match, compiled[-1].match
+    first_size, last_size = sizes[0], sizes[-1]
+    middle = [compiled[k].search for k in range(1, len(pieces) - 1) if sizes[k]]
+
+    def test(text: str) -> bool:
+        end = len(text) - last_size
+        if end < first_size:
+            return False
+        if first(text, 0, first_size) is None or last(text, end) is None:
+            return False
+        at = first_size
+        for search in middle:
+            found = search(text, at, end)
+            if found is None:
+                return False
+            at = found.end()
+        return True
+
+    return test
 
 
 def _compile_wildcard(body: Any) -> Matcher:
@@ -488,7 +520,7 @@ def _compile_wildcard(body: Any) -> Matcher:
     kind = _kind(name)
     if kind == _DATETIME:
         raise _bad("wildcard on the datetime field %s" % name)
-    fullmatch = _glob_to_regex(value, insensitive).fullmatch
+    fullmatch = _glob_test(value, insensitive)
     if kind in (_RAW, _RAW_FAST):
         return lambda doc: any(fullmatch(leaf) for leaf in doc.raw_values(name))
 
