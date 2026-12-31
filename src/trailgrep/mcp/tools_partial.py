@@ -60,9 +60,10 @@ def is_partial(result: Any) -> bool:
 def counted(meta: Any) -> bool:
     """Whether `matched` is the number of events that match. It is the number read so
     far when a read stopped early, and when the filter is checked event by event and
-    events were left unread (`trailgrep.query.Result`)."""
+    events were left unread (`trailgrep.query.Result`). A read that a `head` stopped
+    has no `matched` at all: the number it had found is `at_least`."""
     meta = _meta(meta)
-    if meta.get("partial"):
+    if meta.get("partial") or (meta.get("matched") is None and "at_least" in meta):
         return False
     return not (meta.get("more") and meta.get("exact") is False)
 
