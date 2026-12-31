@@ -96,6 +96,47 @@ Nothing new: the 1 matching files under logs were ingested before.
 The command remembers what it ingested in the data directory. Run it again after new
 files arrive, or after a failure, and it reads only what is new.
 
+What it remembers is true of one index. When the index was deleted since, with
+`trailgrep index delete` or in any other way, the files are not in the index of the
+same name that takes its place. The command then ingests every file again and says
+so; with `--json` the result has `"index_replaced": true`. With `--watch`, an index
+that is deleted while the command runs stops it with status 1, and one that was
+deleted and created again gets every file again. A search engine that cannot tell an
+index from an earlier one of the same name is trusted for as long as the index
+exists: delete the index and let the command create it, and every file is read again.
+
+Two runs for the same files may overlap, for example when a timer starts the next run
+while the one before is still working. A run claims each file in the data directory
+before it reads it. A run that finds a file claimed leaves it to the run that holds
+it and reads the other files. It says which files it left and to which process, and
+its status is still 0; with `--json` the result has `held`, `held_files` and
+`held_by`. A claim is given back when the file is done and when the run ends. A run
+that was killed gives nothing back: the files it held are left alone until its claim
+is 15 minutes old, and then the next run reads them. `TRAILGREP_INGEST_CLAIM_SECONDS`
+changes that time, from 60 seconds to 7 days.
+
+A file that cannot be opened, because a permission is missing or a mount is away, is
+tried again by every run. A file that fails three times for what it holds is given
+up. From then on every run names it, says that it is not in the index, and ends with
+status 1; with `--json` the result has `given_up` and `given_up_files`. The command
+never says of such a file that it was ingested. A given-up file is read again when
+it changes (another size or modification time), or when you pass `--retry-failed`.
+
+What it remembers is kept for each index apart. A folder that is ingested into two
+search engines in turn, with `--engine-url`, is read once for each of them, and a run
+that goes back to an engine reads only the files that are new to that one.
+
+An index that `trailgrep engine move` copied to another engine is not a new index to
+the command. The move tells the copy which index it is a copy of once it has compared
+the two, and the command gives the copy what it remembered for that index at the
+moment the move started. So the first run for the new engine reads only the files
+that the engine in use got after that, and the copy holds no event twice. From then
+on each of the two indexes has its own list: a file that is ingested into one of them
+is still read for the other when you go back. An engine that has no place to keep
+what the move tells it (Quickwit has none) has it kept in the data directory the move
+ran with; run the move with the data directory that `trailgrep ingest` uses. See
+[Move to another search engine](../operations/move-engines.md).
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |
@@ -106,10 +147,19 @@ files arrive, or after a failure, and it reads only what is new.
 | `--interval SECONDS` | With `--watch`, how often to look for new files. Default 10 |
 | `--workers N` | Processes that parse and send files. Default 1 |
 | `--all-files` | Ingest every file under the path, also files whose names do not look like this source type |
+| `--retry-failed` | Read again the files that were given up after they failed several times |
 
 Each source type knows what its file names look like. A CloudTrail ingest reads only
 keys that match the CloudTrail layout, so pointing it at a folder of other files ingests
 nothing and says why. Use `--all-files` to override that.
+
+With `--workers` above 1 the command ends when its worker processes were told to, also
+when one of them does not end: a worker that is still there 30 seconds after it was
+asked to stop is terminated, and one that is still there 5 seconds after that is
+killed. The command then says on standard error which worker had to be killed. The
+files that worker had not finished are not written down as ingested, so the next run
+reads them. The environment variable `TRAILGREP_INGEST_WORKER_KILL_SECONDS` (5, from
+0.1 to 600) changes how long a terminated worker gets before it is killed.
 
 Bad input stops the command with status 2 before anything is read:
 

@@ -253,3 +253,41 @@ systemctl disable trailgrep.service trailgrep-quickwit.service
 ```
 
 Removing the units does not delete `/var/lib/trailgrep`.
+
+## Private metrics and node certificates
+
+The node templates were checked locally on 29 December 2026. These units were
+not started on a cloud VM. Set `TRAILGREP_METRICS_TOKEN` in each root-owned
+environment file. Give only the scraper this read-only token. A reader shares
+port 8291 with search. The ingest unit opens 127.0.0.1:8292. Route both through
+a private TLS proxy or configure the certificate pair and strict TLS flag in
+`node.env`. Make each key readable by the service account, restrict inbound
+traffic to the planner and monitoring host, and set the writer's listener to
+its private address for a direct scrape. Use a unique port per writer on a host.
+On the planner configure the HTTPS reader list, strict TLS and the CA bundle
+in `trailgrep.env`. Keep public roots in the bundle for cloud storage.
+Roll out the planner first and the readers after it. To go back, take the
+readers back first. Restart the services after changing their environment files.
+
+An ingest node that finds its checkpoint and its index apart prints
+`The node stopped: ingest checkpoint does not match the index for ...` and ends
+with status 1. `Restart=on-failure` starts it again every 5 seconds, and it stops
+the same way each time. Stop the unit, restore the job and the index from the
+same snapshot, then start it again. The table under "When a node fails" in
+`docs/site/operations/several-machines.md` has the row.
+
+Set a memory budget per service before a load test. For example, for a reader
+that fits in 4 GiB run `systemctl edit trailgrep-search-node.service` and add
+
+```ini
+[Service]
+MemoryHigh=3500M
+MemoryMax=4G
+```
+
+Repeat with measured values for the writer and planner, reload systemd and
+restart the affected services. Verify the effective limit with
+`systemctl show trailgrep-search-node.service -p MemoryMax`. Check `/healthz`
+for liveness and `/readyz` for admission. Use HTTPS when TLS is enabled and
+verify each DNS name against the issuing CA. An unauthenticated `/metrics`
+request should return 401.

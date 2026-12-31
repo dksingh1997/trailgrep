@@ -319,7 +319,7 @@ def test_stdio_bridge_reaches_the_http_route(app, router):
     posts = []
 
     def fake_post(url, body, headers, timeout):
-        posts.append((url, dict(headers)))
+        posts.append((url, json.loads(body)["method"], dict(headers)))
         assert headers["Authorization"] == "Bearer tgk_test_key"
         reply = call(app, router, "POST", "/mcp", headers=headers, body=body,
                      principal=caller.principal, access=caller.access)
@@ -348,14 +348,121 @@ def test_stdio_bridge_reaches_the_http_route(app, router):
     assert [item["index"] for item in replies[2]["result"]["structuredContent"]["indexes"]] \
         == ["cloudtrail", "hr", "okta"]
     assert replies[3]["result"]["contents"][0]["text"].startswith("TRAILGREP QUERY LANGUAGE")
-    assert {url for url, _ in posts} == {"https://trailgrep.example.com/mcp"}
-    by_method = {}
-    for (_, headers), line in zip(posts, lines):
-        by_method[json.loads(line)["method"]] = headers
+    assert {url for url, _, _ in posts} == {"https://trailgrep.example.com/mcp"}
+    # Keyed by what each post carried, not by its place: the requests after the
+    # handshake run on threads and reach the server in any order.
+    by_method = {method: headers for _, method, headers in posts}
+    assert sorted(method for _, method, _ in posts) == sorted(
+        json.loads(line)["method"] for line in lines)
     assert "MCP-Protocol-Version" not in by_method["initialize"]
     assert by_method["tools/list"]["MCP-Protocol-Version"] == "2025-11-25"
     assert by_method["tools/call"]["Mcp-Name"] == "list_indexes"
     assert by_method["resources/read"]["Mcp-Name"] == "trailgrep://docs/language"
+
+
+def old_style(method, request_id, params=None):
+    """A request of a revision that starts with `initialize`: no version in `_meta`."""
+    return json.dumps(message(method, params, request_id=request_id, modern=False))
+
+
+HANDSHAKE = old_style("initialize", 1, {"protocolVersion": "2025-11-25", "capabilities": {},
+                                        "clientInfo": {"name": "c", "version": "1"}})
+
+
+@pytest.mark.parametrize("workers", [1, 2, 4, 16])
+def test_the_handshake_is_answered_before_the_next_line_is_read(workers):
+    """A client may write its first lines in one go. The requests after `initialize`
+    run on threads; the handshake itself does not, or they could overtake it."""
+    done = threading.Event()
+    early = []
+
+    def handler(line):
+        body = json.loads(line)
+        if body["method"] == "initialize":
+            assert not done.wait(0.2), "nothing else may run meanwhile"
+            done.set()
+        elif not done.is_set():
+            early.append(body["method"])
+        return jsonrpc.result(body["id"], {})
+
+    lines = [HANDSHAKE] + [old_style("tools/list", number) for number in range(2, 12)]
+    replies = run_stdio(handler, lines, workers=workers)
+    assert early == [], "requests ran before the handshake was answered: %r" % (early,)
+    assert replies[0]["id"] == 1, "and its reply is the first one written"
+    assert sorted(reply["id"] for reply in replies) == list(range(1, 12))
+
+
+@pytest.mark.parametrize("round_number", range(5))
+def test_every_request_after_a_slow_handshake_carries_the_agreed_revision(round_number):
+    """The bridge learns the revision from the reply to `initialize` and sends it as a
+    header from then on. With the handshake on a thread like any request, the requests
+    written together with it went out without the header."""
+    posts = []
+    lock = threading.Lock()
+
+    def post(url, body, headers, timeout):
+        body = json.loads(body)
+        if body["method"] == "initialize":
+            threading.Event().wait(0.05)          # a server that takes its time
+            result = {"protocolVersion": "2025-06-18", "capabilities": {},
+                      "serverInfo": {"name": "s", "version": "1"}}
+        else:
+            result = {}
+        with lock:
+            posts.append((body["method"], dict(headers)))
+        if "id" not in body:
+            return 202, {}, b""
+        return 200, {}, json.dumps(jsonrpc.result(body["id"], result)).encode("utf-8")
+
+    lines = [HANDSHAKE, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})]
+    lines += [old_style("tools/list", number) for number in range(2, 10)]
+    out = io.StringIO()
+    status = stdio.main(["--api-url", "http://127.0.0.1:8280", "--api-key", "k"],
+                        stdin=io.StringIO("\n".join(lines) + "\n"), stdout=out,
+                        stderr=io.StringIO(), environ={}, post=post)
+    assert status == 0
+    assert len(posts) == len(lines)
+    assert posts[0][0] == "initialize" and "MCP-Protocol-Version" not in posts[0][1]
+    for method, headers in posts[1:]:
+        assert headers.get("MCP-Protocol-Version") == "2025-06-18", method
+    assert sorted(json.loads(line)["id"] for line in out.getvalue().splitlines()) \
+        == list(range(1, 10))
+
+
+def test_a_failed_handshake_does_not_stop_the_lines_after_it():
+    def handler(line):
+        body = json.loads(line)
+        if body["method"] == "initialize":
+            raise RuntimeError("no server")
+        return jsonrpc.result(body["id"], {})
+
+    replies = run_stdio(handler, [HANDSHAKE, old_style("ping", 2)], workers=4)
+    assert replies[0]["id"] == 1 and replies[0]["error"]["code"] == jsonrpc.INTERNAL_ERROR
+    assert replies[1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_a_second_handshake_later_is_in_order_too():
+    """A client that starts over (a new `initialize` on the same pipe) changes what the
+    later requests carry, and only the later ones."""
+    seen = []
+    lock = threading.Lock()
+
+    def handler(line):
+        body = json.loads(line)
+        with lock:
+            seen.append(body["id"])
+        return jsonrpc.result(body["id"], {})
+
+    again = json.loads(HANDSHAKE)
+    again["id"] = 50
+    lines = [HANDSHAKE] + [old_style("ping", number) for number in range(2, 6)]
+    lines += [json.dumps(again)] + [old_style("ping", number) for number in range(51, 55)]
+    replies = run_stdio(handler, lines, workers=4)
+    assert sorted(reply["id"] for reply in replies) == sorted(
+        [1, 2, 3, 4, 5, 50, 51, 52, 53, 54])
+    assert seen[0] == 1
+    assert set(seen[seen.index(50) + 1:]) <= {2, 3, 4, 5, 51, 52, 53, 54}
+    assert all(number in seen[seen.index(50):] for number in (51, 52, 53, 54))
 
 
 def test_bridge_turns_http_failures_into_json_rpc_errors():
@@ -409,9 +516,11 @@ def test_http_proxy_forwards_and_guards(app, router):
                      principal=caller.principal, access=caller.access)
         return reply.status, dict(reply.headers), reply.data() or b""
 
-    proxy = stdio.HttpProxy("http://127.0.0.1:8280", "tgk_default", post=fake_post)
+    proxy = stdio.HttpProxy("http://127.0.0.1:8280", "tgk_default", post=fake_post,
+                            listen_port=8281)
     body = message("tools/list")
     headers = {name.lower(): value for name, value in headers_for(body).items()}
+    headers["host"] = "127.0.0.1:8281"
     status, out_headers, reply = proxy.respond("POST", dict(headers, cookie="x=1"),
                                                json.dumps(body).encode())
     assert status == 200 and json.loads(reply)["result"]["tools"]
@@ -426,5 +535,5 @@ def test_http_proxy_forwards_and_guards(app, router):
     def down(*args):
         raise OSError("refused")
 
-    assert stdio.HttpProxy("http://127.0.0.1:8280", post=down).respond(
+    assert stdio.HttpProxy("http://127.0.0.1:8280", post=down, listen_port=8281).respond(
         "POST", headers, b"{}")[0] == 502

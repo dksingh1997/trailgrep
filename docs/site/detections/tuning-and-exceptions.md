@@ -138,6 +138,7 @@ curl -X POST http://127.0.0.1:8280/v1/rules/aws.iam.access-key-created-for-anoth
   "reason": "Key rotation",
   "author": "detection_engineer-user",
   "created_at": "2026-12-20T10:00:00.000Z",
+  "mutes_active": true,
   "state": "scheduled"
 }
 ```
@@ -162,7 +163,21 @@ curl -X POST http://127.0.0.1:8280/v1/rules/aws.iam.access-key-created-for-anoth
   and the reason.
 - **Permissions.** `rules:write`, and `rules:promote` as well when the rule, or any rule
   of the pack, is active, because muting an active rule changes what people are alerted
-  to.
+  to. Whether a rule is active is read when the window is written or ended. When
+  someone promotes the rule at the same moment, one of the two requests comes first:
+  either the rule is active by then and a request without `rules:promote` is refused
+  with 403, or the window is there when the promotion is answered.
+- **A window made without `rules:promote` never mutes an active rule.** Such a window
+  can only be made while the rule, or every rule of the pack, is in staging or paused.
+  It stays that: when a rule it covers is promoted later, or an active rule comes into
+  the pack later, the rule alerts as if the window were not there, and its page does
+  not call it muted. The window says so with `"mutes_active": false`. To mute the rule,
+  someone with `rules:promote` makes the window. Moving an active rule to another pack
+  needs `rules:promote` as well; see
+  [Staging and promotion](staging-and-promotion.md).
+- **Several servers.** A window, its early end and an override are in force on every
+  server that shares the data directory, whichever of them answered the request: the
+  server that evaluates the rules reads them again at its next evaluation.
 
 ## Severity and dedup overrides
 
@@ -190,7 +205,10 @@ Detections and alerts made from then on carry the overridden severity, and the r
 shows `overrides` and `effective_severity`. The body replaces the overrides: a key that
 is `null` or left out is not overridden, and `{}` removes both. Only `severity` and
 `dedup` can be overridden, and `dedup` may be at most 30 days. An override of an
-active rule needs `rules:promote` in addition to `rules:write`. The change is audited.
+active rule needs `rules:promote` in addition to `rules:write`. As with a maintenance
+window, whether the rule is active is read when the override is written, so a rule that
+was promoted at the same moment is not given an override by a caller who may not
+promote. The change is audited.
 
 The dedup window itself is explained in [Deduplication](deduplication.md). A rule in
 `staging` records what it would raise and alerts nobody; see

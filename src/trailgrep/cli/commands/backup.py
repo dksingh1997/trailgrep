@@ -1,7 +1,7 @@
 """`backup` and `restore`: a copy of the state in the data directory, and back."""
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .. import output
 from ..context import Context, engine_index_prefix
@@ -35,7 +35,11 @@ def register(commands: Any, common: Any) -> None:
                        "checksums before anything is written, and a backup from a newer "
                        "Trailgrep is refused. So is a backup of a deployment with another "
                        "index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless "
-                       "--force is given.")
+                       "--force is given. An API key that was revoked, a user that was "
+                       "removed or disabled and a role that was narrowed since the backup "
+                       "stay so when the data directory still holds the store they were "
+                       "taken away in; the command lists them. Every session of the "
+                       "backup is ended.")
     load.add_argument("file", help="a file `trailgrep backup` wrote")
     load.add_argument("--force", action="store_true",
                       help="restore into a data directory that is not empty (what is "
@@ -43,6 +47,10 @@ def register(commands: Any, common: Any) -> None:
                            "restore a backup that was made under another index prefix")
     load.add_argument("--check", action="store_true",
                       help="only check the backup file; write nothing")
+    load.add_argument("--credentials-as-of-backup", action="store_true",
+                      help="leave API keys, users and roles exactly as the backup has "
+                           "them: what was revoked, removed or narrowed since comes back "
+                           "and is listed (to get a deleted user back)")
 
 
 def _local(ctx: Context, what: str) -> None:
@@ -71,13 +79,20 @@ def _prefix_line(manifest: Dict[str, Any]) -> List[str]:
             "%s<name>. Restore with TRAILGREP_ENGINE_INDEX_PREFIX=%s." % (prefix, prefix, prefix)]
 
 
-def _differs_line(differs: Any) -> List[str]:
+def _differs_line(differs: Any, checking: bool = False) -> List[str]:
+    """The warning about another index prefix. A check adds what a restore will do: the
+    file is whole, and still `trailgrep restore` refuses it in this environment."""
     if not isinstance(differs, dict):
         return []
-    return ["Warning: the backup was made under the index prefix %s and this environment "
+    line = ("Warning: the backup was made under the index prefix %s and this environment "
             "says %s (TRAILGREP_ENGINE_INDEX_PREFIX). A server started here will not find "
             "the events that are in the engine under %s."
-            % (differs.get("backup"), differs.get("here"), differs.get("backup"))]
+            % (differs.get("backup"), differs.get("here"), differs.get("backup")))
+    if checking:
+        line += (" `trailgrep restore` refuses this backup here, unless "
+                 "TRAILGREP_ENGINE_INDEX_PREFIX=%s is set or --force is given."
+                 % differs.get("backup"))
+    return [line]
 
 
 def backup_run(ctx: Context) -> int:
@@ -130,6 +145,52 @@ def _show_backup(ctx: Context, target: str, manifest: Dict[str, Any]) -> None:
     ctx.emit(shown, "\n".join(lines))
 
 
+def _afterwards(found: Optional[Dict[str, Any]] = None) -> List[str]:
+    """What the restored server does about legal holds, retention periods and
+    deletions: said by a check before the restore and by the restore itself. `found`
+    is what a restore answered; a check has none."""
+    if found is not None and not found.get("note"):
+        return []
+    waiting = (found or {}).get("waiting_deletions")
+    if found is None:
+        deletions = ("A deletion the backup holds as pending is not sent again by itself: "
+                     "it waits for an administrator, hidden as before.")
+    elif waiting:
+        deletions = ("%d deletion%s the backup holds as pending %s not sent again by "
+                     "%s: %s for an administrator, hidden as before."
+                     % (waiting, "" if waiting == 1 else "s",
+                        "is" if waiting == 1 else "are",
+                        "itself" if waiting == 1 else "themselves",
+                        "it waits" if waiting == 1 else "they wait"))
+    else:
+        deletions = "The backup holds no pending deletion."
+    return [
+        "The events stay in the search engine as they are. %s removes no event on the "
+        "word of this backup:" % ("After a restore the server" if found is None
+                                  else "The server"),
+        "  - Legal holds: a hold that was placed after the backup is put back from the "
+        "mark the built-in engine keeps with the index. Quickwit keeps no such mark: "
+        "place those holds again before the server starts removing old events.",
+        "  - Retention: where the engine keeps events longer than the backup asks for, "
+        "the engine's period stays in force. Set the shorter one with `confirm` if it "
+        "is wanted.",
+        "  - Deletions: %s" % deletions,
+        "GET /v1/health lists what is not settled (`restore_unsettled`, "
+        "`retention_restored`, `deletion_waiting`).",
+    ]
+
+
+def _operator(ctx: Context) -> Optional[str]:
+    """Who runs the command, for the note a restore leaves in the store: the account
+    the environment of the command names, the one behind `sudo` first. None when it
+    names none."""
+    for name in ("SUDO_USER", "LOGNAME", "USER", "USERNAME"):
+        value = str(ctx.env.get(name) or "").strip()
+        if value:
+            return value
+    return None
+
+
 def restore_run(ctx: Context) -> int:
     from trailgrep.server import backup as engine
     _local(ctx, "`trailgrep restore`")
@@ -137,7 +198,9 @@ def restore_run(ctx: Context) -> int:
     try:
         if ctx.args.check:
             manifest = engine.read_manifest(target)
-            problems = engine.verify(target)
+            # Everything `restore` holds the file to, so that a file this calls complete
+            # is one a restore takes: also the store schema this build can open.
+            problems = engine.check(target)
             differs = engine.prefix_difference(manifest, engine_index_prefix())
             shown = dict(manifest)
             shown.update({"file": target, "problems": problems,
@@ -153,13 +216,18 @@ def restore_run(ctx: Context) -> int:
                                       manifest.get("store_schema_version"))]
             lines.extend(_lines(manifest))
             lines.extend(_prefix_line(manifest))
-            lines.extend(_differs_line(differs))
+            lines.extend(_differs_line(differs, checking=True))
+            lines.extend(_afterwards())
             ctx.emit(shown, "\n".join(lines))
             return 0
         found = engine.restore(target, ctx.data_dir, force=bool(ctx.args.force),
-                               now=ctx.now, index_prefix=engine_index_prefix())
+                               now=ctx.now, index_prefix=engine_index_prefix(),
+                               by=_operator(ctx),
+                               credentials_as_of_backup=bool(
+                                   ctx.args.credentials_as_of_backup))
     except engine.BackupError as err:
         raise CliError(str(err))
+    from trailgrep.server import restoreaccess
     lines = ["Restored %d database%s into %s from a backup written %s." % (
         len(found["restored"]), "" if len(found["restored"]) == 1 else "s",
         ctx.data_dir, found.get("created_at"))]
@@ -167,7 +235,16 @@ def restore_run(ctx: Context) -> int:
     if found.get("replaced_into"):
         lines.append("What was there before is in %s. Delete it when the restore is "
                      "confirmed." % found["replaced_into"])
+        absent = found.get("not_in_backup") or []
+        if absent:
+            # Said, because the server now starts without a state it had.
+            lines.append("%s %s not in the backup and %s moved there too: left in place, "
+                         "the restored server would open a database of the state that was "
+                         "replaced." % (", ".join(absent), "is" if len(absent) == 1 else "are",
+                                        "was" if len(absent) == 1 else "were"))
     lines.extend(_differs_line(found.get("index_prefix_differs")))
+    lines.extend(restoreaccess.lines(found.get("access")))
+    lines.extend(_afterwards(found))
     lines.append("Start the server with the same TRAILGREP_SECRET_KEY as the server the "
                  "backup came from.")
     ctx.emit(found, "\n".join(lines))

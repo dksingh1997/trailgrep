@@ -1,67 +1,56 @@
 ---
-title: How it compares
-description: A factual comparison of Trailgrep and Scanner. Each row states what Scanner's public documentation or pricing page says, with a link, and what Trailgrep does. Checked on 24 December 2026.
+title: Compare SIEM search, SQL on a data lake and Trailgrep
+description: Test three ways to investigate a leaked cloud key. Compare coverage, time to first answer, storage costs and recovery using the same logs.
 path: /compare/
 ---
 <section class="page-hero">
 <div class="wrap">
-<p class="eyebrow">How it compares</p>
-<h1>Trailgrep and Scanner, side by side</h1>
-<p class="lead">Scanner is the closest product to Trailgrep: both search and run detections on security logs kept in object storage. This page sets out the differences as plainly as we can.</p>
+<p class="eyebrow">Choosing a search platform</p>
+<h1>Which system can explain a leaked cloud key?</h1>
+<p class="lead">You have an access key ID and a report of a large download. Can an analyst find who issued the key, which files it read and whether any logs are missing?</p>
 </div>
 </section>
 
-<section class="band band-tight" aria-labelledby="rules-title">
-<div class="wrap prose-narrow">
-<h2 id="rules-title">How to read this page</h2>
-<ul class="check-list">
-<li>The Scanner column states only what their public documentation or pricing page says. Each statement links to its source.</li>
-<li>Every source was read on {{ checked_date }}. Products change; the source is the authority, not this page.</li>
-<li>The Trailgrep column states what Trailgrep does. Anything not yet built or not yet measured carries a tag: <span class="tag tag-target">Target</span>, <span class="tag tag-planned">Planned</span> or <span class="tag tag-later">Later</span>. A figure we have measured carries <span class="tag tag-measured">Measured</span> and says where it was measured.</li>
-<li>We have no access to Scanner, so nothing here is a head-to-head test. Our measured figures come from one laptop and one public dataset; the <a href="@/benchmarks/">benchmarks page</a> says what was run.</li>
-<li>Where a row says their documentation has no page on a topic, that is a statement about the documentation on that date, not about the product.</li>
-</ul>
-</div>
-</section>
-
-<section class="band" aria-labelledby="table-title">
+<section class="band band-tight" aria-labelledby="table-title">
 <div class="wrap">
-<h2 id="table-title">The comparison</h2>
-{{ compare_table }}
+<h2 id="table-title">Run the same case three ways</h2>
+<p>Pick a closed time range that includes the key creation and the reads. Keep a copy of the original event IDs. Give each analyst the same evidence and the permissions they would have on call.</p>
+<div class="table-wrap" role="region" aria-label="Investigation paths" tabindex="0">
+<table class="compare-table">
+<caption>What to try with one week of cloud audit logs</caption>
+<thead><tr><th scope="col">Approach</th><th scope="col">Start here</th><th scope="col">Check before relying on it</th></tr></thead>
+<tbody>
+<tr><th scope="row">An existing SIEM</th>
+<td data-label="Start here">Open the alert and pivot from the key ID to the session that created it. Check whether the incident already has an owner.</td>
+<td data-label="Check before relying on it">Can the on-call role search object reads as well as management events? Repeat the search on an older day that has moved to cold storage.</td></tr>
+<tr><th scope="row">SQL on a data lake</th>
+<td data-label="Start here">Restrict the scan to the affected account, region and dates. Join the key returned by the creation event to the key used for each read.</td>
+<td data-label="Check before relying on it">Check which partitions actually arrived. Record bytes scanned and rerun the query with the next day's late files.</td></tr>
+<tr><th scope="row">Self-hosted Trailgrep</th>
+<td data-label="Start here">Search the key across indexes. Group successful reads by account and bucket, then inspect the raw events for the issuing session.</td>
+<td data-label="Check before relying on it">Compare the returned event IDs with your copy. Check for scan limits and missing fields. Repeat during a reader restart and record any partial answers.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Without S3 object-level data events, a record of key creation tells you nothing about which objects the key read. Mark that question unanswered in all three systems.</p>
 </div>
 </section>
 
-<section class="band band-sunken" aria-labelledby="ahead-title">
+<section class="band band-sunken" aria-labelledby="trial-title">
 <div class="wrap split">
 <div>
-<h2 id="ahead-title">Where Scanner is ahead today</h2>
+<h2 id="trial-title">Keep a scorecard</h2>
 <ul class="check-list">
-<li>It is a managed service you can buy now. Trailgrep's hosted service is planned.</li>
-<li>Its documentation lists more log sources.</li>
-<li>It documents single sign-on and SCIM for a service that is in use. Trailgrep's sign-in with OpenID Connect and its SCIM provisioning are built and have unit tests, and have never been run against a real identity provider. Trailgrep has no SAML and no passkeys.</li>
-<li>It documents a smaller index relative to raw log size than the one we measured for ours.</li>
-<li>It reads Google Cloud Storage and Azure Blob Storage through a copy into S3, as a running service. Trailgrep has a storage account type for each, with an HMAC key for Google Cloud Storage and the account key or a SAS token for Azure, but they are not yet run against a real GCS or Azure account, and its S3 reader has not been run against a live account either.</li>
+<li><strong>Coverage.</strong> Record missing IDs, unexpected IDs and duplicates separately. One missing event and one duplicate can leave the total unchanged.</li>
+<li><strong>Time.</strong> Start the clock when the analyst receives the key ID. Record the first useful answer and the time it takes to verify the final list of objects.</li>
+<li><strong>Cost.</strong> Add the original logs, indexes, requests and compute for the same retention period. Include staff time for upgrades and recovery.</li>
 </ul>
 </div>
 <div>
-<h2>Where Trailgrep differs</h2>
-<ul class="check-list">
-<li>It is open source and you run it yourself.</li>
-<li>There is no query meter.</li>
-<li>The query language has <code>sort</code>, <code>timechart</code>, <code>top</code>, <code>dedup</code> and joins.</li>
-<li>Sigma rules are converted directly, and there is a correlation rule type.</li>
-<li>Alerts also go to Jira, Microsoft Teams and email.</li>
-<li>The MCP server adds an entity timeline, first and last seen, and staged rule proposals.</li>
-</ul>
+<h2>Where Trailgrep fits</h2>
+<p>If your existing SIEM already answers the question in minutes, test an older case before moving the live alert path. An archive search can be useful even when your team keeps triage in its current console.</p>
+<p>Trailgrep is a pre-release project. Your team runs the service and owns recovery. Check <a href="@/benchmarks/">what has been measured</a> and <a href="@/pricing/">what self-hosting costs</a> before planning a rollout.</p>
+<p><a class="more" href="@/use-cases/">Follow the backup investigation <span aria-hidden="true">→</span></a></p>
 </div>
-</div>
-</section>
-
-<section class="band" aria-labelledby="sources-title">
-<div class="wrap prose-narrow">
-<h2 id="sources-title">Sources</h2>
-<p>All read on {{ checked_date }}.</p>
-{{ compare_sources }}
-<p>If a statement about Scanner on this page is wrong or out of date, <a href="@/about/#contact">tell us</a> and we will correct it.</p>
 </div>
 </section>

@@ -196,7 +196,7 @@ def alert_summary(alert: Dict[str, Any]) -> Dict[str, Any]:
     times = _sample_times(alert)
     samples = [sample for sample in alert.get("samples") or [] if isinstance(sample, dict)]
     kind = samples[0].get("_type") if samples else None
-    return {
+    out = {
         "id": alert.get("id"), "detection_id": alert.get("detection_id"),
         "rule_id": alert.get("rule_id"), "rule_name": alert.get("rule_name"),
         "severity": alert.get("severity"), "status": alert.get("status"),
@@ -229,6 +229,11 @@ def alert_summary(alert: Dict[str, Any]) -> Dict[str, Any]:
         "origin": alert.get("origin") or "live",
         "opened_at": alert.get("opened_at"), "opened_by": alert.get("opened_by"),
     }
+    if alert.get("partial") is True:
+        # Made from a part of its window: `count` is a lower bound. The field is there
+        # only then, and goes when the window was read whole and the count written.
+        out["partial"] = True
+    return out
 
 
 def alert_view(alert: Dict[str, Any], rule: Optional[Rule] = None,
@@ -248,7 +253,8 @@ def alert_view(alert: Dict[str, Any], rule: Optional[Rule] = None,
         "query": rule.query if rule is not None and not rule.is_correlation else None,
         "window": span, "threshold": None, "count": count, "mode": alert.get("mode"),
         "text": "%s matching %s%s%s." % (
-            count if count is not None else "Some",
+            ("At least %s" % count if alert.get("partial") is True else count)
+            if count is not None else "Some",
             ("detection" if count == 1 else "detections") if alert.get("mode") == "correlation"
             else ("event" if count == 1 else "events"),
             " in %s" % span if span else "", where),
@@ -320,6 +326,8 @@ def backtest_view(report: Dict[str, Any], took_ms: Optional[int] = None,
             "first_event_at": iso(times[0]) if times else detection.get("window_start"),
             "last_event_at": iso(times[-1]) if times else detection.get("event_time"),
         })
+        if detection.get("partial") is True:
+            samples[-1]["partial"] = True       # counted in a part of its window
     out["samples"] = samples
     notes = list(report.get("warnings") or [])
     if report.get("suppressed"):

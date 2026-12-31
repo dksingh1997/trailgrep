@@ -29,6 +29,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional
 
+from ..core.scrub import HIDDEN, scrub
+
 __all__ = ["FORMATS", "LEVELS", "KEYS", "HIDDEN", "render", "record", "scrub", "level_of",
            "stamp"]
 
@@ -37,35 +39,13 @@ LEVELS = ("error", "warning", "info")
 #: The keys of a JSON line, in the order they are written.
 KEYS = ("ts", "level", "msg", "request_id", "method", "path", "status", "ms", "actor",
         "source", "ip", "bytes", "query")
-HIDDEN = "[hidden]"
 MAX_MESSAGE = 16000
 MAX_QUERY = 4000
 
-# Our own credentials: API keys, sessions, sign-in challenges, SCIM tokens.
-_OURS = re.compile(r"\b(tgk|pls|plm|pscim)_[A-Za-z0-9_\-]{6,}")
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]{6,}")
-# name=value and name: value pairs whose name says the value is a secret.
-_PAIR = re.compile(
-    r"(?i)\b((?:[a-z0-9_\-]*(?:password|passwd|secret|token|api[_\-]?key|authorization|"
-    r"cookie|signature|credential)[a-z0-9_\-]*)[\"']?\s*[:=]\s*[\"']?)"
-    r"(?!\[hidden\]|(?:bearer|basic)\s)([^\s\"',;&]{3,})")
-# https://user:password@host
-_USERINFO = re.compile(r"(://)[^/\s:@]+:[^/\s@]+@")
 _ERROR = re.compile(r"(?i)\b(failed|failure|error|could not|cannot|can't|was lost|were lost|"
                     r"traceback|refused|not written|not released|exception)\b")
 _WARNING = re.compile(r"(?i)\b(warning|skipped|retry|retrying|slow|late|stalled|degraded|"
                       r"ended early|lost the worker lease)\b")
-
-
-def scrub(text: Any) -> str:
-    """`text` with everything that looks like a credential replaced by `[hidden]`."""
-    out = text if isinstance(text, str) else str(text)
-    if "tgk_" in out or "pl" in out or "pscim_" in out:
-        out = _OURS.sub(lambda found: "%s_%s" % (found.group(1), HIDDEN), out)
-    out = _BEARER.sub(lambda found: "%s %s" % (found.group(1), HIDDEN), out)
-    if "://" in out:
-        out = _USERINFO.sub(lambda found: "%s%s@" % (found.group(1), HIDDEN), out)
-    return _PAIR.sub(lambda found: found.group(1) + HIDDEN, out)
 
 
 def level_of(message: str) -> str:
@@ -95,12 +75,12 @@ def _actor(principal: Any) -> Optional[str]:
     if principal is None:
         return None
     if isinstance(principal, str):
-        return principal[:80] or None
+        return scrub(principal)[:80] or None
     if isinstance(principal, Mapping):
         found = principal.get("id")
     else:
         found = getattr(principal, "id", None)
-    return str(found)[:80] if found else None
+    return scrub(found)[:80] if found else None
 
 
 def record(message: Any, now: float, fields: Optional[Mapping[str, Any]] = None,
@@ -159,8 +139,8 @@ def render(kind: str, message: Any, now: float, fields: Optional[Mapping[str, An
     if kind == "json":
         return json.dumps(record(message, now, fields, scope, queries), ensure_ascii=False,
                           separators=(", ", ": "), default=str)
-    text = scrub(message)
+    text = scrub(message)[:MAX_MESSAGE]
     query = (fields or {}).get("query")
     if queries and isinstance(query, str) and query:
         text = "%s query=%s" % (text, scrub(query)[:MAX_QUERY])
-    return text
+    return text.replace("\r", "\\r").replace("\n", "\\n")

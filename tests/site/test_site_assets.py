@@ -94,6 +94,9 @@ def test_dark_theme_is_the_same_whether_chosen_or_from_the_system(css):
 
 
 TEXT_PAIRS = [
+    ("--trace-ink", "--bg"), ("--trace-ink", "--surface"),
+    ("--trace-rust", "--accent-soft"),
+    ("--logo-eye", "--logo-body"), ("--logo-wing", "--bg"), ("--logo-body", "--surface"),
     ("--ink", "--bg"), ("--ink", "--surface"), ("--ink", "--sunken"),
     ("--ink-2", "--bg"), ("--ink-2", "--surface"), ("--ink-2", "--sunken"),
     ("--muted", "--bg"), ("--muted", "--surface"), ("--muted", "--sunken"),
@@ -145,6 +148,20 @@ def test_accessibility_rules_are_present(css):
     reduced = css.split("@media (prefers-reduced-motion: reduce)")[1][:400]
     assert "scroll-behavior: auto" in reduced and "transition-duration" in reduced
     assert ".visually-hidden" in css and ".skip-link:focus" in css
+
+
+def test_scroll_reveal_needs_the_script_and_respects_reduced_motion(result, css):
+    plain = strip_comments(css)
+    start = plain.index("html.reveal [data-reveal]")
+    media = plain.rfind("@media", 0, start)
+    assert "prefers-reduced-motion: no-preference" in plain[media:start]
+    # No rule hides a block unless the script has put `reveal` on <html>.
+    assert re.search(r"(?<!html\.reveal )\[data-reveal\]\s*\{[^}]*opacity:\s*0", plain) is None
+    for delay in "1234":
+        assert 'html.reveal [data-reveal-delay="%s"]' % delay in plain
+    script = result.files["assets/site.js"].decode("utf-8")
+    assert 'classList.add("reveal")' in script and "IntersectionObserver" in script
+    assert script.index('classList.add("is-revealed")') < script.index('classList.add("reveal")')
 
 
 def test_layout_has_phone_breakpoints(css):

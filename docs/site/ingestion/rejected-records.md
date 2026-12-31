@@ -82,13 +82,14 @@ summary:
 
 | What happened | Reason code | Text kept |
 |---|---|---|
-| A line or value is not valid JSON | `invalid_json` | Yes |
+| A line or value is not valid JSON, or is JSON [nested too deep](formats.md) | `invalid_json` | Yes |
 | A JSON value is a number, a text or an array, not an object | `not_an_object` | Yes |
 | A CSV row has more cells than the header | `csv_extra_cells` | Yes |
 | The CSV reader cannot read a row | `csv_error` | Yes |
 | The line parser of the source type cannot read a line | `line_not_parsed` | Yes |
 | A pushed item is an empty JSON object | `empty_object` | Yes |
 | A pushed item is larger than one event may be | `record_too_large` | Yes |
+| A pushed item, a line a syslog listener took, an event of a poll or a record of a stream holds text that cannot be written as UTF-8 (half of a surrogate pair) or a value that cannot be written as JSON. It is left out and the other events of the request, the poll or the read are stored | `record_not_writable` | Yes |
 | An object cannot be read to its end, for example a gzip file that was cut off | `object_unreadable` | No |
 | The search engine refused events | `engine_rejected` | No |
 | A push request was refused as a whole | `request_refused` | No |
@@ -104,6 +105,14 @@ Three of these have no record of their own:
   refused after its token was accepted: an empty body, a body that is not UTF-8, a body
   that is too large, or an HEC request with a bad event. `count` is the number of such
   requests and `message` is the answer the sender got. Nothing of the body is kept.
+
+An event of a poll or of a stream that cannot be written has no file and no
+receiver: `object`, `receiver`, `line` and `record` are `null`, and `refused_by` is
+`buffer`. Its text is the event as JSON in plain ASCII, with what UTF-8 cannot hold as
+a `\u` escape. The position of the poll, or of the stream, moves past it: the same
+event would fail the same way on every try. An event that the vendor or the stream
+gives a second time is kept once. Of one poll, or one run of a stream, the first 100
+such events are kept with their text; the others are counted in one more entry.
 
 These are not kept, because nothing was rejected:
 
@@ -130,7 +139,7 @@ These are not kept, because nothing was rejected:
 | `line` | The line of the record in the object, from 1. For a CSV row with line breaks inside a cell, the line the row ends on |
 | `offset` | Where damaged JSON starts in the decompressed text of the object, in characters from 0. Given by the formats that do not read line by line: `json_array`, `json_concat` and `cloudtrail`. A value of those formats that is not an object has neither `line` nor `offset` |
 | `record` | The position of the item in the push request, from 1 |
-| `refused_by` | What refused it: `format:jsonl` and the like, `parser:` with the source type, `receiver:` with the receiver, `reader` or `engine` |
+| `refused_by` | What refused it: `format:jsonl` and the like, `parser:` with the source type, `receiver:` with the receiver, `buffer`, `reader` or `engine` |
 | `text` | The start of the record as text, or `null` |
 | `text_status` | Why `text` looks the way it does; see the next table |
 | `truncated` | `true` when `text` is only the start of the record |

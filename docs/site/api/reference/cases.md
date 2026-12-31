@@ -83,7 +83,7 @@ curl \
 
 ## GET /v1/cases/metrics
 
-Case figures over a period (the last 30 days unless `start` and `end` say otherwise; `start=all` is from the first case): opened, resolved, open now by severity, the median and 90th percentile time to resolve, per owner and per resolution. Only the cases the caller may see are counted. See `trailgrep.cases.metrics`.
+Case figures over a period (the last 30 days unless `start` and `end` say otherwise; `start=all` is from the first case): opened, resolved, open now by severity, the median and 90th percentile time to resolve, per owner and per resolution. Only the cases the caller may see are counted. The figures are made of the newest cases, 20,000 unless the server is set otherwise; when there are more, `partial` is true and `note` says how many were read. See `trailgrep.cases.metrics`.
 
 - Permission: `cases:read`.
 

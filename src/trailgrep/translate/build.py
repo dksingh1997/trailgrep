@@ -573,7 +573,7 @@ def field_compare(field: str, other: str, shape: str = "equals", cased: bool = F
 
 
 KEYWORD_NOTE = ("Keywords are matched on words anywhere in the event: punctuation between "
-                "words is ignored, and a run of more than 255 letters and digits is not "
+                "words is ignored, and a run of 255 or more letters and digits is not "
                 "searchable.")
 KEYWORD_WILDCARD_NOTE = ("A `*` inside a keyword was read as a break: each side must appear "
                          "in the event, not necessarily in the same value or in that order.")

@@ -183,7 +183,21 @@ class ServiceAccounts:
 
         The ceiling is checked on the result as a whole when the roles or the scope
         change: widening the scope under roles the caller could not grant is as much a
-        grant as adding a role."""
+        grant as adding a role.
+
+        The account is read, the change is decided and the account is written in one
+        store transaction. What is "kept" and what counts as "changed" is taken from
+        the account as it is at the moment of the write: an account that was turned off
+        a moment ago stays off, and roles or a scope that were taken away a moment ago
+        are a grant again, with the ceiling over them. The roles are looked up in the
+        same transaction, so none of them can be deleted in between. A refusal of the
+        ceiling writes nothing and keeps its audit event (`GrantCeiling.deciding`)."""
+        with self.auth.ceiling.deciding():
+            return self._update(ident, changes, actor, version)
+
+    def _update(self, ident: str, changes: Mapping[str, Any], actor: Any,
+                version: Optional[int]) -> Any:
+        """`update`, inside its transaction: every read here is of what is stored now."""
         record = self.get(ident)
         if "name" in changes and changes["name"] != record.body.get("username"):
             raise ValidationError("a service account cannot be renamed, because its name "
@@ -216,19 +230,18 @@ class ServiceAccounts:
                 else:
                     body[key] = value
 
-        with self.store.transaction():
-            if version is not None:
-                current = self.get(ident).version
-                if isinstance(version, bool) or not isinstance(version, int):
-                    raise ValidationError("version must be an integer", field="version")
-                if version != current:
-                    raise VersionConflictError(
-                        "service account %s was changed by someone else: you sent version "
-                        "%d, the current version is %d; read it again and retry"
-                        % (record.id, version, current), expected=version, actual=current)
-            updated = self.store.mutate("users", record.id, change, actor=actor)
-            if not enabled:
-                self.auth.mfa.end_challenges(record.id)
+        if version is not None:
+            current = record.version
+            if isinstance(version, bool) or not isinstance(version, int):
+                raise ValidationError("version must be an integer", field="version")
+            if version != current:
+                raise VersionConflictError(
+                    "service account %s was changed by someone else: you sent version "
+                    "%d, the current version is %d; read it again and retry"
+                    % (record.id, version, current), expected=version, actual=current)
+        updated = self.store.mutate("users", record.id, change, actor=actor)
+        if not enabled:
+            self.auth.mfa.end_challenges(record.id)
         return updated
 
     def delete(self, ident: str, actor: Any = None) -> None:
@@ -240,8 +253,13 @@ class ServiceAccounts:
     def create_key(self, ident: str, name: str, actor: Any = None,
                    **options: Any) -> Tuple[str, Any]:
         """A new key for the account. Returns (key, record); the key is shown only
-        here. Options: roles, expires_at, expires_in_days, allowed_cidrs."""
-        return self.auth.keys.create(self.get(ident).id, name, actor=actor, **options)
+        here. Options: roles, expires_at, expires_in_days, allowed_cidrs.
+
+        That the id is a service account's is looked up in the transaction that
+        writes the key (`ApiKeys.create`), so an account deleted a moment ago gets
+        none."""
+        with self.auth.ceiling.deciding():
+            return self.auth.keys.create(self.get(ident).id, name, actor=actor, **options)
 
     def key(self, ident: str, key_id: Any) -> Any:
         """One key of the account. A key of anyone else is not found here."""

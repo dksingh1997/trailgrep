@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { installDom, textOf, tick, findByText, fire, type } from "./fakedom.mjs";
 import { WEB, a11yProblems } from "./helpers.mjs";
 import { mount } from "./payloads/alerts/pagekit.mjs";
-import { boot } from "./appkit.mjs";
+import { boot, SERVER_WORK_WAIT_MS } from "./appkit.mjs";
 
 const { document } = installDom();
 const index = await import(join(WEB, "pages", "playbooks", "index.js"));
@@ -232,7 +232,7 @@ test("what a template asks to be filled in, by step and setting", () => {
 
 test("inside the app, against the real server: a template becomes a disabled playbook that can be dry run", async (t) => {
   const app = await boot(t, { hash: "#/alerts" });
-  const first = await app.until(() => app.main().querySelector("a.alerts-title"), "the alert queue");
+  const first = await app.until(() => app.main().querySelector("a.alerts-title"), "the alert queue", SERVER_WORK_WAIT_MS);
   const alertId = decodeURIComponent(first.getAttribute("href").split("/").pop());
 
   app.go("#/alerts/playbooks");

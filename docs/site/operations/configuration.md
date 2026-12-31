@@ -6,7 +6,7 @@ order: 5
 
 # Server configuration
 
-The Trailgrep server has forty-seven settings and three secrets. Each setting has a default
+The Trailgrep server has fifty-nine settings and three secrets. Each setting has a default
 that works on one machine, so a first install needs none of them. This page lists all
 of them, where a value can come from, and what the server answers when one is wrong.
 
@@ -48,9 +48,10 @@ From the highest priority to the lowest:
    each setting.
 4. The default.
 
-Two settings are read from the environment only and are refused in the file:
-`metrics_token`, which is a secret, and `engine_index_prefix`, which the ingest worker
-processes and the `trailgrep` command read as well.
+Three settings are read from the environment only and are refused in the file:
+`metrics_token`, which is a secret, `engine_index_prefix`, which the ingest worker
+processes and the `trailgrep` command read as well, and `query_max_value_chars`, which
+every process that runs a query reads for itself.
 
 `trailgrep config show` prints the settings in effect.
 
@@ -71,9 +72,21 @@ processes and the `trailgrep` command read as well.
 | `max_body_bytes` | `TRAILGREP_MAX_BODY_BYTES` | `33554432` (32 MiB) | Largest request body accepted |
 | `request_timeout` | `TRAILGREP_REQUEST_TIMEOUT` | `30` | Seconds a connection may stay idle while a request is read or a response is written |
 | `gzip_min_bytes` | `TRAILGREP_GZIP_MIN_BYTES` | `1024` | Smallest JSON response that is compressed |
+| `search_max_concurrent` | `TRAILGREP_SEARCH_MAX_CONCURRENT` | `8` | Maximum executing queries per API process |
+| `search_queue_size` | `TRAILGREP_SEARCH_QUEUE_SIZE` | `32` | Maximum waiting queries, zero rejects immediately |
+| `search_queue_timeout_ms` | `TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS` | `1000` | Maximum time waiting for a planner slot |
+| `search_max_queue_bytes` | `TRAILGREP_SEARCH_MAX_QUEUE_BYTES` | `67108864` | Combined UTF-8 text bytes of waiting queries |
+| `search_timeout_seconds` | `TRAILGREP_SEARCH_TIMEOUT_SECONDS` | `30` | End-to-end query deadline including admission |
+| `search_max_aggregation_bytes` | `TRAILGREP_SEARCH_MAX_AGGREGATION_BYTES` | `268435456` | Estimated retained aggregation bytes |
+| `search_max_buckets` | `TRAILGREP_SEARCH_MAX_BUCKETS` | `50000` | Maximum new groups per query |
+| `search_allow_partial_results` | `TRAILGREP_SEARCH_ALLOW_PARTIAL_RESULTS` | `false` | Allow answers with unresolved receipts |
 | `query_max_scan` | `TRAILGREP_QUERY_MAX_SCAN` | `200000` | Events a query may read when it does not say |
 | `query_max_scan_limit` | `TRAILGREP_QUERY_MAX_SCAN_LIMIT` | `5000000` | Most events any one query may read |
 | `query_max_limit` | `TRAILGREP_QUERY_MAX_LIMIT` | `10000` | Most events one query may return |
+| `query_jobs_max_per_owner` | `TRAILGREP_QUERY_JOBS_MAX_PER_OWNER` | `10` | Most background query jobs one caller may have queued or running, from 1 to 100,000. The next one is refused with 429 `too_many_jobs`. See [Saved queries, history, export and jobs](../query/saved-and-jobs.md) |
+| `query_jobs_max_active` | `TRAILGREP_QUERY_JOBS_MAX_ACTIVE` | `100` | Most background query jobs queued or running in one server process, for all callers together, from 1 to 100,000. The next one is refused with 429 `job_queue_full` |
+| `query_jobs_max_result_bytes` | `TRAILGREP_QUERY_JOBS_MAX_RESULT_BYTES` | `536870912` (512 MiB) | Memory the rows held by background query jobs may take in one server process, from 1 MiB to 1 TiB. It is an estimate: six bytes for each byte of a row written as JSON. When the rows of a job do not fit, the results of finished jobs are dropped, first those of the caller that holds the most and of that caller the one read longest ago, and a job that still does not fit keeps the rows that do |
+| `query_max_value_chars` | `TRAILGREP_QUERY_MAX_VALUE_CHARS` | `1048576` | Most characters of a text that one function of a query may make. A function that would make a longer one gives `null`. From 1024 to 1073741824, and from the environment only. See [Functions](../query/functions.md) |
 | `scheduler` | `TRAILGREP_SCHEDULER` | `true` | Run the background jobs (ingestion, rule evaluation, housekeeping) in this process |
 | `access_log` | `TRAILGREP_ACCESS_LOG` | `true` | Write one log line for each request |
 | `trust_proxy` | `TRAILGREP_TRUST_PROXY` | `false` | Take the caller's address from `X-Forwarded-For`. Turn on only behind a proxy you run |
@@ -108,8 +121,9 @@ processes and the `trailgrep` command read as well.
 
 Whole numbers must be 1 or more. `true` and `false` may also be written `1`, `0`,
 `yes`, `no`, `on` and `off`. `query_max_scan` cannot be larger than
-`query_max_scan_limit`. The `detect_*_seconds` settings, `backfill_split_mb`,
-`commit_timeout_secs` and `lease_timeout` take fractions, for example `2.5`.
+`query_max_scan_limit`. `query_max_value_chars` is from 1024 to 1073741824. The
+`detect_*_seconds` settings, `backfill_split_mb`, `commit_timeout_secs` and
+`lease_timeout` take fractions, for example `2.5`.
 
 `role` and `log_format` take one of the listed words. With `TRAILGREP_ROLE=boss` and
 `TRAILGREP_LOG_FORMAT=xml` the loader said:
@@ -336,7 +350,7 @@ silently. A file with `listn: x` and a `secret_key` line gave:
 
 ```text
 2 settings need fixing:
-  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_max_limit, query_max_scan, query_max_scan_limit, rate_limit, request_timeout, role, scheduler, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
+  - unknown setting 'listn' in /etc/trailgrep/trailgrep.yaml; known settings: access_log, backfill_split_mb, backfill_workers, commit_timeout_secs, data_dir, detect_backtest_workers, detect_catch_up_budget_seconds, detect_catch_up_max_windows, detect_catch_up_seconds, detect_lag_seconds, detect_threat_intel_hunt, detect_threat_intel_hunt_days, detect_threat_intel_open_alerts, engine, engine_index_prefix, engine_url, gzip_min_bytes, intake_allow_low_ports, intake_tcp_max_bytes, intake_udp_max_bytes, landed_retention_days, lease_timeout, listen, log_access_template_url, log_format, log_queries, max_body_bytes, metrics_token, objstore_url, plugins, public_url, query_jobs_max_active, query_jobs_max_per_owner, query_jobs_max_result_bytes, query_max_limit, query_max_scan, query_max_scan_limit, query_max_value_chars, rate_limit, request_timeout, role, scheduler, search_allow_partial_results, search_max_aggregation_bytes, search_max_buckets, search_max_concurrent, search_max_queue_bytes, search_queue_size, search_queue_timeout_ms, search_timeout_seconds, service_role_arn, setup_from_anywhere, streams_file, threat_feeds, tls_cert, tls_key, trust_proxy, web_dir, workspace_name
   - secret_key does not belong in the config file; set TRAILGREP_SECRET_KEY in the environment instead
 ```
 
@@ -371,7 +385,23 @@ The [production checklist](production-checklist.md) and the
 - Some parts of the product read further environment variables that are not in this
   table and that the server does not validate at start. This page lists what
   `src/trailgrep/server/config.py` defines.
+- An ingest node (`trailgrep node ingest`) reads its own variables from its
+  environment and refuses to start on one that is malformed. Among them are
+  `TRAILGREP_INGEST_OBJECT_RETRY_SECONDS` (5, from 1 to 3,600) and
+  `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS` (300, from 1 to 86,400): how long a
+  file waits before it is read again after the store failed, first and at most.
+  `TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS` (3,600, from 0 to 604,800) is the
+  time over which a node counts the worker processes it started again.
+  `TRAILGREP_INGEST_CHECK_INDEX` (1, from 0 to 2) and `TRAILGREP_INGEST_CHECK_FILES`
+  (1,000, from 1 to 10,000) say when and how a part with nothing written down is
+  checked against the index before it is read. A node checks them when it starts.
+  [Run on several machines](several-machines.md) has the table of them, under
+  "Writer readiness and resource limits".
 - There is no setting for the number of worker threads.
+- A wait counted in seconds (`request_timeout`, `search_timeout_seconds`,
+  `commit_timeout_secs`, `lease_timeout`) cannot be more than 31536000, a year. A longer
+  one is refused at start: no machine can wait that long, and a server given such a
+  `request_timeout` would start and then answer no request.
 - With several server processes on one data directory, each reads its own
   environment. Give them the same secret key and old keys, or one of them cannot read
   what another saved. See [Running more than one process](running-more-than-one.md).

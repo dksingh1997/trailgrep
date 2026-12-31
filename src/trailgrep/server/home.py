@@ -13,6 +13,7 @@ None hands the panel back to the store-based default written here.
 """
 
 import math
+import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
@@ -34,9 +35,29 @@ BYTES_PER_GB = 1000000000
 EXPIRY_DAYS = 14
 ALERT_DAYS = 14
 ENTITY_DAYS = 7
-ALERT_SCAN = 5000
 CONNECTION_ROWS = 50
 FAILED = "This panel could not be loaded. The error was logged."
+
+
+def _whole_number(variable: str, default: int, least: int, most: int) -> int:
+    """A whole number from the environment, read once when the program starts: the
+    default when the variable is not set or is no whole number, and never outside
+    `least` to `most`."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    return max(least, min(found, most))
+
+
+#: The most alerts Home reads, newest first, for the alerts of the last 14 days and for
+#: the top entities of the last 7: `TRAILGREP_HOME_ALERT_SCAN`, from 1,000 to
+#: 10,000,000. A panel whose reading stopped there says so (`truncated`).
+ALERT_SCAN_VARIABLE = "TRAILGREP_HOME_ALERT_SCAN"
+DEFAULT_ALERT_SCAN = 5000
+ALERT_SCAN_RANGE = (1000, 10000000)
+ALERT_SCAN: int = _whole_number(ALERT_SCAN_VARIABLE, DEFAULT_ALERT_SCAN, *ALERT_SCAN_RANGE)
 
 
 class Unavailable(Exception):
@@ -76,42 +97,96 @@ def _view(request: Any) -> Any:
     return Visibility.of(request)
 
 
-def _open_alerts(app: Any, view: Any, severities: Any) -> Dict[str, Any]:
-    """Open alerts the caller may see, counted by severity, and when the oldest was made.
-    A caller with a limited data scope is counted alert by alert (up to ALERT_SCAN), so a
-    number on Home never says more than their alert list does."""
+#: The most open alerts Home reads to count the ones a caller with a limited data scope
+#: may see. Their alert list reads every alert, so the default is far above what a
+#: deployment keeps open; a count that stopped here says so (`open_truncated`).
+OPEN_SCAN_VARIABLE = "TRAILGREP_HOME_OPEN_ALERT_SCAN"
+DEFAULT_OPEN_SCAN = 100000
+OPEN_SCAN_RANGE = (1000, 10000000)
+#: The severities of the "needs attention" item.
+URGENT = ("critical", "high")
+
+
+def _open_scan() -> int:
+    """`TRAILGREP_HOME_OPEN_ALERT_SCAN`, read once when the program starts: from 1,000
+    to 10,000,000 open alerts; the default (100,000) when it is not set or is no whole
+    number."""
+    return _whole_number(OPEN_SCAN_VARIABLE, DEFAULT_OPEN_SCAN, *OPEN_SCAN_RANGE)
+
+
+OPEN_SCAN: int = _open_scan()
+
+
+def _open_alerts(app: Any, view: Any) -> Dict[str, Any]:
+    """Open alerts the caller may see, by severity, and when the oldest of each severity
+    was made:
+
+        {"counts": {severity: n}, "oldest": {severity: time or None},
+         "truncated": bool, "scanned": int or None}
+
+    A caller with a limited data scope is counted alert by alert, as their alert list
+    is made, so a number on Home says neither more nor less than that list does. Every
+    open alert is read, newest first, however many there are that the caller may not
+    see. Only past `OPEN_SCAN` alerts does the reading stop, and then `truncated` is
+    true: the counts are of the alerts read, a lower bound, and whoever shows them must
+    say so."""
     store = app.store
-    counts = {severity: 0 for severity in severities}
-    oldest = None
+    counts = {severity: 0 for severity in SEVERITIES}
+    oldest = {severity: None for severity in SEVERITIES}  # type: Dict[str, Any]
     if view.unrestricted:
-        for severity in severities:
-            counts[severity] = store.count("alerts", {"status": "open", "severity": severity})
-        if sum(counts.values()):
-            page = store.list("alerts", {"status": "open", "severity": list(severities)}, 1)
-            oldest = page.items[0].created_at if page.items else None
-        return {"counts": counts, "oldest": oldest, "truncated": False}
+        for severity in SEVERITIES:
+            filters = {"status": "open", "severity": severity}
+            counts[severity] = store.count("alerts", filters)
+            if counts[severity] and severity in URGENT:
+                page = store.list("alerts", filters, 1)
+                oldest[severity] = page.items[0].created_at if page.items else None
+        return {"counts": counts, "oldest": oldest, "truncated": False, "scanned": None}
+    limit = max(1, int(OPEN_SCAN))
     seen = 0
     cursor = None
-    filters = {"status": "open", "severity": list(severities)}
-    while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+    filters = {"status": "open", "severity": list(SEVERITIES)}
+    while True:
+        page = store.list("alerts", filters, min(1000, limit - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             severity = record.body.get("severity")
             if severity in counts and view.alert(record.body) is not None:
                 counts[severity] += 1
-                if oldest is None or record.created_at < oldest:
-                    oldest = record.created_at
+                if oldest[severity] is None or record.created_at < oldest[severity]:
+                    oldest[severity] = record.created_at
         cursor = page.next_cursor
-        if cursor is None:
+        if cursor is None or seen >= limit:
             break
-    return {"counts": counts, "oldest": oldest, "truncated": cursor is not None}
+    return {"counts": counts, "oldest": oldest, "truncated": cursor is not None,
+            "scanned": seen}
+
+
+def _open_now(app: Any, request: Any) -> Dict[str, Any]:
+    """`_open_alerts` for the caller of `request`, read once for one answer of Home: two
+    panels show these counts, and they must show the same ones. `home` forgets them
+    before it builds an answer (`_open_forget`), so no answer shows an earlier count."""
+    found = getattr(request, "_home_open_alerts", None)
+    if found is None:
+        found = _open_alerts(app, _view(request))
+        try:
+            request._home_open_alerts = found
+        except AttributeError:      # a caller that is no `Request`: counted each time
+            pass
+    return found
+
+
+def _open_forget(request: Any) -> None:
+    try:
+        del request._home_open_alerts
+    except AttributeError:
+        pass
 
 
 def _alerts(app: Any, request: Any) -> Dict[str, Any]:
     store, now = app.store, app.now()
     view = _view(request)
-    open_counts = _open_alerts(app, view, SEVERITIES)["counts"]
+    open_found = _open_now(app, request)
+    open_counts = dict(open_found["counts"])
     days = {}  # type: Dict[str, Dict[str, Any]]
     for back in range(ALERT_DAYS - 1, -1, -1):
         day = day_of(now - back * 86400)
@@ -127,7 +202,7 @@ def _alerts(app: Any, request: Any) -> Dict[str, Any]:
     first = parse_timestamp(_day_start(next(iter(days))))
     filters = {"created_at": {"gte": timestamp(first)}}
     while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+        page = store.list("alerts", filters, min(1000, ALERT_SCAN - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             if not view.unrestricted and view.alert(record.body) is None:
@@ -150,7 +225,10 @@ def _alerts(app: Any, request: Any) -> Dict[str, Any]:
             break
     waits.sort()
     median = int(waits[len(waits) // 2]) if waits else None
+    # `truncated` is of the 14 days; `open_truncated` is of the open alerts, which are
+    # counted over every day: true when their count stopped before the last open alert.
     return {"days": list(days.values()), "median_ack_seconds": median, "open": open_counts,
+            "open_truncated": bool(open_found["truncated"]),
             "total_14d": shown, "truncated": cursor is not None}
 
 
@@ -294,7 +372,7 @@ def _top_entities(app: Any, request: Any) -> Dict[str, Any]:
     seen = 0
     cursor = None
     while seen < ALERT_SCAN:
-        page = store.list("alerts", filters, 1000, cursor, "desc")
+        page = store.list("alerts", filters, min(1000, ALERT_SCAN - seen), cursor, "desc")
         for record in page.items:
             seen += 1
             body = view.alert(record.body)   # hidden alerts and hidden values do not count
@@ -319,9 +397,11 @@ def _has_events(app: Any) -> bool:
     if app.store.usage(group_by=())[0].get("events_ingested"):
         return True
     try:
+        from trailgrep.health import probe
         reserved = set(SYSTEM_INDEXES.values())
-        return any(name not in reserved for name in app.engine.list_indexes())
-    except Exception:  # noqa: BLE001 - an engine that is down has shown no events
+        return any(name not in reserved for name in probe.bounded(
+            app, "home-engine-indexes", app.engine.list_indexes, probe.ENGINE_SECONDS))
+    except Exception:  # noqa: BLE001 - an engine that is down or hangs has shown none
         return False
 
 
@@ -354,15 +434,31 @@ def _needs_attention(app: Any, request: Any) -> Dict[str, Any]:
     store, now = app.store, app.now()
     items = []  # type: List[Dict[str, Any]]
     if _can(request, "alerts:read") and app.services.get("detect") is not None:
-        found = _open_alerts(app, _view(request), ("critical", "high"))
+        found = _open_now(app, request)
         critical, high = found["counts"]["critical"], found["counts"]["high"]
-        if critical + high:
+        cut = bool(found["truncated"])
+        # A count that stopped early is a lower bound, also when it is 0: the item
+        # stays and says so, where "nothing needs attention" would not be known.
+        if critical + high or cut:
+            since = [found["oldest"][severity] for severity in URGENT
+                     if found["oldest"][severity]]
+            detail = "%d critical, %d high" % (critical, high)
+            if cut:
+                detail += " among the newest %s open alerts. Older open alerts were " \
+                          "not counted: open the alert list to see them all." \
+                          % format(int(found["scanned"] or 0), ",")
+            title = "%d open critical and high alerts" % (critical + high)
+            if cut:
+                title = "At least " + title if critical + high else \
+                    "Open critical and high alerts were not all counted"
             items.append({
-                "kind": "alerts", "severity": "critical" if critical else "high",
-                "title": "%d open critical and high alerts" % (critical + high),
-                "detail": "%d critical, %d high" % (critical, high),
+                "kind": "alerts",
+                "severity": "critical" if critical else "high",
+                "title": title,
+                "detail": detail,
                 "count": critical + high,
-                "since": found["oldest"],
+                "at_least": cut,
+                "since": min(since) if since else None,
                 "link": _link("/alerts", status="open", severity="critical,high"),
                 "action": "Review alerts"})
     if _can(request, "health:read"):
@@ -388,6 +484,11 @@ def _needs_attention(app: Any, request: Any) -> Dict[str, Any]:
                 "detail": "Rotate it before it stops working", "count": 1,
                 "since": record.body["expires_at"], "link": _link("/settings/api-keys"),
                 "action": "Rotate key"})
+    if _can(request, "settings:write"):
+        from . import restoreaccess
+        waiting = restoreaccess.attention_item(store)
+        if waiting is not None:
+            items.append(waiting)
     extra = getattr(app.services.get("health"), "home_panel", None)
     if callable(extra):
         more = extra("needs_attention", request)
@@ -439,6 +540,7 @@ def _panel(app: Any, request: Any, name: str, service_name: Optional[str],
 
 def home(app: Any, request: Any) -> Dict[str, Any]:
     """Everything Home shows, for this caller."""
+    _open_forget(request)       # the open alerts are counted anew for every answer
     out = {"generated_at": timestamp(app.now()), "panels": [],
            "reasons": {}}  # type: Dict[str, Any]
     shown = []  # type: List[str]
@@ -471,22 +573,31 @@ def engine_state(app: Any) -> Dict[str, Any]:
     (`TRAILGREP_ENGINE_INDEX_PREFIX`): the value the engine client itself uses, so two
     deployments that share an engine can be told apart from their status.
     `provider` is which engine it is (`chunk`, `quickwit`): what the engine client
-    says of itself, else the `engine` setting."""
+    says of itself, else the `engine` setting.
+
+    The engine is waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`
+    (`trailgrep.health.probe`): one that hangs is `down`, with how long it has not
+    answered, and the status and Home answer."""
     from trailgrep.engine import INDEX_PREFIX
+    from trailgrep.health import probe
     state = {"status": "ok", "url": app.config.get("engine_url"),
              "provider": getattr(app.engine, "name", None) or app.config.get("engine"),
              "index_prefix": INDEX_PREFIX, "version": None,
              "indexes": None, "error": None}  # type: Dict[str, Any]
-    try:
+
+    def answers() -> Tuple[Any, int]:
         alive = getattr(app.engine, "health", None)
         if callable(alive) and not alive():
             raise RuntimeError("it does not answer its health check")
         version = getattr(app.engine, "version", None)
-        if callable(version):
-            state["version"] = version()
+        found = version() if callable(version) else None
         reserved = set(SYSTEM_INDEXES.values())
-        state["indexes"] = len([name for name in app.engine.list_indexes()
-                                if name not in reserved])
+        return found, len([name for name in app.engine.list_indexes()
+                           if name not in reserved])
+
+    try:
+        state["version"], state["indexes"] = probe.bounded(
+            app, "status-engine", answers, probe.ENGINE_SECONDS)
     except Exception as err:  # noqa: BLE001
         state["status"] = "down"
         state["error"] = "The search engine at %s cannot be used: %s" % (
@@ -494,8 +605,100 @@ def engine_state(app: Any) -> Dict[str, Any]:
     return state
 
 
+def _services(app: Any, reasons: Dict[str, str]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """(failed, impaired): the services that were to start and did not, and those that
+    run without something they need, each with why (`trailgrep.api.services`). Each is
+    also a reason of the status, which is then not `ok`."""
+    from trailgrep.api.services import impaired
+    failed = dict(getattr(app, "services_failed", None) or {})
+    for name in list(failed):
+        if name in app.services:
+            del failed[name]                # it was started later, by other means
+    for name, why in sorted(failed.items()):
+        reasons["services.%s" % name] = (
+            "The %s service is not running: it did not start (%s). What it does is not "
+            "done until the cause is removed and the server is restarted." % (name, why))
+    held_back = impaired(app.services)
+    for name, why in sorted(held_back.items()):
+        reasons["services.%s" % name] = "The %s service is impaired: %s" % (name, why)
+    return failed, held_back
+
+
+def _stored_secrets(app: Any, reasons: Dict[str, str]) -> Optional[int]:
+    """How many stored secrets are under a key this process was not started with, so
+    that it cannot read them: the state after a restore with another secret key. None
+    when the store cannot say. More than none is a reason of the status."""
+    read = getattr(app.store, "secret_status", None)
+    if not callable(read):
+        return None
+    try:
+        unreadable = int(read(1).get("unreadable") or 0)
+    except Exception as err:  # noqa: BLE001 - status must answer, and must not say ok
+        app.log("status: the stored secrets could not be checked: %s: %s"
+                % (type(err).__name__, err))
+        reasons["store.secrets"] = ("The stored secrets could not be checked. The error "
+                                    "was logged.")
+        return None
+    if unreadable:
+        reasons["store.secrets"] = (
+            "%d stored secret%s encrypted with a key this server was not started with, so "
+            "the server cannot read %s: what uses %s (alert destinations, connections, "
+            "single sign-on) fails. Start the server with the secret key the data was "
+            "saved under, or put that key in TRAILGREP_SECRET_KEY_OLD. `trailgrep admin "
+            "rotate-secrets --status` lists them."
+            % (unreadable, " is" if unreadable == 1 else "s are",
+               "it" if unreadable == 1 else "them", "it" if unreadable == 1 else "them"))
+    return unreadable
+
+
+def _restored_access(app: Any, reasons: Dict[str, str]) -> None:
+    """Keys, users and roles that are as of a backup and that no administrator has
+    looked at since the restore (`trailgrep.server.restoreaccess.waiting`): a reason of
+    the status until it is acknowledged. It is the part `credentials` of the note of
+    the restore, which health lists too."""
+    from . import restoreaccess
+    try:
+        found = restoreaccess.waiting(app.store)
+    except Exception as err:  # noqa: BLE001 - status must answer, and must not say ok
+        app.log("status: the state of the last restore could not be read: %s: %s"
+                % (type(err).__name__, err))
+        reasons["restore.access"] = ("Whether keys, users and roles are as of a backup "
+                                     "could not be checked. The error was logged.")
+        return
+    if found is not None:
+        reasons["restore.access"] = found["reason"]
+
+
+def _watchdog(app: Any, reasons: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """The platform watchdog of the health service (`trailgrep.health.platform`):
+    whether it is meant to run in this process, whether it runs, and how many starts
+    of its thread the system refused. None without the health service. Meant to run
+    and not running is a reason of the status."""
+    monitor = getattr(app.services.get("health"), "platform", None)
+    if monitor is None:
+        return None
+    expected = bool(getattr(monitor, "wanted", False))
+    running = bool(getattr(monitor, "watching", False))
+    if expected and not running:
+        reasons["watchdog"] = ("The platform watchdog is meant to run in this process and "
+                               "does not: a scheduler that stops is not reported. The "
+                               "server keeps trying to start it.")
+    return {"expected": expected, "running": running,
+            "start_failures": int(getattr(monitor, "start_failures", 0) or 0)}
+
+
 def status(app: Any, request: Any) -> Dict[str, Any]:
-    """`GET /v1/status`: the engine, sources, rules, sinks and the server's own parts."""
+    """`GET /v1/status`: the engine, sources, rules, sinks and the server's own parts.
+
+    `status` is `ok` only when nothing here is known to be wrong: `down` without the
+    engine; `degraded` when a route module was skipped, a job failed, the scheduler or
+    the platform watchdog is meant to run and does not, a service that was to start did
+    not (`services.failed`) or runs without something it needs (`services.impaired`),
+    or stored secrets cannot be read with the key the server has
+    (`store.secrets_unreadable`), or the keys, users and roles are as of a backup
+    that was restored and nobody has acknowledged it (`reasons["restore.access"]`).
+    `reasons` says which, in words."""
+    from . import casenotify
     from .app import VERSION
     from .main import secret_key_set
     from trailgrep.api.services import SERVICE_MODULES
@@ -519,23 +722,44 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
             app.log("status: rule health failed: %s: %s" % (type(err).__name__, err))
     else:
         reasons["rules.errors"] = "The health service is not running."
+    try:
+        case_events = casenotify.figures(app)  # type: Optional[Dict[str, Any]]
+    except Exception as err:  # noqa: BLE001 - status must answer
+        app.log("status: the case events could not be read: %s: %s"
+                % (type(err).__name__, err))
+        case_events, reasons["case_events"] = None, FAILED
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
+    failed, impaired = _services(app, reasons)
+    unreadable = _stored_secrets(app, reasons)
+    stalled = getattr(app.scheduler, "expected", False) and not app.scheduler.running
+    if stalled:
+        reasons["scheduler"] = ("The scheduler is meant to run in this process and does "
+                                "not: no scheduled job runs. The server keeps trying to "
+                                "start it.")
+    watchdog = _watchdog(app, reasons)
+    _restored_access(app, reasons)
     overall = "down" if engine["status"] != "ok" else \
-        "degraded" if skipped or any(job["last_error"] for job in jobs) else "ok"
+        "degraded" if skipped or stalled or any(job["last_error"] for job in jobs) \
+        or failed or impaired or unreadable or "store.secrets" in reasons \
+        or "watchdog" in reasons or "restore.access" in reasons else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),
         "engine": engine, "sources": sources, "rules": rules, "sinks": sinks,
         "store": {"schema_version": app.store.schema_version(),
                   "audit_backlog": app.store.audit_backlog(),
-                  "secret_key_set": secret_key_set(app)},
+                  "secret_key_set": secret_key_set(app),
+                  "secrets_unreadable": unreadable},
+        "case_events": case_events,
         "services": {"running": sorted(app.services),
-                     "missing": [name for name in planned if name not in app.services]},
+                     "missing": [name for name in planned if name not in app.services],
+                     "failed": failed, "impaired": impaired},
         "routes": {"loaded": sorted(name for name, state in app.route_report.items()
                                     if state == "ok"), "skipped": skipped},
         "scheduler": {"running": app.scheduler.running, "jobs": jobs},
+        "watchdog": watchdog,
         "process": process_state(app),
         "reasons": reasons,
     }

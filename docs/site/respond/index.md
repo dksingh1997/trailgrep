@@ -185,6 +185,19 @@ changes and how to undo it.
 - The approval is for the playbook as it was when the run was requested. If the playbook
   is changed or deleted while a run waits, the run is cancelled and you request a new
   one.
+- A run is made from one version of the playbook: its steps, how many people must
+  approve it, whether it is enabled and how often it may run all come from the same
+  saved version. A run that is requested at the moment the playbook is saved is either
+  a run of the earlier version, which the save cancels, or a run of the saved version
+  with everything the saved version asks for. It is never a mix of the two.
+- Releases before this one could record such a mix, and a run of that kind may still
+  be waiting when you upgrade. A waiting run that names fewer approvers than its
+  version of the playbook asks for is held to the number the playbook asks for: it is
+  shown with that number and waits until that many different people have approved. If
+  one person had already approved it and the server stopped before it carried on, it
+  waits again and that approval still counts. A run of a version of the playbook that
+  is disabled is cancelled when someone tries to approve it or when the server carries
+  it on. A run that was already carried out stays as it is.
 - `POST /v1/playbook-runs/{run_id}/reject` ends a waiting run without running anything
   more. Anyone with `alerts:write`, such as the person who asked, can `cancel` a run
   that has not finished.
@@ -221,10 +234,23 @@ alert must fit all the keys you give:
 `rule_id`, `tags` and `source_type` accept `*` as a wildcard. An alert that keeps no
 sample events fits no `source_type`. Trailgrep looks for new alerts every 30 seconds. It
 runs the playbook once per alert, only for alerts raised after the playbook was last
-saved and within the last hour, so saving a playbook never acts on old alerts.
+saved and within the last hour, so saving a playbook never acts on old alerts. That
+holds for a save made while Trailgrep is working through the alerts as well: it starts
+nothing more for the playbook as it was, and looks again 30 seconds later with the
+saved match and steps. Once per alert also holds when two worker processes look at the
+same moment, as can happen when one takes over from the other: the run is created by
+one of them, and each step of a run is carried out by the process that took it.
 
 Such a run is requested by `system`. Its low-risk steps run at once; its high-risk steps
 still wait for a person to approve them.
+
+An alert that [a check of past data](../detections/retro-hunt.md) opened with
+`open_alerts` is an alert like any other here, whether the check was asked for through
+the API or by an AI agent with the `backtest_rules` tool. A playbook that fits it starts
+when the alert is dated within the last hour and after the playbook was last saved. Its
+low-risk steps then run, a `notify` step included, also when the check was not asked to
+send the alerts it opens to a sink. Keep that in mind when you give a role
+`alerts:write`.
 
 > **Note** This path is tested from end to end on the server application with a stand-in for the search engine and for the network: one event goes into detection, the rule raises an alert, the playbook starts, its note and its `notify` message are delivered, and its `webhook` waits until a person approves.
 
@@ -331,7 +357,54 @@ identity provider returned during the run.
 | Retries | A request that failed in a way that may be temporary is tried up to 3 times, and only when the action is safe to repeat. An action that is not, such as `okta.user.suspend`, is tried once |
 | Idempotency key | Every step of every run has its own key, recorded on the run. `webhook` sends it as the `Idempotency-Key` header |
 | Address checks | Requests go to `https` addresses only, and never to private, loopback or link-local addresses, unless a `webhook` step says otherwise |
-| Interrupted steps | If the server stops while a step is running, the step is tried again only when the action is safe to repeat. Otherwise the run fails and says that the outcome is unknown |
+| Interrupted steps | If the server stops while a step is running, the step is tried again only when the action is safe to repeat and the run may still go on. Otherwise the run fails and says that the outcome is unknown |
+| One process per step | A step is carried out by the server process that started it, and that process alone records how it ended. See "A step that takes long, and a server that stops" below |
+
+### A step that takes long, and a server that stops
+
+A step can take minutes: three attempts of up to 60 seconds each, or one slow answer.
+While a step is on its way, the process that started it says so every 30 seconds. A run
+is taken for interrupted only when nothing has been heard of it for 180 seconds: no step
+started or ended, and no process said that it is still working on one. Then another
+server process, the one that runs the timer, takes the run over. It tries the step
+again when the action is safe to repeat. Otherwise it ends the run as failed and says
+that the outcome is unknown.
+
+It also ends the run as failed when the step may not be sent any more: response actions
+were switched off in the meantime, or the playbook was changed. A step that was on its
+way is then `failed` with its outcome unknown and the reason it was not repeated. It is
+never `skipped`, because its request may have arrived. Steps that had not started are
+`skipped`.
+
+So a step that is slow in a server that is alive is neither sent a second time nor
+written off. The timer also looks again at the moment it takes a run over: a run that
+was touched since the timer first read it is left alone.
+
+A process that was held up for longer than that (a machine that was suspended, a store
+that could not be written) can come back to a step that was taken over in the meantime.
+It ends the attempt it is in and starts nothing more: it does not try the step again,
+even after a failure that may pass, and it starts no step after it. What it then finds
+out changes nothing in the run: the run shows what the process that took the step over
+recorded. The audit log keeps the late result as a `playbook_run.step` event with
+`step_status: late`, and `late_outcome` says whether that request `succeeded` or
+`failed`. Look for it when a run failed with "outcome unknown": it tells you what
+happened at the target after all.
+
+Two environment variables set the two times. They are read when the server starts.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRAILGREP_RESPOND_STALE_SECONDS` | `180` | How long a run in progress may go without a sign of life before it is taken over. From 30 to 86400 (a day) |
+| `TRAILGREP_RESPOND_HEARTBEAT_SECONDS` | `30` | How often the process that carries a step out says that it is alive. From 1 to a third of the stale time: a larger value is cut to that |
+
+Set them to the same values on every server process that shares the data directory.
+All of this holds when every server process on the data directory runs this release: a
+process of an earlier release neither says that it is alive nor leaves a step it lost
+alone.
+
+Each sign of life is a write of the run, and the audit log has it like every other
+write of a run: a `playbook_run.update` event that changed `touched_at` only and whose
+`detail.reason` is `heartbeat`. A step that ends within 30 seconds writes none.
 
 ## The audit trail
 
@@ -342,12 +415,12 @@ Every change of state writes an event to the [audit log](../system-indexes/audit
 | `playbook.create`, `playbook.update`, `playbook.delete` | A playbook is defined, changed or removed |
 | `playbook.dry_run` | Someone tries a playbook |
 | `playbook_run.request` | A run is asked for. Refused requests are recorded as `denied` with the reason |
-| `playbook_run.step` | A step starts, and again when it succeeds or fails |
+| `playbook_run.step` | A step starts, and again when it succeeds or fails. With `step_status: late`: a process ended a step that had been taken over from it, and the run was not changed |
 | `playbook_run.pending_approval` | A run starts waiting |
 | `playbook_run.approve`, `playbook_run.reject`, `playbook_run.cancel` | Someone decides. A refused approval, for example by the requester, is recorded as `denied` |
 | `playbook_run.expire` | A run waited for approval longer than the limit. The record holds the limit in hours |
 | `playbook_run.finish` | A run ends |
-| `playbook_run.recover` | A run interrupted by a restart is picked up |
+| `playbook_run.recover` | A run that nothing was heard of for 180 seconds is taken over |
 | `respond.switch` | The off switch is used, or the approval expiry is changed |
 
 ## Permissions

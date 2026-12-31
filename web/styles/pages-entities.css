@@ -1,11 +1,24 @@
 /* Entities: the search and the entity page. Colours come from tokens.css. */
 
+/* The first field carries help under its input, so the row is laid from the top:
+   every label and every input starts on one line, and a control without a label
+   (the tick box, the button) drops by a label to stand with the inputs. */
 .entities-search {
+  --label-drop: calc(var(--fs-sm) * 1.45 + var(--s-1));
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--s-3);
   margin-bottom: var(--s-3);
+}
+
+.entities-search > .btn {
+  margin-top: var(--label-drop);
+}
+
+.entities-search > .field:has(> .check:first-child) {
+  margin-top: calc(var(--label-drop) + (var(--control-h) - 1.25rem) / 2);
+  min-width: 0;
 }
 
 .entities-search .field {
@@ -13,13 +26,18 @@
   min-width: 160px;
 }
 
+/* The search field gives way first, so the whole bar stays one row on a laptop. */
 .entities-search .field:first-child {
-  flex: 1 1 280px;
+  flex: 1 1 180px;
 }
 
 .entities-summary {
   margin: 0 0 var(--s-2);
   font-size: var(--fs-sm);
+}
+
+.entities-notes-bar:empty {
+  display: none;
 }
 
 .entities-notes-bar {

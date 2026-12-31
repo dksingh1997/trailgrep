@@ -6,7 +6,7 @@
   max-height: 70vh;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -15,18 +15,41 @@
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.5;
 }
 
 .table th,
 .table td {
   height: var(--table-row-h, var(--row-h));
-  padding: 0 var(--s-3);
+  padding: 0 var(--s-4);
+  vertical-align: middle;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
   border-bottom: 1px solid var(--border);
+}
+
+.table .table-narrow {
+  padding-inline: var(--s-2);
+}
+
+/* The first column starts where every table and card starts its words, narrow or not.
+   A column that is only a tick box keeps its own small inset. */
+.table .table-narrow:first-child:not(:has(input)) {
+  padding-left: var(--s-4);
+}
+
+/* A pill never grows past its cell: the cell cuts it at its own edge, not at the
+   next column's words. */
+.table td > .badge {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.table td.mono {
+  font-size: var(--fs-sm);
 }
 
 .table td.num,
@@ -41,9 +64,24 @@
   z-index: 2;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 650;
-  box-shadow: inset 0 -1px 0 var(--border-strong);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+/* Long labels can use two lines without increasing the virtual row height. */
+.table-head .truncate,
+.table .table-two-lines {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 1.35;
+  overflow: hidden;
+}
+
+.table .table-two-lines {
+  overflow-wrap: anywhere;
 }
 
 .table-sort {
@@ -483,6 +521,9 @@ button.json-value:hover {
 
 .qe-input::placeholder {
   color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .qe-input::selection {

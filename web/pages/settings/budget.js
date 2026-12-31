@@ -5,7 +5,9 @@
 //
 // The form edits the monthly figure, the warning marks and what happens at the ceiling.
 // The destination that is told and the per-connection daily caps are sent back as they
-// are, so saving here never drops them.
+// are, so saving here never drops them. The version the budget was read at goes back
+// too: the server replaces the budget only while nobody else has saved it since, so
+// what is sent back unchanged is never an older state written over a newer one.
 
 import { h, replace } from "../../lib/dom.js";
 import { formatNumber, formatVolume } from "../../lib/format.js";
@@ -39,6 +41,7 @@ export function budgetBody(view, changes) {
   const caps = (kept.connection_caps || []).map((cap) => ({ connection_id: cap.connection_id, daily_gb: cap.daily_gb }));
   const body = { monthly_gb: kept.monthly_gb === undefined ? null : kept.monthly_gb, on_exceed: kept.on_exceed || "notify", budget_sink_id: kept.budget_sink_id || null, connection_caps: caps };
   if (Array.isArray(kept.warn_at)) body.warn_at = kept.warn_at;
+  if (view && typeof view.version === "number") body.version = view.version;
   return Object.assign(body, changes || {});
 }
 
@@ -119,7 +122,13 @@ export function budgetBlock(ctx, opts) {
         return null;
       },
       onSubmit: async (values) => {
-        const saved = await ctx.api.putUsageBudget(budgetBody(view, { monthly_gb: Number(values.monthly_gb), warn_at: marksFromText(values.warn_at), on_exceed: values.on_exceed === "pause" ? "pause" : "notify" }));
+        let saved;
+        try {
+          saved = await ctx.api.putUsageBudget(budgetBody(view, { monthly_gb: Number(values.monthly_gb), warn_at: marksFromText(values.warn_at), on_exceed: values.on_exceed === "pause" ? "pause" : "notify" }));
+        } catch (err) {
+          if (stale(err)) return;
+          throw err;
+        }
         toast("Budget saved");
         show(saved);
       },
@@ -144,8 +153,18 @@ export function budgetBlock(ctx, opts) {
     } catch (err) {
       if (err && err.cancelled) return;
       if (trigger && trigger.setBusy) trigger.setBusy(false);
+      if (stale(err)) return;
       toast("Could not remove the budget: " + ((err && err.message) || "the server did not answer") + ".", { kind: "error" });
     }
+  }
+
+  // Someone else saved the budget after this block read it: the server stored nothing.
+  // Say so and read the budget again, so that the next change starts from theirs.
+  function stale(err) {
+    if (!(err && err.code === "version_conflict")) return false;
+    toast("Someone else changed the budget while you had it open, so nothing was saved. This is the budget as it is now. Make your change again if it is still wanted.", { kind: "error" });
+    load();
+    return true;
   }
 
   async function load() {

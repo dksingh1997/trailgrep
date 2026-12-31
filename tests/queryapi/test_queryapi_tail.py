@@ -4,7 +4,10 @@ The fake engine makes an event searchable the moment it is added, so "committed 
 is modelled by adding an event whose `_ingest_time` is older than events the tail has
 already returned."""
 
+import importlib
+import itertools
 import random
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -81,7 +84,10 @@ def follow(get, clock, cursor, polls=1, step=2, **params):
 # --------------------------------------------------------------------------- the first call
 
 
-def test_the_first_call_returns_the_newest_events_oldest_first_and_a_cursor(app, get):
+def test_the_first_call_returns_the_newest_events_oldest_first_and_a_cursor(app, get, monkeypatch):
+    # Exercise timing propagation without assuming a sub-millisecond host.
+    timer = SimpleNamespace(monotonic=itertools.count(0, 0.007).__next__)
+    monkeypatch.setattr(importlib.import_module("trailgrep.query.execute"), "time", timer)
     app.engine.add("live", [event(n, NOW - 30 + n) for n in range(10)])
     first = get(limit=4)
     assert sorted(first) == KEYS
@@ -91,7 +97,7 @@ def test_the_first_call_returns_the_newest_events_oldest_first_and_a_cursor(app,
     assert first["settle_ms"] == 40000                 # 3 x commit timeout 10 s + 10 s
     assert first["lag_ms"] == 21000                    # the newest was ingested 21 s ago
     assert first["meta"] == {"exact": True, "partial": False, "engine_queries": 1,
-                             "engine_ms": 0, "indexes": ["live"], "notes": []}
+                             "engine_ms": 7, "indexes": ["live"], "notes": []}
     assert isinstance(first["next"], str) and first["next"]
     # Nothing new: an empty answer and a cursor to go on with.
     again = get(after=first["next"])

@@ -21,11 +21,12 @@
   color: var(--text-2);
 }
 
+/* The two cards of a row are one height, so the row has one bottom edge. */
 .home-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s-4);
-  align-items: start;
+  align-items: stretch;
   transition: opacity 120ms var(--ease);
 }
 
@@ -91,6 +92,40 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s-3);
   margin-bottom: var(--s-4);
+}
+
+/* The tiles of a card share their rows: a label that needs two lines moves every
+   number down with it, so the numbers of one card stand on one line. */
+@media (min-width: 48.01rem) {
+  @supports (grid-template-rows: subgrid) {
+    /* The last row is the one that grows, so a tall neighbour never pulls a number
+       away from the line under it. */
+    .home-tiles {
+      grid-template-rows: auto auto 1fr;
+      row-gap: 2px;
+    }
+
+    .home-tiles > .stat {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      align-content: start;
+    }
+
+    .home-tiles > .stat > .stat-label {
+      align-self: end;
+    }
+
+    /* A tile whose second line is a list (open alerts by severity) gives it the rest. */
+    .home-tiles > .stat > :nth-child(2):last-child:not(.stat-value) {
+      grid-row: span 2;
+      align-self: start;
+    }
+
+    .home-tiles > .stat:nth-child(n + 4) {
+      margin-top: var(--s-3);
+    }
+  }
 }
 
 .home-sub {
@@ -248,10 +283,13 @@ a.home-step-label {
 }
 
 /* Alerts */
+/* One severity to a line at every width, the counts in one column so the pills line up
+   whether a count has one digit or two. */
 .home-open {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-1);
   margin-top: var(--s-1);
 }
 
@@ -266,6 +304,7 @@ a.home-step-label {
 
 .home-open-count {
   font-weight: 650;
+  min-width: 1.25em;
 }
 
 /* Top entities */
@@ -293,16 +332,21 @@ a.home-step-label {
 }
 
 /* This month */
+.home-bill-scroll {
+  overflow-x: auto;
+}
+
 .home-bill {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.55;
   margin-bottom: var(--s-3);
 }
 
 .home-bill th,
 .home-bill td {
-  padding: var(--s-2);
+  padding: var(--s-3) var(--s-4);
   border-bottom: 1px solid var(--border);
   text-align: left;
   font-weight: 400;
@@ -408,18 +452,19 @@ a.home-step-label {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding: 8vh var(--s-4) var(--s-6);
+  padding: clamp(2rem, 13vh, 10rem) var(--s-4) var(--s-6);
   background: var(--bg);
 }
 
 .auth-card {
   width: 100%;
-  max-width: 26rem;
+  max-width: 28rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
-  padding: var(--s-6);
+  box-shadow: var(--shadow-2);
+  --inset: clamp(1.25rem, 4vw, 2.5rem);
+  padding: var(--inset);
 }
 
 .auth-card-wide {
@@ -427,17 +472,50 @@ a.home-step-label {
 }
 
 .auth-brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--s-5);
+  padding-inline: var(--inset);
+  min-height: 6rem;
+  background: var(--accent-soft);
+  letter-spacing: -0.045em;
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  font-weight: 700;
-  font-size: var(--fs-lg);
-  margin-bottom: var(--s-5);
+  font-weight: 650;
+  font-size: 1.25rem;
+}
+
+.auth-brand::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: url("art/lake.jpg");
+  background-size: cover;
+  background-position: 60% 76%;
+  mask-image: linear-gradient(90deg, transparent 32%, black 85%);
+  filter: var(--art-filter);
+  mix-blend-mode: var(--art-blend);
+  opacity: var(--art-opacity);
+}
+
+.auth-card .btn-primary { border-radius: .65rem; }
+
+.auth-card .input,
+.auth-card .btn:not(.btn-sm, .btn-icon) {
+  min-height: 2.75rem;
+}
+
+.auth-card .form-actions .btn-primary {
+  flex: 1;
 }
 
 .auth-title {
-  font-size: var(--fs-xl);
-  margin: 0 0 var(--s-1);
+  font-size: var(--fs-2xl);
+  margin: 0 0 var(--s-2);
 }
 
 .auth-lead {
@@ -475,6 +553,10 @@ a.home-step-label {
   margin: var(--s-5) 0 0;
   color: var(--text-3);
   font-size: var(--fs-sm);
+}
+
+.auth-setup-intro {
+  margin: 0 0 var(--s-4);
 }
 
 .auth-steps {
@@ -582,8 +664,10 @@ a.home-step-label {
   max-width: 32rem;
 }
 
+/* The page's own gap and the section's bottom margin already part two blocks by the
+   distance every other page uses; a third margin made these the loosest in the app. */
 .account-page .alerts-kit-section + .alerts-kit-section {
-  margin-top: var(--s-4);
+  margin-top: 0;
 }
 
 /* --- Component gallery (#/dev/components) ----------------------------------- */
@@ -690,4 +774,130 @@ a.home-step-label {
 .apikey-owner {
   display: grid;
   gap: var(--s-1);
+}
+
+/* Home hosts the shell's combobox in the flow of the page. The status panels
+   remain reachable on small screens and scroll with the search area. */
+.home {
+  max-width: 85rem;
+}
+
+.home-search {
+  margin: clamp(0.5rem, 4vh, 3.5rem) auto clamp(1rem, 3vh, 2.5rem);
+  width: min(100%, 44rem);
+}
+
+.home-question {
+  font: 500 clamp(1.85rem, 4vw, 2.85rem) / 1.12 var(--display);
+  letter-spacing: -0.035em;
+  text-align: center;
+  text-wrap: balance;
+  margin-bottom: var(--s-5);
+}
+
+.home-composer .search-entry {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-2);
+  border-radius: 1.5rem;
+  padding: var(--s-3);
+}
+
+.home-composer .search-entry:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus), var(--shadow-2);
+}
+
+.home-composer input {
+  display: block;
+  background: transparent;
+  height: 3rem;
+  padding: 0 var(--s-2);
+  border-radius: var(--radius);
+  font-size: var(--fs-lg);
+  text-overflow: ellipsis;
+  border: 0;
+}
+
+.home-composer input:focus-visible { outline: none; }
+.home-composer kbd, .home-composer .search-entry > .icon { display: none; }
+
+.composer-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+
+.composer-tools .timepicker-trigger {
+  background: var(--surface-2);
+  border-color: var(--border);
+  min-width: 0;
+}
+
+.composer-tools .btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-go {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.composer-go:hover { background: var(--accent-hover); }
+.composer-go .icon { width: 1.25rem; height: 1.25rem; }
+
+.composer-examples {
+  margin-top: var(--s-4);
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.composer-example {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 2.625rem;
+  padding: var(--s-2) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: 2rem;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.composer-example .icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.composer-example:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.home .page-head { align-items: center; padding: 0; }
+.home h1 { font-size: 1.55rem; }
+.home-card-head { flex-wrap: wrap; }
+
+@media (max-width: 40rem) {
+  .composer-example { min-height: 2.75rem; padding-inline: var(--s-3); }
+  .home-search { margin-block: var(--s-2); }
+  .home-question { margin-bottom: var(--s-4); }
+  .shell-bare { padding-block: var(--s-4); }
 }

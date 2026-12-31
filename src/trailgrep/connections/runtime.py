@@ -3,16 +3,23 @@
     Claims, ClaimedState   two runners never read the same object at the same time
     RecordingBuffer        a push buffer that reports every object it writes
     PrefixedStreamState    one checkpoint table shared by many stream connections
+    event_id, Answer       which events of a vendor's answer are already indexed
     explain                what went wrong in a run, in words, and what to do
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import gzip
+import hashlib
+import json
 import threading
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from trailgrep.collect.errors import AuthError, CollectorError, RateLimited
-from trailgrep.ingest import DONE, FileRecord, RunAborted
+from trailgrep.ingest import DONE, FileRecord, PushBuffer, RunAborted
+from trailgrep.ingest.push import encode_event
 
 from .checks import pull_failure, queue_failure, scrub, storage_failure
 from .errors import ConnectionsError
@@ -89,28 +96,110 @@ class ClaimedState(object):
         self.claims.release_all(self.owner)
 
 
+class Arriving(object):
+    """A store that says what it is about to write: `before(key)` is called before an
+    object is written, and an object is written only when that call returned. So no
+    object is in the store that was not announced (`RuntimeState.arriving`)."""
+
+    def __init__(self, inner: Any, before: Optional[Callable[[str], Any]] = None):
+        self.inner = inner
+        self.before = before
+
+    def put(self, key: str, data: Any) -> None:
+        if self.before is not None:
+            self.before(key)
+        self.inner.put(key, data)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+
+class Written(Arriving):
+    """A store that remembers the objects that were written through it, so that those
+    of a request that is refused in the end can be taken away again (`remove`): what
+    is refused must leave nothing behind that a later reader could take for events
+    that were accepted. `announced` holds the keys `before` was told of, written or
+    not."""
+
+    def __init__(self, inner: Any, before: Optional[Callable[[str], Any]] = None):
+        Arriving.__init__(self, inner, before)
+        self.keys: List[str] = []
+        self.announced: List[str] = []
+
+    def put(self, key: str, data: Any) -> None:
+        if self.before is not None:
+            self.before(key)
+            self.announced.append(key)
+        self.inner.put(key, data)
+        self.keys.append(key)
+
+    def remove(self) -> List[str]:
+        """Delete what was written. Returns the keys that could not be deleted."""
+        left: List[str] = []
+        for key in self.keys:
+            try:
+                self.inner.delete(key)
+            except Exception:  # noqa: BLE001 - the caller says which are left
+                left.append(key)
+        self.keys = left
+        return left
+
+
 class RecordingBuffer(object):
     """A `PushBuffer` that tells `on_key` about every object it writes.
 
     `flush_if_due` always flushes: the caller decides when a batch ends (the end of a
     push request, the end of a stream read), so nothing waits in memory for a timer.
+
+    An object is stored for the caller only when `on_key` has taken its key. When
+    `on_key` fails after the object was written, the key is kept (`unrecorded`) and
+    handed over again before anything else is done, however often it takes.
     """
 
     def __init__(self, inner: Any, on_key: Callable[[str], Any]):
         self.inner = inner
         self.on_key = on_key
         self.lock = threading.Lock()  # one request or one stream read at a time
+        #: Objects that are written and that `on_key` has not taken yet. Only what
+        #: `on_key` is told of is indexed later, so while one waits here the buffer
+        #: takes no event and writes nothing: every call fails with what `on_key`
+        #: failed with, and the caller commits no position past such an object.
+        self.unrecorded: List[str] = []
 
     def __len__(self) -> int:
         return len(self.inner)
 
+    def _record(self) -> None:
+        """Tell `on_key` of every object written that it has not taken, oldest first."""
+        while self.unrecorded:
+            self.on_key(self.unrecorded[0])
+            del self.unrecorded[0]
+
     def _note(self, key: Optional[str]) -> Optional[str]:
         if key:
-            self.on_key(key)
+            self.unrecorded.append(key)
+            self._record()
         return key
 
     def add(self, event: Dict[str, Any]) -> Optional[str]:
-        return self._note(self.inner.add(event))
+        """Buffer one event. An event that can never be written raises `NotWritable`
+        before anything is done with it: it says nothing about the store."""
+        return self.add_line(encode_event(event))
+
+    def add_line(self, line: bytes) -> Optional[str]:
+        """Buffer one event that is already a line (`encode_event`)."""
+        self._record()
+        key = self.inner.add_line(line)
+        try:
+            return self._note(key)
+        except Exception as err:
+            # The event is in the object that was just written: it must not be handed
+            # over a second time when the caller tries again (`StreamRunner._drain`).
+            try:
+                err.taken = True  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - an error that takes no mark: at least once
+                pass
+            raise
 
     def add_many(self, events: Any) -> List[str]:
         keys = []
@@ -121,6 +210,7 @@ class RecordingBuffer(object):
         return keys
 
     def flush(self) -> Optional[str]:
+        self._record()
         return self._note(self.inner.flush())
 
     def flush_if_due(self) -> Optional[str]:
@@ -148,6 +238,9 @@ class PrefixedStreamState(object):
         for key, value in self.inner.items(self.prefix + prefix):
             yield key[cut:], value
 
+    def remove(self, keys: Iterable[str]) -> None:
+        self.inner.remove([self.prefix + key for key in keys])
+
 
 def _secret_values(values: Optional[Mapping[str, Any]]) -> List[str]:
     found: List[str] = []
@@ -157,6 +250,186 @@ def _secret_values(values: Optional[Mapping[str, Any]]) -> List[str]:
         elif isinstance(value, dict):
             found.extend(_secret_values(value))
     return found
+
+
+class BufferGone(Exception):
+    """Buffer objects that are remembered as waiting to be indexed are not in the store.
+    `message` says which and what happens to their events, `fix` what to check."""
+
+    def __init__(self, message: str, fix: str):
+        super().__init__(message)
+        self.message = message
+        self.fix = fix
+
+
+class StoreAway(Exception):
+    """Files could not be read because the store that holds them did not answer: one
+    could not be opened, or its bytes stopped coming. That says nothing about a file,
+    so it is none of the attempts a file has, and the files are read again by the next
+    runs. `message` says which files, `fix` what to check."""
+
+    def __init__(self, message: str, fix: str):
+        super().__init__(message)
+        self.message = message
+        self.fix = fix
+
+
+#: Bytes kept of the SHA-256 that names one polled event (`event_id`). Twelve bytes: two
+#: different events of one connection get the same name once in about 10**19 pairs.
+ID_BYTES = 12
+#: The buffer size of `buffer_payload`: no number of events fills it.
+_NEVER_FULL = 1 << 62
+
+
+def event_id(event: Dict[str, Any]) -> bytes:
+    """What names one polled event among the events of its connection: the first
+    `ID_BYTES` bytes of the SHA-256 of its JSON with the keys sorted. An event the
+    vendor sends a second time has the same name, in whatever order its fields come.
+
+    Never raises. An event that cannot be written as JSON in UTF-8 is in no buffer
+    object (`trailgrep.ingest.push.NotWritable`); it gets a name all the same, so
+    that the events around it can be told apart."""
+    try:
+        text = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        raw = text.encode("utf-8")
+    except (ValueError, TypeError, RecursionError):   # UnicodeError is a ValueError
+        try:
+            raw = repr(event).encode("utf-8", "backslashreplace")
+        except RecursionError:
+            raw = b"an event that is nested too deep to write"
+    return hashlib.sha256(raw).digest()[:ID_BYTES]
+
+
+def unwritable_text(event: Any) -> Optional[str]:
+    """An event that cannot be written, as text that can be, for the rejected records:
+    plain ASCII, with what UTF-8 cannot hold as a `\\u` escape. None when there is no
+    such text."""
+    try:
+        return json.dumps(event, separators=(",", ":"), default=str)
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
+def pack_ids(ids: Iterable[bytes]) -> str:
+    """Event ids as the text that is saved with a connection's state."""
+    return base64.b64encode(b"".join(ids)).decode("ascii")
+
+
+def unpack_ids(text: Any) -> List[bytes]:
+    """The ids of `pack_ids`. Nothing for what is not such a text: an id that cannot be
+    read names no event, and an event without a name is indexed like any other."""
+    if not isinstance(text, str) or not text:
+        return []
+    try:
+        raw = base64.b64decode(text.encode("ascii"), validate=True)
+    except (ValueError, binascii.Error):
+        return []
+    if len(raw) % ID_BYTES:
+        return []
+    return [raw[at:at + ID_BYTES] for at in range(0, len(raw), ID_BYTES)]
+
+
+class Kept(object):
+    """Takes the objects a `PushBuffer` writes, in place of a store: `objects` is
+    `(key, bytes)` for each, in the order they were written. Nothing is stored."""
+
+    def __init__(self) -> None:
+        self.objects: List[Tuple[str, bytes]] = []
+
+    def put(self, key: str, data: bytes) -> None:
+        self.objects.append((key, data))
+
+
+def buffer_payload(events: Iterable[Dict[str, Any]]) -> bytes:
+    """The bytes of one buffer object that holds these events, exactly as the buffer
+    of a poll writes them (`PushBuffer`)."""
+    kept = Kept()
+    buffer = PushBuffer(kept, "", "again", max_bytes=_NEVER_FULL,  # type: ignore[arg-type]
+                        max_age=float("inf"))
+    for event in events:
+        buffer.add_line(encode_event(event))
+    buffer.flush()
+    return kept.objects[-1][1] if kept.objects else b""
+
+
+def buffer_ids(store: Any, key: str) -> Optional[List[bytes]]:
+    """The ids of the events a buffer object holds, in their order. None when the
+    object is not there or is not, to its end, what a buffer writes: a file that was
+    cut short, an empty one, one with other content."""
+    try:
+        with store.open(key) as stream:
+            data = gzip.decompress(stream.read())
+        ids = []
+        for line in data.split(b"\n"):
+            if line:
+                event = json.loads(line.decode("utf-8"))
+                if not isinstance(event, dict):
+                    return None
+                ids.append(event_id(event))
+        return ids or None
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, it is not the buffer
+        return None
+
+
+class Answer(object):
+    """The events of one answer of a vendor, from which some are taken out by their
+    ids (`event_id`). An id that several events of the answer have names each of them
+    once, the earliest first."""
+
+    def __init__(self, events: Iterable[Dict[str, Any]]):
+        self.events = list(events)
+        self.ids = [event_id(event) for event in self.events]
+        self._where: Dict[bytes, List[int]] = {}
+        for position in range(len(self.ids) - 1, -1, -1):
+            self._where.setdefault(self.ids[position], []).append(position)
+        self._taken: Set[int] = set()
+
+    def take(self, ids: List[bytes]) -> Optional[List[Dict[str, Any]]]:
+        """These events, in this order: they are out of the answer. None, with nothing
+        taken out, when the answer does not hold every one of them."""
+        found: List[Tuple[bytes, int]] = []
+        for ident in ids:
+            positions = self._where.get(ident)
+            if not positions:
+                for name, position in reversed(found):
+                    self._where[name].append(position)
+                return None
+            found.append((ident, positions.pop()))
+        self._taken.update(position for _, position in found)
+        return [self.events[position] for _, position in found]
+
+    def drop(self, ids: Iterable[bytes]) -> List[bytes]:
+        """Take the events with these ids out of the answer. Returns the ids that named
+        no event of it."""
+        left = []
+        for ident in ids:
+            positions = self._where.get(ident)
+            if positions:
+                self._taken.add(positions.pop())
+            else:
+                left.append(ident)
+        return left
+
+    def rest(self) -> Tuple[List[Dict[str, Any]], List[bytes]]:
+        """What is still in the answer: `(the events, their ids)`, in their order."""
+        kept = [position for position in range(len(self.events))
+                if position not in self._taken]
+        return [self.events[position] for position in kept], \
+            [self.ids[position] for position in kept]
+
+
+def not_among(wanted: Iterable[bytes], have: Iterable[bytes]) -> List[bytes]:
+    """The ids of `wanted` that `have` does not hold, each id of `have` counting once."""
+    count: Dict[bytes, int] = {}
+    for ident in have:
+        count[ident] = count.get(ident, 0) + 1
+    left = []
+    for ident in wanted:
+        if count.get(ident):
+            count[ident] -= 1
+        else:
+            left.append(ident)
+    return left
 
 
 def explain(err: BaseException, method: str, source_type: str,
@@ -181,6 +454,9 @@ def explain(err: BaseException, method: str, source_type: str,
     if isinstance(err, ConnectionsError):
         return {"kind": "config", "retry_after": None, "message": err.message,
                 "fix": "Edit the connection and correct that setting."}
+    if isinstance(err, (BufferGone, StoreAway)):
+        return {"kind": "other", "retry_after": None, "message": err.message,
+                "fix": err.fix}
     if isinstance(err, CollectorError):
         found = pull_failure(err, source_type, secrets)
         kind = "other"
@@ -217,8 +493,12 @@ def explain(err: BaseException, method: str, source_type: str,
                    "connection_id) to see which step fails. Trailgrep keeps retrying."}
 
 
-__all__ = ["BUSY", "ClaimedState", "Claims", "PrefixedStreamState", "RecordingBuffer",
-           "event_hook", "explain"]
+__all__ = ["Answer", "Arriving", "BUSY", "BufferGone", "ClaimedState", "Claims", "ID_BYTES",
+           "Kept",
+           "PrefixedStreamState", "RecordingBuffer",
+           "StoreAway", "Written", "buffer_ids", "buffer_payload",
+           "event_hook", "event_id", "explain", "not_among", "pack_ids", "unpack_ids",
+           "unwritable_text"]
 
 
 def event_hook(detect: Any, plan: Any) -> Any:

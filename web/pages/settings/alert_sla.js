@@ -1,7 +1,9 @@
 // Settings, Alert response times: how fast an alert of each severity should be
 // acknowledged and resolved (the setting `alert_sla`). GET /v1/alerts/sla needs
 // alerts:read; PUT /v1/alerts/sla checks the value before it is stored and needs
-// settings:write. docs/site/detections/alert-response-times.md
+// settings:write. GET gives the version of the stored setting and PUT takes it back:
+// a save from a page that was open while someone else saved is refused, not stored
+// over theirs. docs/site/detections/alert-response-times.md
 
 import { h } from "../../lib/dom.js";
 import { titleCase } from "../../lib/format.js";
@@ -80,7 +82,16 @@ export function render(ctx) {
           value[severity] = {};
           for (const [kind] of KINDS) value[severity][kind] = values[severity + "." + kind].trim() || null;
         }
-        await placed(ctx.api.putAlertSla({ value }));
+        // The version the times were read at goes back with them: the server stores
+        // them only while nobody else has saved or reset the times since.
+        const body = typeof data.version === "number" ? { value, version: data.version } : { value };
+        try {
+          await placed(ctx.api.putAlertSla(body));
+        } catch (err) {
+          if (!(err && err.code === "version_conflict")) throw err;
+          toast("Someone else changed the response times while this page was open, so nothing was saved. These are the times as they are now. Make your change again if it is still wanted.", { kind: "error" });
+          return view.reload();
+        }
         toast("Saved the response times");
         view.reload();
       },
@@ -95,7 +106,6 @@ export function render(ctx) {
       rows: SEVERITIES.map((severity) => ({ severity })),
       rowKey: (r) => r.severity,
       virtual: false,
-      rowHeight: 36,
       columns: [
         { key: "severity", label: "Severity", primary: true, minWidth: 120, render: (r) => titleCase(r.severity) },
         { key: "acknowledge", label: "Acknowledge within", width: 160, render: (r) => shown(targetOf(data, "targets", r.severity, "acknowledge")) },

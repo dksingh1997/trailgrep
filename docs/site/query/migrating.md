@@ -1,18 +1,18 @@
 ---
-title: Migrate from SPL and Scanner syntax
-description: Translate SPL searches, Scanner queries and Scanner detection rules into the Trailgrep query language, and learn where the languages behave differently.
+title: Migrate saved searches and detection rules
+description: Translate SPL searches, pipeline queries and YAML detection rules into Trailgrep. Check case sensitivity, column names and the results of each conversion.
 order: 90
 ---
 
-# Migrate from SPL and Scanner syntax
+# Migrate saved searches and detection rules
 
-When you move to Trailgrep you bring saved searches, dashboard queries and detection rules
-written in another query language. You do not have to rewrite them by hand. Trailgrep
-translates SPL (the Splunk search language) and Scanner query syntax into its own query
-language, tells you what it approximated, and names anything it could not translate.
-Use this page to translate queries, to convert rule files written for Scanner, and as a
-reference for the differences between the languages. Sigma rules have their own page:
-[Import Sigma rules](../detections/sigma.md).
+Start with a saved search whose results you know. Translate the filter first, then
+check the fields and counts after each stage. The translator flags approximations
+and tells you which parts it skipped. A query that parses can still match a different
+set of accounts.
+
+This guide covers Splunk SPL, pipeline searches that use the `%ingest` fields and
+YAML rules with a `query_text` field. For Sigma, see [Import Sigma rules](../detections/sigma.md).
 
 ## Translate one query
 
@@ -148,7 +148,7 @@ it cannot read. A construct with no equivalent does not raise: it is listed in
 | `complete` | `true` when there is a query and nothing is listed in `unsupported` |
 | `time_range` | `start` and `end` taken from `earliest=` and `latest=`. Present only when the text had one of them |
 | `source`, `detected` | The language the text was read as, and whether it was detected |
-| `rule` | The converted rule, when the text was a Sigma rule or a Scanner rule file |
+| `rule` | The converted rule, when the text was a Sigma rule or a YAML rule with a query_text field |
 
 When a command has no equivalent, the query stops before it. The commands in front of
 it are translated, the rest are left out, and a warning says how many. Nothing after
@@ -157,7 +157,7 @@ the stop is guessed.
 ## Case
 
 This is the one difference you have to decide about. `field=value` ignores case in SPL,
-and `column = value` ignores case in Scanner syntax unless the value is in double
+and `column = value` in the pipeline examples below ignores case unless the value is in double
 quotes. In Trailgrep, `=` matches the whole value in exactly the case written, and `:`
 matches words without regard to case.
 
@@ -489,16 +489,16 @@ commands are also reported instead of translated: `top ... by`, `dedup` with a c
 other than `_time`, `join` on more than one field, `lookup` on more than one key, and
 wildcards in `fields`, `table` and `rename`.
 
-## From Scanner syntax
+## From pipeline queries using %ingest
 
-Scanner syntax and the Trailgrep query language have the same shape: a filter, then stages
+The input and the translated query both start with a filter followed by stages
 separated by `|`. Most queries carry over with small changes. The differences are in
 what `=` means, in the names of result columns, and in which rows `head` and `tail`
 return.
 
 ### Filters
 
-| Scanner | Trailgrep | Notes |
+| Original query | Trailgrep | Notes |
 |---|---|---|
 | `@index=aws` | `_index=aws` | |
 | `%ingest.source_type="aws:cloudtrail"` | `_type=aws:cloudtrail` | `@scnr.source_type` is read the same way |
@@ -518,7 +518,7 @@ return.
 
 ### Stages
 
-| Scanner | Trailgrep | Notes |
+| Original query | Trailgrep | Notes |
 |---|---|---|
 | `count by host` | `stats count() by host` | |
 | `countdistinct(user) by host` | `stats dc(user) by host` | `@q.uniq` is `dc_user` |
@@ -537,7 +537,7 @@ return.
 
 ### Worked examples
 
-Each example shows the Scanner query first and the translation after it, as the
+Each example shows the original query first and the translation after it, as the
 translator wrote it without `--case-sensitive`.
 
 Quoted values, a count and a test on the count:
@@ -726,12 +726,11 @@ not translated: the stage `sort`. The stages there are stats, count, countdistin
   the word `limit` and not with the value. Compute a column with `eval` first and
   compare that column with a number.
 
-## Convert Scanner detection rules
+## Convert YAML rules with a query_text field
 
-`python3 -m trailgrep.translate rules <paths>` converts detection rule files written for
-Scanner into Trailgrep rule files, so that you can bring your own rules with you. It takes
-files and folders (searched for `.yml` and `.yaml` files). Trailgrep ships none of
-Scanner's rules: convert the files you wrote.
+Run `python3 -m trailgrep.translate rules <paths>` on a file or directory of
+your own rules. The command reads `.yml` and `.yaml` files. Review the converted
+filter, grouping and time window before enabling a rule.
 
 This rule file is `old-rules/trail-stopped.yml`:
 
@@ -848,7 +847,7 @@ was kept or a converted rule has a `check` line, and 2 when the input could not 
 
 ### How a rule is mapped
 
-| Scanner rule | Trailgrep rule file |
+| Original rule | Trailgrep rule file |
 |---|---|
 | `name` | `name`, and `id` as `imported.` followed by the name in lower case with dashes |
 | `description` | `description` |
@@ -879,6 +878,5 @@ In Python, `convert_scanner_rules(yaml_text, case_sensitive=False, status=None)`
 - A translated query is checked to parse. It is not run. Run it on your data and compare
   the result with the original before you rely on it.
 - A text may be at most 2,000,000 characters.
-- Scanner syntax was implemented from its public documentation and tested on synthetic
-  events only, not against the product. The scalar functions and subqueries there are
-  marked as beta in that documentation and may change.
+- The pipeline examples use synthetic events. Check the results on your own exports,
+  particularly for scalar functions and subqueries.

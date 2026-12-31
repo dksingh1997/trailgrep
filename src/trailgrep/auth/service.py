@@ -14,12 +14,22 @@ password is all that is needed. When the account has an authenticator, or the wo
 setting `require_mfa` is on, it raises `MfaRequired` instead; the error carries a
 half-session token, and `complete_login` (a code) or `begin_enrollment_login` and
 `complete_enrollment_login` (setting the authenticator up) turn it into a session.
+
+Checking a password takes time, and the account can change while it is checked: a new
+password, a lockout that began, an account that was disabled. So nothing here acts on
+what it read before the check. The act that follows (a session, a half-session, a new
+password, a rewritten hash) is one store transaction that reads the account again and
+goes on only if it still is the account the password was checked against and is not
+locked (`_unchanged`). The store lets one writer work at a time, in this process and in
+every other on the same data directory, so the look and the act cannot be separated.
+When the account did change, the password is checked once more against what is there
+now, which gives the answer the request would have got had it arrived a moment later.
 """
 
 import os
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from trailgrep.store import ValidationError
+from trailgrep.store import DuplicateError, ValidationError
 from trailgrep.store.records import timestamp
 
 from . import config
@@ -31,7 +41,8 @@ from .firstrun import FirstRun
 from .grants import GrantCeiling
 from .lockout import LOCKED_MESSAGE, Lockout
 from .mfa import ENROLL, VERIFY, Mfa
-from .passwords import burn, check_password, hash_password, needs_rehash, verify_password
+from .passwords import (MAX_PASSWORD_CHARS, burn, check_password, hash_password,
+                        needs_rehash, verify_password)
 from .rbac import USER, AccessControl, Principal, account_scope, is_service
 from .sessions import TOKEN_PREFIX, Sessions
 
@@ -40,7 +51,15 @@ _BAD_CHALLENGE = "this sign-in has expired or is not valid; start again with you
 _NEED_CODE = "enter the 6-digit code from your authenticator app to finish signing in"
 _NEED_SETUP = ("this workspace requires two-step sign-in; set it up with an authenticator "
                "app to finish signing in")
+_CHANGED = ("this account was changed while its password was being checked; sign in "
+            "again and retry")
 ANONYMOUS = {"id": "anonymous", "type": "anonymous"}
+
+
+class _Changed(Exception):
+    """The account is no longer what a password was checked against: it has another
+    password, or was disabled or deleted, while the check ran. Never leaves this
+    module."""
 
 
 class Auth:
@@ -65,8 +84,10 @@ class Auth:
 
     def setup_required(self) -> bool:
         """True while no person can sign in: no active human account with a password and
-        no single sign-on connection that could admit someone. Service accounts and
-        accounts without a password do not count. See `trailgrep.auth.firstrun`."""
+        no single sign-on connection that could admit someone. Accounts without a
+        password do not count. Service accounts do not count either, with one exception
+        when `TRAILGREP_ADMIN_API_KEY` is not configured: an administrator service
+        account with a key that works keeps setup closed. See `trailgrep.auth.firstrun`."""
         return self.firstrun.required()
 
     def settings(self) -> Dict[str, Any]:
@@ -81,16 +102,31 @@ class Auth:
                 raise ValidationError("role %r does not exist" % (name,), field=field)
         return names
 
+    def password_hash(self, password: Any) -> Optional[str]:
+        """The stored form of a new password, made ahead of the change that stores it.
+
+        Hashing is slow on purpose. Whoever calls `create_user` or `set_password` with
+        the store's write lock held (inside a transaction of its own) makes the hash
+        with this first and passes it as `hashed`: a hash made under the lock would
+        make every sign-in and every change wait for it. Nothing is checked here; the
+        call that stores the hash still checks the password, and refuses it, as it
+        does without one. None for what cannot be hashed, which that call then names."""
+        if not isinstance(password, str) or not 0 < len(password) <= MAX_PASSWORD_CHARS:
+            return None
+        return hash_password(password, self.settings()["password_iterations"])
+
     def create_user(self, username: str, password: Optional[str] = None,
                     roles: Sequence[str] = (), actor: Any = None,
-                    **fields: Any) -> Any:
+                    hashed: Optional[str] = None, **fields: Any) -> Any:
         """Create a user. Without a password the user can only sign in through single
         sign-on or act through API keys. Extra fields: email, display_name, type
         (`human` or `service`), source, external_id, active.
 
         A service account never has a password. When a person or a key creates the
         user, the roles must be ones the creator could hold themselves (see
-        `trailgrep.auth.grants`)."""
+        `trailgrep.auth.grants`).
+
+        hashed: `password_hash(password)`, from a caller that holds the write lock."""
         settings = self.settings()
         body = {"username": username, "roles": self._check_roles(roles), "active": True,
                 "type": "human", "source": "local"}  # type: Dict[str, Any]
@@ -105,15 +141,55 @@ class Auth:
             problem = check_password(password, username, settings)
             if problem:
                 raise WeakPassword(problem)
-            body["password_hash"] = hash_password(password, settings["password_iterations"])
-        return self.store.create("users", body, actor=actor, internal=True)
+            body["password_hash"] = hashed if hashed is not None \
+                else hash_password(password, settings["password_iterations"])
+        with self.store.transaction():
+            # The roles were looked up before the password was hashed, which takes a
+            # while. A role that was deleted since is refused here, in the transaction
+            # of the write: the deletion of a role counts its holders in a transaction
+            # of its own, so a new account never keeps the name of a role that is gone.
+            self._check_roles(body["roles"])
+            return self.store.create("users", body, actor=actor, internal=True)
+
+    def _unchanged(self, checked: Any) -> Any:
+        """The account as it is now, for the act that follows a password check.
+
+        `checked` is the user record the password was checked against. Call this inside
+        the store transaction that acts on the result: what is found here then still
+        holds when the act is written. Raises `_Changed` when the account is gone,
+        disabled or has another password by now, and AccountLocked when a lockout began
+        meanwhile; the caller's transaction has written nothing at that point."""
+        user = self.store.find("users", checked.id, private=True)
+        if user is None or user.body.get("active") is False or is_service(user.body) \
+                or user.body.get("password_hash") != checked.body.get("password_hash"):
+            raise _Changed()
+        self.lockout.check(user)
+        return user
+
+    @staticmethod
+    def _once_more(attempt: Callable[[], Any]) -> Any:
+        """Run a password check with what follows it. When the account changed under
+        the check, run it once more against the account as it is now. A second change
+        in a row is the caller's to answer (`_Changed`)."""
+        try:
+            return attempt()
+        except _Changed:
+            return attempt()
 
     def set_password(self, user_id: str, password: str, actor: Any = None,
-                     keep_session: Optional[str] = None, field: str = "password") -> None:
+                     keep_session: Optional[str] = None, field: str = "password",
+                     checked: Any = None, hashed: Optional[str] = None) -> int:
         """Set a new password and end the user's other sessions (all of them, unless
         `keep_session` names the one the change was made from). Half-finished sign-ins
         that were started with the old password end too. `field` is the name of the
-        request field the password came in, for the refusal of a weak one."""
+        request field the password came in, for the refusal of a weak one. Returns how
+        many sessions ended.
+
+        checked: the record the current password was checked against, when the change
+        depends on one (`change_password`). The new password is then written only if
+        the account still is that record and is not locked (see `_unchanged`).
+
+        hashed: `password_hash(password)`, from a caller that holds the write lock."""
         settings = self.settings()
         user = self.store.get("users", user_id)
         if is_service(user.body):
@@ -124,19 +200,26 @@ class Auth:
         problem = check_password(password, user.body.get("username"), settings)
         if problem:
             raise WeakPassword(problem, field)
-        encoded = hash_password(password, settings["password_iterations"])
+        encoded = hashed if hashed is not None \
+            else hash_password(password, settings["password_iterations"])
         with self.store.transaction():
+            if checked is not None:
+                self._unchanged(checked)
             self.store.mutate("users", user_id,
                               lambda body: body.update({"password_hash": encoded}),
                               actor=actor, internal=True)
             self.store.touch("users", user_id, {"auth_state": None})
-            self.sessions.revoke_all(user_id, actor, "password changed", keep=keep_session)
+            ended = self.sessions.revoke_all(user_id, actor, "password changed",
+                                             keep=keep_session)
             self.mfa.end_challenges(user_id)
+        return ended
 
     def _own_password(self, user_id: str, password: Any, actor: Any, what: str) -> Any:
         """Check that the caller knows the account's password before a change that would
         let someone who borrowed a session keep the account. A wrong one counts towards
-        the lockout. Returns the user record."""
+        the lockout. Returns the user record the password was checked against; whoever
+        acts on the answer passes it to `_unchanged` inside the transaction of the
+        act."""
         user = self.store.find("users", user_id, private=True)
         encoded = user.body.get("password_hash") if user is not None else None
         if user is None or not encoded:
@@ -144,8 +227,13 @@ class Auth:
                             "single sign-on")
         self.lockout.check(user)
         if not verify_password(password, encoded):
-            locked = self.lockout.failure(user_id)
             target = {"kind": "users", "id": user_id}
+            try:
+                locked = self.lockout.failure(user_id)
+            except AccountLocked:           # it locked while this password was checked
+                self.store.record_audit(actor, what, target, "failure",
+                                        {"reason": "locked"})
+                raise
             self.store.record_audit(actor, what, target, "failure",
                                     {"reason": "wrong current password"})
             if locked:
@@ -161,15 +249,22 @@ class Auth:
                 or not principal.session_id:
             raise Forbidden("sign in with your password to change it; an API key cannot",
                             reason="password change needs a session")
-        self._own_password(principal.user_id, current, principal, "auth.password_change")
-        before = len(self.store.list_all("sessions", {"user_id": principal.user_id}))
-        self.set_password(principal.user_id, new, principal,
-                          keep_session=principal.session_id, field="new_password")
-        after = len(self.store.list_all("sessions", {"user_id": principal.user_id}))
+
+        def attempt() -> int:
+            checked = self._own_password(principal.user_id, current, principal,
+                                         "auth.password_change")
+            return self.set_password(principal.user_id, new, principal,
+                                     keep_session=principal.session_id,
+                                     field="new_password", checked=checked)
+
+        try:
+            ended = self._once_more(attempt)
+        except _Changed:
+            raise Unauthenticated(_CHANGED)
         self.store.record_audit(principal, "auth.password_change",
                                 {"kind": "users", "id": principal.user_id}, "success",
-                                {"sessions_ended": before - after})
-        return before - after
+                                {"sessions_ended": ended})
+        return ended
 
     def set_roles(self, user_id: str, roles: Sequence[str], actor: Any = None) -> Any:
         """Replace the roles assigned to a user directly. Takes effect at once. A role
@@ -238,6 +333,10 @@ class Auth:
         while a lockout lasts, even for the right password; a name that belongs to no
         account locks the same way, so the answer does not say which names exist.
         Raises MfaRequired when the password was right and a second step must follow.
+
+        The answer is the one the account calls for at the moment the sign-in is acted
+        on, not when it was read: a password that was replaced while it was checked is
+        a wrong password, and a lockout that began meanwhile refuses a right one.
         """
         settings = self.settings()
         shown = str(username)[:100] if isinstance(username, str) else ""
@@ -257,47 +356,86 @@ class Auth:
 
         if not settings["password_login"]:
             raise refuse("password sign-in is turned off")
-        user = self.store.get_by_unique("users", username, private=True) \
-            if isinstance(username, str) else None
-        encoded = user.body.get("password_hash") if user is not None else None
-        if user is not None and is_service(user.body):
-            encoded = None      # a service account never signs in, whatever was stored
-        if user is None or not encoded or user.body.get("active") is False:
-            user_id = user.id if user is not None else None
-            left = self.lockout.phantom_seconds_left(username)
+        looked = {}  # type: Dict[str, Any]
+
+        def attempt() -> Any:
+            user = self.store.get_by_unique("users", username, private=True) \
+                if isinstance(username, str) else None
+            looked["id"] = user.id if user is not None else None
+            encoded = user.body.get("password_hash") if user is not None else None
+            if user is not None and is_service(user.body):
+                encoded = None  # a service account never signs in, whatever was stored
+            if user is None or not encoded or user.body.get("active") is False:
+                left = self.lockout.phantom_seconds_left(username)
+                if left:
+                    raise locked_out(left, looked["id"])
+                burn(password, settings["password_iterations"])
+                try:
+                    self.lockout.phantom_failure(username)
+                except AccountLocked as err:    # it "locked" while this one was checked
+                    raise locked_out(err.retry_after or 1, looked["id"])
+                raise refuse("unknown user" if user is None else
+                             "service account" if is_service(user.body) else
+                             "user is disabled" if encoded else "user has no password",
+                             looked["id"])
+            left = self.lockout.seconds_left(user)
             if left:
-                raise locked_out(left, user_id)
-            burn(password, settings["password_iterations"])
-            self.lockout.phantom_failure(username)
-            raise refuse("unknown user" if user is None else
-                         "service account" if is_service(user.body) else
-                         "user is disabled" if encoded else "user has no password", user_id)
-        left = self.lockout.seconds_left(user)
-        if left:
-            raise locked_out(left, user.id)
-        if not verify_password(password, encoded):
-            locked = self.lockout.failure(user.id)
-            if locked:
-                self.store.record_audit(who, "auth.lockout", {"kind": "users", "id": user.id},
-                                        "failure", {"username": shown,
-                                                    "seconds": settings["lockout_seconds"]})
-            raise refuse("wrong password", user.id)
-        if needs_rehash(encoded, settings["password_iterations"]):
-            fresh = hash_password(password, settings["password_iterations"])
-            self.store.mutate("users", user.id,
-                              lambda body: body.update({"password_hash": fresh}),
-                              internal=True, detail={"reason": "password hash upgraded"})
-        need = self.mfa.requirement(user)
-        if need is not None:
+                raise locked_out(left, user.id)
+            if not verify_password(password, encoded):
+                try:
+                    locked = self.lockout.failure(user.id)
+                except AccountLocked as err:    # it locked while this one was checked
+                    raise locked_out(err.retry_after or 1, user.id)
+                if locked:
+                    self.store.record_audit(
+                        who, "auth.lockout", {"kind": "users", "id": user.id}, "failure",
+                        {"username": shown, "seconds": settings["lockout_seconds"]})
+                raise refuse("wrong password", user.id)
+            # The slow part of writing the hash again is done before the store is asked
+            # for its one writer's turn.
+            upgraded = hash_password(password, settings["password_iterations"]) \
+                if needs_rehash(encoded, settings["password_iterations"]) else None
+            try:
+                return self._password_accepted(user, upgraded, ip, user_agent)
+            except AccountLocked as err:        # it locked while this one was checked
+                raise locked_out(err.retry_after or 1, user.id)
+
+        try:
+            answer = self._once_more(attempt)
+        except _Changed:
+            raise refuse("the account changed while the password was checked",
+                         looked.get("id"))
+        if isinstance(answer, MfaRequired):
+            raise answer
+        return answer
+
+    def _password_accepted(self, checked: Any, upgraded: Optional[str], ip: Optional[str],
+                           user_agent: Optional[str]) -> Any:
+        """What follows a right password, as one change of the store. The account is
+        read again; if it still is what the password was checked against and is not
+        locked (`_unchanged`), the session starts, or the wait for the second step.
+        `upgraded` is the same password hashed with the rounds wanted now, or None.
+
+        Returns (session token, principal), or the MfaRequired the caller raises now
+        that the half-session is written."""
+        with self.store.transaction():
+            user = self._unchanged(checked)
+            if upgraded is not None:
+                self.store.mutate("users", user.id,
+                                  lambda body: body.update({"password_hash": upgraded}),
+                                  internal=True, detail={"reason": "password hash upgraded"})
+            need = self.mfa.requirement(user)
+            if need is None:
+                return self._signed_in(user, "password", ip, user_agent,
+                                       sessionstate.NONE, {})
             # The failure count is not cleared here: the sign-in is only half done, and
             # clearing it would hand out a fresh set of guesses at the code every time.
             token, seconds = self.mfa.start_challenge(user.id, need, ip, user_agent)
             self.store.record_audit(self._actor(user, ip), "auth.mfa_challenge",
                                     {"kind": "users", "id": user.id}, "success",
                                     {"purpose": need, "seconds": seconds})
-            raise MfaRequired(_NEED_CODE if need == VERIFY else _NEED_SETUP, token, need,
-                              seconds)
-        return self._signed_in(user, "password", ip, user_agent, sessionstate.NONE, {})
+        return MfaRequired(_NEED_CODE if need == VERIFY else _NEED_SETUP, token, need,
+                           seconds)
 
     @staticmethod
     def _actor(user: Any, ip: Optional[str]) -> Dict[str, Any]:
@@ -306,16 +444,45 @@ class Auth:
 
     def _signed_in(self, user: Any, via: str, ip: Optional[str], user_agent: Optional[str],
                    mfa: str, detail: Dict[str, Any]) -> Tuple[str, Principal]:
-        """Finish a sign-in: clear the failure count, start the session, record it."""
-        self.store.touch("users", user.id, {"auth_state": None,
-                                            "last_login_at": timestamp(self.store.now())})
-        token, session = self.sessions.create(user.id, via, ip, user_agent, mfa)
-        principal = Principal("user", user_id=user.id, username=user.body.get("username"),
-                              session_id=session.id, via=via, ip=ip,
-                              display_name=user.body.get("display_name"))
-        self.store.record_audit(principal, "auth.login", {"kind": "users", "id": user.id},
-                                "success", dict(detail, via=via))
+        """Finish a sign-in: clear the failure count, start the session, record it. The
+        caller read `user` inside the store transaction this runs in, so the count that
+        is cleared is the one it looked at."""
+        with self.store.transaction():
+            self.store.touch("users", user.id,
+                             {"auth_state": None,
+                              "last_login_at": timestamp(self.store.now())})
+            token, session = self.sessions.create(user.id, via, ip, user_agent, mfa)
+            principal = Principal("user", user_id=user.id,
+                                  username=user.body.get("username"),
+                                  session_id=session.id, via=via, ip=ip,
+                                  display_name=user.body.get("display_name"))
+            self.store.record_audit(principal, "auth.login",
+                                    {"kind": "users", "id": user.id}, "success",
+                                    dict(detail, via=via))
         return token, principal
+
+    def _second_step_done(self, record: Any, user: Any, ip: Optional[str],
+                          user_agent: Optional[str],
+                          detail: Dict[str, Any]) -> Tuple[str, Principal]:
+        """What follows a right code, as one change of the store. The half-session is
+        ended, which one request only can do, and none after a new password, a reset of
+        the second step or the end of the account ended it; the account is read again;
+        the session starts. A lockout that began meanwhile refuses this sign-in too."""
+        left = 0
+        with self.store.transaction():
+            if self.mfa.end_challenge(record.id):
+                now = self.store.find("users", user.id, private=True)
+                if now is not None and now.body.get("active") is not False:
+                    left = self.lockout.seconds_left(now)
+                    if not left:
+                        return self._signed_in(now, "password", ip, user_agent,
+                                               sessionstate.PASSED, detail)
+        if left:
+            self.store.record_audit(self._actor(user, ip), "auth.login",
+                                    {"kind": "users", "id": user.id}, "failure",
+                                    {"reason": "locked"})
+            raise AccountLocked(LOCKED_MESSAGE, retry_after=left)
+        raise Unauthenticated(_BAD_CHALLENGE)   # another request finished it first
 
     def _count_failure(self, user_id: str, settings: Optional[Dict[str, Any]] = None) -> bool:
         """Add one failed attempt atomically. True when this one locked the account."""
@@ -358,10 +525,7 @@ class Auth:
         record, user = self._challenge_user(challenge_token, VERIFY)
         method = self._second_step(record, user, ip,
                                    lambda who: self.mfa.verify(user.id, code, who))
-        if not self.mfa.end_challenge(record.id):       # another request finished it first
-            raise Unauthenticated(_BAD_CHALLENGE)
-        return self._signed_in(user, "password", ip, user_agent, sessionstate.PASSED,
-                               {"mfa": method})
+        return self._second_step_done(record, user, ip, user_agent, {"mfa": method})
 
     def begin_enrollment_login(self, challenge_token: Any,
                                ip: Optional[str] = None) -> Dict[str, Any]:
@@ -379,11 +543,8 @@ class Auth:
         record, user = self._challenge_user(challenge_token, ENROLL)
         codes = self._second_step(
             record, user, ip, lambda who: self.mfa.confirm_enrollment(user.id, code, who))
-        if not self.mfa.end_challenge(record.id):
-            raise Unauthenticated(_BAD_CHALLENGE)
-        token, principal = self._signed_in(user, "password", ip, user_agent,
-                                           sessionstate.PASSED,
-                                           {"mfa": "totp", "enrolled": True})
+        token, principal = self._second_step_done(record, user, ip, user_agent,
+                                                  {"mfa": "totp", "enrolled": True})
         return token, principal, codes
 
     # --- two-step sign-in from a session -------------------------------------------------
@@ -402,8 +563,17 @@ class Auth:
         """A signed-in user starts setting up an authenticator. The password is asked for
         again, so that a borrowed session cannot attach someone else's authenticator."""
         user_id = self._session_user(principal, "set up two-step sign-in")
-        self._own_password(user_id, password, principal, "mfa.enroll_start")
-        return self.mfa.begin_enrollment(user_id, principal)
+
+        def attempt() -> Dict[str, Any]:
+            checked = self._own_password(user_id, password, principal, "mfa.enroll_start")
+            with self.store.transaction():
+                self._unchanged(checked)
+                return self.mfa.begin_enrollment(user_id, principal)
+
+        try:
+            return self._once_more(attempt)
+        except _Changed:
+            raise Unauthenticated(_CHANGED)
 
     def enroll_confirm(self, principal: Principal, code: Any) -> List[str]:
         """Turn two-step sign-in on from a session. This session counts as having passed
@@ -488,6 +658,12 @@ class Auth:
         Does nothing when the variable is unset or the key already exists. Otherwise it
         makes sure a user named `admin` with the `admin` role exists and gives that
         user this key. Returns the key record when one was created.
+
+        Several processes may start on one empty data directory at the same moment with
+        the same variable (a server and a worker, say), and all of them may look before
+        any has written. The store keeps a key once and lets one process write at a
+        time, so the write decides: one creates the key, and each of the others is
+        refused, has changed nothing, and finds the key there.
         """
         env = self.store.env if env is None else env
         self.firstrun.use_env(env)   # setup asks for this key while it is configured
@@ -501,16 +677,23 @@ class Auth:
         from .apikeys import key_hash
         if self.store.get_by_unique("api_keys", key_hash(key)) is not None:
             return None
-        with self.store.transaction():
-            user = self.store.get_by_unique("users", username)
-            if user is None:
-                user = self.create_user(username, roles=["admin"], type="service",
-                                        display_name="Bootstrap administrator")
-            elif "admin" not in (user.body.get("roles") or []):
-                raise AuthError("cannot bootstrap: user %r exists without the admin role"
-                                % username)
-            _, record = self.keys.create(user.id, "bootstrap (TRAILGREP_ADMIN_API_KEY)",
-                                         roles=["admin"], key=key)
+        try:
+            with self.store.transaction():
+                user = self.store.get_by_unique("users", username)
+                if user is None:
+                    user = self.create_user(username, roles=["admin"], type="service",
+                                            display_name="Bootstrap administrator")
+                elif "admin" not in (user.body.get("roles") or []):
+                    raise AuthError("cannot bootstrap: user %r exists without the admin "
+                                    "role" % username)
+                _, record = self.keys.create(user.id, "bootstrap (TRAILGREP_ADMIN_API_KEY)",
+                                             roles=["admin"], key=key)
+        except DuplicateError:
+            # Another process made the key between the look above and this write. What
+            # this one wrote was undone as a whole.
+            if self.store.get_by_unique("api_keys", key_hash(key)) is None:
+                raise
+            return None
         return record
 
 

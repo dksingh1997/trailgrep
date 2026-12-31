@@ -64,7 +64,7 @@ curl \
 
 ## GET /v1/indexes/{name}/deletions
 
-The deletions of the index, newest first: `pending` while the search engine has not removed the events (they are hidden from every query meanwhile), then `applied`.
+The deletions of the index, newest first: `pending` while the search engine has not removed the events (they are hidden from every query meanwhile), then `applied`. A deletion carries its filter and how many events of the whole index it matched, so the list is for a caller who reads the whole index: one whose roles hide rows or fields of it is refused, as for a deletion of their own.
 
 - Permission: `indexes:read`.
 
@@ -100,7 +100,7 @@ curl \
 
 ## GET /v1/usage/budget
 
-The ingest budget, GB ingested this month to date, the projection for the whole month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or `exceeded`.
+The ingest budget, GB ingested this month to date, the projection for the whole month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or `exceeded`. `version` is the version of the stored budget, to send back with `PUT`: 0 while no budget was ever saved.
 
 - Permission: `usage:read`.
 

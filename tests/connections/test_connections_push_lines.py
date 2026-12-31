@@ -12,7 +12,8 @@ import pytest
 
 from connections_conftest import NOW
 from trailgrep.connections.push import line_reader, open_lines
-from trailgrep.connections.receivers import json_line, parse_hec_events, parse_hec_raw
+from trailgrep.connections.receivers import (PushRejected, json_line, parse_hec_events,
+                                             parse_hec_raw, parse_json_events)
 from trailgrep.sources import get_source
 
 READ_AT = NOW - 5                      # when the collector read the line
@@ -72,6 +73,32 @@ def test_the_parser_alone_keeps_its_old_answer_without_a_source_type():
     assert parse_hec_events(json.dumps({"event": "{\"a\": 1}"}).encode("utf-8")) \
         == [{"message": "{\"a\": 1}"}]
     assert parse_hec_raw(b"{\"a\": 1}\n", {}) == [{"message": "{\"a\": 1}"}]
+
+
+# Nested deeper than the JSON decoder goes: it takes a hostile sender to write one, and
+# the answer to it is "this request is wrong", not an error of the server.
+TOO_DEEP = '{"a": ' + "[" * 3000 + "]" * 3000 + "}"
+
+
+def test_a_hec_event_nested_too_deep_is_refused_as_invalid_data():
+    with pytest.raises(PushRejected) as refused:
+        parse_hec_events(('{"event": {"n": 1}}{"event": %s}' % TOO_DEEP).encode("utf-8"))
+    assert (refused.value.status, refused.value.code) == (400, "invalid_request")
+    assert refused.value.hec == {"text": "Invalid data format", "code": 6,
+                                 "invalid-event-number": 1}
+
+
+def test_a_json_item_nested_too_deep_is_one_refused_item_among_the_others():
+    told = []
+    body = ('{"n": 1}\n' + TOO_DEEP + '\n{"n": 2}\n').encode("utf-8")
+    records, errors, received = parse_json_events(body, told)
+    assert records == [{"n": 1}, {"n": 2}] and received == 3
+    assert errors == [{"item": 2, "error": "not valid JSON"}]
+    assert [(item, code, text[:10]) for item, code, text in told] \
+        == [(2, "invalid_json", '{"a": [[[[')]
+    # Alone in the body it is refused too, and nothing is raised.
+    assert parse_json_events(TOO_DEEP.encode("utf-8")) \
+        == ([], [{"item": 1, "error": "not valid JSON"}], 1)
 
 
 # -- a JSON line sent as text -------------------------------------------------------------

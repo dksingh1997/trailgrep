@@ -44,7 +44,7 @@ each failure.
 | `python` | Python is 3.9 or later |
 | `pyyaml` | PyYAML can be imported |
 | `data directory` | The data directory exists and is writable, or can be created |
-| `secret key` | `TRAILGREP_SECRET_KEY` is set. Stored credentials are encrypted with it |
+| `secret key` | `TRAILGREP_SECRET_KEY` is set, and it reads the secrets that are stored. Stored credentials are encrypted with it. The check fails when stored secrets are under another key: the state after a restore with the wrong key |
 | `settings` | Every `TRAILGREP_*` setting has a usable value |
 | `index prefix` | `TRAILGREP_ENGINE_INDEX_PREFIX` is not set, or has a usable value. The line shows the prefix |
 | `engine` | The built-in engine can make, read and write its folder, or list its bucket. Quickwit answers at the engine URL |
@@ -86,12 +86,25 @@ FAIL  engine            /dev/null/chunks cannot be read and written  Fix: Check 
 `doctor` makes nothing: a folder it had to make to find out whether it can be written
 is taken away again.
 
+`doctor` waits for the engine no longer than the health checks do, 5 seconds unless
+the engine bound of [Health](../operations/health.md) is set. An engine that takes the
+connection and never answers fails the `engine` line with `no answer from` its address
+and `its health check has not answered for 5 seconds`. `engine show` and `engine move`
+wait no longer either, and say that the engine does not answer.
+
 When the settings are not usable, the checks that depend on them are skipped, so fix the
 `settings` line first. `--json` prints `{"ok": ..., "checks": [...]}` where each check has
 `name`, `ok`, `detail` and `fix`.
 
+One more line, `services`, is printed only when it fails: a service did not start (a
+database of the data directory such as `connections.db` or `reports.db` cannot be
+opened), or runs without something it needs (the detect service without `detect.db`).
+The line names each service with the reason. Both it and the stored-secrets part of
+`secret key` need the databases, so they are checked once `trailgrep.db` exists.
+
 With `--api-url`, `doctor` checks a running server instead: that it answers, that its
-engine is reachable, that its secret key is set, and its storage accounts.
+engine is reachable, that its secret key is set and reads the stored secrets, that its
+services run, and its storage accounts.
 
 ### The index prefix
 
@@ -248,12 +261,36 @@ rules       0 active, 0 staging, 0 paused, 0 with errors
 sinks       0 in all, 0 failing
 secret key  set
 scheduler   not running
+watchdog    not meant to run in this process
 process     this command, which is not a server and runs no background work. No process holds the worker lease: nothing collects data or runs detections until a server starts.
 ```
 
 `scheduler` says `not running` when the command reads a data directory, because the
 scheduler lives in the server process. Ask the server itself with `--api-url` to see
 whether its scheduler runs. `--json` prints the full status object of `GET /v1/status`.
+
+`watchdog` is the platform watchdog of the health service. It is `running`, or `not
+running; the server keeps trying to start it` with the number of starts the system
+refused, or `not meant to run in this process` for this command and for a standby.
+Each service that did not start, and each that runs without something it needs, has a
+`service` row with the reason:
+
+```text
+service     connections did not start: DatabaseError: file is not a database
+service     detect impaired: its state file detect.db could not be opened
+```
+
+A server that does not report these prints neither row.
+
+The first row is `ok` only when nothing is known to be wrong. It is `down` when the
+engine does not answer, and `degraded` when a service did not start or runs without
+something it needs, when stored secrets cannot be read with the secret key that is
+set, when a route module was skipped or when a background job failed. The command then
+exits with status 1 and says why on standard error, one reason for each fault:
+
+```text
+trailgrep: The status is degraded. services.connections: The connections service is not running: it did not start (DatabaseError: file is not a database). What it does is not done until the cause is removed and the server is restarted.
+```
 
 The `process` row says what the process that answered does, and which process holds the
 worker lease of the data directory. The holder is the one process that collects data and
@@ -401,7 +438,7 @@ reports:
 | `lookups` | Lookup table definitions: columns, key and description. Never the rows |
 | `sinks` | Alert destinations, with their routing: severity, tags and rules |
 | `storage_accounts` | The cloud accounts that connections read from |
-| `connections` | Connections, with the index rules and collect rules that belong to them |
+| `connections` | Connections, with the index rules and collect rules that belong to them, whether the text of rejected records is kept (`keep_rejects`) and whether the connection is paused (`state`: `active` or `paused`). Both are always written, so `config diff` reports a connection that was paused, resumed or switched at the server. `apply` creates a paused connection paused: it never collects on the new server |
 | `index_rules`, `collect_rules` | The rules that do not belong to a connection |
 | `saved_queries` | Saved queries |
 | `dashboards` | Dashboards with their panels and variables |
@@ -569,7 +606,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 5, Trailgrep 0.1.0.
+Store schema version 7, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 
@@ -589,7 +626,7 @@ trailgrep restore --check trailgrep-backup.tar.gz
 ```
 
 ```text
-The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 5.
+The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 7.
   connections.db                  57.3 KB  sha256 7d052c74ed41c614
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
@@ -618,6 +655,35 @@ With `--force` the restore goes ahead, and what it replaces is kept in a
 
 > **Note** The three commands were run on a small test data directory, without a stand-in
 > engine. `--force` was not run.
+
+## trailgrep engine verify
+
+Run `trailgrep engine verify` on the built-in engine to inventory each live
+index and check for unresolved publication receipts. Add `--deep` to read
+the token index and decode every live chunk. This may read the entire stored
+index from the bucket. Run the deep check outside a timed benchmark.
+
+```bash
+trailgrep engine verify --index main --deep --json
+```
+
+The command returns status 1 if an index fails validation or any receipt is
+unresolved. It also does when what is stored of an index can be read as two
+different indexes: the row says `Can be read in two ways. Run engine repair to see
+why.`, and `"undecided"` in the JSON form holds the sentences that
+`trailgrep engine repair` prints for it. And it does when a segment holds events
+that a deletion had taken out of the index, which a copy that keeps removed files
+can store again: the row says `Holds events that were deleted. Make the deletion
+again.`, and `"deleted_events"` in the JSON form names the segment, the number of
+events and the filter of the deletion. `trailgrep engine repair` prints the same
+and removes nothing. Without `--index` it also returns status 1 when segments are stored
+under the name of an index that has no settings (`index.json`): no index is listed
+for them and nothing reads them, which is what a copy that came without the
+settings looks like. The row of such an index says `SettingsMissing`. An engine
+that holds nothing verifies with status 0 and prints `No indexes to verify.` The
+command reports segment bytes, which exclude obsolete objects, sidecars and
+checkpoints. The check does not alter the data. Compare against an independent
+source manifest to detect a missing source file that was never indexed.
 
 ## trailgrep engine show
 
@@ -652,6 +718,26 @@ They say which code reads chunks and which writes them:
 `native (the library written in Rust)`, `Python`, or `Python (the reference format)`.
 With `--json` they are `chunk_reader` and `chunk_writer`: `native`, `python` or
 `reference`. [The chunk engine](../operations/chunk-engine.md) says how to choose.
+
+`engine show` waits for the engine no longer than `doctor` does. An engine that says it
+is there and then does not list its indexes fails the command with
+`could not list its indexes` and `the listing has not answered for 5 seconds`.
+
+When the built-in engine reads through search nodes, the row `search nodes` says how
+many of them answer, and a row `search node` follows for each one: its worker count,
+`at capacity`, `does not answer`, or `no host has this name`. The nodes are asked side
+by side and have 4.5 seconds together. A node that has not said what it is by then is
+listed as `does not answer`, also when it took the connection and is still sending its
+answer; the command does not wait for it and ends. At most 64 nodes are asked at once.
+A node that was not reached in the 4.5 seconds, because that many others were silent,
+is listed as `was not asked`: nothing is known of it.
+
+When the look at the nodes as a whole takes longer than a health check may take (30
+seconds unless the check bound of [Health](../operations/health.md) is set), the row
+says `could not be asked: no answer within 30 seconds` and the command goes on with
+the indexes. A name that is slow to look up can cause this. With `--json` the nodes
+are in `search_nodes`. When they could not be asked that key is absent and
+`search_nodes_error` says why.
 
 The address of a service with no engine named is refused, because the engine that is
 used then keeps a folder:
@@ -706,9 +792,13 @@ first table: it is not copied again, and its events are read on both engines and
 compared before it is called verified. An index
 that is on the new engine with other contents is left alone and reported, until
 `--force` deletes it there and copies it whole. That includes an index with the same
-number of events on every day and other events. The exit status is 1 when an index did
-not verify. [Move to another search engine](../operations/move-engines.md) has the
-whole procedure, what is checked and how to go back.
+number of events on every day and other events. An index of an engine in use that
+changed while it was copied (something still wrote to it, or deleted from it) is not
+verified either: the command names the days and how many events each held then and
+holds now. The exit status is 1 when an index did not verify.
+[Move to another search engine](../operations/move-engines.md) has the whole
+procedure, what is checked, what to do when the engine in use changed, and how to go
+back.
 
 > **Note** This output is from a run on one laptop, from the built-in engine in a
 > folder to a stand-in that answered for Quickwit at `http://search.example.com:7280`.
@@ -802,10 +892,14 @@ trailgrep engine repair --index main --without-record
 ```text
 INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              0                wrote its commit record again
+main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
-That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice.
+That can bring back events that were deleted. A segment of new events whose receipt is a
+reservation or the proof of a cancellation is left out. One with no receipt at all
+is kept in the index, because the lost record may have named it: the line under the
+table counts those, and `"assumed"` in the JSON form lists each with its events and
+bytes.
 
 The column `WITHOUT RECEIPT` counts segments of new events that are stored without a
 receipt. They are not part of the index: their writer was stopped before it was
@@ -827,6 +921,12 @@ INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              1                wrote its commit record again
 main: took in 1 segment of new events (6 events) that had no receipt
 ```
+
+The command also stops, changes nothing and ends with status 1 when what is stored
+can be read as two different indexes: two stored segments hold the same events and
+nothing says which of them counts, or a stored segment says that the commit record
+is not the newest the index had. The message names the segments and what you can
+choose. [The chunk engine](../operations/chunk-engine.md) shows both messages.
 
 The exit status is 1 when an index could not be repaired, and 2 without `--index`, for
 an index that does not exist, for an engine other than the built-in one, and with
@@ -895,7 +995,14 @@ of an index the job creates (default `lean`).
 A node that is stopped with Ctrl-C writes down how far it got and lets go of its
 parts. A node that is killed holds its parts until the lease runs out; then another
 node goes on after the last request that was written down. The exit status is 1 when a
-worker process failed or a file could not be read.
+worker process failed or a file could not be read. A file that could not be read
+because the store failed is read again by the next run, and by a node that watches
+after a wait; a file that is damaged is given up after three reads.
+
+With `--watch`, a worker process that cannot open the job because the bucket or the
+search engine does not answer says so on the standard error and asks again until it
+can; the node is not ready meanwhile. Without `--watch` such a worker ends, and the
+node ends with status 1.
 
 ## trailgrep node status
 
@@ -912,6 +1019,7 @@ files       6
 done        6
 in work     0
 failed      0
+to retry    0
 left        0
 events      6000
 read        2.1 MB
@@ -919,6 +1027,11 @@ parts       64
 parts held  0
 held by     nobody
 ```
+
+`failed` counts the files whose last read failed. `to retry` counts those of them
+that are read again: the store failed when they were read, which uses up none of the
+three attempts a damaged file gets. They are among `left` as well. A failed file that
+is not under `to retry` was given up.
 
 [Run on several machines](../operations/several-machines.md) says how the nodes, the
 server and the bucket fit together, and what happens when a node fails.

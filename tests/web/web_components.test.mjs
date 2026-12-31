@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { installDom, textOf, tick, fire, key, type, findByText, same } from "./fakedom.mjs";
 import { WEB } from "./helpers.mjs";
@@ -11,6 +12,16 @@ const { document, clipboard } = installDom();
 const C = await import(join(WEB, "components", "index.js"));
 const { h, focusable } = await import(join(WEB, "lib", "dom.js"));
 const { placePopover } = await import(join(WEB, "components", "popover.js"));
+
+test("the app mark matches the site and favicon geometry", async () => {
+  const { logoMark } = await import(join(WEB, "components", "icons.js"));
+  const mark = logoMark(32);
+  const favicon = readFileSync(join(WEB, "favicon.svg"), "utf8");
+  for (const part of ["wing", "body", "eye"]) {
+    const shape = mark.querySelector(".logo-" + part);
+    assert.ok(favicon.includes('d="' + shape.getAttribute("d") + '"'));
+  }
+});
 
 const overlays = () => document.getElementById("overlays");
 const toasts = () => document.getElementById("toasts");
@@ -36,20 +47,21 @@ test("a 10,000 row table draws a window of rows and keeps the scroll height hone
   await tick(5);
   const drawn = () => tbl.querySelectorAll("tr[data-index]");
   const heights = () => tbl.querySelectorAll("tr.table-spacer td").map((td) => parseInt(td.style.getPropertyValue("height"), 10));
-  assert.equal(drawn().length, 24, "a screenful plus overscan, not 10,000");
+  assert.equal(tbl.style.getPropertyValue("--table-row-h"), "48px");
+  assert.equal(drawn().length, 19, "a screenful plus overscan, not 10,000");
   assert.equal(drawn()[0].dataset.index, "0");
   assert.equal(tbl.querySelector("table").getAttribute("aria-rowcount"), "10001", "assistive technology is told the real size");
   assert.equal(drawn()[3].getAttribute("aria-rowindex"), "5");
-  assert.deepEqual(heights(), [(10000 - 24) * 32]);
+  assert.deepEqual(heights(), [(10000 - 19) * 48]);
 
-  tbl.scrollTop = 160032;
+  tbl.scrollTop = (5000 + 1) * 48;
   fire(tbl, "scroll");
   await tick(5);
-  assert.equal(drawn().length, 32);
+  assert.equal(drawn().length, 27);
   assert.equal(drawn()[0].dataset.index, "4992");
   assert.equal(textOf(drawn()[8]), "row 5000" + String(5000 % 97));
-  assert.deepEqual(heights(), [4992 * 32, (10000 - 5024) * 32]);
-  assert.equal(heights()[0] + heights()[1] + drawn().length * 32, 10000 * 32);
+  assert.deepEqual(heights(), [4992 * 48, (10000 - 5019) * 48]);
+  assert.equal(heights()[0] + heights()[1] + drawn().length * 48, 10000 * 48);
 
   tbl.scrollTop = 1e9;
   fire(tbl, "scroll");
@@ -246,6 +258,23 @@ test("a modal takes focus, traps Tab, closes on Escape and gives focus back", ()
   assert.equal(overlays().children.length, 1, "a press inside the dialog does not close it");
   fire(byBackdrop.parentNode, "pointerdown");
   assert.equal(overlays().children.length, 0);
+});
+
+test("closeOverlays closes what Escape would close, and leaves a dialog that is not dismissable", () => {
+  reset();
+  let closed = 0;
+  C.modal({ title: "Invite a user", body: h("p", null, "x"), onClose: () => (closed += 1) });
+  C.drawer({ title: "Event", body: h("p", null, "x"), onClose: () => (closed += 1) });
+  const sticky = C.modal({ title: "Working", body: h("p", null, "Wait."), dismissable: false });
+  C.closeOverlays();
+  assert.equal(closed, 2, "the modal and the drawer are closed, each once");
+  assert.equal(overlays().querySelectorAll('[role="dialog"]').length, 1, "the one that is not dismissable stays");
+  C.closeOverlays();
+  assert.equal(closed, 2, "what is closed is not closed again");
+  sticky.close();
+  assert.equal(overlays().children.length, 0);
+  C.closeOverlays();
+  assert.equal(overlays().children.length, 0, "with nothing open nothing happens");
 });
 
 test("a drawer opens beside the page, updates and closes", () => {
@@ -517,4 +546,19 @@ test("menus move with arrows, skip disabled items and close on choice or a press
   anchor.click();
   anchor.click();
   assert.equal(overlays().children.length, 0, "the button toggles");
+});
+
+test("narrow tables keep flexible headings readable and respect explicit row sizing", () => {
+  reset();
+  const grid = mount(C.table({
+    label: "Activity",
+    columns: [{ key: "name", label: "Account identifier" }, { key: "event", label: "Event" }, { key: "id", label: "ID", width: 64 }],
+    rows: [{ name: "example", event: "session.start", id: 23 }],
+    rowHeight: 56,
+  }));
+  const min = parseInt(grid.querySelector("table").style.getPropertyValue("min-width"), 10);
+  assert.ok(min >= 64 + 2 * 160);
+  assert.equal(grid.style.getPropertyValue("--table-row-h"), "56px");
+  assert.equal(grid.querySelectorAll("td.table-narrow").length, 1);
+  assert.equal(grid.querySelectorAll("th.table-narrow").length, 1);
 });

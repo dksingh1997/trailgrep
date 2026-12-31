@@ -90,30 +90,76 @@ the same inputs give the same detections, with the same ids.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import dataclasses
 import fnmatch
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from trailgrep.engine.contract import EngineError, exact_total
 from trailgrep.query import ast, run_stages
 
 from .aggregate import GroupBy, StatsPlan
-from .alerting import (MAX_SAMPLES, Detection, build_detection, epoch, group_key, group_records,
-                       iso, sample_order)
+from .alerting import (INDEXES_READ, INDEXES_RULE, MAX_SAMPLES, Detection, build_detection,
+                       epoch, group_key, group_records, inner_indexes, iso, named_indexes,
+                       sample_order)
 from .correlation import correlate
+from .delivery import raise_alert
 from .exceptions import ExceptionSet
 from .newvalue import SeenSet, history, narrowed
 from .packtables import table_refs, waiting_for
 from .plan import RulePlan, plan_rule
+from .rollup import join_indexes
 from .rules import Rule, format_span
 from .stream import StreamMatcher
 
 __all__ = ["Evaluator", "Outcome", "query_outcomes", "catch_up_slots", "MAX_RULE_EVENTS",
-           "SAMPLE_FETCH", "DEFAULT_CATCH_UP_WINDOWS", "STREAM_NOTE"]
+           "MAX_RULE_SCAN", "WHOLE_KEEP", "SAMPLE_FETCH", "DEFAULT_CATCH_UP_WINDOWS",
+           "STREAM_NOTE", "RULE_EVENTS_VARIABLE", "RULE_SCAN_VARIABLE", "WHOLE_KEEP_VARIABLE"]
 
-MAX_RULE_EVENTS = 10000     # events read for a scheduled rule without a transforming stage
+
+def _whole_number(variable: str, default: int, least: int, most: int) -> int:
+    """A whole number from the environment, read once when the program starts: the
+    default when the variable is not set or is no whole number, and never outside
+    `least` to `most`."""
+    text = os.environ.get(variable, "").strip()
+    try:
+        found = int(text) if text else default
+    except ValueError:
+        found = default
+    return max(least, min(found, most))
+
+
+#: Events one read of a scheduled rule's window returns, for a rule without a
+#: transforming stage: `TRAILGREP_DETECT_RULE_EVENTS`, from 1 to 100,000. A window that
+#: holds more is read on, this many at a time (`Evaluator._whole`).
+RULE_EVENTS_VARIABLE = "TRAILGREP_DETECT_RULE_EVENTS"
+DEFAULT_RULE_EVENTS = 10000
+MOST_RULE_EVENTS = 100000
+MAX_RULE_EVENTS = _whole_number(RULE_EVENTS_VARIABLE, DEFAULT_RULE_EVENTS, 1, MOST_RULE_EVENTS)
+#: The most hits one search of the evaluator reads, and the most matching events of one
+#: window that a rule reads: `TRAILGREP_DETECT_RULE_SCAN`, from 1 to 100,000,000. A
+#: window that holds exactly this many is read whole; one that holds more is cut short,
+#: and the rule says so.
+RULE_SCAN_VARIABLE = "TRAILGREP_DETECT_RULE_SCAN"
+DEFAULT_RULE_SCAN = 200000
+MOST_RULE_SCAN = 100000000
+MAX_RULE_SCAN = _whole_number(RULE_SCAN_VARIABLE, DEFAULT_RULE_SCAN, 1, MOST_RULE_SCAN)
 SAMPLE_FETCH = 1000         # events read to find samples for a rule that returns a table
+#: While a window is read past its first read, a group's newest events are sorted out of
+#: what was kept of it whenever that many are held: `TRAILGREP_DETECT_WHOLE_KEEP`, from
+#: one more than an alert's sample events to 65,536. A larger number sorts less often
+#: and holds more events of every group in memory meanwhile.
+WHOLE_KEEP_VARIABLE = "TRAILGREP_DETECT_WHOLE_KEEP"
+DEFAULT_WHOLE_KEEP = 64
+MOST_WHOLE_KEEP = 65536
+WHOLE_KEEP = _whole_number(WHOLE_KEEP_VARIABLE, DEFAULT_WHOLE_KEEP, MAX_SAMPLES + 1,
+                           MOST_WHOLE_KEEP)
+#: Events asked for past the scan limit, to tell a window that ends at the limit from
+#: one that goes on (`Evaluator._beyond`). The event is looked at, never evaluated.
+LOOK_AHEAD = 1
 NEW_VALUE_SAMPLED = 20      # alerts of one evaluation of a first-seen rule that get samples
 MAX_FIRED_CACHE = 100000
 #: Most evaluations one rule runs to catch up: a day of five-minute windows.
@@ -169,27 +215,35 @@ class Outcome(object):
 
     def __init__(self, key: Tuple[str, ...], records: List[Dict[str, Any]],
                  samples: List[Dict[str, Any]], is_table: bool, count: Optional[int] = None,
-                 indexes: Sequence[str] = ()):
+                 indexes: Optional[Sequence[str]] = None):
         self.key = key
         self.records = records
         self.samples = samples
         self.is_table = is_table
         self.count = count
-        self.indexes = tuple(indexes)   # the indexes the query read, when the result says
+        #: Every index the events of this group came from, as what was read says it: the
+        #: indexes a search went over, the index of every event that was counted. None
+        #: (or empty) when what was read does not say it. It is never made from the
+        #: samples: they are five events of the group at most. Whatever makes an
+        #: outcome and leaves this out gets a detection that names every index of its
+        #: rule (`Evaluator._emit`).
+        self.indexes: Optional[Tuple[str, ...]] = None if indexes is None else tuple(indexes)
 
 
-def _origins(detections: Sequence[Dict[str, Any]]) -> Tuple[str, ...]:
+def _origins(detections: Sequence[Dict[str, Any]]) -> Optional[Tuple[str, ...]]:
     """The indexes a correlation alert comes from: those of every detection it is made
-    of. Empty when one of them does not say where its events came from: the alert is
-    then of unknown origin too, and is not shown to a reader whose data scope is
-    limited (`trailgrep.server.visibility`). A part of unknown origin must never be passed
-    off as coming from the indexes of the other parts."""
+    of. None when one of them does not say where its events came from, or was recorded
+    before detections said how their indexes were found (`indexes_from`): what such a
+    one names may be the indexes of its samples alone. The alert then names every index
+    its member rules name (`Evaluator._named`). A part of unknown origin must never be
+    passed off as coming from the indexes of the other parts."""
     seen: set = set()
     for detection in detections:
         origin = detection.get("provenance")
         found = origin.get("indexes") if isinstance(origin, dict) else None
-        if not isinstance(found, (list, tuple)) or not found:
-            return ()
+        if not isinstance(found, (list, tuple)) or not found \
+                or origin.get("indexes_from") not in (INDEXES_READ, INDEXES_RULE):
+            return None
         seen.update(str(name) for name in found)
     return tuple(sorted(seen))
 
@@ -203,6 +257,18 @@ def _leading_wheres(stages: Sequence[Any]) -> Tuple[Any, ...]:
     return tuple(out)
 
 
+def _counted(meta: Dict[str, Any], read: int) -> Optional[int]:
+    """How many events match the query of a first read, when the engine counted them:
+    `meta["matched"]` of a result that is exact and was not cut short. None when it did
+    not: a count that is no larger than what the read returned, in a result that says
+    "more", is the number of events returned and not a count of the matches."""
+    matched = meta.get("matched")
+    if not meta.get("exact") or meta.get("partial") or isinstance(matched, bool) \
+            or not isinstance(matched, int) or matched <= read:
+        return None
+    return matched
+
+
 def _first_stats(stages: Sequence[Any]) -> Optional[Any]:
     for stage in stages:
         if isinstance(stage, ast.Where):
@@ -211,15 +277,36 @@ def _first_stats(stages: Sequence[Any]) -> Optional[Any]:
     return None
 
 
+def groups_alone(stages: Sequence[Any]) -> bool:
+    """True where a group of a query's result is made from its own events and from
+    nothing else: filters, at most one `stats`, filters. Any other stage may change a
+    field the groups are told apart by, or make a row from the rows of other groups."""
+    counted = 0
+    for stage in stages:
+        if isinstance(stage, ast.Stats):
+            counted += 1
+        elif not isinstance(stage, ast.Where):
+            return False
+    return counted <= 1
+
+
 def query_outcomes(rule: Rule, records: List[Dict[str, Any]], is_table: bool,
                    exceptions: ExceptionSet, moment: float,
-                   sample_events: Callable[[], List[Dict[str, Any]]]) -> List[Outcome]:
+                   sample_events: Callable[[], List[Dict[str, Any]]],
+                   origin: Optional[Callable[[List[Dict[str, Any]]], Any]] = None
+                   ) -> List[Outcome]:
     """Group the result of a rule's query into outcomes, one per alert.
 
     records: the rows, or the events (any order; they are put newest first).
     sample_events: called at most once, only for a table result that fired, to get the
         events the samples are picked from (newest matching events of the window).
+    origin: for a caller whose `sample_events` are every event of the window: given
+        every event a group was made from, the indexes they came from. It is asked
+        only where those events are known exactly (`groups_alone`); any other outcome
+        is left without indexes, for the caller to name every index of the window.
     """
+    exact = origin is not None and rule.parsed is not None \
+        and groups_alone(rule.parsed.stages)
     if is_table:
         records = [row for row in records
                    if exceptions.row_excluded(rule.id, row, moment) is None]
@@ -229,22 +316,26 @@ def query_outcomes(rule: Rule, records: List[Dict[str, Any]], is_table: bool,
     if not groups:
         return []
     if not is_table:
-        return [Outcome(key, found, found[:MAX_SAMPLES], False)
+        return [Outcome(key, found, found[:MAX_SAMPLES], False,
+                        indexes=origin(found) if exact else None)   # type: ignore[misc]
                 for key, found in sorted(groups, key=lambda item: item[0])]
     events = sorted(sample_events() or [], key=sample_order)
     stats = _first_stats(rule.parsed.stages) if rule.parsed is not None else None
     by = GroupBy(stats.by) if stats is not None else None
     out = []
     for key, rows in sorted(groups, key=lambda item: item[0]):
+        indexes = None
         if by is not None and all(by.in_row(row) for row in rows):
             wanted = set(by.row_key(row) for row in rows)
             samples = [event for event in events
                        if any(found in wanted for found, _ in by.keys(event))]
+            if exact:
+                indexes = origin(samples)                           # type: ignore[misc]
         elif rule.group_by:
             samples = [event for event in events if group_key(event, rule.group_by) == key]
         else:
             samples = events
-        out.append(Outcome(key, rows, samples[:MAX_SAMPLES], True))
+        out.append(Outcome(key, rows, samples[:MAX_SAMPLES], True, indexes=indexes))
     return out
 
 
@@ -296,6 +387,7 @@ class Evaluator(object):
         max_scan=..., lookups=..., now=...)` returning a `Result`. The service passes
         `systemquery.system_runner(app)`, which leaves out the events of pending
         deletions. Without one the engine is asked directly.
+    system_admission: shared scheduler limits for the raw stream completeness checks.
     builtin_indexes: names of indexes that a rule reads only when it names them and
         that are not written through the stream matcher (the server's own indexes).
         They are left out when what the matcher was fed is compared with the engine.
@@ -306,17 +398,18 @@ class Evaluator(object):
                  deliverer: Any = None, lookups: Any = None, mode: Optional[str] = None,
                  lag: float = 0.0, on_detection: Optional[Callable[[Detection], Any]] = None,
                  catch_up: int = 5, max_events: int = MAX_RULE_EVENTS,
-                 max_scan: int = 200000, catch_up_seconds: float = 0.0,
+                 max_scan: int = MAX_RULE_SCAN, catch_up_seconds: float = 0.0,
                  catch_up_windows: int = DEFAULT_CATCH_UP_WINDOWS,
                  catch_up_budget: Optional[float] = None, state: Any = None,
                  mutes: Any = None, clock: Optional[Callable[[], float]] = None,
                  run_query: Optional[Callable[..., Any]] = None,
-                 builtin_indexes: Iterable[str] = ()) -> None:
+                 builtin_indexes: Iterable[str] = (), system_admission: Any = None) -> None:
         if mode not in (None, "scheduled"):
             raise ValueError("mode must be None or 'scheduled'")
         self.store = store
         self.engine = engine
         self.run_query = run_query
+        self.system_admission = system_admission
         self.deliverer = deliverer
         self.lookups = lookups
         self.mode = mode
@@ -342,6 +435,9 @@ class Evaluator(object):
         self._stats: Dict[str, StatsPlan] = {}
         self._state: Dict[str, _RuleState] = {}
         self._fired: Dict[Tuple[str, str, str], List[float]] = {}
+        #: Ids of detections whose record is known to count its whole window: they are
+        #: not looked at again when their window is evaluated again (`_recount`).
+        self._counted: set = set()
         #: rule id -> {"error", "time"} for rules whose last evaluation failed.
         self.errors: Dict[str, Dict[str, Any]] = {}
         #: rule id -> {"time", "slot", "mode", "detections"} of the last evaluation.
@@ -375,6 +471,9 @@ class Evaluator(object):
         self._fed_whole: Optional[int] = None   # ... of the last one over the whole span
         self._names: Optional[List[str]] = None     # the indexes the engine had then
         self._grown: Dict[str, List[int]] = {}  # minutes found by this tick's comparison
+        #: `(the names of the engine's indexes,)` as this tick was told them, for a
+        #: detection that names every index of its rule (`_named`); None: not asked yet.
+        self._listed: Optional[Tuple[Optional[List[str]]]] = None
         if state is not None:
             try:
                 self._restored = dict(state.last_slots())
@@ -463,6 +562,7 @@ class Evaluator(object):
         detections recorded by this call, suppressed ones included."""
         now = float(now)
         self._grown = {}
+        self._listed = None
         if self.matcher is not None:
             if not self.stream_ready:
                 self.take_up_stream(now)        # before anything is evaluated
@@ -632,25 +732,38 @@ class Evaluator(object):
         body = {"size": 0, "track_total_hits": True, "query": {"match_all": {}},
                 "aggs": {"minutes": {"date_histogram": {"field": "_time",
                                                         "fixed_interval": "1m"}}}}
+        slot = self.system_admission.slot if self.system_admission else contextlib.nullcontext
         try:
             self.fed_checks += 1
-            self._names = [name for name in sorted(self.engine.list_indexes())
-                           if name not in self.builtin_indexes]
+            with slot():
+                self._names = [name for name in sorted(self.engine.list_indexes())
+                               if name not in self.builtin_indexes]
             wanted: Set[str] = set()
             for rule in rules:
                 wanted.update(self._rule_indexes(rule))
             for name in sorted(wanted):
                 self.fed_checks += 1
-                found = self.engine.search([name], body, first * 60, last * 60)
+                with slot():
+                    found = self.engine.search([name], body, first * 60, last * 60)
+                    total = exact_total(found)
                 buckets = ((found.get("aggregations") or {}).get("minutes") or {}) \
-                    .get("buckets") or []
+                    .get("buckets")
+                if not isinstance(buckets, list):
+                    raise EngineError("the engine did not return the stream histogram")
                 fed = self.matcher.fed(name, first, last)
                 more: Dict[int, int] = {}
+                measured = 0
                 for bucket in buckets:
-                    held = int(bucket.get("doc_count") or 0)
+                    held = bucket.get("doc_count")
+                    if isinstance(held, bool) or not isinstance(held, int) or held < 0:
+                        raise EngineError("the engine returned an invalid stream bucket count")
                     at = int(bucket["key"]) // 60000
-                    if first <= at < last and held > fed.get(at, 0):
-                        more[at] = held - fed.get(at, 0)
+                    if first <= at < last:
+                        measured += held
+                        if held > fed.get(at, 0):
+                            more[at] = held - fed.get(at, 0)
+                if measured != total:
+                    raise EngineError("the stream histogram does not cover every matching event")
                 grown = self.matcher.mark_unfed(name, first, last, more)
                 if grown:
                     self._grown[name] = grown
@@ -910,6 +1023,8 @@ class Evaluator(object):
         there. What was found is recorded either way."""
         plan = self.plans[rule.id]
         self._unread = None
+        if rule.is_new_value:
+            self.seen.settle(rule)      # what the window before this one found new stays
         try:
             if rule.is_correlation:
                 mode, outcomes = "correlation", self._correlation(rule, slot)
@@ -923,16 +1038,24 @@ class Evaluator(object):
         except Exception as err:  # noqa: BLE001 - one failing rule must not stop the others
             self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                     "time": iso(now)}
+            if rule.is_new_value:
+                # Nothing of this window was recorded: what it found new is new again
+                # when the window is evaluated again.
+                self.seen.take_back(rule)
             return []
         unread = self._unread
+        part = self._in_part()
         self.errors.pop(rule.id, None)
         out = []
         for outcome in outcomes:
             try:
-                detection = self._emit(rule, outcome, slot, now, mode, caught)
+                detection = self._emit(rule, outcome, slot, now, mode, caught, part)
             except Exception as err:  # noqa: BLE001 - a store that refuses one record
                 self.errors[rule.id] = {"error": "%s: %s" % (type(err).__name__, err),
                                         "time": iso(now)}
+                if rule.is_new_value:
+                    # A value counts as seen once its detection is recorded, not before.
+                    self.seen.take_back(rule, outcome.key)
                 continue
             if detection is not None:
                 out.append(detection)
@@ -942,6 +1065,11 @@ class Evaluator(object):
         self.last_run[rule.id] = {"time": iso(now), "slot": iso(slot), "mode": mode,
                                   "detections": len(out)}
         return out
+
+    def _in_part(self) -> bool:
+        """Whether the window that was just read was not read whole (`_unread`). What it
+        raises says so: the count of such a detection is the count of a part."""
+        return self._unread is not None
 
     # -- first-seen rules ----------------------------------------------------------
 
@@ -991,7 +1119,8 @@ class Evaluator(object):
                 if rule.group_by and self.exceptions.row_excluded(
                         rule.id, dict(zip(rule.group_by, key)), slot) is not None:
                     continue
-                out.append(Outcome(key, group.samples[:1], group.samples, False, group.n))
+                out.append(Outcome(key, group.samples[:1], group.samples, False, group.n,
+                                   indexes=group.indexes))
             return out
         stats = self._stats.get(rule.id)
         if stats is None:
@@ -1008,25 +1137,33 @@ class Evaluator(object):
         out = []
         for key, found in sorted(group_records(rows, rule.group_by), key=lambda item: item[0]):
             samples: List[Dict[str, Any]] = []
+            # The index of every event the rows were counted from, as the buckets kept
+            # it. Not known for a row that no bucket stands for (a count of nothing)
+            # and for a bucket that does not say it.
+            read: Optional[Tuple[str, ...]] = ()
             for row in found:
                 group = merged.get(stats.row_key(row))
                 if group is not None:
                     samples.extend(group.samples)
+                read = join_indexes(read, group.indexes or None if group is not None else None)
             samples.sort(key=sample_order)
-            out.append(Outcome(key, found, samples[:MAX_SAMPLES], True))
+            out.append(Outcome(key, found, samples[:MAX_SAMPLES], True, indexes=read))
         return out
 
-    def _execute(self, query: Any, start: int, end: int, limit: int) -> Any:
+    def _execute(self, query: Any, start: int, end: int, limit: int,
+                 after: Any = None) -> Any:
         """Every search the evaluator makes: a scheduled run, the history of a
-        first-seen rule, the sample events of a detection."""
+        first-seen rule, the sample events of a detection. `after` is the `cursor` of
+        an earlier result of the same search: the events that follow it are read."""
         if self.engine is None:
             raise RuntimeError("a scheduled rule needs a search engine")
+        on = {} if after is None else {"after": after}
         if self.run_query is not None:
             return self.run_query(query, self.engine, start, end, limit,
-                                  max_scan=self.max_scan, lookups=self.lookups, now=end)
+                                  max_scan=self.max_scan, lookups=self.lookups, now=end, **on)
         from trailgrep.query import execute
         return execute(query, self.engine, start, end, limit=limit, max_scan=self.max_scan,
-                       lookups=self.lookups, now=end)
+                       lookups=self.lookups, now=end, **on)
 
     def _cut_short(self, rule: Rule, result: Any) -> Optional[str]:
         """Why the result of a rule's own query does not stand for its whole window, or
@@ -1035,12 +1172,126 @@ class Evaluator(object):
         "nothing" only among the events it read. Such a window is not evaluated: what
         it did find is raised, the rule gets an error and the window is tried again."""
         meta = getattr(result, "meta", None)
-        if not isinstance(meta, dict) or not meta.get("partial"):
+        if not isinstance(meta, dict) or not (meta.get("partial") or meta.get("unacknowledged")):
             return None
         notes = " ".join(str(note) for note in meta.get("notes") or () if note)
         return ("the search for this window stopped before it had read every matching "
                 "event, so the window is not evaluated and is tried again%s"
                 % (": " + notes if notes else "."))
+
+    def _whole(self, rule: Rule, query: Any, start: int, slot: int,
+               result: Any) -> Optional[List[Outcome]]:
+        """The outcomes of a rule whose query returns events, when its window holds more
+        matching events than one read returns (`meta["more"]`). None when the first
+        read is the whole window, or a table, or was cut short and said so already.
+
+        The events past the first read are as much the window as the ones in it. A
+        group whose events all lie there would never be raised, and the window would
+        still count as evaluated. So the read goes on from where it stopped
+        (`Result.cursor`) until no hit is left. Of every group only the count and the
+        newest events are kept: the memory is that of the groups, not of the window.
+
+        Where the read cannot go on, `_unread` says why: the search gives no place to
+        read on from (a query with stages, an engine without a tie-breaker, a search put
+        together from several), a later read fails or is cut short, or more than
+        `max_scan` events match. What was found is raised, the rule gets an error and
+        the window is tried again, as for a search that the scan limit stopped.
+
+        `max_scan` is the most events of one window that are read and evaluated, to the
+        event: the last read asks for what is left of it, whatever the size of a read.
+        A window that holds exactly that many is whole. Whether one goes on past the
+        limit is not taken from "the last read was full" (`_beyond`).
+        """
+        meta = getattr(result, "meta", None)
+        if result.is_table or self._unread is not None \
+                or not isinstance(meta, dict) or not meta.get("more"):
+            return None
+        groups: Dict[Tuple[str, ...], List[Any]] = {}
+
+        def fold(events: List[Dict[str, Any]]) -> None:
+            for event in events:
+                key = group_key(event, rule.group_by) if rule.group_by else ()
+                entry = groups.get(key)
+                if entry is None:
+                    entry = groups[key] = [0, []]
+                entry[0] += 1
+                entry[1].append(event)
+                if len(entry[1]) >= WHOLE_KEEP:
+                    entry[1].sort(key=sample_order)
+                    del entry[1][MAX_SAMPLES:]
+
+        events = result.records()
+        fold(events)
+        read, why = len(events), None
+        counted = _counted(meta, read)      # only a first read has the engine's count
+        while meta.get("more"):
+            cursor = getattr(result, "cursor", None)
+            if cursor is None:
+                why = "the search gives no place to read on from"
+            elif read >= self.max_scan:
+                # The limit is read. A read that returned all it was asked for says
+                # "more" when it cannot tell, so its word does not decide this.
+                why = self._beyond(rule, query, start, slot, cursor, counted)
+                if why is None:
+                    break                   # the window ends at the limit: it is whole
+            else:
+                # What is left of the limit, when that is less than one read: a limit
+                # that the size of a read does not divide is not passed either.
+                ask = max(1, min(self.max_events, self.max_scan - read))
+                try:
+                    result = self._execute(query, start, slot, ask, after=cursor)
+                except Exception as err:  # noqa: BLE001 - said on the rule, tried again
+                    why = "reading on failed with %s: %s" % (type(err).__name__, err)
+                else:
+                    meta = result.meta if isinstance(getattr(result, "meta", None), dict) else {}
+                    events = [] if result.is_table else result.records()
+                    if self._cut_short(rule, result) is not None:
+                        why = "a later read stopped before it had read every matching event"
+                    elif not events and meta.get("more"):
+                        why = "a later read returned nothing and said that more match"
+                    fold(events)
+                    read += len(events)
+            if why is not None:
+                self._unread = (
+                    "the window holds more matching events than one read returns (%d) and "
+                    "the rest could not be read: %s. The window is not evaluated as a whole "
+                    "and is tried again." % (self.max_events, why))
+                break
+        out = []
+        for key in sorted(groups):
+            count, kept = groups[key]
+            kept.sort(key=sample_order)
+            out.append(Outcome(key, kept[:MAX_SAMPLES], kept[:MAX_SAMPLES], False, count))
+        return out
+
+    def _beyond(self, rule: Rule, query: Any, start: int, slot: int, cursor: Any,
+                counted: Optional[int]) -> Optional[str]:
+        """Whether a window goes on past the `max_scan` events that were read of it: why
+        it is not whole, or None when it ends there.
+
+        A read that returned all it was asked for says "more" whenever it cannot tell,
+        and a later read never can: only the first one has the engine's count. Taking
+        its word left a window of exactly `max_scan` events open, with an error, at
+        every evaluation time, and the windows after it waiting behind it. So: when the
+        first read counted more matching events than the limit (`counted`), that is the
+        answer and nothing more is read. Else `LOOK_AHEAD` event is asked for from where
+        the read stopped. One that comes back shows that the window goes on; it is not
+        evaluated."""
+        over = "more than %d events match" % (self.max_scan,)
+        if counted is not None and counted > self.max_scan:
+            return over
+        try:
+            ahead = self._execute(query, start, slot, LOOK_AHEAD, after=cursor)
+        except Exception as err:  # noqa: BLE001 - said on the rule, tried again
+            return "reading on failed with %s: %s" % (type(err).__name__, err)
+        meta = ahead.meta if isinstance(getattr(ahead, "meta", None), dict) else {}
+        if self._cut_short(rule, ahead) is not None:
+            return "a later read stopped before it had read every matching event"
+        if ahead.is_table or ahead.records():
+            return over
+        if meta.get("more"):
+            return "a later read returned nothing and said that more match"
+        return None
 
     def _scheduled(self, rule: Rule, slot: int) -> List[Outcome]:
         start = slot - rule.window
@@ -1050,7 +1301,7 @@ class Evaluator(object):
             query = dataclasses.replace(query, filter=node)
         result = self._execute(query, start, slot, self.max_events)
         self._unread = self._cut_short(rule, result)
-        read = result.meta.get("indexes") if isinstance(result.meta, dict) else None
+        read = self._went_over(rule, result)
         if rule.is_new_value:
             # Judged first: the events are read only for a combination that is new.
             rows = [row for row in result.records()
@@ -1063,19 +1314,80 @@ class Evaluator(object):
                                             MAX_SAMPLES).records()
                 out.append(Outcome(tuple(group_key(row, rule.group_by)), [row],
                                    sorted(samples, key=sample_order)[:MAX_SAMPLES], True,
-                                   indexes=read if isinstance(read, (list, tuple)) else ()))
+                                   indexes=read))
             return sorted(out, key=lambda outcome: outcome.key)
 
         def sample_events() -> List[Dict[str, Any]]:
             events_query = dataclasses.replace(query, stages=_leading_wheres(query.stages))
             return self._execute(events_query, start, slot, SAMPLE_FETCH).records()
 
-        outcomes = query_outcomes(rule, result.records(), result.is_table, self.exceptions,
-                                  slot, sample_events)
-        if isinstance(read, (list, tuple)):
-            for outcome in outcomes:
-                outcome.indexes = tuple(str(name) for name in read)
+        outcomes = self._whole(rule, query, start, slot, result)
+        if outcomes is None:
+            outcomes = query_outcomes(rule, result.records(), result.is_table,
+                                      self.exceptions, slot, sample_events)
+        for outcome in outcomes:
+            outcome.indexes = read
         return outcomes
+
+    def _went_over(self, rule: Rule, result: Any) -> Optional[Tuple[str, ...]]:
+        """Every index the search of a rule read: the ones its result names
+        (`meta["indexes"]`, those of the query itself) and the ones the queries inside
+        the rule's query name (a subquery, a `let`), which no result lists. None when
+        the result does not say which indexes it went over."""
+        meta = getattr(result, "meta", None)
+        read = meta.get("indexes") if isinstance(meta, dict) else None
+        if not isinstance(read, (list, tuple)) or not read:
+            return None
+        names = [str(name) for name in read]
+        inner = inner_indexes(rule)
+        if inner:
+            names.extend(name for name in self._resolved(inner) if name not in names)
+        return tuple(names)
+
+    # -- the indexes a rule names --------------------------------------------------
+
+    def _index_names(self) -> Optional[List[str]]:
+        """The names of the engine's indexes, asked once for a tick. None when there is
+        no engine or it cannot be asked."""
+        if self._listed is None:
+            names: Optional[List[str]] = None
+            if self.engine is not None:
+                slot = self.system_admission.slot if self.system_admission \
+                    else contextlib.nullcontext
+                try:
+                    with slot():
+                        names = sorted(str(name) for name in self.engine.list_indexes())
+                except Exception:  # noqa: BLE001 - then the patterns stand as written
+                    names = None
+            self._listed = (names,)
+        return self._listed[0]
+
+    def _resolved(self, patterns: Sequence[str]) -> List[str]:
+        """The indexes that `patterns` stand for at this moment: a name as it is, the
+        engine's indexes that a pattern with `*` matches, every ordinary index for `*`
+        alone (a built-in index is read only by a rule that names it). A pattern that
+        matches no index, and every pattern when the engine cannot be asked, stays as it
+        is written: a reader is then held to all that the pattern covers."""
+        names = self._index_names()
+        out: List[str] = []
+        for pattern in patterns:
+            found = [pattern]
+            if names is not None and "*" in pattern:
+                if pattern.strip("*"):
+                    matched = [name for name in names if fnmatch.fnmatchcase(name, pattern)]
+                else:
+                    matched = [name for name in names if name not in self.builtin_indexes]
+                found = matched or found
+            for name in found:
+                if name not in out:
+                    out.append(name)
+        return out
+
+    def _named(self, rule: Rule) -> List[str]:
+        """Every index `rule` names, for a detection whose read did not say where its
+        events came from (`alerting.named_indexes`, resolved): a correlation rule names
+        what its member rules name. Never fewer than the rule can read."""
+        return self._resolved(named_indexes(rule, self.rules))
 
     def _correlation(self, rule: Rule, slot: int) -> List[Outcome]:
         within = rule.within or rule.window
@@ -1094,6 +1406,8 @@ class Evaluator(object):
                         "severity": member.get("severity"), "title": member.get("title"),
                         "group": member.get("group")} for member in match.detections]
             samples.sort(key=sample_order)
+            # The indexes of every member detection it is made of, as each of them says
+            # it; when one does not, what the member rules name (`_emit`).
             out.append(Outcome((match.entity,), [row], samples, True, len(match.detections),
                                indexes=_origins(match.detections)))
         return out
@@ -1110,14 +1424,44 @@ class Evaluator(object):
                 self.store.fired_times(rule.id, key, status=rule.status))
         return found
 
+    def _recount(self, detection: Detection) -> None:
+        """`detection` is recorded already: its window was evaluated before and this
+        group fired then. When that evaluation read a part of the window only, the
+        record holds the count of the part and says so (`partial`), and so does its
+        alert. This evaluation writes what it counted: the whole window, and the mark
+        goes; or a larger part, and it stays. A record that was made from a whole window
+        stands as it is, and is not read a second time."""
+        identity = detection["detection_id"]
+        if identity in self._counted:
+            return
+        recount = getattr(self.store, "recount_detection", None)
+        if callable(recount):
+            recount(detection)
+        if not detection.get("partial"):
+            self._whole_now(identity)
+
+    def _whole_now(self, identity: str) -> None:
+        if len(self._counted) >= MAX_FIRED_CACHE:
+            self._counted.clear()
+        self._counted.add(identity)
+
     def _emit(self, rule: Rule, outcome: Outcome, slot: int, now: float,
-              mode: str, caught: bool = False) -> Optional[Detection]:
+              mode: str, caught: bool = False, part: bool = False) -> Optional[Detection]:
         window = (rule.within or rule.window) if rule.is_correlation else rule.window
+        # Where the events came from is written here, once, for every way an outcome is
+        # made: what the read said (`outcome.indexes`), and every index the rule names
+        # when it said nothing. A detection never names the indexes of its samples alone.
+        named = None if outcome.indexes else self._named(rule)
         detection = build_detection(rule, outcome.key, outcome.records, outcome.samples, slot,
                                     now, mode, outcome.is_table, outcome.count, window,
-                                    indexes=outcome.indexes)
+                                    indexes=outcome.indexes, named=named)
         if caught:
             detection["catch_up"] = True      # raised late, for a window that was missed
+        if part:
+            # Made from the part of its window that could be read. The record, the alert
+            # and what the destinations get say so; the evaluation that reads the window
+            # whole writes its count (`_recount`).
+            detection["partial"] = True
         fired = self._fired_times(rule, detection["dedup_key"])
         detection["suppressed"] = any(moment != slot and abs(slot - moment) < rule.dedup
                                       for moment in fired)
@@ -1142,15 +1486,21 @@ class Evaluator(object):
             # The detection and its alert are recorded together or not at all. A
             # detection that was stored without its alert would pass for "this group
             # fired then" when the window is evaluated again, and the alert would
-            # never be opened.
-            alert = self.store.add_alerted(detection)
-            if alert is None:
+            # never be opened. The delivery is queued with them (`raise_alert`): a
+            # process that is killed here leaves no alert that is never sent.
+            if raise_alert(self.deliverer, self.store.add_alerted, detection,
+                           rule.to_dict) is None:
+                self._recount(detection)
                 return None
         else:
             if not self.store.add_detection(detection):
-                return None     # this window was evaluated before and this group fired then
+                # This window was evaluated before and this group fired then.
+                self._recount(detection)
+                return None
             if alerting:
                 alert = self.store.open_alert(detection)
+        if not part:
+            self._whole_now(detection["detection_id"])
         if not detection["suppressed"]:
             bisect.insort(fired, float(slot))
         if alert is not None:

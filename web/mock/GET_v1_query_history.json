@@ -8,6 +8,8 @@
    "ran_at": "2026-12-24T12:00:15Z",
    "runs": 1,
    "matched": null,
+   "more": null,
+   "at_least": null,
    "total_ms": null,
    "source": "app",
    "how": "job"
@@ -20,6 +22,8 @@
    "ran_at": "2026-12-24T12:00:14Z",
    "runs": 3,
    "matched": null,
+   "more": null,
+   "at_least": null,
    "total_ms": null,
    "source": "app",
    "how": "job"
@@ -32,6 +36,8 @@
    "ran_at": "2026-12-24T12:00:06Z",
    "runs": 1,
    "matched": 41,
+   "more": false,
+   "at_least": null,
    "total_ms": 0,
    "source": "app",
    "how": "query"

@@ -22,7 +22,8 @@ import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .contract import (CAPS_CACHE_SECONDS, INDEX_PREFIX, EngineError, IndexCaps, batches,
-                       caps_for, caps_from, engine_index_id, field_kinds, with_time_range)
+                       caps_for, caps_from, engine_index_id, exact_total, field_kinds,
+                       with_time_range)
 
 __all__ = ["QuickwitEngine", "index_config", "caps_of_config", "retention_days_of"]
 
@@ -61,26 +62,6 @@ def _unreadable(what: str, found: Any) -> EngineError:
     if len(text) > 300:
         text = text[:300] + "..."
     return EngineError("%s; the engine answered %s" % (what, text), body=found)
-
-
-def _exact_total(found: Any) -> int:
-    """How many events a search answer says match, when it says so exactly: it holds
-    the total as a whole number, the total is not a lower bound, and no part of the
-    index was left out of it. Anything else raises EngineError. An answer without a
-    total is not a total of zero."""
-    hits = found.get("hits") if isinstance(found, dict) else None
-    total = hits.get("total") if isinstance(hits, dict) else None
-    relation = "eq"
-    if isinstance(total, dict):
-        total, relation = total.get("value"), total.get("relation", "eq")
-    if not _whole(total) or relation != "eq":
-        raise _unreadable("the engine did not say exactly how many events match", found)
-    # How an answer of this form says that a part of the index is not in it.
-    shards = found.get("_shards")
-    if found.get("timed_out") is True or (isinstance(shards, dict) and shards.get("failed")):
-        raise _unreadable("the engine counted the matching events in a part of the index "
-                          "only", found)
-    return total
 
 
 def _settled(error: BaseException, totals: Dict[str, int]) -> None:
@@ -543,7 +524,10 @@ class QuickwitEngine(object):
             asked = {"bool": {"filter": [within, asked]}}
         found = self.search([name], {"size": 0, "track_total_hits": True, "query": asked},
                             start, end)
-        return _exact_total(found)
+        try:
+            return exact_total(found)
+        except EngineError as err:
+            raise _unreadable(str(err), found) from err
 
     def commit_timeout(self, name: str) -> float:
         """Seconds the engine may hold an accepted event before it is searchable: the

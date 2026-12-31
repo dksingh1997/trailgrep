@@ -64,7 +64,9 @@ def test_when_the_owner_is_gone_or_lost_access_the_run_fails_with_that_reason(wh
     assert service.tick() == []                       # recorded once, not every minute
     assert service.state(service.get(record.id))["last_status"] == "failed"
     assert app.audit_log[-1]["outcome"] == "failure"
-    assert app.audit_log[-1]["detail"]["error"] == ran[0]["error"]
+    # The audit log is told what failed as one word. The sentence stays on the run.
+    detail = app.audit_log[-1]["detail"]
+    assert detail["code"] == "owner_cannot_run" and "error" not in detail
     with pytest.raises(NotFoundError):
         service.download(record.id, ran[0]["id"])
 

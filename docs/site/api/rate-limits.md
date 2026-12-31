@@ -52,7 +52,7 @@ The limit of 3 was set for the example; the default is 1,200.
   that you are held to the rate. With 1,200 a minute, one more request is allowed every
   50 milliseconds.
 - Two API keys have two allowances, also when they belong to one user.
-- `GET /healthz` is never counted.
+- `GET /healthz` and `GET /readyz` are never counted.
 - The operator can change each rate or turn a class off with the setting `rate_limit`.
   Read the headers; do not build the defaults into a client.
 
@@ -78,7 +78,9 @@ number is in the body as `error.retry_after`.
 | Limit | Value | When it is reached |
 |---|---|---|
 | Failed password sign-ins in a row, for each account | 5, then locked for 900 seconds. Both can be changed in the auth settings | 429 `account_locked` with `Retry-After` |
-| Query jobs queued or running, for each caller | 10 | 429 `too_many_jobs`. Wait for one to finish or cancel one |
+| Query jobs queued or running, for each caller | `query_jobs_max_per_owner`, 10 | 429 `too_many_jobs`. Wait for one to finish or cancel one |
+| Query jobs queued or running, for all callers | `query_jobs_max_active`, 100 | 429 `job_queue_full`. Send the job again later |
+| Memory for the rows that query jobs keep | `query_jobs_max_result_bytes`, 512 MiB | Finished results are dropped: first those of the caller that holds the most, and of that caller the one read longest ago. Such a job shows `failed` with `result_dropped` |
 | Runs of one response playbook in an hour | The playbook's own `max_runs_per_hour` | 429 `rate_limited` |
 | Request body | `max_body_bytes`, 32 MiB by default. Some routes have their own limit | 413 `body_too_large` |
 | Idle time while a request is read or an answer is written | `request_timeout`, 30 seconds by default | The connection is closed |

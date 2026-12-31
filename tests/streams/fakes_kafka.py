@@ -249,6 +249,10 @@ class FakeCluster(object):
         last = base + max(0, len(values) - 1) * step
         log["log"].append((base, last, batch))
         log["next"] = last + 1
+        # When each record was written, for a ListOffsets request that asks by time.
+        written = options.get("base_timestamp", 1798113600000)
+        log.setdefault("times", {}).update(
+            (base + number * step, written + number * 10) for number in range(len(values)))
         return base
 
     def append_raw(self, topic, partition, data, count=1):
@@ -358,6 +362,11 @@ class FakeCluster(object):
         info = self.topics[topic][partition]
         code = 0 if info["leader"] == sock.node else 6
         offset = info["start"] if timestamp == -2 else info["next"]
+        if timestamp >= 0:
+            # The first record still in the log that was written at or after that time.
+            later = sorted(at for at, written in info.get("times", {}).items()
+                           if at >= info["start"] and written >= timestamp)
+            offset = later[0] if later else -1
         return array([string(topic) + array([i32(partition) + i16(code) + i64(-1)
                                              + i64(offset if not code else -1)])])
 

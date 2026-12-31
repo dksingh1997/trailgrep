@@ -15,7 +15,7 @@ from .errors import CliError, UsageError
 
 __all__ = ["Context", "Deps", "interactive", "engine_index_prefix", "engine_setting_error",
            "engine_title", "engine_keeps_a_folder", "DEFAULT_DATA_DIR", "DEFAULT_ENGINE",
-           "DEFAULT_ENGINE_URL"]
+           "DEFAULT_ENGINE_URL", "LIST_CAP"]
 
 DEFAULT_DATA_DIR = "./trailgrep-data"
 #: The search engine provider when none is named: Trailgrep's own engine, which keeps
@@ -31,6 +31,9 @@ DEFAULT_ENGINE_URL = "trailgrep-data/chunks"
 ENGINE_FOLDER = "chunks"
 #: Sent with every request, so the audit log shows the command line as the source.
 CLIENT_HEADERS = {"X-Trailgrep-Client": "cli"}
+#: The most items `sinks list`, `lookup list` and `connections list` print. A list
+#: that stops here with more to list says so (`Context.emit_list`).
+LIST_CAP = 1000
 
 
 def engine_setting_error() -> Optional[str]:
@@ -121,10 +124,15 @@ def _folders_to_come(url: str) -> List[str]:
 def _default_engine_probe(url: str, provider: Optional[str] = None) -> Any:
     """`(reachable, detail)` for the engine at `url`. An engine that keeps a folder is
     asked whether it can make and write it; a folder that was made to find that out is
-    taken away again, so that a check leaves nothing behind."""
+    taken away again, so that a check leaves nothing behind. The engine is waited for no
+    longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`: one that hangs is not reachable."""
+    from trailgrep.health import probe
     made = _folders_to_come(url)
     try:
-        alive = _default_engine(url, provider).health()
+        alive = probe.alone("cli-engine", lambda: _default_engine(url, provider).health(),
+                            probe.ENGINE_SECONDS, "its health check")
+    except probe.Unfinished as err:
+        return False, "no answer from %s: %s" % (url, err)
     except Exception as err:  # noqa: BLE001 - a probe reports, it never raises
         return False, "%s: %s" % (type(err).__name__, err)
     finally:
@@ -427,14 +435,28 @@ class Context(object):
 
     def emit_list(self, items: Sequence[Any], columns: Sequence[output.Column],
                   empty: str = "Nothing to show.", extra: Optional[Dict[str, Any]] = None,
-                  limit: Optional[int] = output.MAX_CELL) -> None:
-        """Print a list: `{"items": [...]}` with `--json`, else a table."""
+                  limit: Optional[int] = output.MAX_CELL, cap: Optional[int] = None,
+                  more: str = "") -> None:
+        """Print a list: `{"items": [...]}` with `--json`, else a table.
+
+        cap: the most items the command lists. The caller asked the server for one more
+        than that, so `items` longer than `cap` is a list that stops with more to list.
+        The first `cap` are printed, and the list says that it is not whole: `more` as
+        a note on standard error, and `"more": true` in the object of `--json`.
+        """
+        cut = cap is not None and len(items) > cap
+        if cut:
+            items = list(items)[:cap]
         if self.json:
             shown = {"items": list(items)}  # type: Dict[str, Any]
             shown.update(extra or {})
+            if cut:
+                shown["more"] = True
             self.write(output.to_json(shown))
         else:
             self.write(output.table(items, columns, limit, empty))
+        if cut:
+            self.note(more)
 
     def emit_record(self, value: Any, pairs: Sequence[Any]) -> None:
         """Print one resource: itself with `--json`, else `name  value` lines."""

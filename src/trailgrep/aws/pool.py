@@ -51,7 +51,7 @@ sends an acknowledgement that is held back all the same, as one Linux was seen t
 
 A connection is given back only when the body of its answer was read to its end. One
 that is closed before that, or whose body broke, is closed. A connection is used by one
-request at a time, there is no bound on the connections in use (there was none before),
+request at a time, the shared transport caps active transfers across local worker processes,
 and a process that was forked starts with none of its parent's.
 
 Through a proxy from the environment connections are not kept: such a request goes the
@@ -507,7 +507,8 @@ _POOL = Pool()
 def pooled_transport(request: Request) -> Response:
     """Send a request over a kept connection to its host, or over a new one that is
     kept afterwards. Like `urllib_transport` in everything else."""
-    return _POOL.send(request)
+    from .capacity import send
+    return send(request, _POOL.send)
 
 
 def counts() -> Dict[str, int]:

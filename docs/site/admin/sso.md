@@ -219,7 +219,9 @@ On a successful sign-in Trailgrep looks for the user in this order:
 Roles from the connection are recalculated at every sign-in from `default_roles`,
 `group_role_map` and `role_mappings`. Remove someone from a provider group and they lose
 the mapped role the next time they sign in. Roles an administrator assigned in Trailgrep are
-kept separately and are not touched. A role name in a map that does not exist is ignored.
+kept separately and are not touched. A role name in a map that does not exist is ignored
+until a role with that name is created. A role that a map names cannot be deleted: take
+it out of the map first. See [Deleting a role](roles-and-permissions.md#deleting-a-role).
 
 `group_role_map` reads one claim, the one named by `groups_claim`. `role_mappings` reads
 any claim of the ID token:
@@ -242,6 +244,27 @@ entries; a faulty entry is refused when the connection is saved.
 A service account is never adopted by a sign-in, even with `link_local_users`.
 
 A user that is disabled in Trailgrep cannot sign in through the provider either.
+
+### The last administrator
+
+A sign-in does not take the `admin` role from the last administrator. When the provider
+no longer gives the role (the person left the group, the claim changed, the map was
+edited) and nobody else is an administrator, the sign-in goes through and the role
+stays. The `auth.login` event of that sign-in lists it under `kept_roles`. Their other
+mapped roles follow the provider as usual. The role goes at their first sign-in after
+somebody else holds it. Two administrators who lost the mapping and sign in at the same
+moment take turns, and the second one keeps the role.
+
+A connection is not turned off, deleted or pointed at another issuer while that would
+shut the last administrator out: the request answers 409 `last_admin` and changes
+nothing. An account that is linked to a provider gets in through a connection to that
+provider only, so a second connection to another provider does not let the first one
+go. Give an administrator a password first, or give the `admin` role to someone who
+signs in another way.
+
+The rule, and its one exception for a server that runs with `TRAILGREP_ADMIN_API_KEY`,
+is described under
+[The last administrator](roles-and-permissions.md#the-last-administrator).
 
 > **Note** Removing a person at the provider does not end a session that is already
 > open. The session ends by itself within 12 hours, or after an hour without requests. To

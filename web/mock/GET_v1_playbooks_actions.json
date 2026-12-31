@@ -273,7 +273,7 @@
    "risk": "high",
    "requires_approval": true,
    "idempotent": true,
-   "about": "Puts the inline policy AWSRevokeOlderSessions on a role: it denies every action to credentials issued before the moment the step runs, which is how AWS documents revoking a role's sessions. Sessions started afterwards work. To take it back, delete that inline policy from the role.",
+   "about": "Puts the inline policy AWSRevokeOlderSessions on a role: it denies every action to credentials issued before the moment the step runs, which is how AWS documents revoking a role's sessions. Sessions started afterwards work. A step that is tried again, or repeated after the server was restarted, keeps the moment of its first start. To take it back, delete that inline policy from the role.",
    "needs_alert": false,
    "undo": null,
    "outputs": [

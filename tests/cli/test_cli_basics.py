@@ -31,13 +31,15 @@ ADDED_COMMANDS = [
     "auth mfa status", "auth mfa disable", "auth mfa recovery-codes", "auth mfa reset",
     "index retention", "index hold", "index release", "index holds", "index delete-events",
     "index deletions", "usage budget show", "usage budget set", "usage budget clear",
-    "tail", "admin rotate-secrets", "config export", "config diff", "config apply",
+    "tail", "admin rotate-secrets", "admin acknowledge-restore", "config export",
+    "config diff", "config apply",
     "engine compact",
     "connections rejects", "intake endpoints", "intake listeners list",
     "intake listeners add", "intake listeners enable", "intake listeners disable",
     "intake listeners remove",
     "feeds list", "feeds show", "feeds add", "feeds refresh", "feeds test", "feeds remove",
     "engine show", "engine move",   # src/trailgrep/cli/commands/engine.py
+    "engine verify",                # inspect the live view without changing it
     "engine repair",                # the same file: an index that lost a segment or its record
     "node search", "node ingest", "node status",    # src/trailgrep/cli/commands/node.py
 ]

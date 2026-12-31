@@ -12,6 +12,12 @@
 - A panel says `partial: true` with its `notes` when the query reported a result that
   does not cover everything, and `needs` when it is empty for want of something this
   server does not have (today: a GeoIP database, for a panel on `ecs.*.geo.*`).
+- A panel reads at most `PANEL_ROWS` events. When more match, `meta.more` is true and
+  the table says `truncated` with how many there are (`trailgrep.dashboards.shape`). A
+  single number over events is never the events that were read: when the engine did
+  not count the matches, the same query is run again as a count (`... | count`).
+- A variable says the same of its choices: `partial` with `notes` when its query was
+  stopped by a limit, `truncated` when it has more values than are listed.
 """
 
 import collections
@@ -26,16 +32,32 @@ from trailgrep.query import QueryError, parse
 from trailgrep.store import ValidationError, timestamp
 
 from .model import clean_selection, render_as, resolve_range
-from .shape import shape
+from .shape import events_counted, shape, whole_number
 from .variables import ALL, VariableError, references, substitute
 
-__all__ = ["Runner", "describe_error", "scope_key", "geoip_configured", "needs_of"]
+__all__ = ["Runner", "describe_error", "scope_key", "geoip_configured", "needs_of",
+           "PANEL_ROWS", "PANEL_ROWS_VARIABLE", "VARIABLE_OPTIONS",
+           "VARIABLE_OPTIONS_VARIABLE"]
 
 DEFAULT_WORKERS = 4
 CACHE_SECONDS = 30
 CACHE_ENTRIES = 500
-PANEL_ROWS = 2000
-VARIABLE_OPTIONS = 500
+#: The most events one panel reads: `TRAILGREP_DASHBOARD_PANEL_EVENTS`, from 100 to
+#: 100,000. The server's `query_max_limit` holds every query as well, so a panel never
+#: reads more than that either. A panel over more matching events says so (`meta.more`,
+#: `truncated`), and its number is counted by the query, not from the events it read.
+PANEL_ROWS_VARIABLE = "TRAILGREP_DASHBOARD_PANEL_EVENTS"
+DEFAULT_PANEL_ROWS = 2000
+PANEL_ROWS_RANGE = (100, 100000)
+PANEL_ROWS: int = whole_number(PANEL_ROWS_VARIABLE, DEFAULT_PANEL_ROWS, *PANEL_ROWS_RANGE)
+#: The most choices a variable lists from its query:
+#: `TRAILGREP_DASHBOARD_VARIABLE_OPTIONS`, from 10 to 10,000. A query that returns more
+#: values says so on the variable (`truncated`, `total_options`).
+VARIABLE_OPTIONS_VARIABLE = "TRAILGREP_DASHBOARD_VARIABLE_OPTIONS"
+DEFAULT_VARIABLE_OPTIONS = 500
+VARIABLE_OPTIONS_RANGE = (10, 10000)
+VARIABLE_OPTIONS: int = whole_number(VARIABLE_OPTIONS_VARIABLE, DEFAULT_VARIABLE_OPTIONS,
+                                     *VARIABLE_OPTIONS_RANGE)
 
 
 def _iso(epoch: float) -> str:
@@ -67,7 +89,7 @@ def scope_key(request: Any) -> Optional[str]:
 
 
 _GEO_FIELD = re.compile(r"\becs\.(?:[A-Za-z0-9_*]+\.)*geo\b")
-_META_KEYS = ("exact", "approximate", "partial", "matched", "scanned", "notes")
+_META_KEYS = ("exact", "approximate", "partial", "more", "matched", "scanned", "notes")
 
 
 def geoip_configured(app: Any) -> Optional[bool]:
@@ -132,6 +154,19 @@ def describe_error(err: BaseException, log: Any = None) -> Dict[str, Any]:
     return {"code": "internal_error", "position": None,
             "message": "This panel could not be run (%s). The details are in the server "
                        "log." % type(err).__name__}
+
+
+def _count_of(result: Any) -> Optional[int]:
+    """The number a `... | count` query returned, or None when its answer is not one
+    whole number (then the events that were read stay the number, marked as a lower
+    bound)."""
+    rows = getattr(result, "rows", None) or []
+    if getattr(result, "columns", None) is None or len(rows) != 1 or len(rows[0]) != 1:
+        return None
+    value = rows[0][0]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
 
 
 class _Cache(object):
@@ -217,11 +252,16 @@ class Runner(object):
 
     def _options(self, request: Any, variable: Mapping[str, Any], values: Mapping[str, Any],
                  missing: Sequence[str], start: int, end: int,
-                 refresh: bool) -> List[Dict[str, str]]:
+                 refresh: bool) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
+        """(the choices of a variable, what is to be said of them). The second is empty
+        for a list that is whole. For choices that come from a query it holds `partial`
+        and `notes` when the query was stopped by a limit, so values may be missing, and
+        `truncated` with `total_options` when the query returned more values than
+        `VARIABLE_OPTIONS`."""
         if variable["type"] == "list":
-            return [dict(item) for item in variable.get("values") or []]
+            return [dict(item) for item in variable.get("values") or []], {}
         if variable["type"] != "query":
-            return []
+            return [], {}
         blocked = [name for name in references(variable["query"]) if name in missing]
         if blocked:
             raise VariableError("$%s has no value, so the choices for $%s cannot be listed."
@@ -233,17 +273,23 @@ class Runner(object):
                 "The query of $%s returns events. End it with a table whose first column "
                 "holds the choices, for example `| stats count() by field | fields field`."
                 % variable["name"], variable=variable["name"])
-        seen = []  # type: List[str]
+        seen = {}  # type: Dict[str, None]
         for row in result.rows or []:
             if not row or row[0] is None:
                 continue
             value = row[0] if isinstance(row[0], str) else \
                 "true" if row[0] is True else "false" if row[0] is False else str(row[0])
-            if value not in seen:
-                seen.append(value)
-            if len(seen) >= VARIABLE_OPTIONS:
-                break
-        return [{"value": value, "label": value} for value in seen]
+            seen.setdefault(value)          # every value is counted, in the query's order
+        said = {}  # type: Dict[str, Any]
+        meta = getattr(result, "meta", None) or {}
+        if meta.get("partial") is True:
+            said["partial"] = True
+            said["notes"] = [str(note) for note in (meta.get("notes") or [])]
+        if len(seen) > VARIABLE_OPTIONS:
+            said["truncated"] = True
+            said["total_options"] = len(seen)
+        return [{"value": value, "label": value}
+                for value in list(seen)[:VARIABLE_OPTIONS]], said
 
     def variables(self, request: Any, declared: Sequence[Mapping[str, Any]],
                   given: Optional[Mapping[str, Any]], start: int, end: int,
@@ -264,10 +310,13 @@ class Runner(object):
             entry = {"name": name, "label": variable.get("label") or name,
                      "type": variable["type"], "multi": bool(variable.get("multi")),
                      "all": bool(variable.get("all")), "options": [], "value": None,
-                     "error": None}  # type: Dict[str, Any]
+                     "error": None, "partial": False, "truncated": False,
+                     "notes": []}  # type: Dict[str, Any]
             try:
-                entry["options"] = self._options(request, variable, values, missing, start,
-                                                 end, refresh)
+                entry["options"], said = self._options(request, variable, values, missing,
+                                                       start, end, refresh)
+                # choices that are a part of the values say so on the variable itself
+                entry.update(said)
             except Exception as err:  # noqa: BLE001 - the page still loads
                 entry["error"] = describe_error(err, getattr(self.app, "log", None))
             if name in given and given[name] is not None:
@@ -315,10 +364,24 @@ class Runner(object):
             out["resolved_query"] = text
             parsed = parse(text)
             result, cached = self._query(request, text, start, end, PANEL_ROWS, refresh)
-            out["cached"] = cached
-            out["data"] = shape(out["render"], result, parsed, panel.get("options") or {},
-                                start, end)
+            data = shape(out["render"], result, parsed, panel.get("options") or {},
+                         start, end)
             meta = getattr(result, "meta", None) or {}
+            if not events_counted(data):
+                # A single number over events, and more match than were read: the
+                # events read are not the number. The query is asked for its count. A
+                # count that fails is the panel's error: no number is shown in its place.
+                counted, again = self._query(request, text + " | count", start, end,
+                                             PANEL_ROWS, refresh)
+                number = _count_of(counted)
+                if number is not None:
+                    cached = cached and again
+                    meta = getattr(counted, "meta", None) or {}
+                    data = dict(data, value=number)
+                    if meta.get("partial") is not True:
+                        del data["at_least"]            # every matching event is counted
+            out["cached"] = cached
+            out["data"] = data
             # as the query reported it: nothing here rounds, renames or drops a value
             out["meta"] = {key: meta.get(key) for key in _META_KEYS}
             # a result that does not cover everything says so on the panel itself

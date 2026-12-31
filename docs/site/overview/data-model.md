@@ -106,7 +106,7 @@ of the field. That gives these results against the user agent
 Use `=` when you mean "the value is exactly this". Use `:` when you mean "the value
 contains this word or phrase". A bare term is `:` against every field at once.
 
-Tokens longer than 255 bytes are not searchable inside a named field. See
+Tokens of 255 bytes or more are not searchable inside a named field. See
 [Limits and status](limits.md).
 
 ## Indexes

@@ -103,14 +103,20 @@ formats with the setting `access_log`.
 
 ## What is never in the log
 
+For unexpected handler failures and failed scheduled jobs, logs contain the
+exception class and up to 12 function names and line numbers. Source text, local
+variables and formatted exception messages are omitted from these diagnostics.
+The scheduler stores the same summary in its last error. Text lines escape
+carriage returns and newlines. Audit records retain their separate access rules.
+
 These rules hold in both formats.
 
 - **Credentials.** A value that looks like one is replaced by `[hidden]` before the
-  line is written: Trailgrep's own API keys, session tokens and SCIM tokens, a `Bearer`
+  line is written: Trailgrep's own API keys, session tokens, push tokens and SCIM tokens, a `Bearer`
   or `Basic` value, the password in a URL of the form `https://user:password@host`,
   and the value of any `name=value` or `name: value` pair whose name contains
   `password`, `secret`, `token`, `api_key`, `authorization`, `cookie`, `signature` or
-  `credential`.
+  `credential`. Quoted secrets, cloud access keys, shared keys and SAS signatures are also masked.
 - **The query string of a request.** The path is logged without it.
 - **Request and response bodies.** No line prints one. An error message can quote a
   single value from a request; see the limits.

@@ -61,7 +61,9 @@ def test_a_limit_that_cuts_the_list_says_more_under_a_mask(app, people):
     cut = app.query(ann, "hello", limit=1)
     assert messages(cut) == ["hello 0"]
     assert cut.meta["more"] is True                  # two more match and may be seen
-    assert cut.meta["exact"] is True and cut.meta["partial"] is False
+    assert cut.meta["partial"] is False
+    # A count of the events read is not the count of the events that match.
+    assert cut.meta["exact"] is False or cut.meta["matched"] == len(whole.events)
     assert cut.meta["notes"] == [MASKED_NOTE]        # a limit is not a reason for a note
 
     exactly = app.query(ann, "hello", limit=3)
@@ -92,7 +94,9 @@ def test_a_limit_says_more_across_indexes_restricted_in_different_ways(app, peop
         cut = app.query(bo, "msg:hello", limit=limit)
         assert messages(cut) == messages(whole)[:limit]
         assert cut.meta["more"] is True, limit
-        assert cut.meta["exact"] is True and cut.meta["partial"] is False
+        assert cut.meta["partial"] is False
+        # A count of the events read is not the count of the events that match.
+        assert cut.meta["exact"] is False or cut.meta["matched"] == len(whole.events)
     assert app.query(bo, "msg:hello", limit=4).meta["more"] is False
 
     # One index holds a single match and the limit is one: the other index decides.

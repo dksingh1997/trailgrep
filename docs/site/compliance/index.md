@@ -37,7 +37,7 @@ period, who collected it, the statement above, and each control with its items:
     {
       "id": "10.2.1.2",
       "title": "Actions by administrators are logged",
-      "summary": {"collected": 4, "empty": 0, "not_collected": 0, "error": 0},
+      "summary": {"collected": 4, "empty": 0, "partial": 0, "not_collected": 0, "error": 0},
       "items": [
         {
           "id": "admin-console-signins",
@@ -49,7 +49,8 @@ period, who collected it, the statement above, and each control with its items:
             ["ana", "success", 2, 2, "2026-12-20T10:05:00.000Z"],
             ["root", "success", 2, 2, "2026-12-20T10:04:00.000Z"]
           ],
-          "truncated": false
+          "truncated": false,
+          "total_rows": 2
         }
       ]
     }
@@ -127,14 +128,46 @@ what the logs say. For those the pack reads Trailgrep's own records:
 
 ## What each item can say
 
-Every item ends in one of four states, and the report shows which:
+Every item ends in one of five states, and the report shows which:
 
 | State | Meaning |
 |---|---|
-| `collected` | The item returned rows |
-| `empty` | It ran and found nothing. For a query this means no matching events were found in the logs you may read. It does not prove that nothing happened. The note says whether a source the item reads is connected at all |
+| `collected` | The item returned rows, and its query read every matching event |
+| `empty` | It ran, read every matching event and found nothing. For a query this means no matching events were found in the logs you may read. It does not prove that nothing happened. The note says whether a source the item reads is connected at all |
+| `partial` | It ran, and its query stopped before it had read every matching event. Its rows are a lower bound, and no rows does not mean that nothing matches. The note says why |
 | `not_collected` | You may not read this, or the part of Trailgrep that holds it is not running. The note says which permission is needed |
 | `error` | It could not be run. The note says why |
+
+### Evidence made from part of the events
+
+A query does not always read every matching event. The scan limit stops a search that
+has to check too many events one by one, a read of the engine can stop early, and
+segments whose publication cannot be verified are left out. An item made from such a
+read is `partial`. It is never `empty`, because rows that the query did not reach may
+match, and never `collected`, because its counts are a lower bound. This holds for the
+items that read Trailgrep's own audit trail too, and there for one more reason: a change
+whose audit event still waits to be indexed is not in the table yet, and the table
+knows how many such changes there are.
+
+The note of a partial item says what the part that was read means for it, and gives
+the reason in the query's own words:
+
+```text
+Partial: the query did not read every matching event. It found no rows in the part it
+read, which does not mean that nothing matches. Read the newest 200,000 of 1,450,000
+matching events (the scan limit is 200,000); the result covers those only. Narrow the
+time range or the filter.
+```
+
+| Where | What it says |
+|---|---|
+| The JSON answer | `status` is `partial`. `meta` holds what the query said: `partial`, `exact`, `more`, `matched`, `scanned`, `notes`. `summary.partial` counts these items, for the pack and for each control |
+| The HTML page | The state `Partial` beside the title, the note above the rows in the color of a failure, a `partial` column in the table of controls, and the count in the line under the statement |
+| The CSV files of a report | `Partial` in the `state` column of the index, with the note, and a file named `...-incomplete.csv` after the item, with the columns `incomplete` and `reason`. The file is there when the item has no rows too |
+| A scheduled report | The run is `failed` and is not delivered. See "Install a pack as a scheduled report" below |
+
+To get the whole item, build the evidence for a shorter period, or one control at a
+time.
 
 There is no score, no percentage and no pass or fail anywhere in the report, on purpose.
 A table of sign-ins cannot tell whether your access review is adequate.
@@ -236,6 +269,30 @@ All keys are optional: `name`, `description`, `schedule`, `timezone`, `range`, `
 `delivery` and `enabled`. Because report output is deterministic and each run records the
 SHA-256 of its files, an archived run can later be shown to be unchanged.
 
+An item of the pack counts as a part of the report, under each control that prints
+it, and the run answers for its state:
+
+| The item | The run |
+|---|---|
+| `partial` | `failed`, and not delivered. `incomplete` on the run lists the item with its note |
+| `error` | `failed`, and not delivered. `error` on the run names the first such item and gives its note |
+| Over its limit (`truncated`) | Delivered. `cut` on the run lists the item with how many rows it keeps and how many there were, the email says the same, and `complete` is `false` |
+| `not_collected` | Delivered. `skipped` on the run lists the item with its note, and `complete` is `false` |
+| `collected` or `empty`, within its limit | Nothing to say. A run with only such items is `complete` |
+
+The part is named after the section, the control and the item, for example `SOC 2
+evidence, CC6.1, Admin console sign-ins`, with the id `sec_01.CC6.1.admin-console-signins`.
+The output of a failed run is kept, with the item marked, so you can read what was
+collected. See "Results that are not complete" in
+[Scheduled reports](../reports/index.md).
+
+In the CSV files of a report, an item over its limit is followed by a file named
+`...-rows-left-out.csv` with the columns `rows_kept`, `rows_returned` and
+`rows_left_out`, so that its rows are not read as all of them. Where the item was also
+made from part of the events, the last two are `rows_returned_at_least` and
+`rows_left_out_at_least`. The HTML page prints 200 rows of an item at most, and says
+under them how many rows there were and how many the other formats hold.
+
 ## Limits
 
 - The packs cover the controls that logs can speak to. Controls about policy, training,
@@ -270,7 +327,21 @@ SHA-256 of its files, an archived run can later be shown to be unchanged.
 - Trailgrep does not know which systems hold cardholder data or health information. Limit
   the report with a data scope.
 - A period is at most 400 days. A query item keeps at most 200 rows unless the pack sets
-  another limit (at most 1000); a cut table is marked `truncated`.
+  another limit (at most 1000). A cut table is marked `truncated`, `total_rows` says how
+  many rows there were, and the note gives both numbers: `Only the first 200 rows are
+  shown, of the 1,250 the query returned.`
+- The tables of rule changes and of access changes read the audit index and keep at most
+  1000 rows; a cut table is marked `truncated`. A change whose audit event still waits to
+  be indexed is not in them yet. The note of the table then says how many such changes
+  there are, and the item is `partial`, with rows or without, as it is when the search
+  of the audit index stopped early. Build the report again once the `sysindex` service
+  has caught up (see [Audit log](../admin/audit.md)).
+- In the app, an item says what it lacks beside its status: **Not every row** for
+  `truncated`, **Partial** for a query that stopped at its scan limit (`meta.partial`)
+  and **Approximate** for `meta.approximate`. An item with nothing found whose query
+  stopped early says that matching events may exist. The evidence and each control say
+  how many items lack rows or events, and so does "Check the last 30 days" in the list
+  of packs. "Collected" without a mark is the whole answer of the query.
 - The event names in the queries follow each vendor's audit log as mapped by the sources
   that ship with Trailgrep. A source you mapped yourself is covered only when it fills the
   same `ecs.*` fields.

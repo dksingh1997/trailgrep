@@ -234,8 +234,14 @@ def test_pausing_a_pack_with_an_active_rule_needs_promote(app, root):
     with pytest.raises(PermissionError):
         packs.set_pack_status(app.store, "demo", "paused", root=root, can_promote=False)
     assert app.store.get("rules", DELETED).body["status"] == "active"
-    back = packs.set_pack_status(app.store, "demo", "staging", root=root, can_promote=False)
-    assert back["changed"] == [DELETED, STOPPED]          # back to staging is a writer's
+    # Back to staging is not a writer's either while a rule is active or paused: the
+    # same caller could delete the rules afterwards.
+    with pytest.raises(PermissionError):
+        packs.set_pack_status(app.store, "demo", "staging", root=root, can_promote=False)
+    assert [app.store.get("rules", rule_id).body["status"]
+            for rule_id in (DELETED, STOPPED)] == ["active", "paused"]
+    back = packs.set_pack_status(app.store, "demo", "staging", root=root)
+    assert back["changed"] == [DELETED, STOPPED]
 
 
 # ------------------------------------------------------------------------------- routes

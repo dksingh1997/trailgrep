@@ -87,6 +87,7 @@ same folder as this page.
 | [Command line](cli/index.md) | Install the trailgrep command, point it at a data directory or a running server, and read its output and exit status. |
 | [Python SDK](sdk/index.md) | Call the Trailgrep API from Python with one client that needs only the standard library - run queries, page through lists, handle errors, and find the example notebooks. |
 | [Use cases](use-cases/index.md) | Find the walkthrough that matches your job, with the exact queries and rules, what you get, what it costs at list price and where Trailgrep stops being the right tool. |
+| [SIEM and AI security guides](siem/index.md) | Investigate security incidents, audit AI agents, test detection rules and compare SIEM tools with worked examples and local exercises. |
 
 ## Limits
 

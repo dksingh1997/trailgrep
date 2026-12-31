@@ -1,0 +1,24 @@
+name: Monitoring rules
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  promtool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Prometheus configuration and exercise every alert
+        working-directory: deploy/monitoring
+        run: |
+          set -eu
+          promtool() {
+            docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD:/rules:ro" -w /rules \
+              --entrypoint /bin/promtool prom/prometheus:v2.55.1 "$@"
+          }
+          promtool check config --syntax-only prometheus.yml
+          promtool check rules trailgrep.rules.yml canary.rules.yml
+          promtool test rules alerts.test.yml

@@ -43,6 +43,20 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
     """One level of the key space: `(child prefixes, objects)` directly under `prefix`.
 
     A child prefix ends with `/`. At most a page of objects is returned (1000 for S3).
+    `read_level` also says whether the level holds more than was read.
+    """
+    children, objects, _ = read_level(store, prefix)
+    return children, objects
+
+
+def read_level(store: ObjectStore, prefix: str
+               ) -> Tuple[List[str], List[ObjectInfo], bool]:
+    """`list_level` with a third value: True when the store has more under `prefix`
+    than was read, so that child prefixes and objects may be missing from the answer.
+
+    S3 answers one page of 1000 entries and says when there are more. A folder is
+    read whole. Any other store is read from the start of its listing for
+    `GENERIC_SCAN` keys: a child prefix that sorts after those keys is not seen.
     """
     if isinstance(store, S3Store):
         page = store.client.list_objects_v2(Bucket=store.bucket, Prefix=store.prefix + prefix,
@@ -53,7 +67,7 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
                               etag=str(item.get("ETag", "")).strip('"'),
                               last_modified=item["LastModified"])
                    for item in page.get("Contents") or () if item["Key"][skip:]]
-        return sorted(children), objects
+        return sorted(children), objects, bool(page.get("IsTruncated"))
     if isinstance(store, LocalStore):
         folder_key, _, partial = prefix.rpartition("/")
         folder_key = folder_key + "/" if folder_key else ""
@@ -63,7 +77,7 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
             with os.scandir(folder) as scan:
                 entries = sorted(scan, key=lambda entry: entry.name)
         except (FileNotFoundError, NotADirectoryError):
-            return [], []
+            return [], [], False
         for entry in entries:
             if not entry.name.startswith(partial):
                 continue
@@ -76,16 +90,21 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
                     key=folder_key + entry.name, size=stat.st_size,
                     etag="%x-%x" % (stat.st_size, stat.st_mtime_ns),
                     last_modified=datetime.fromtimestamp(stat.st_mtime, timezone.utc)))
-        return children, objects
+        return children, objects, False
     # Any other store: read the start of the listing and cut the keys at the next `/`.
+    # One key more than is used is asked for: it says whether the listing goes on.
     children_set, objects = set(), []
-    for info in itertools.islice(store.list(prefix), GENERIC_SCAN):
+    cut = False
+    for number, info in enumerate(itertools.islice(store.list(prefix), GENERIC_SCAN + 1)):
+        if number >= GENERIC_SCAN:
+            cut = True
+            break
         rest = info.key[len(prefix):]
         if "/" in rest:
             children_set.add(prefix + rest.split("/", 1)[0] + "/")
         else:
             objects.append(info)
-    return sorted(children_set), objects
+    return sorted(children_set), objects, cut
 
 
 def suggest_prefix(keys: List[str]) -> str:
@@ -147,6 +166,9 @@ def discover(store: ObjectStore, prefix: str = "") -> Dict[str, Any]:
     Returns `prefixes` (one entry per first-level prefix, each with the `source_types`
     seen under it), `suggestions` (every recognised or guessed source type with the
     prefix to use, best first) and `scanned` (how much was looked at).
+    `scanned.truncated` is true when not everything was looked at: the budget of list
+    calls ran out, the walk stopped at `MAX_DEPTH`, or a level held more than one
+    read of it returns (`read_level`), so a prefix may be missing from the answer.
     """
     patterns = [(re.compile(source.key_regex), source) for source in list_sources()
                 if source.key_regex]
@@ -164,7 +186,8 @@ def discover(store: ObjectStore, prefix: str = "") -> Dict[str, Any]:
             truncated = True
             break
         calls += 1
-        children, objects = list_level(store, current)
+        children, objects, cut = read_level(store, current)
+        truncated = truncated or cut
         if depth == 0:
             for child in children:
                 hits.setdefault(child, {})
@@ -253,26 +276,67 @@ def newest_objects(store: ObjectStore, prefix: str, accept: Callable[[str], bool
     Walks down the key space taking the last child first, because dated layouts
     (`.../2026/12/24/...`) sort oldest to newest. This finds the newest folder without
     listing the bucket; within the folders it visits it returns the newest objects.
+    `read_newest` also says whether it looked at everything on its way.
+    """
+    return read_newest(store, prefix, accept, want, budget)[0]
+
+
+def read_newest(store: ObjectStore, prefix: str, accept: Callable[[str], bool],
+                want: int = 3, budget: int = 30
+                ) -> Tuple[List[ObjectInfo], Dict[str, Any]]:
+    """`newest_objects` with a second value, `{"list_calls": ..., "truncated": ...}`.
+
+    `truncated` is True when the walk did not look at everything on its way: a level
+    it read holds more than one read of it returns (`read_level`), or it stopped
+    after `budget` list calls or 16 levels down with fewer than `want` objects. The
+    objects are then the newest of what was looked at, which need not be the newest
+    there are, and an empty answer does not say that the prefix holds no such object.
     """
     found: List[ObjectInfo] = []
     calls = [0]
+    cut = [False]
 
     def visit(current: str, depth: int) -> None:
-        if calls[0] >= budget or len(found) >= want or depth > 16:
+        if len(found) >= want:
+            return
+        if calls[0] >= budget or depth > 16:
+            cut[0] = True       # a level that is there and was not looked at
             return
         calls[0] += 1
-        children, objects = list_level(store, current)
+        children, objects, more = read_level(store, current)
+        cut[0] = cut[0] or more
         good = sorted((info for info in objects if accept(info.key)),
                       key=lambda info: info.last_modified, reverse=True)
         found.extend(good[:want - len(found)])
         for child in sorted(children, reverse=True):
-            if len(found) >= want or calls[0] >= budget:
+            if len(found) >= want:
                 break
             visit(child, depth + 1)
 
     visit(prefix, 0)
     found.sort(key=lambda info: info.last_modified, reverse=True)
-    return found[:want]
+    return found[:want], {"list_calls": calls[0], "truncated": cut[0]}
 
 
-__all__ = ["discover", "list_level", "newest_objects", "suggest_prefix"]
+def newest_note(scanned: Optional[Dict[str, Any]], shown: int,
+                collected: bool = False) -> Optional[str]:
+    """What a preview tells the person when `read_newest` did not look at everything
+    (`scanned`, its second value) and found `shown` objects. None when it did.
+    `collected`: the objects are what a connection collected, not files under a prefix
+    the person chose."""
+    if not scanned or not scanned.get("truncated"):
+        return None
+    if collected:
+        return ("Not everything this connection has collected was looked at, so newer "
+                "events than the ones shown here may exist.")
+    if shown:
+        return ("Not everything under this prefix was listed, so newer files than the "
+                "ones shown here may exist. To preview one part of it, use a longer "
+                "prefix: one year or one month, say.")
+    return ("Not everything under this prefix was listed, so files that match may exist "
+            "where Trailgrep did not look. Use a longer prefix (one year or one month, "
+            "say), or paste events into `samples`.")
+
+
+__all__ = ["discover", "list_level", "newest_note", "newest_objects", "read_level",
+           "read_newest", "suggest_prefix"]

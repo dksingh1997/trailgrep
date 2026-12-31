@@ -48,7 +48,7 @@ field". The row matcher, the ingest layer and the tests all use it.
 1. Lowercase the text (Unicode aware).
 2. A token is a maximal run of alphanumeric characters. Everything else, including `_`,
    `.`, `-`, `/`, `:` and `@`, is a boundary.
-3. Tokens longer than 255 UTF-8 bytes are dropped by Quickwit and cannot be found.
+3. Tokens of 255 UTF-8 bytes or more are dropped by Quickwit and cannot be found.
 
 Examples: `deploy_bot` gives `deploy`, `bot`. `185.220.101.4` gives `185`, `220`, `101`,
 `4`. `aws-cli/2.0.1` gives `aws`, `cli`, `2`, `0`, `1`. `foo123bar` is one token.
@@ -178,7 +178,7 @@ Gaps the query layer must cover itself:
 
 - No CIDR operator and no typed IP on schemaless fields.
 - No whole-value case-insensitive match and no multi-token wildcard.
-- No search inside values that are one token over 255 bytes.
+- No search inside values that are one token of 255 bytes or more.
 - No value column for a string of 255 bytes or more: `range` forms pass such a leaf over.
   `_long` names the fields, so a prefix or a text comparison lets those events through
   and is checked after the engine, unless no event in range has a long value in the

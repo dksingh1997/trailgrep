@@ -4,7 +4,8 @@
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
-import { form, input, modal, select, skeleton, textarea, toast } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { form, input, listCut, modal, select, skeleton, textarea, toast } from "../../components/index.js";
 import { act, fieldError, loadFailure, words } from "./kit.js";
 import { ALERT_SEVERITIES, RESOLUTIONS, myName } from "./model.js";
 
@@ -132,7 +133,9 @@ export function addToCaseDialog(ctx, opts) {
   const body = h("div", { class: "alerts-case-dialog" }, skeleton({ lines: 3 }));
   const dialog = modal({ title: ids.length === 1 ? "Add alert to a case" : "Add " + nAlerts(ids.length) + " to a case", size: "md", body });
 
-  function draw(cases) {
+  // `read` is what everyPage read of the cases: a list that is not all of them says so,
+  // or the case somebody looks for is missing from the choices without a word.
+  function draw(cases, read) {
     const open = cases.filter((c) => c.status !== "resolved" && !c.merged_into);
     const first = (o.alerts || [])[0];
     const title = input({ label: "Title of the new case", name: "title", value: first ? first.title || first.rule_name || "" : "" });
@@ -166,18 +169,21 @@ export function addToCaseDialog(ctx, opts) {
         }
       },
     });
-    body.replaceChildren(formEl);
+    const cut = read ? listCut(read, "case", "cases", { onMore: () => load(read) }) : null;
+    body.replaceChildren(...(cut ? [cut, formEl] : [formEl]));
     which.control.focus();
   }
 
-  ctx.api
-    .listCases({ limit: 100 })
-    .then((page) => draw((page && page.items) || []))
-    .catch((err) => {
-      if (err.cancelled) return;
-      // Without the list a new case can still be opened.
-      if (err.status === 403) body.replaceChildren(loadFailure(ctx, { error: err, forbidden: "list cases", needs: "cases:read" }));
-      else draw([]);
-    });
+  function load(from) {
+    everyPage((query) => ctx.api.listCases(query), { limit: 100, from })
+      .then((read) => draw(read.items, read))
+      .catch((err) => {
+        if (err.cancelled) return;
+        // Without the list a new case can still be opened.
+        if (err.status === 403) body.replaceChildren(loadFailure(ctx, { error: err, forbidden: "list cases", needs: "cases:read" }));
+        else draw(from ? from.items : [], from || null);
+      });
+  }
+  load();
   return dialog;
 }

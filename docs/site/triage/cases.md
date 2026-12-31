@@ -88,6 +88,42 @@ refused with 409:
 }
 ```
 
+Setting `case_id` on an alert (`PATCH /v1/alerts/{id}`) is the same as adding the
+alert here: the case lists it, and the same 409 is given for an alert that is in
+another case. See "Alerts and cases" in [Alerts](alerts.md).
+
+#### Alerts and cases from an earlier release
+
+An earlier release wrote a change of `case_id` on the alert and nothing on the case.
+A database it worked on can hold an alert that names a case which does not list it, a
+case that lists an alert which names no case or another one, and an alert that two
+cases list. After every start the server reads through the cases and the alerts that
+name a case, once, in the background, some thousand a minute, and puts each such
+alert in one case:
+
+| What is stored | What the server makes of it |
+|---|---|
+| No case lists the alert, and it names a case | That case lists it: the link that the change of `case_id` asked for |
+| No case lists the alert, and the case it names does not exist or already holds 2,000 alerts | The alert names no case |
+| One case lists the alert, and the alert names none, or another that does not list it | The alert names the case that lists it |
+| The case the alert names lists it, and so do others | The others no longer list it |
+| Several cases list the alert, and it names none of them | It stays in the case that linked it last, and the others no longer list it |
+| The case that holds the alert by the rows above was merged into another | The case it was merged into lists the alert, and the alert names that one. This also moves an alert that was linked to a merged case, which an earlier release allowed. Where the other case does not exist or is full, an alert that the merged case lists stays there |
+
+No link that either side recorded is dropped as long as the alert ends in one case. So
+an alert whose `case_id` you had set to `null`, and which its case went on listing, is
+in that case again: unlink it now, and both sides follow.
+
+A case that gains or loses an alert this way shows it in its timeline as `alert_linked`
+or `alert_unlinked` by `system`, with the reason in `detail.reason`. Every change is in
+the audit log in the name of `system`, and the server log has a line for each alert:
+
+```text
+cases: alert alr_01ma9n5v4rfy7vfszshrazy6jk named case case_01ma9n7nqry0e0q83ywjdd6agt, which did not list it; case case_01ma9n7nqry0e0q83ywjdd6agt lists it now
+```
+
+A database without such alerts is read and not written, and nothing is logged.
+
 `GET /v1/cases/{id}/suggestions` proposes alerts that share an entity with the alerts
 already in the case. `window` sets how far around the case to look, `24h` by default.
 For the case above it proposed the two alerts for the same address:
@@ -107,6 +143,14 @@ For the case above it proposed the two alerts for the same address:
 ```
 
 Link them with `{"alerts": ["alr_...", "alr_..."]}`.
+
+The answer also has `total`, `partial` and `note`. `total` is how many alerts were
+found; `items` holds the best `limit` of them (20 by default, at most 100). Trailgrep
+looks through the alerts that fired in the window, newest first, up to 10,000 of them
+(`TRAILGREP_CASES_SUGGEST_SCAN`, from 100 to 1,000,000). Alerts outside the window do
+not count against that number, however many there are. When more alerts fired in the
+window, `partial` is `true` and `note` says how many were looked through; ask for a
+shorter `window`.
 
 ### Notes
 
@@ -144,7 +188,7 @@ send, so `kind` is optional:
 
 | Send | `kind` | Keeps |
 |---|---|---|
-| `event` with the event itself, or `event_id` and `index` | `event` | A copy of the event. With `event_id`, the server looks the event up with your permissions and copies it |
+| `event` with the event itself, or `event_id` and `index` | `event` | A copy of the event. With `event_id`, the server looks the event up with your permissions and copies it. With `event`, the server looks for the same event under its `_id` and notes whether it found it |
 | `query` and a `title` | `query` | The query text, to run again |
 | `saved_query_id` | `saved_query` | A reference to the saved query, with a copy of its name and text |
 
@@ -168,6 +212,14 @@ two kinds without a `kind`, is refused:
 A pinned event is a copy. It stays in the case after the index has aged the event out,
 which is why you pin the events your conclusion rests on.
 
+Pin by `event_id` and `index` when you can. The server then reads the event from the
+index itself, and the pin is known to be a stored event. An event sent under `event` is
+known to be one only when it is exactly the event the server finds under its `_id`: as
+a search returned it, with its `_id` and `_index`. A row that a query changed (`eval`,
+`rename`, `fields`), an event edited by hand and an event that is past its retention
+are kept as sent, and nothing more is known about them. That matters for who sees the
+case, as the next section says.
+
 #### Who sees a pin
 
 A case does not widen what anyone may see. Each kind of pin follows the rule of the
@@ -175,7 +227,7 @@ thing it points at, when it is pinned and every time the case is read:
 
 | Pin | To pin it | To read it |
 |---|---|---|
-| Event | With `event_id`, the event is looked up with your permissions, so you can pin only what you can search | A reader whose data scope does not include the event in full does not see the case at all |
+| Event | With `event_id`, the event is looked up with your permissions, so you can pin only what you can search. If your role limits indexes, rows or fields, an event sent under `event` must be the event a search of yours returns; anything else is refused with status 400, because it could not be checked and the case would be hidden from you too | A reader whose data scope does not include the event in full does not see the case at all. For a reader with a limited data scope that also holds for a pinned event the server did not read from an index itself: a copy that was sent in may be a changed row or come from another index, so it cannot be checked against their role |
 | Saved query | You must be able to see the saved query: it is yours, it is shared with the workspace, or it is shared with a role you hold, and your role may read saved queries. Otherwise the answer is 404, the same as for an id that does not exist | A reader who cannot see the saved query gets the pin without its name, text and id |
 | Query | Anyone who can change the case | Everyone who can read the case. It is text you typed, like a note |
 
@@ -383,11 +435,28 @@ the source case into the case in the path, together with its tags and history. T
 target takes the higher of the two severities. The source case is kept, marked `resolved`, with `merged_into` pointing at
 the target; the target lists it in `merged_from`.
 
+The source case takes no alert after that. Linking one to it, here or by setting
+`case_id` on the alert, is refused with 409 `conflict`: the message says where the case
+went, and through this route `case_id` in the error is the id of that case. Link the
+alert there. An alert can still be unlinked from a merged case.
+
+```json
+{
+  "error": {
+    "code": "conflict",
+    "message": "case case_01ma9n7nqrd9j8ww4ysp004fw9 was merged into case_01ma9n7nqry0e0q83ywjdd6agt; link the alert there",
+    "case_id": "case_01ma9n7nqry0e0q83ywjdd6agt"
+  }
+}
+```
+
 ## Find cases
 
 `GET /v1/cases` lists cases, newest first. Filters: `status`, `severity`, `owner` (or
 `assignee`), `tag`, `q` for text in the title or the description, and `alert_id` to find
-the case of an alert.
+the case of an alert. A case that was stored without a status (one written into the
+database by another program) is shown as `open` everywhere, and `status=open` lists and
+counts it.
 
 ## Case figures
 
@@ -441,6 +510,14 @@ The period is the last 30 days unless you pass `start` and `end`, in the forms t
 query API takes (`-7d`, `-2w`, an RFC 3339 time, `now`). `start=all` counts from the
 first case. The call needs `cases:read`, and it counts only the cases you may see.
 
+The figures are made of the newest cases, at most 20,000 of them
+(`TRAILGREP_CASES_METRICS_SCAN`, from 100 to 1,000,000). When there are more cases than
+that, `partial` is `true` and `note` says how many were read, and the app prints that
+sentence under the figures. Every figure is then of the cases that were read: a case
+opened before them is in none of the figures, also when it is still open or was resolved
+in the period. Raise the setting to count them. The cases are read for each call, so a
+larger number takes time and memory in proportion.
+
 ## Parameters that are not known
 
 Every case route refuses a query parameter or a body field it does not know. The error
@@ -482,8 +559,9 @@ names it and lists what the route accepts:
   sharing and is hidden pin by pin, as described under Pins.
 - Files cannot be attached. Pin events and queries, and link outside documents in
   notes.
-- The case figures read the newest 20,000 cases. With more, `partial` is `true` and
-  `note` says how many were read.
+- The case figures read the newest 20,000 cases, or the number set with
+  `TRAILGREP_CASES_METRICS_SCAN`. With more, `partial` is `true` and `note` says how
+  many were read.
 - The hash of a pinned event shows that the copy in the case is the one that was
   pinned. It is stored in the case next to the copy, so it does not protect against
   someone who can change both.

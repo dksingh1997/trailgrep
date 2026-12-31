@@ -166,25 +166,28 @@ test("the column choices are the defaults, the chosen, then every field seen, on
 });
 
 test("history is newest first, without repeats, capped, and survives a broken store", () => {
+  // The history is one user's (lib/searchhistory.js, web_signout_history.test.mjs).
+  const who = "usr_1";
   const storage = fakeStorage();
-  assert.deepEqual(m.readHistory(storage), []);
-  m.pushHistory(storage, "a=1");
-  m.pushHistory(storage, "  b=2  ");
-  assert.deepEqual(m.pushHistory(storage, "a=1"), ["a=1", "b=2"], "running a query again moves it to the front");
-  assert.deepEqual(m.pushHistory(storage, "   "), ["a=1", "b=2"], "an empty query is not history");
-  for (let i = 0; i < 60; i += 1) m.pushHistory(storage, "q" + i);
-  const all = m.readHistory(storage);
+  assert.deepEqual(m.readHistory(storage, who), []);
+  m.pushHistory(storage, "a=1", who);
+  m.pushHistory(storage, "  b=2  ", who);
+  assert.deepEqual(m.pushHistory(storage, "a=1", who), ["a=1", "b=2"], "running a query again moves it to the front");
+  assert.deepEqual(m.pushHistory(storage, "   ", who), ["a=1", "b=2"], "an empty query is not history");
+  for (let i = 0; i < 60; i += 1) m.pushHistory(storage, "q" + i, who);
+  const all = m.readHistory(storage, who);
   assert.equal(all.length, m.HISTORY_MAX);
   assert.equal(all[0], "q59");
   assert.ok(!all.includes("a=1"), "the oldest fall off");
 
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: "{not json" })), []);
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: '{"a":1}' })), []);
-  assert.deepEqual(m.readHistory(fakeStorage({ [m.HISTORY_KEY]: '["ok", 3, "", null, "fine"]' })), ["ok", "fine"]);
-  assert.deepEqual(m.readHistory(null), []);
+  const key = m.historyKey(who);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: "{not json" }), who), []);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: '{"a":1}' }), who), []);
+  assert.deepEqual(m.readHistory(fakeStorage({ [key]: '["ok", 3, "", null, "fine"]' }), who), ["ok", "fine"]);
+  assert.deepEqual(m.readHistory(null, who), []);
   const full = { getItem: () => "[]", setItem: () => { throw new Error("quota"); } };
-  assert.deepEqual(m.pushHistory(full, "x"), ["x"], "a full store does not break a search");
-  assert.deepEqual(m.pushHistory(null, "x"), ["x"]);
+  assert.deepEqual(m.pushHistory(full, "x", who), ["x"], "a full store does not break a search");
+  assert.deepEqual(m.pushHistory(null, "x", who), ["x"]);
 });
 
 test("an empty editor asks for everything; other text is sent as typed", () => {
@@ -201,7 +204,10 @@ test("the server's query history becomes rows: one per query and range, newest f
   assert.ok(rows.length >= 2 && rows.length <= items.length);
   assert.deepEqual(rows.map((r) => r.text), Array.from(new Set(items.map((i) => i.query + "\u0000" + i.start + "\u0000" + i.end))).map((k) => k.split("\u0000")[0]), "the server's order is kept");
   const first = items[0];
-  assert.deepEqual(rows[0], { id: first.id, text: first.query, range: { start: first.start, end: first.end }, ranAt: first.ran_at, runs: first.runs, matched: first.matched, how: first.how });
+  // A run that stopped early has no total (`matched` is null): the row then says so, and
+  // how many it had found. web_search_history_count.test.mjs has the cases.
+  const cut = first.more === true;
+  assert.deepEqual(rows[0], { id: first.id, text: first.query, range: { start: first.start, end: first.end }, ranAt: first.ran_at, runs: first.runs, matched: first.matched, cut, atLeast: cut && typeof first.at_least === "number" ? first.at_least : null, how: first.how });
 
   const odd = m.historyRows([
     { id: "h1", query: "a=1", start: "-1h", end: "now", ran_at: "2026-12-24T11:00:00Z", runs: 4, matched: 12, how: "query" },
@@ -214,9 +220,9 @@ test("the server's query history becomes rows: one per query and range, newest f
     null,
   ]);
   assert.deepEqual(odd.map((r) => r.id), ["h1", "h3", "h4", "c=3\u0000\u0000"], "a repeat, an empty text and a non-text are left out");
-  assert.deepEqual(odd[0], { id: "h1", text: "a=1", range: { start: "-1h", end: "now" }, ranAt: "2026-12-24T11:00:00Z", runs: 4, matched: 12, how: "query" });
+  assert.deepEqual(odd[0], { id: "h1", text: "a=1", range: { start: "-1h", end: "now" }, ranAt: "2026-12-24T11:00:00Z", runs: 4, matched: 12, cut: false, atLeast: null, how: "query" });
   assert.deepEqual(odd[2].range, { start: "-1h", end: "now" }, "a missing end means now");
-  assert.deepEqual([odd[3].range, odd[3].ranAt, odd[3].runs, odd[3].matched, odd[3].how], [null, null, 1, null, "query"]);
+  assert.deepEqual([odd[3].range, odd[3].ranAt, odd[3].runs, odd[3].matched, odd[3].cut, odd[3].atLeast, odd[3].how], [null, null, 1, null, false, null, "query"]);
   assert.deepEqual(m.historyRows(null), []);
 });
 
@@ -267,6 +273,35 @@ test("a dashboard panel takes its chart type from the result's shape", () => {
   assert.equal(panel("* | fields a, b", { columns: ["a", "b"], rows: [["x", "y"]] }).chart, "table");
   assert.equal(panel("eventName=x", { events: [] }).chart, "table");
   assert.equal(panel("eventName=x", { events: [] }).y, 0, "the first panel starts at the top");
+});
+
+test("the rows of an exported file are counted as the server counts them", () => {
+  assert.equal(m.exportRows("", "csv"), 0);
+  assert.equal(m.exportRows("_time,eventName\r\n", "csv"), 0, "a header alone is no row");
+  assert.equal(m.exportRows("_time,eventName\r\n2026-12-24T11:41:48Z,AssumeRole\r\n2026-12-24T11:41:49Z,GetObject\r\n", "csv"), 2);
+  assert.equal(m.exportRows("a,b\n1,2\n3,4", "csv"), 2, "a last record without a line end counts");
+  // A quoted cell may hold line breaks and doubled quotes; it is still one record.
+  assert.equal(m.exportRows('a,b\r\n"line one\r\nline two, ""quoted""\r\n",2\r\n3,4\r\n', "csv"), 2);
+  assert.equal(m.exportRows('{"a":1}\n{"a":"x\\ny"}\n{"a":3}\n', "jsonl"), 3);
+  assert.equal(m.exportRows('{"a":"say \\"hi\\""}\n\n  \n{"a":2}', "jsonl"), 2, "quotes do not matter in JSON lines, and blank lines are no rows");
+  assert.equal(m.exportRows(null, "jsonl"), 0);
+});
+
+test("what an export says once it arrived: whole, cut, or as full as an export gets", () => {
+  const whole = { cut: false, message: "Export downloaded" };
+  assert.deepEqual(m.exportVerdict("false", null, "100000", 12), whole);
+  assert.deepEqual(m.exportVerdict("unknown", "The file holds at most 100000 events.", "100000", 99999), whole, "under the cap an unknown file is whole");
+  assert.deepEqual(m.exportVerdict(null, null, null, 5), whole, "a server that says nothing is taken at its file");
+  assert.deepEqual(m.exportVerdict("true", "Only the first 100000 rows are in the file; narrow the time range.", "100000", 100000), {
+    cut: true,
+    message: "Export downloaded, but the file does not hold every matching row. Only the first 100000 rows are in the file; narrow the time range.",
+  });
+  assert.deepEqual(m.exportVerdict("true", null, null, 3), { cut: true, message: "Export downloaded, but the file does not hold every matching row. Narrow the time range or add a filter." });
+  const full = m.exportVerdict("unknown", "If it has that many, more may match.", "100000", 100000);
+  assert.deepEqual(full, { cut: true, message: "Export downloaded with 100000 rows, the most an export holds, so more rows may match. If it has that many, more may match." });
+  // Without a cap to hold the rows against, "unknown" cannot be turned into "whole".
+  assert.equal(m.exportVerdict("unknown", null, null, 3).cut, true);
+  assert.equal(m.exportVerdict("unknown", null, "many", 3).cut, true);
 });
 
 test("the rule draft and the export file name", () => {

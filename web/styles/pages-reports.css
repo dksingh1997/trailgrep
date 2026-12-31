@@ -144,7 +144,7 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: var(--s-3);
+  gap: var(--s-4);
 }
 
 .compliance-pack {

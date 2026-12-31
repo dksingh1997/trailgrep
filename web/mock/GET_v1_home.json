@@ -20,7 +20,8 @@
     "title": "7 open critical and high alerts",
     "detail": "1 critical, 6 high",
     "count": 7,
-    "since": "2026-12-24T08:41:00.000000Z",
+    "at_least": false,
+    "since": "2026-12-24T08:30:00.000000Z",
     "link": {
      "path": "/alerts",
      "query": {
@@ -699,6 +700,7 @@
    "low": 2,
    "info": 2
   },
+  "open_truncated": false,
   "total_14d": 92,
   "truncated": false
  },

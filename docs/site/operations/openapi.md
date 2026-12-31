@@ -15,7 +15,7 @@ curl "http://127.0.0.1:8280/v1/openapi.json" \
   -H "Authorization: Bearer $API_KEY" -o trailgrep-openapi.json
 ```
 
-Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 operations in 25 groups. It was not fetched from a running server for this page; the numbers below are read from the route table.
+Any signed-in caller may read `GET /v1/openapi.json`. The document has 339 operations in 25 groups. It was not fetched from a running server for this page; the numbers below are read from the route table.
 
 ## What the document holds
 
@@ -34,7 +34,7 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 opera
 
 ## Summaries by source
 
-149 of the 337 handlers have a docstring of their own. The other 188 fall back to a line written elsewhere, and 48 of those have no written line at all, so their summary is worked out from the method and the path.
+153 of the 339 handlers have a docstring of their own. The other 186 fall back to a line written elsewhere, and 47 of those have no written line at all, so their summary is worked out from the method and the path.
 
 | Group | Endpoints | Handler docstring | Table in docgen | Module docstring | Worked out from the path |
 |---|---|---|---|---|---|
@@ -52,22 +52,22 @@ Any signed-in caller may read `GET /v1/openapi.json`. The document has 337 opera
 | [Dashboards](../api/reference/dashboards.md) | 15 | 3 | 0 | 11 | 1 |
 | [Scheduled reports](../api/reference/reports.md) | 12 | 1 | 7 | 4 | 0 |
 | [Compliance packs](../api/reference/compliance.md) | 5 | 1 | 0 | 4 | 0 |
-| [Response playbooks](../api/reference/playbooks.md) | 18 | 10 | 0 | 8 | 0 |
+| [Response playbooks](../api/reference/playbooks.md) | 18 | 11 | 0 | 7 | 0 |
 | [Health](../api/reference/health.md) | 8 | 0 | 0 | 8 | 0 |
 | [Usage](../api/reference/sysindex.md) | 3 | 3 | 0 | 0 | 0 |
-| [Administration](../api/reference/admin.md) | 40 | 14 | 13 | 0 | 13 |
+| [Administration](../api/reference/admin.md) | 40 | 15 | 13 | 0 | 12 |
 | [Sign-in and identity](../api/reference/auth.md) | 23 | 22 | 0 | 1 | 0 |
 | [AI analyst](../api/reference/agent.md) | 5 | 1 | 1 | 3 | 0 |
 | [MCP endpoint](../api/reference/mcp.md) | 3 | 3 | 0 | 0 | 0 |
-| [Status and Home](../api/reference/core.md) | 7 | 7 | 0 | 0 | 0 |
+| [Status and Home](../api/reference/core.md) | 9 | 9 | 0 | 0 | 0 |
 | [Demo data](../api/reference/demo.md) | 3 | 0 | 2 | 1 | 0 |
 | [intake](../api/reference/intake.md) | 18 | 18 | 0 | 0 | 0 |
 | [lifecycle](../api/reference/lifecycle.md) | 6 | 6 | 0 | 0 | 0 |
-| Total | 337 | 149 | 62 | 78 | 48 |
+| Total | 339 | 153 | 62 | 77 | 47 |
 
 ## Endpoints without a written summary
 
-These 48 endpoints have no docstring and no line in a table. The summary in the document is a guess from the method and the path. A docstring on the handler replaces it.
+These 47 endpoints have no docstring and no line in a table. The summary in the document is a guess from the method and the path. A docstring on the handler replaces it.
 
 | Method | Path | Route module | Summary in the document |
 |---|---|---|---|
@@ -115,7 +115,6 @@ These 48 endpoints have no docstring and no line in a table. The summary in the 
 | `POST` | `/v1/roles` | `admin` | Create a role. |
 | `GET` | `/v1/roles/{id}` | `admin` | Read one role. |
 | `PUT` | `/v1/roles/{id}` | `admin` | Replace a role. |
-| `DELETE` | `/v1/roles/{id}` | `admin` | Delete a role. |
 | `GET` | `/v1/settings` | `admin` | List settings. |
 | `GET` | `/v1/settings/{name}` | `admin` | Read one setting. |
 | `DELETE` | `/v1/settings/{name}` | `admin` | Delete a setting. |

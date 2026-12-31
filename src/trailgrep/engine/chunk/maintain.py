@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from ..contract import EngineError
 from .rows import (ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, tokens_of,
                    visible)
 from .segment import ChunkInfo, Segment, identify_chunks, new_chunk_uid, new_segment_id
@@ -201,6 +202,9 @@ class SegmentWriter(object):
             index_uid=self.index_uid, receipt=self.receipts, **options))
         self.ids.append(segment_id)
         self._chunks, self._hashes, self._kinds = [], [], {}
+        from ... import measurements
+        measurements.inc("writer_chunks_created_total", len(chunks))
+        measurements.inc("writer_segments_created_total")
 
     def close(self) -> List[str]:
         """Write everything that was taken and return the paths of the segments."""
@@ -520,34 +524,66 @@ def wants_merge(live: Sequence[Segment]) -> bool:
     return bool(_pools(live, False))
 
 
-def _compact_once(folder: IndexFolder, force: bool) -> int:
+def check_merge_settings() -> None:
+    """Read the settings an automatic merge reads when it starts, and refuse a
+    malformed one in the engine's own words. An engine does this when it is made:
+    left to the merge, the error came out of the ingest call that set the merge off,
+    after its batch was stored."""
+    from ...cluster.writerlimits import check_merge_settings as check
+
+    try:
+        check()
+    except ValueError as error:
+        raise EngineError(str(error))
+
+
+def _compact_once(folder: IndexFolder, force: bool,
+                  leaving: Optional[Callable[[], bool]] = None) -> int:
     live = folder.live()
     pools = _pools(live, force)
     if not pools and not force:
         return 0
     small = [segment for pool in pools for segment in pool]
+    from ...cluster.writerlimits import defer_merge, merge_room, merge_waits
+
+    # A merge holds what it reads in memory. One that nobody asked for reads no more
+    # than the node has room for: where many segments have gathered, several smaller
+    # merges are made of them, and what they write is merged again when it fits.
+    room = None if force else merge_room()
     groups: List[List[Segment]] = []
     for pool in pools:
         current: List[Segment] = []
-        whole = loose = read = 0
+        whole = loose = read = size = 0
         for segment in pool:
             more_whole, more_loose = _load(segment)
             # A merge reads the token indexes of its segments as one, which bounds the
             # number of chunks it can read.
             if current and (_merged_size(whole + more_whole, loose + more_loose)
                             > MAX_SEGMENT_CHUNKS
-                            or read + len(segment.chunks) > _MAX_MERGE_INPUT):
+                            or read + len(segment.chunks) > _MAX_MERGE_INPUT
+                            or (room is not None and size + segment.size > room)):
                 groups.append(current)
-                current, whole, loose, read = [], 0, 0, 0
+                current, whole, loose, read, size = [], 0, 0, 0, 0
             current.append(segment)
             whole += more_whole
             loose += more_loose
             read += len(segment.chunks)
+            size += segment.size
         if current:
             groups.append(current)
+    if room is not None and pools and not any(len(group) > 1 for group in groups):
+        merge_waits()       # no two segments of a tier fit in the memory there is
+
     done = 0
     for group in groups:
         if len(group) > 1 or (force and _untidy(group[0])):
+            # Finish each atomic replacement before yielding. The caller
+            # still seals and sweeps the index when an automatic merge waits.
+            if not force and leaving is not None and leaving():
+                merge_waits()   # the node was told to stop: the next writer merges these
+                break
+            if not force and defer_merge(folder, sum(segment.size for segment in group), len(live)):
+                break
             _merge(folder, group)
             done += 1
         elif force and _recut(folder, group[0]):
@@ -564,14 +600,21 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
     return done
 
 
-def compact(folder: IndexFolder, force: bool = False) -> int:
+def compact(folder: IndexFolder, force: bool = False,
+            leaving: Optional[Callable[[], bool]] = None) -> int:
     """Merge the small segments of the index and return how many merges were done.
     Without `force` nothing happens until `COMPACT_AT` small segments of one tier have
     gathered, and one round of merges is done. With it the merging goes on until a round finds
     nothing to do, so a second call has nothing to do either; and a segment whose token
-    index is one piece where a new one would be cut into slices is written again."""
+    index is one piece where a new one would be cut into slices is written again.
+
+    `leaving` is asked before each merge that nobody asked for: when it says True the
+    node of this writer was told to stop, and no further merge is started. One that
+    is under way is finished, because it replaces its segments in one step. A merge
+    reads and writes whole segments, which over a slow store takes longer than a node
+    is given to stop; the segments stay as they are for the next writer."""
     folder.sweep()
-    done = _compact_once(folder, force)
+    done = _compact_once(folder, force, leaving)
     rounds = 1
     while force and rounds < _MAX_ROUNDS:
         more = _compact_once(folder, True)

@@ -1,5 +1,7 @@
 {
  "bytes": 8292,
+ "complete": true,
+ "cut": [],
  "delivery": null,
  "error": null,
  "errors": 0,
@@ -14,6 +16,8 @@
  "finished_at": "2026-12-24T12:00:39Z",
  "format": "html",
  "id": "rrun_0001",
+ "incomplete": [],
+ "next_try": null,
  "period": {
   "end": "2026-12-24T12:00:39Z",
   "start": "2026-12-17T12:00:39Z"

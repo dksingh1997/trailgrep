@@ -166,10 +166,13 @@ A key that is not a field. The message offers the likely spelling:
 | `version_conflict` | You sent a `version` that is no longer current | Read the record again, apply your change, send it again |
 | `conflict` | Something is in the way: a backfill is already running for the rule, an alert is in another case | The message and the extra keys name it |
 | `index_exists` | An index with this name exists | |
+| `secret_unread` | A threat feed cannot be deleted now, because a feed saved after it has a stored secret this server cannot read, and the delete would lose it | Delete the feed the message names first, or make its secret readable |
 | `builtin_index` | A built-in index cannot be deleted | |
 | `tests_failed` | A rule cannot be made active because its inline tests fail | Fix the rule or its tests. See [Staging and promotion](../detections/staging-and-promotion.md) |
+| `rule_changed` | A rule was changed by another request while this one was promoting it, or while a sync was checking its archive; nothing was promoted or synced | Read the rule again and repeat the request if it is still wanted. See [Staging and promotion](../detections/staging-and-promotion.md) and [Detection as code](../detections/detection-as-code.md) |
 | `idempotency_key_reused` | The `Idempotency-Key` was already used for another path or body | Use a new key for a new request. See [Idempotency and safe retries](idempotency.md) |
 | `idempotency_in_progress` | A request with this `Idempotency-Key` is still running | Wait for the second in `Retry-After` and send it again |
+| `idempotency_access_changed` | The first request with this `Idempotency-Key` succeeded, but your data scope has changed since. Its answer is not shown again and the request is not run again | Look up what the first request made, or send it again with a new key |
 
 ```json
 {
@@ -200,7 +203,8 @@ A key that is not a field. The message offers the likely spelling:
 | `unsupported_encoding` | 415 | `Content-Encoding` is something other than gzip |
 | `rate_limited` | 429 | The caller sent more requests in a minute than its class allows. `retry_after`, `limit` and `bucket` are in the body; `Retry-After` is in the headers. See [Rate limits](rate-limits.md) |
 | `account_locked` | 429 | Too many failed sign-ins. `retry_after` and the `Retry-After` header say how long to wait |
-| `too_many_jobs` | 429 | The caller already has 10 query jobs queued or running |
+| `too_many_jobs` | 429 | The caller already has as many query jobs queued or running as the server setting `query_jobs_max_per_owner` allows: 10 by default |
+| `job_queue_full` | 429 | The server already has as many query jobs queued or running, for all callers together, as the server setting `query_jobs_max_active` allows: 100 by default |
 
 ### 500, 502 and 503
 

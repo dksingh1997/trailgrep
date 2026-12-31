@@ -44,6 +44,12 @@ h4 {
   text-wrap: balance;
 }
 
+h1, h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.028em;
+}
+
 h1 {
   font-size: var(--text-3xl);
 }
@@ -157,12 +163,13 @@ button {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
+  line-height: 1.6;
 }
 
 th,
 td {
-  padding: var(--s-3) var(--s-4);
+  padding: var(--s-4) 1.125rem;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -171,10 +178,9 @@ td {
 thead th {
   border-bottom-color: var(--line-strong);
   color: var(--ink-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  background: var(--sunken);
   white-space: nowrap;
 }
 
@@ -343,6 +349,28 @@ blockquote {
   color: var(--signal);
 }
 
+/* Scroll reveal. Markup: `data-reveal` on a block, with an optional
+   `data-reveal-delay="1"` to `"4"` (80 ms steps). The start state applies only once the
+   script has put `reveal` on <html>: without JavaScript, or with reduced motion, the
+   block is simply visible. */
+@media (prefers-reduced-motion: no-preference) {
+  html.reveal [data-reveal] {
+    opacity: 0;
+    transform: translateY(1.1rem);
+    transition: opacity 0.6s ease, transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  html.reveal [data-reveal].is-revealed {
+    opacity: 1;
+    transform: none;
+  }
+
+  html.reveal [data-reveal-delay="1"] { transition-delay: 80ms; }
+  html.reveal [data-reveal-delay="2"] { transition-delay: 160ms; }
+  html.reveal [data-reveal-delay="3"] { transition-delay: 240ms; }
+  html.reveal [data-reveal-delay="4"] { transition-delay: 320ms; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -366,5 +394,10 @@ blockquote {
   .pager,
   .copy-btn {
     display: none !important;
+  }
+
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

@@ -96,9 +96,11 @@ and created again is not taken for the one of the listing.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import logging
 import mmap
 import os
 import shutil
@@ -107,19 +109,22 @@ import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
+from ... import measurements
+from ...core.scrub import scrub
 from .. import EngineError, engine_index_id
 from .commit import PREFIX as COMMIT_PREFIX
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID
+from .receipt import PENDING, VOID, voided_among, voided_has, voided_lines, voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import END, MAGIC, SUFFIX, TRAILER, ChunkInfo, Segment, Vanished, pack_segment
-from .store import (CURRENT, DEFAULT_SEAL_SECONDS, META_FILE, STALE_SECONDS, Formats,
-                    IndexFolder, Survey, _others, by_receipt, by_record, uid_of)
+from .store import (CURRENT, DEFAULT_SEAL_SECONDS, LOOKS, META_FILE, STALE_SECONDS, Formats,
+                    IndexFolder, Survey, _others, asked, by_receipt, by_record, settings_text,
+                    uid_of)
 
 try:
     import fcntl
@@ -128,7 +133,8 @@ except ImportError:  # pragma: no cover - not on Windows
 
 __all__ = ["Bucket", "Cache", "IndexBucket", "RemoteSource", "Vanished", "bucket_of",
            "open_bucket", "open_segment", "is_bucket_url", "warm", "warm_token_indexes",
-           "CACHE_DIR_VARIABLE", "CACHE_BYTES_VARIABLE", "GRACE_VARIABLE", "LIST_VARIABLE",
+           "CACHE_DIR_VARIABLE", "CACHE_BYTES_VARIABLE", "CACHE_FREE_VARIABLE",
+           "DEFAULT_CACHE_FREE", "GRACE_VARIABLE", "LIST_VARIABLE",
            "AS_BUCKET_VARIABLE", "FOOTERS_PREFIX", "FOOTERS_SUFFIX", "FOOTERS_SECONDS",
            "FOOTERS_MIN", "FOOTERS_SEGMENTS", "footers_name", "pack_footers",
            "read_footers", "TAIL_VARIABLE", "RUN_GAP_VARIABLE", "RUN_BYTES_VARIABLE",
@@ -138,10 +144,15 @@ __all__ = ["Bucket", "Cache", "IndexBucket", "RemoteSource", "Vanished", "bucket
            "DEFAULT_FOOTERS_SECONDS", "DEFAULT_FOOTERS_SEGMENTS", "SETTINGS", "GONE",
            "GONE_SIZE", "gone_mark", "is_gone"]
 
+log = logging.getLogger(__name__)
+
 #: The folder the cache is kept in (a folder per bucket is made inside it).
 CACHE_DIR_VARIABLE = "TRAILGREP_CHUNK_CACHE_DIR"
 #: The most bytes the cache of one bucket holds: a number, or one with KB, MB, GB, TB.
 CACHE_BYTES_VARIABLE = "TRAILGREP_CHUNK_CACHE_BYTES"
+#: The bytes the cache leaves free on the disk it is on, written like the size above.
+#: 0: it may fill the disk, as far as its size lets it.
+CACHE_FREE_VARIABLE = "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES"
 #: Seconds a segment that a merge replaced stays in the bucket.
 GRACE_VARIABLE = "TRAILGREP_CHUNK_GRACE_SECONDS"
 #: Seconds a listing of an index, and its settings, may be used again.
@@ -150,6 +161,7 @@ LIST_VARIABLE = "TRAILGREP_CHUNK_LIST_SECONDS"
 AS_BUCKET_VARIABLE = "TRAILGREP_CHUNK_AS_BUCKET"
 
 DEFAULT_CACHE_BYTES = 8 << 30
+DEFAULT_CACHE_FREE = 256 << 20
 DEFAULT_GRACE_SECONDS = 300.0
 #: The lease of an index is the objects `<index>/rewrite.lease.<generation>`.
 LEASE_NAME = "rewrite"
@@ -246,6 +258,13 @@ _FOOTERS_NAME = struct.Struct("<H")
 _HANDOFF_SECONDS = 2.0
 #: A part in the cache is marked as used again at most this often.
 _TOUCH_SECONDS = 600.0
+#: What a disk answers that has no room left for a file.
+_NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
+#: Seconds for which the cache does not look again for room that it could not make.
+_ROOM_SECONDS = 5.0
+#: How often a sweep reads the record of the cancelled publications again and writes
+#: it again, when someone else wrote it in between (`IndexBucket._recorded`).
+_VOIDED_TRIES = 4
 _CRC = struct.Struct("<I")
 
 
@@ -417,15 +436,69 @@ class Cache(object):
     The cache holds at most `limit` bytes: when a write takes it past that, the parts
     used longest ago are removed until it is at four fifths. A limit of 0 turns the
     cache off. Several processes may share one folder.
+
+    It also leaves `reserve` bytes of its disk free. A part that would take the disk
+    under that is kept only after the parts used longest ago have made room for it, so
+    a cache that is larger than its disk turns over like one that is at its limit; it
+    is not kept when they cannot make that room, which is when something else has
+    filled the disk. `release` gives room back to a program that asks for it: all the
+    cache holds is a copy of what the bucket has.
+
+    Parts are removed for room, or for the limit, only by a process that keeps parts
+    there itself (`_mine`). One whose cache is off keeps none, so the folder holds what
+    the processes it shares it with have read: a limit of 0 is not a size to bring
+    their folder down to. And the folder has to be this user's own, as it has to be
+    for a part to be written into it.
     """
 
-    def __init__(self, directory: str, limit: int) -> None:
+    def __init__(self, directory: str, limit: int, reserve: Optional[Any] = None) -> None:
         self.directory = directory
         self.limit = max(0, int(limit))
+        #: Bytes of its disk the cache leaves free (`CACHE_FREE_VARIABLE`).
+        self.reserve = _size(reserve, CACHE_FREE_VARIABLE, DEFAULT_CACHE_FREE)
         self._lock = threading.Lock()
         self._known: Optional[int] = None    # bytes in the folder when it was last walked
         self._added = 0                      # bytes written since
         self._ready = False
+        self._room_lock = threading.Lock()   # one walk for room at a time
+        #: The most free bytes that removing parts could make when it was last tried in
+        #: vain, and until when, on the clock that never goes back, more is not tried.
+        self._refused: Tuple[int, float] = (0, 0.0)
+        #: The kind of the failure that `failed` said last, None after `worked`.
+        self._failing: Optional[Tuple[Any, ...]] = None
+
+    def check(self) -> None:
+        """Refuse a folder that is not this user's own, as `write` does, while nothing
+        depends on the answer yet: an `EngineError` that names the setting. A writer
+        asks before it puts a segment into the bucket. Refused after that, the call
+        that stored the events would fail, and its caller would send them again.
+
+        A cache that is off is not asked. A folder that cannot be made is no error
+        here either: nothing is kept, and the parts are read from the bucket."""
+        if self.limit > 0:
+            self._prepare()
+
+    def failed(self, err: BaseException) -> None:
+        """Say that the parts of a segment this process wrote could not be kept, once
+        for each kind of failure: one that stays would otherwise write a line for
+        every segment. `worked` says when it is over."""
+        kind = (type(err).__name__, getattr(err, "errno", None))
+        if self._failing == kind:
+            return
+        self._failing = kind
+        try:
+            text = scrub("%s: %s" % (type(err).__name__, err))
+        except Exception:  # noqa: BLE001 - what cannot be said is named by its kind
+            text = type(err).__name__
+        log.warning("The cache folder %s could not keep the parts of a new segment (%s). "
+                    "The segment is stored and published; its parts are read from the "
+                    "bucket when they are wanted.", self.directory, text)
+
+    def worked(self) -> None:
+        if self._failing is not None:
+            self._failing = None
+            log.warning("The cache folder %s keeps the parts of new segments again.",
+                        self.directory)
 
     def _prepare(self) -> bool:
         """Make the folder, for this user only. False when that cannot be done."""
@@ -433,18 +506,37 @@ class Cache(object):
             return True
         try:
             os.makedirs(self.directory, mode=0o700, exist_ok=True)
-            if hasattr(os, "geteuid"):
-                found = os.lstat(self.directory)
-                if found.st_uid != os.geteuid() or found.st_mode & 0o022:
-                    # Somebody else could put parts there for this process to read.
-                    raise EngineError(
-                        "chunk engine: the cache folder %s belongs to another user or can "
-                        "be written by others; set %s to a folder of your own"
-                        % (self.directory, CACHE_DIR_VARIABLE))
+            if not self._own(os.lstat(self.directory)):
+                # Somebody else could put parts there for this process to read.
+                raise EngineError(
+                    "chunk engine: the cache folder %s belongs to another user or can "
+                    "be written by others; set %s to a folder of your own"
+                    % (self.directory, CACHE_DIR_VARIABLE))
         except OSError:
             return False
         self._ready = True
         return True
+
+    @staticmethod
+    def _own(found: Any) -> bool:
+        """Whether a folder with that status is this user's and nobody else can write
+        to it. Always, where the system has no users to tell apart."""
+        return not hasattr(os, "geteuid") \
+            or (found.st_uid == os.geteuid() and not found.st_mode & 0o022)
+
+    def _mine(self) -> bool:
+        """Whether the parts in the folder are this process's to remove: its cache is
+        on, and the folder is one it writes to, or would (it is not made for the
+        question). Removing is not reading: with the cache off this process has kept
+        nothing there, and what is there belongs to those that share the folder."""
+        if self.limit <= 0:
+            return False
+        if self._ready:
+            return True
+        try:
+            return self._own(os.lstat(self.directory))
+        except OSError:
+            return False                 # no folder: nothing to remove
 
     def path(self, group: str, segment: str, part: str) -> str:
         return os.path.join(self.directory, group, segment, part)
@@ -487,21 +579,30 @@ class Cache(object):
         written, which is no error: the part is read from the bucket next time."""
         if self.limit <= 0 or not self._prepare():
             return None
-        path = self.path(group, segment, part)
-        temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
-        try:
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            with open(temporary, "wb") as out:
-                if sealed:
-                    out.write(_CRC.pack(zlib.crc32(data) & 0xffffffff))
-                out.write(data)
-            os.replace(temporary, path)
-        except OSError:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+        size = len(data) + (_CRC.size if sealed else 0)
+        if self.reserve > 0 and not self._reclaim(self.reserve + size):
             return None
+        path = self.path(group, segment, part)
+        for last in (False, True):
+            temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+            try:
+                os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                with open(temporary, "wb") as out:
+                    if sealed:
+                        out.write(_CRC.pack(zlib.crc32(data) & 0xffffffff))
+                    out.write(data)
+                os.replace(temporary, path)
+                break
+            except OSError as err:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                # A disk that is full although it looked free enough, or a cache with
+                # no reserve: the oldest parts go, and the part is written once more.
+                if last or err.errno not in _NO_ROOM \
+                        or not self._reclaim(self.reserve + size, full=True):
+                    return None
         with self._lock:
             self._added += len(data)
             full = self._known is None or self._known + self._added > self.limit
@@ -523,8 +624,73 @@ class Cache(object):
             else os.path.join(self.directory, group, segment)
         shutil.rmtree(path, ignore_errors=True)
 
-    def trim(self) -> int:
-        """Bring the cache under its limit and return the bytes it holds."""
+    def free(self) -> Optional[int]:
+        """The bytes free on the disk of the cache, or None when that cannot be told."""
+        path = self.directory
+        while True:
+            try:
+                return int(shutil.disk_usage(path).free)
+            except FileNotFoundError:
+                parent = os.path.dirname(path)
+                if parent == path:
+                    return None
+                path = parent
+            except OSError:
+                return None
+
+    def release(self, wanted: int) -> bool:
+        """Give room back: remove the parts used longest ago until the disk of the
+        cache has `wanted` bytes free. True when it has them, or cannot say; False when
+        all the cache holds would not make that much room, and it then keeps what it
+        holds. For a writer that is short of room for its next batch.
+
+        A cache that is off has nothing to give, and neither has one whose folder is
+        not this user's own (`_mine`): it removes nothing and says whether the disk
+        has the room as it is."""
+        return self._reclaim(int(wanted))
+
+    def _reclaim(self, wanted: int, full: bool = False) -> bool:
+        """Whether the disk has `wanted` bytes free, after removing the parts used
+        longest ago when it has not. `full`: the disk refused a write whatever it says
+        is free, so parts go in any case. A walk that could not make the room is not
+        repeated for `_ROOM_SECONDS`."""
+        free = self.free()
+        if free is None:
+            return not full
+        if full:
+            wanted = max(wanted, free + 1)
+        elif free >= wanted:
+            return True
+        if not self._mine():
+            return False
+        with self._room_lock:
+            if not full:
+                free = self.free()
+                if free is None or free >= wanted:
+                    return True          # another thread made the room meanwhile
+            most, until = self._refused
+            if wanted > most and time.monotonic() < until:
+                return False
+            held = self.trim(wanted)
+            free = self.free()
+            if free is None or free >= wanted:
+                return True
+            # Not reached: all the cache holds would not make that room, or the disk
+            # does not give back what was removed. Less than that may still be asked.
+            most = free + held if wanted > free + held else free
+            self._refused = (most, time.monotonic() + _ROOM_SECONDS)
+            return False
+
+    def trim(self, wanted: int = 0) -> int:
+        """Bring the cache under its limit and return the bytes it holds. With
+        `wanted`, the parts used longest ago also go until the disk has that many
+        bytes free, and a fifth of the cache more so that the next parts fit without
+        another walk; none go for that when all of them would not make the room.
+
+        Nothing goes, and the folder is not walked, when its parts are not this
+        process's to remove (`_mine`): it holds none of them, which is 0."""
+        if not self._mine():
+            return 0
         found: List[Tuple[float, int, str]] = []
         total = 0
         now = time.time()
@@ -546,8 +712,13 @@ class Cache(object):
                     continue
                 found.append((stat.st_mtime, stat.st_size, path))
                 total += stat.st_size
-        if total > self.limit:
-            goal = self.limit * 4 // 5
+        goal = self.limit * 4 // 5 if total > self.limit else total
+        if wanted > 0:
+            free = self.free()
+            short = wanted - free if free is not None else 0
+            if 0 < short <= total:
+                goal = min(goal, max(0, total - short - total // 5))
+        if goal < total:
             found.sort()
             for _, size, path in found:
                 if total <= goal:
@@ -663,6 +834,7 @@ class Bucket(object):
         self._settle = settle
         self._leases: Optional[_LeaseStore] = None
         self._counts = {"gets": 0, "lists": 0, "puts": 0, "deletes": 0, "bytes_read": 0,
+                        "newest_asked": 0,
                         "bytes_written": 0, "cache_hits": 0}
         self._count_lock = threading.Lock()
         self._fill_lock = threading.Lock()
@@ -677,6 +849,7 @@ class Bucket(object):
         #: this machine that never goes back.
         self._footers_written: Dict[str, float] = {}
         self._threads: Any = None
+        self._warm_slots = threading.BoundedSemaphore(FETCH_THREADS)
         self._views = threading.local()
 
     # -- one view for the calls of one query ----------------------------------------
@@ -746,7 +919,9 @@ class Bucket(object):
     def stats(self) -> Dict[str, int]:
         """What this object asked of the store since it was made: `gets`, `lists`,
         `puts`, `deletes`, their sum as `requests`, `bytes_read`, `bytes_written`, and
-        the parts the cache answered (`cache_hits`)."""
+        the parts the cache answered (`cache_hits`). `newest_asked`: how many of the
+        `gets` were the requests by key that a look sends after its listing, for the
+        commit record it went by and for the one after it (`IndexBucket._crossed`)."""
         with self._count_lock:
             out = dict(self._counts)
         out["requests"] = out["gets"] + out["lists"] + out["puts"] + out["deletes"]
@@ -982,24 +1157,64 @@ class Bucket(object):
 
     # -- many requests at once --------------------------------------------------------
 
-    def run_all(self, jobs: Sequence[Callable[[], None]]) -> None:
+    def run_all(self, jobs: Sequence[Callable[[], None]], *, warmup: bool = False) -> None:
         """Run jobs side by side. One that fails is left alone: the read that needs
-        what it would have fetched asks again and reports the failure."""
+        what it would have fetched asks again and reports the failure. Only search
+        cache fills may outlive a request. Metadata and publish work must finish."""
+        from ... import searchguard
+
         def quiet(job: Callable[[], None]) -> None:
             try:
                 job()
             except Exception:  # noqa: BLE001
                 pass
 
-        if len(jobs) < 2:
-            for job in jobs:
-                quiet(job)
+        if not jobs:
+            return
+        guarded = warmup and searchguard.remaining() is not None
+        if len(jobs) == 1 and not guarded:
+            quiet(jobs[0])
             return
         with self._store_lock:
             if self._threads is None:
                 self._threads = ThreadPoolExecutor(FETCH_THREADS, "trailgrep-fetch")
             threads = self._threads
-        list(threads.map(quiet, jobs))
+        if not guarded:
+            list(threads.map(quiet, jobs))
+            return
+
+        # A running storage call cannot be interrupted. Bound submitted work
+        # across all searches, including calls whose clients have gone away.
+        # Releasing on Future.cancel() would leave cancelled items (and their
+        # references to segments) in the executor's unbounded work queue.
+        abandoned = threading.Event()
+
+        def fetch(job: Callable[[], None]) -> None:
+            try:
+                if not abandoned.is_set():
+                    quiet(job)
+            finally:
+                self._warm_slots.release()
+
+        pending = set()
+        try:
+            for job in jobs:
+                while not self._warm_slots.acquire(timeout=searchguard.wait_time(None)):
+                    searchguard.check()
+                try:
+                    searchguard.check()
+                    task = threads.submit(fetch, job)
+                except BaseException:
+                    self._warm_slots.release()
+                    raise
+                pending.add(task)
+            while pending:
+                done, pending = wait(pending, timeout=searchguard.wait_time(None))
+                for task in done:
+                    task.result()
+            searchguard.check()
+        finally:
+            abandoned.set()
 
     def fetch_all(self, jobs: Sequence[Tuple[int, Callable[[], None]]],
                   budget: Optional[int] = None) -> None:
@@ -1016,7 +1231,7 @@ class Bucket(object):
                 break
             picked.append(job)
             total += size
-        self.run_all(picked)
+        self.run_all(picked, warmup=True)
 
     def close(self) -> None:
         with self._store_lock:
@@ -1471,7 +1686,7 @@ def _side_by_side(found: Iterable[Tuple[Segment, Sequence[Callable[[], None]]]])
             bucket = segment.remote.bucket
             by_bucket.setdefault(id(bucket), (bucket, []))[1].extend(jobs)
     for bucket, jobs in by_bucket.values():
-        bucket.run_all(jobs)
+        bucket.run_all(jobs, warmup=True)
 
 
 def warm_token_indexes(segments: Iterable[Segment],
@@ -1509,6 +1724,14 @@ def warm(pairs: Iterable[Tuple[Segment, int]]) -> None:
 # --------------------------------------------------------------------------- one index
 
 
+class _LeaseTimeout(EngineError):
+    """The rewrite lease remained held for the entire acquisition window."""
+
+
+class LeaseLost(EngineError):
+    """The lease ended, or was taken, while its holder was at work (`_renew`)."""
+
+
 class IndexBucket(IndexFolder):
     """One index in a bucket: `IndexFolder` with requests in the place of files."""
 
@@ -1537,6 +1760,10 @@ class IndexBucket(IndexFolder):
         #: The listing the last look read a commit record for, and the name of that
         #: record (None: the listing shows none for this index).
         self._went_by: Optional[Tuple[Any, Optional[str]]] = None
+        #: The listing that was kept because its commit record was still the newest
+        #: when that was asked a moment ago (`_unchanged`): the look that is taken
+        #: from it does not ask the same two questions once more (`survey`).
+        self._vouched: Any = None
         #: The tag the settings had when `meta` read them under the lease: what
         #: `write_meta` writes them back on.
         self._read_tag = ""
@@ -1551,6 +1778,12 @@ class IndexBucket(IndexFolder):
         self._settings: Optional[Tuple[float, str, str]] = None
         #: While this object holds the lease of the index: what keeps it in force.
         self._kept: Any = None
+        #: While this object creates the index: the mark of a deleted index that was
+        #: under the name of the settings when `create` was done with it, which the
+        #: first settings may be written on (`write_meta`). Empty: none was there.
+        self._fence = b""
+        #: And its first commit record, by name, with the identity it is for (`start`).
+        self._first: Optional[Tuple[str, Optional[str]]] = None
 
     # -- settings ----------------------------------------------------------------
 
@@ -1594,6 +1827,7 @@ class IndexBucket(IndexFolder):
                     and not any(parts[3] == len(PENDING) for parts in seen[6].values()) \
                     and self._unchanged(seen):
                 self._checked = time.monotonic()
+                self._vouched = seen
                 kept = True
             if kept:
                 if view is not None:
@@ -1607,8 +1841,19 @@ class IndexBucket(IndexFolder):
         receipts: Dict[str, Tuple[str, int, str, int]] = {}
         saw_settings = False
         skip = len(self.prefix)
+        shown: Dict[str, int] = {}
+        twice: List[str] = []
         for info in self.bucket.list(self.prefix):
             name = info.key[skip:]
+            if name in shown:
+                # A key that is listed twice is one object, and is taken once: with
+                # the later of two times, so that nothing is removed sooner for it.
+                if shown[name] != int(info.size):
+                    twice.append(name)
+                elif name in modified:
+                    modified[name] = max(modified[name], _modified(info))
+                continue
+            shown[name] = int(info.size)
             if name == META_FILE:
                 saw_settings = True
                 # The mark of an index that was deleted is no settings (`destroy`).
@@ -1628,6 +1873,20 @@ class IndexBucket(IndexFolder):
                 # with a pending receipt on the next independent read.
                 receipts[name] = receipt_parts(name) + (int(info.size),)  # type: ignore
                 modified[name] = _modified(info)
+        if twice:
+            # One key with two sizes: the listing shows an object in two states and
+            # does not say which it is in. Whichever was taken, a segment could be
+            # read by a size it does not have, or a receipt by a state it has left.
+            # The index is listed once more, and after that nothing is concluded.
+            self._forget()
+            if recheck:
+                return self._listing(recheck=False)
+            raise EngineError(
+                "chunk engine: the listing of the index %s names %s twice, with "
+                "different sizes: it shows an object in two states and does not say "
+                "which it is in. It was listed twice; nothing was concluded from it "
+                "and nothing was changed. Run the call again."
+                % (self.name, ", ".join(sorted(set(twice))[:3])), status=503)
         if not saw_settings and (self._settings is not None or sizes or commits or receipts):
             # A concurrent directory scan (or a store with stale listings) can
             # omit index.json. A writer would interpret that as deletion and
@@ -1644,6 +1903,30 @@ class IndexBucket(IndexFolder):
                     return self._listing(recheck=False)
                 raise EngineError("chunk engine: the listing of %s omits its settings"
                                   % self.name, status=503)
+        for name, parts in sorted(receipts.items()):
+            if parts[3] != len(PENDING) or parts[0] + SUFFIX not in sizes:
+                continue
+            # A reservation is the one state of a receipt that changes, and a listing
+            # can show an object as it was a moment before. A receipt that reads as a
+            # reservation keeps its segment out of the look: taken at its word, one
+            # that was published by now left acknowledged events out of an answer
+            # that was called exact. So where the segment is stored, the receipt
+            # itself is asked.
+            try:
+                length = len(self.bucket.get(self.prefix + name))
+            except FileNotFoundError:
+                # A commit took it over: the listing is older than its record.
+                if recheck:
+                    self._forget()
+                    return self._listing(recheck=False)
+                # Listed twice as a reservation and not there: it is left out, as in
+                # a folder (`IndexFolder._entries`), and its segment is one without a
+                # receipt, which the look asks about (`_gaps`). Kept as a reservation,
+                # it had its segment left out as one that is still being written, and
+                # nothing said that the answer was short.
+                del receipts[name]
+                continue
+            receipts[name] = parts[:3] + (length,)
         footers.sort(reverse=True)
         commits.sort()
         self._footers = [(name, size, written) for written, name, size in footers]
@@ -1766,8 +2049,8 @@ class IndexBucket(IndexFolder):
             # asked then.
             path = os.path.join(self.bucket.folder, self.group, META_FILE)
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    text = handle.read()
+                text = asked(path, settings_text, "the settings of the index %s cannot be "
+                             "read" % (self.name,))
             except FileNotFoundError:
                 raise self._missing()
             except (OSError, ValueError) as err:
@@ -1794,26 +2077,33 @@ class IndexBucket(IndexFolder):
     def create(self) -> None:
         """Under the lease, clear the objects of an unfinished deletion or creation.
         Fence off a previous creator's delayed settings write before removing its
-        record. If it already won the name, leave the whole index alone."""
+        record. If it already won the name, leave the whole index alone.
+
+        What is under the name of the settings when this is done is kept (`_fence`):
+        the mark this wrote, the mark of a deleted index that was there, or nothing.
+        The first settings are written on that and on nothing else. A mark that is
+        there later was written by a creator that took this creation for an
+        unfinished one, and has removed its record."""
         seen = self._listing(reuse=True)
         sizes, has_meta = seen[1], seen[2] is not None
         if has_meta:
             self.refresh()
             raise self._overtaken()
+        key, mark, data = self.prefix + META_FILE, gone_mark(), b""
         if sizes or self._footers or seen[4] or seen[6]:
             self._renew()
-            key = self.prefix + META_FILE
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
-                reserved = self.bucket.put_if_absent(key, gone_mark())
+                reserved = self.bucket.put_if_absent(key, mark)
             else:
                 reserved = False
                 if is_gone(data):
-                    reserved = self.bucket.put_if_match(key, gone_mark(), tag) if tag else None
+                    reserved = self.bucket.put_if_match(key, mark, tag) if tag else None
             if reserved is False:
                 self.refresh()
                 raise self._overtaken()
+            self._fence = mark if reserved else bytes(data)
             # Receipts first: a receipt never stands without its segment.
             for name in list(seen[6]) + list(sizes) + [name for name, _, _ in self._footers] \
                     + [entry[1] for entry in seen[4]]:
@@ -1822,12 +2112,26 @@ class IndexBucket(IndexFolder):
             self.bucket.cache.drop(self.group)
             self.bucket.forget_footers(self.group)
             self._forget()
+        else:
+            # Nothing to clear. A mark that is there is the one to write on; settings
+            # that no listing showed are another creator's, as `write_meta` finds.
+            try:
+                data = self.bucket.get(key)
+            except FileNotFoundError:
+                pass
+            self._fence = bytes(data) if is_gone(data) else b""
 
     def _settings_text(self, read: Callable[[str], bytes]) -> str:
         """The settings as text, read with `read`. A 404 when there are none, or what
-        is there is the mark of an index that was deleted (`destroy`)."""
+        is there is the mark of an index that was deleted (`destroy`).
+
+        "Not there" is the answer of one request. It is asked again, and is taken for
+        "no such index" only when no listing shows the settings either
+        (`store.asked`): one such answer once made `resolve` say that stored events
+        are not stored, and `delete_index` answer without deleting."""
         try:
-            data = read(self.prefix + META_FILE)
+            data = asked(self.prefix + META_FILE, read, "the settings of the index %s "
+                         "cannot be read" % (self.name,), self._lists_settings)
             if is_gone(data):
                 raise self._missing()
             return data.decode("utf-8")
@@ -1836,6 +2140,12 @@ class IndexBucket(IndexFolder):
         except UnicodeDecodeError as err:
             raise EngineError("chunk engine: the settings of the index %s cannot be "
                               "read: %s" % (self.name, err))
+
+    def _lists_settings(self, key: str) -> bool:
+        """For `store.asked`: whether a listing shows the settings object, and not the
+        mark of an index that was deleted."""
+        return any(info.key == key and int(info.size) != GONE_SIZE
+                   for info in self.bucket.list(key))
 
     def destroy(self, uid: Any = CURRENT) -> None:
         """Delete the index: the one with the identity `uid` when that is given, and
@@ -1886,6 +2196,8 @@ class IndexBucket(IndexFolder):
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
+                if self._lists_settings(key):
+                    continue             # listed, and answered "not there": read again
                 return True
             if is_gone(data):
                 return True              # a deletion that did not get further
@@ -1950,50 +2262,165 @@ class IndexBucket(IndexFolder):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
         """Write the settings, with the lease held. The write is done only on the
         settings `meta` read under this lease (`objstore.put_if_match`), and the first
         settings of an index (`new`) only when there are none
-        (`objstore.put_if_absent`): the condition goes with the request, so a request
+        (`objstore.put_if_absent`; False when another creator's are there, and
+        nothing was written): the condition goes with the request, so a request
         that the bucket finishes late, after its sender gave up and someone else
         changed the settings, is refused there and does not put the old settings back.
         When the settings are no longer what was read this raises, and nothing was
-        written. A store that cannot write on a condition is written to as it is.
+        written. A store that cannot write on a condition is written to as it is; its
+        first settings are written between two looks, which is said where it is done.
 
         Where an index of the name was deleted, its mark has the name (`destroy`):
         the first settings are then written on that mark only, so of two requests
-        that create the index, one of them late, the bucket does one."""
+        that create the index, one of them late, the bucket does one. They are
+        written on the mark this creator found or wrote when it cleared the place
+        (`create`), and on no other: a mark that is there since is of a creator that
+        took this creation for an unfinished one and removed its commit record. The
+        settings were once written on that mark too, and the index had settings and
+        no record. Then, and when what refused the write cannot be read as the
+        settings of another creator, this raises a 409 and the creation starts over
+        (`ChunkEngine.create_index`)."""
         text = json.dumps(meta, sort_keys=True)
         key, data = self.prefix + META_FILE, text.encode("utf-8")
         self._renew()
         tag, self._read_tag = self._read_tag, ""
         done: Optional[bool] = None
+        theirs = False
         if new:
             done = self.bucket.put_if_absent(key, data)
-            if done is False:
+            for _ in range(2):
+                # Refused: what is there is looked at, and looked at again when the
+                # write on the mark is refused too, which says that another creator
+                # wrote there first: its settings, or a mark of its own.
+                if done is not False:
+                    break
                 try:
                     there, mark = self.bucket.get_tagged(key)
                 except (FileNotFoundError, EngineError):
                     there, mark = b"", ""
-                if is_gone(there):
-                    self._renew()
-                    done = self.bucket.put_if_match(key, data, mark) if mark else None
+                theirs = bool(there) and not is_gone(there)
+                if not is_gone(there) or bytes(there) != self._fence:
+                    break
+                self._renew()
+                done = self.bucket.put_if_match(key, data, mark) if mark else None
         elif tag:
             done = self.bucket.put_if_match(key, data, tag)
         if done is False and self._stored_as(key, data) is not True:
             # Not this request done twice either: someone else wrote first.
             self.refresh()
+            if new and theirs:
+                # Another creator at the same moment: its index is the index, and
+                # the caller takes it (`ChunkEngine.create_index`). No error.
+                return False
             if new:
-                raise EngineError("chunk engine: an index named %s was created by another "
-                                  "writer at the same moment. Nothing of this call is part "
-                                  "of it." % (self.name,), status=409)
+                # A mark this creator does not know, or nothing that can be read.
+                raise self._overtaken()
             raise EngineError("chunk engine: the settings of the index %s were changed by "
                               "another writer after this one read them, so this change "
                               "was not written. Run it again: it starts from the settings "
                               "as they are now." % (self.name,), status=409)
         if done is None:
+            # A store that cannot write on a condition. Its first settings are
+            # written as its lease is taken: a look, the write, the settle time of
+            # the lease, a second look. Settings of another creator at either look:
+            # that index is the index, and it is not replaced. Of two creators one
+            # index is left, and both have it, as long as neither is held up for
+            # longer than the settle time between a look and the write after it,
+            # which is as far as the lease of such a store holds. One that is held
+            # up for longer writes last and its settings stand: the other was told
+            # that it made the index, and what it stored since is not read.
+            # There was one look, before the write, and when it failed the settings
+            # were written all the same, over whatever was there.
+            if new and self._settled(key, data) is False:
+                return False
             self.bucket.put(key, data)
+            if new and not self._stand(key, data):
+                return False
         self._settings = (time.monotonic(), text, "")
+        self._forget()
+        return True
+
+    def _stand(self, key: str, data: bytes) -> bool:
+        """After the write of the first settings on a store that cannot write on a
+        condition: wait for the settle time of the lease, make sure of the first
+        commit record (`_keep_first`) and look again. False: the settings of another
+        creator are there now. Nothing there: a deletion took them away, or the
+        request of one that arrived late, and this raises the 409 that starts the
+        creation over. A look that fails raises too, and says that the settings
+        were written."""
+        if self.bucket.settle > 0:
+            time.sleep(self.bucket.settle)
+        self._keep_first()
+        try:
+            mine = self._settled(key, data)
+        except EngineError as err:
+            if err.status is not None:
+                raise
+            raise EngineError("chunk engine: the first settings of the index %s were "
+                              "written, and it could not be found out whether they stand "
+                              "(%s). Run the call again: it goes on with the index that is "
+                              "there." % (self.name, err))
+        if mine is None:
+            self.refresh()
+            raise self._overtaken()
+        return mine
+
+    def _settled(self, key: str, data: bytes) -> Optional[bool]:
+        """For the first settings on a store that cannot write on a condition: what
+        has their name, asked as the settings are (`store.asked`). True: `data`,
+        these settings. False: the settings of another creator. None: nothing, or
+        the mark this creator knows (`_fence`), which is what they are written on. A
+        mark it does not know raises a 409, as in `write_meta`. A look that fails
+        raises: nothing is concluded from it."""
+        try:
+            there = bytes(asked(key, self.bucket.get, "the settings of the index %s cannot "
+                                "be read" % (self.name,), self._lists_settings))
+        except FileNotFoundError:
+            there = b""
+        if there == data:
+            return True
+        if not there or there == self._fence:
+            return None
+        self.refresh()
+        if is_gone(there):
+            raise self._overtaken()
+        return False
+
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
+        """`IndexFolder.start`. Which record it wrote is kept for `_keep_first`."""
+        self._first = None
+        record, older = super().start(uid)
+        self._first = (record, uid)
+        return record, older
+
+    def _keep_first(self) -> None:
+        """On a store that cannot write on a condition, when the first settings of
+        this creator may stand: store its first commit record again when it is gone.
+
+        A creator that finds a commit record and no settings removes the record as
+        what an unfinished creation left (`create`). Where a store writes on a
+        condition it puts a mark in the place of the settings first, and the
+        settings of the creation it took for unfinished are refused. Here there is
+        no such mark: that creation wrote its settings, the other creator found
+        them and withdrew, and the index had settings and no record. The name of
+        the record is of this creation alone, so writing it again takes the place
+        of nothing. When it cannot be told whether the record is there it is
+        written too, which changes nothing when it was."""
+        first = self._first
+        if first is None:
+            return
+        key = self.prefix + first[0]
+        try:
+            self.bucket.get(key)
+            return
+        except (FileNotFoundError, EngineError):
+            pass
+        record = Commit(number_of(first[0]) or 1, first[1], {}, (), time.time(), self._owner)
+        self.bucket.put(key, record.pack())
         self._forget()
 
     # -- the lock ----------------------------------------------------------------
@@ -2040,8 +2467,8 @@ class IndexBucket(IndexFolder):
             if not wait:
                 return None
             if time.monotonic() >= give_up:
-                raise EngineError("chunk engine: the index %s is being rewritten from another "
-                                  "machine and its lease did not end" % (self.name,))
+                raise _LeaseTimeout("chunk engine: the index %s is being rewritten from another "
+                                    "machine and its lease did not end" % (self.name,))
             time.sleep(0.5)
 
     def _renew(self) -> None:
@@ -2051,16 +2478,22 @@ class IndexBucket(IndexFolder):
         has taken it since, and may be rewriting the index by now."""
         kept = self._kept
         if kept is not None and not kept.held:
-            raise EngineError("chunk engine: the lease of the index %s ran out or was taken "
-                              "while it was being rewritten; nothing more is written"
-                              % (self.name,))
+            raise LeaseLost("chunk engine: the lease of the index %s ran out or was taken "
+                            "while it was being rewritten; nothing more is written"
+                            % (self.name,))
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:
         from ...objstore.lease import Renewer
 
+        timing = measurements.LockTiming("bucket")
         with self._file_lock(wait) as held:
-            lease = self._take_lease(wait) if held else None
+            try:
+                lease = self._take_lease(wait) if held else None
+            except _LeaseTimeout:
+                timing.acquired(False)
+                raise
+            timing.acquired(lease is not None)
             if lease is None:
                 yield False
                 return
@@ -2083,6 +2516,8 @@ class IndexBucket(IndexFolder):
                     lease.release()
                 except EngineError:
                     pass                 # it ends by itself
+                finally:
+                    timing.released()
 
     # -- segments ----------------------------------------------------------------
 
@@ -2105,9 +2540,13 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
-        for _ in range(8):
+        behind: Optional[List[str]] = None
+        patience: Optional[Iterator[bool]] = None
+        left = LOOKS
+        while left:
+            left -= 1
             seen = self._listing(reuse=True)
-            sizes = seen[1]
+            sizes = self._with_written_sizes(seen[1])
             if seen[2] is None:
                 raise self._missing()
             self._both(seen)
@@ -2153,17 +2592,145 @@ class IndexBucket(IndexFolder):
                                              for name, size in sizes.items()),
                                  record, unread, [(entry[0], entry[1]) for entry in seen[4]],
                                  uid, strict, receipts, gated)
-            if (found.lost or found.resized or found.unread) and not go_on:
-                # Once more before the index is called damaged (`IndexFolder.survey`).
+            self._read(found)
+            if found.lost or found.resized or found.unread:
+                # Once more before the index is called damaged, and before `repair`
+                # goes on without a segment (`IndexFolder.survey`).
                 mark = (found.record.number if found.record else 0, found.lost, found.resized)
-                if suspect == mark:
+                if suspect != mark:
+                    suspect = mark
+                    self._forget()
+                    continue
+                # Twice the same. As in a folder, what the listing lacks is asked for
+                # by its key before the listing is believed: a segment the record or
+                # a receipt names, the commit record after the one the look went by,
+                # the one this object read last when none is listed, and for `repair`
+                # the receipt that says a segment is no part of the index. What is
+                # there is listed late. The index was called damaged for it, and
+                # `repair` was the way out it was told.
+                unlisted = self._unlisted(found)
+                if go_on:
+                    # A record that is listed and cannot be read was not left out.
+                    listed = set(name for _, name in found.records)
+                    unlisted = [name for name in unlisted if name not in listed] \
+                        + self._unlisted_proofs(found)
+                elif not unlisted:
                     raise self._damaged(found)
-                suspect = mark
-                self._forget()
-                continue
+                if unlisted or self._record_unknown(found):
+                    # Listed again for as long as a writer looks for its reservation,
+                    # and that is not one of the LOOKS.
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if next(patience, False):
+                        left += 1
+                        self._forget()
+                        continue
+                    if unlisted:
+                        raise self._listed_late(unlisted)
+            newer: Optional[List[str]] = None
+            if found.unacked:
+                # What a folder does with such a look (`IndexFolder.survey`), with the
+                # objects asked for by their keys. Without it, a look that a commit
+                # crossed came back with a published segment as one nobody published,
+                # and `missing_receipt` took the new record for proof that the segment
+                # was published after the look: a search answered without acknowledged
+                # events and called its answer exact.
+                gaps = self._gaps(found)
+                if gaps is not None:
+                    found.unacked = gaps
+                newer = self._newer(found, gaps is None)
+            elif found.record is not None:
+                asked = self._vouched is seen and self._went_by == (seen, name_of(
+                    found.record.number, found.record.index))
+                newer = self._newer(found, False if asked else None)
+            self._vouched = None
+            if newer is not None:
+                # `IndexFolder.survey`: a look that is not by the newest commit record
+                # is taken again, and one that is shown the same record twice with the
+                # next one stored is listed again for the time of a reservation.
+                if newer and newer == behind:
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if not next(patience, False):
+                        raise self._listed_late(newer)
+                    left += 1
+                behind = newer
+                if left or not found.unacked:
+                    self._forget()
+                    continue
+                found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
+
+    def _with_written_sizes(self, sizes: Dict[str, int]) -> Dict[str, int]:
+        """The segment objects a listing gave, with those this holder of the lease
+        wrote in the place of others and has not committed where the listing does
+        not show them (`IndexFolder._with_written`): a store can list an object
+        late. Their sizes are those they were written with (`write`)."""
+        if not self._pending or not self._mine():
+            return sizes
+        late = [key for key in list(self._pending)
+                if key + SUFFIX not in sizes and key in self._written]
+        if not late:
+            return sizes
+        whole = dict(sizes)
+        for key in late:
+            whole[key + SUFFIX] = self._written[key]
+        return whole
+
+    def _receipt_at(self, name: str) -> Optional[int]:
+        """`IndexFolder._receipt_at`: the receipt is asked for by its key."""
+        try:
+            return len(self.bucket.get(self.prefix + name))
+        except FileNotFoundError:
+            return None
+
+    def _has(self, name: str) -> bool:
+        """`IndexFolder._has`: the object is asked for by its key."""
+        return self.bucket.exists(self.prefix + name)
+
+    def _there(self, segment: Segment) -> bool:
+        """`IndexFolder._there`: the object is asked for by its key."""
+        return self.bucket.exists(segment.remote.key)
+
+    def _crossed(self, found: Survey) -> bool:
+        """`IndexFolder._crossed`, with the keys asked for side by side: every look
+        asks, and it is one wait for it and not two."""
+        record = found.record
+        if record is None:
+            return False
+        own = ("", tag_of(found.uid))
+        names = [name_of(record.number + 1, record.index)] + [
+            name for number, name in found.records
+            if number == record.number and (parts_of(name) or (0, None))[1] in own]
+        said: Dict[str, bool] = {}
+
+        def ask(name: str) -> Callable[[], None]:
+            def call() -> None:
+                said[name] = self.bucket.exists(self.prefix + name)
+            return call
+
+        self.bucket.run_all([ask(name) for name in names])
+        self.bucket._count("newest_asked", len(names))
+        if len(said) != len(names):
+            raise EngineError("chunk engine: the commit records of the index %s could "
+                              "not be asked for" % (self.name,), status=503)
+        return said[names[0]] or not any(said[name] for name in names[1:])
+
+    def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
+        """`IndexFolder._listed_late`, in the words of a store."""
+        from . import store as folders        # the time as it is set now
+        return EngineError(
+            "chunk engine: the listing of the index %s does not name %d of the objects "
+            "that are stored in it (%s), %s seconds after they were first looked for. A "
+            "search would answer without events, so it is not run, and nothing was "
+            "changed. Run the call again when the store lists what it holds, or allow "
+            "more time with %s"
+            % (self.name, len(unlisted), ", ".join(unlisted[:folders.UNLISTED_NAMED])
+               + (" and %d more" % (len(unlisted) - folders.UNLISTED_NAMED)
+                  if len(unlisted) > folders.UNLISTED_NAMED else ""),
+               folders.RECEIPT_WAIT_SECONDS, folders.RECEIPT_WAIT_VARIABLE))
 
     def read_view(self) -> Survey:
         # Reopening just the listed commit is not enough: it can be retired
@@ -2174,6 +2741,14 @@ class IndexBucket(IndexFolder):
         if self.group not in view.surveys:
             view.surveys[self.group] = self.survey(reading=True)
         return view.surveys[self.group]
+
+    def checked_view(self) -> Tuple[Survey, List[Segment]]:
+        """`IndexFolder.checked_view` in a bucket: the look as it is. The receipt a
+        listing left out is asked for by its key in the look itself (`_asked`), and
+        a look that a commit crossed is taken again or says that it is not sure
+        (`survey`). A segment that got its receipt after the look had asked for it
+        was published after this verification began, and is not waited for."""
+        return self.read_view(), []
 
     def missing_receipt(self, segment: Segment) -> bool:
         name = receipt_name(segment.id, segment.size, segment.index_uid)
@@ -2301,12 +2876,40 @@ class IndexBucket(IndexFolder):
             commits = self._listing()[4]
             if commits and commits[-1][0] >= record.number:
                 return False
-            self.bucket.put(key, data)
+            # And the name is asked for by itself: a listing can show a record late,
+            # and the record of another writer was then written over. What it named
+            # was part of nothing from there on.
+            if self.bucket.exists(key):
+                return False
+            try:
+                self.bucket.put(key, data)
+            except EngineError as err:
+                # As above. This write replaces what is there, so another record
+                # under the name does not say that this one will not arrive.
+                if not self._stored_as(key, data):
+                    self._pending = set()
+                    self._forget()
+                    raise EngineError("chunk engine: it cannot be told whether the commit "
+                                      "record %s of the index %s was stored (%s). Run the "
+                                      "operation again." % (name, self.name, err))
             done = True
         elif not done:
-            done = self._stored_as(key, data) is True
+            # Refused: the name is taken, by another writer's record or by this one,
+            # stored by a request that was sent twice. What is there says which, and
+            # when it cannot be read it cannot be told, as above.
+            done = self._stored_as(key, data)
+            if done is None:
+                self._pending = set()
+                self._forget()
+                raise EngineError("chunk engine: it cannot be told whether the commit "
+                                  "record %s of the index %s was stored (its name is taken "
+                                  "and what has it could not be read). Run the operation "
+                                  "again." % (name, self.name))
         self._forget()
         return bool(done)
+
+    def _record_named(self, name: str) -> Commit:
+        return Commit.read(self.bucket.get(self.prefix + name))
 
     def _stored_as(self, key: str, data: bytes) -> Optional[bool]:
         """Whether the object under `key` is `data`: True, False for another object,
@@ -2382,6 +2985,8 @@ class IndexBucket(IndexFolder):
                 # A store that cannot write only when nothing is there: the plain
                 # write, and no void one when it fails.
                 self.bucket.put(key, b"")
+            if done is False and reservation:
+                done = self._publish_again(key, reservation)
         except EngineError as err:
             try:
                 void = self.bucket.put_if_match(key, VOID, reservation) if reservation \
@@ -2414,6 +3019,38 @@ class IndexBucket(IndexFolder):
         if done is False:
             self._check_prior_receipt(segment_id, size, uid)
         self._forget()
+
+    def _publish_again(self, key: str, reservation: str) -> bool:
+        """The store said no to the replacement of this writer's reservation by the
+        receipt: another object is under the key, or none. A store, or what stands
+        between it and this process, can say that of a reservation that is there and
+        unchanged: an answer from a copy that had not caught up, a folder that hides
+        a file for a moment, or a conflict with a request that was under way, which
+        `objstore.put_if_match` gives up on after a few tries. Taken at its word, the
+        writer asked next what had become of its publication (`acknowledged`), and
+        that question cancels a reservation that is still pending: its own.
+
+        So the reservation is read. While it is the one this writer made (pending,
+        under the tag it was made with) the replacement is asked for again, and while
+        it is not there it is looked for again, with the pauses and for the time of
+        `IndexFolder._receipt_looks` (`store.RECEIPT_WAIT_SECONDS`). The first read
+        that shows anything else ends it: someone settled the publication, one way
+        or the other, and what became of it is asked as before. True when the
+        receipt was published here. A request that fails is the caller's to settle,
+        like the first one."""
+        looks = self._receipt_looks()
+        while True:
+            try:
+                data, tag = self.bucket.get_tagged(key)
+                there = True
+            except FileNotFoundError:
+                there = False
+            if there and (data != PENDING or tag != reservation):
+                return False
+            if not next(looks, False):
+                return False
+            if there and self.bucket.put_if_match(key, b"", reservation):
+                return True
 
     def _committed(self, segment_id: str, uid: Optional[str], size: int,
                    check_receipt: bool = False) -> Optional[bool]:
@@ -2482,7 +3119,98 @@ class IndexBucket(IndexFolder):
             return None
         if committed:
             return True
-        return False if void is True and committed is False else None
+        if void is None:
+            # No receipt that says so. A sweep puts an old void receipt away and
+            # deletes it after that (`_recorded`): the receipt was asked for first,
+            # the record of the cancelled publications is asked second.
+            try:
+                void = True if self._voided(key[len(self.prefix):], uid) else None
+            except EngineError:
+                return None
+        if void is True and committed is False:
+            return False
+        if void is True and committed is None:
+            # The void receipt stands and the segment may be gone: a sweep removes the
+            # segment of a cancelled publication and keeps its void receipt. Only one
+            # of "publish" and "cancel" can replace a reservation, so the receipt is
+            # the proof, once a look at the index has found nothing against it.
+            return False if self._unpublished(segment_id, uid) else None
+        return None
+
+    def _unpublished(self, segment_id: str, uid: Optional[str]) -> bool:
+        """With the void receipt of a segment standing: whether a look at the index
+        agrees that the segment is no part of it. It is not stored, or stored and
+        part of nothing, and neither the commit record nor a merge speaks for it.
+        False as well when the index cannot be looked at."""
+        try:
+            self._forget()
+            found = self.survey(reading=True)
+        except EngineError:
+            return False
+        if found.uid != uid or found.record is None or found.unread:
+            return False
+        if found.confirms([segment_id]):
+            return False
+        return not any(segment.id == segment_id for segment in found.found)
+
+    def _voided(self, name: str, uid: Optional[str]) -> bool:
+        """Whether the void receipt under this name was put away: whether the record
+        of the cancelled publications of the index with this identity holds the name
+        (`_recorded`)."""
+        try:
+            return voided_has(self.bucket.get(self.prefix + voided_name(uid)), name)
+        except FileNotFoundError:
+            return False
+
+    def _recorded(self, uid: Optional[str], names: Sequence[str]) -> List[str]:
+        """Of some old void receipts, those that can be deleted because the record
+        of the cancelled publications of the index holds their names now, with the
+        lease held: what `IndexFolder._put_away` does in a folder.
+
+        The record is one object beside the receipts, with the identity of the index
+        in its name like them, so it goes with the index and is not read for a later
+        one of the name. It is written whole, with the new names at its end, and only
+        in the place of what was read (`objstore.put_if_match`), or of nothing: a
+        holder of the lease that lost it and writes late does not take out what the
+        next one added. A store that cannot write on a condition has the lease alone,
+        as for its commit records. A receipt whose segment is still stored stays, and
+        so does every one when the record cannot be read or written: the next sweep
+        tries again."""
+        seen = self._seen
+        stored = seen[1] if seen is not None else {}
+        old = []
+        for name in names:
+            parts = receipt_parts(name)
+            if parts is not None and parts[0] + SUFFIX not in stored:
+                old.append(name)
+        if not old:
+            return []
+        key = self.prefix + voided_name(uid)
+        try:
+            for _ in range(_VOIDED_TRIES):
+                self._renew()
+                try:
+                    data, tag = self.bucket.get_tagged(key)
+                    done: Optional[bool] = None
+                except FileNotFoundError:
+                    data, tag, done = b"", "", False
+                new = set(old) - voided_among(io.BytesIO(data), old)
+                if not new:
+                    return old
+                whole = data + voided_lines(new, data[-1:])
+                if done is False:
+                    done = self.bucket.put_if_absent(key, whole)
+                elif tag:
+                    done = self.bucket.put_if_match(key, whole, tag)
+                if done is None:
+                    self.bucket.put(key, whole)
+                    done = True
+                if done:
+                    return old
+        except EngineError as err:
+            log.warning("chunk engine: the cancelled publications of the index %s were not "
+                        "recorded, their receipts stay: %s", self.name, err)
+        return []
 
     def _cancel_receipt(self, key: str) -> Optional[bool]:
         """Cancel a pending reservation. Do not recreate a missing receipt.
@@ -2496,6 +3224,13 @@ class IndexBucket(IndexFolder):
         if tag and self.bucket.put_if_match(key, VOID, tag):
             return True
         return None
+
+    def _void_proves(self, pending: bool = False) -> bool:
+        """`IndexFolder._void_proves`, in a bucket: a void receipt is the proof of a
+        cancellation where the store replaces an object only on a condition, which
+        is where a segment is written with a reservation (`_reserve_receipt`)."""
+        return pending or all(callable(getattr(self.bucket.store, method, None))
+                              for method in ("read_tagged", "put_if_match", "put_if_absent"))
 
     def _refuse(self, segment_id: str, size: int, uid: Optional[str]) -> None:
         """The upload of a segment of new events got no answer, and the bucket may
@@ -2536,13 +3271,16 @@ class IndexBucket(IndexFolder):
             raise EngineError("chunk engine: cannot remove %d receipts of the index %s (%s)"
                               % (len(failed), self.name, failed[0]))
 
-    def _old_voids(self, names: Sequence[str]) -> List[str]:
-        """Of some void receipts, those written `STALE_SECONDS` ago: the receipt each
-        one kept out cannot arrive any more."""
+    def _old_voids(self, names: Sequence[str], seconds: float = STALE_SECONDS) -> List[str]:
+        """Of some receipts, those written `seconds` ago. A reservation that old is
+        cancelled: its writer is not about to publish. A void receipt is what tells
+        the writer of the cancelled publication to send its events again: one that
+        is older than `IndexFolder._void_age` is put away, and deleted only when its
+        name is in the record of the cancelled publications (`_recorded`)."""
         seen = self._seen
         written = seen[5] if seen is not None else {}
         now = time.time()
-        return [name for name in names if 0 < written.get(name, 0.0) < now - STALE_SECONDS]
+        return [name for name in names if 0 < written.get(name, 0.0) < now - seconds]
 
     # -- the footers object ------------------------------------------------------
 
@@ -2618,7 +3356,12 @@ class IndexBucket(IndexFolder):
               before_receipt: Optional[Callable[[str, int], None]] = None) -> str:
         """Write a new segment as one object, and keep its parts in the cache: the
         machine that wrote a segment reads it without asking the bucket. `index_uid`
-        and `receipt` as in `IndexFolder.write`."""
+        and `receipt` as in `IndexFolder.write`.
+
+        A cache folder that is refused is refused before anything is stored
+        (`Cache.check`). Once the segment is in the bucket and published, nothing the
+        cache does fails the call (`_keep`)."""
+        self.bucket.cache.check()
         uid, acked = self._writing(index_uid, receipt, replaces)
         parts = pack_segment(segment_id, chunks, token_index, kinds, replaces, opstamp,
                              created, self.formats.index_end(token_index), uid)
@@ -2628,12 +3371,32 @@ class IndexBucket(IndexFolder):
         reservation = self._reserve_receipt(segment_id, len(data), uid) if acked else None
         try:
             self.bucket.put(key, data)
-        except EngineError:
+        except EngineError as err:
             if acked:
                 self._refuse(segment_id, len(data), uid)
-            raise
+                raise
+            # No receipt keeps this segment out of the index: one of new events counts
+            # from the moment it is stored, and a request can be carried out and
+            # answered with an error. So the object is asked for. It is there: the
+            # segment is written. It cannot be asked: it cannot be told, and the
+            # error says so of a segment that counts by being stored.
+            try:
+                stored = self.bucket.exists(key)
+            except EngineError:
+                if not replaces:
+                    err.unknown = True
+                    err.pending = {"kind": "index", "segments": [segment_id],
+                                   "unseen": True}
+                raise err
+            if not stored:
+                raise
         self._forget()
         self._wrote(segment_id, replaces)
+        if segment_id in self._pending:
+            # What its writer knows of it without a listing (`_with_written_sizes`).
+            self._written = dict((key, size) for key, size in self._written.items()
+                                 if key in self._pending)
+            self._written[segment_id] = len(data)
         if acked:
             if before_receipt is not None:
                 try:
@@ -2644,14 +3407,31 @@ class IndexBucket(IndexFolder):
                     self._refuse(segment_id, len(data), uid)
                     raise
             self._acknowledge(segment_id, len(data), uid, reservation)
-        cache = self.bucket.cache
-        cache.write(self.group, segment_id, "footer", parts[-1])
-        if token_index:
-            cache.write(self.group, segment_id, "tix", token_index, sealed=False)
-        for ordinal, (_, blob) in enumerate(chunks):
-            if blob:
-                cache.write(self.group, segment_id, "c%d" % ordinal, blob)
+        self._keep(segment_id, parts[-1], token_index, chunks)
         return self.bucket.address(key)
+
+    def _keep(self, segment_id: str, footer: bytes, token_index: bytes,
+              chunks: Sequence[Tuple[ChunkInfo, bytes]]) -> None:
+        """Keep the parts of a segment this process has just written in its cache.
+
+        The segment is in the bucket by now, and published. Whatever the cache fails
+        with ends here. An error out of `write` would tell the caller that its events
+        are not stored: `ChunkEngine.ingest` would count none of them as settled, the
+        caller would send them again, and they would be stored twice. A part that is
+        not kept is read from the bucket when it is wanted, and the failure is said
+        (`Cache.failed`)."""
+        cache = self.bucket.cache
+        try:
+            cache.write(self.group, segment_id, "footer", footer)
+            if token_index:
+                cache.write(self.group, segment_id, "tix", token_index, sealed=False)
+            for ordinal, (_, blob) in enumerate(chunks):
+                if blob:
+                    cache.write(self.group, segment_id, "c%d" % ordinal, blob)
+        except Exception as err:  # noqa: BLE001 - the segment is stored whatever it is
+            cache.failed(err)
+        else:
+            cache.worked()
 
     def remove(self, segments: Sequence[Segment]) -> None:
         self.commit(segments)
@@ -2689,13 +3469,121 @@ class IndexBucket(IndexFolder):
         finally:
             self._forget()
 
-    def discard(self, segment_ids: Sequence[str]) -> None:
+    def take_back(self, segment_ids: Sequence[str], uid: Any = CURRENT) -> List[str]:
+        """What a writer of new events does with what it wrote when it found the
+        index `uid` gone (`IndexFolder.take_back`). Returns the ids that may still be
+        part of an index: none when the index is gone, and every one when that
+        cannot be told, and then nothing was deleted.
+
+        A folder reads the commit records and removes the segments with its lock
+        held. A lease does not do that for a bucket. A request can be carried out
+        after its sender gave up: a commit record that another machine sent before,
+        or the request that deletes the segment, may arrive when the lease is
+        somebody else's. So nothing is deleted while the index may be there, and
+        that it is gone is taken only from an answer that came: what has the name of
+        the settings is the mark of a deleted index (`destroy`), or the settings of
+        another index. No record that anybody reads names a segment of an index that
+        is gone, then or later, so nothing has to be held to delete it.
+
+        "Not there" is no such answer. The deletion of an index leaves its mark, so
+        settings that are not there were taken away by something else, or are there
+        and the store answered wrongly. With the lease held, so that nobody is
+        creating the index meanwhile, the mark is written by a write that is done
+        only when nothing has the name: done, there were none; refused, something is
+        there, and it is read once more. A store that cannot write on a condition
+        leaves no mark when an index is deleted and cannot be asked this way: there
+        the lease and the look at the commit records (`discard`) are all there is, a
+        check and not a guarantee, as the lease is on such a store. A segment that is
+        not there counts as taken back only where no commit record is left, as in a
+        folder (`IndexFolder.discard`)."""
+        wanted = sorted(set(segment_ids))
+        try:
+            gone = self._index_gone(uid)
+            if gone is None:
+                with self.locked(wait=False) as held:
+                    if not held:
+                        return wanted
+                    self._renew()
+                    done = self.bucket.put_if_absent(self.prefix + META_FILE, gone_mark())
+                    if done is None:
+                        # A request to delete does not say whether the object was
+                        # there. One that is not, in an index that still has a commit
+                        # record, may have been merged away: it is not taken back.
+                        missing = [key for key in wanted
+                                   if not self.bucket.exists(self.prefix + key + SUFFIX)]
+                        left = self.discard(wanted)
+                        if missing and self._listing()[4]:
+                            left = sorted(set(left).union(missing))
+                        return left
+                    gone = done or self._index_gone(uid)
+        except EngineError:
+            return wanted
+        if not gone:
+            return wanted
+        # What cannot be deleted now is part of nothing. It goes when an index of
+        # the name is created (`create`).
+        self.discard(wanted)
+        return []
+
+    def _index_gone(self, uid: Any) -> Optional[bool]:
+        """For `take_back`: what the name of the settings says of the index `uid`.
+        True: it holds the mark of a deleted index (`destroy`) or the settings of
+        another index, so that one is gone. False: it holds the settings of that
+        index, or something that cannot be read. None: nothing has the name."""
+        try:
+            data = self.bucket.get(self.prefix + META_FILE)
+        except FileNotFoundError:
+            return None
+        if is_gone(data):
+            return True
+        try:
+            found = json.loads(data.decode("utf-8"))
+        except ValueError:
+            return False
+        return isinstance(found, dict) and uid is not CURRENT and uid_of(found) != uid
+
+    def unwritten(self, segment_ids: Sequence[str], found: Survey, since: Any = None) -> bool:
+        """`IndexFolder.unwritten` in a bucket, where a request that failed leaves no
+        temporary object behind. So there is one proof: no commit was made since the
+        writer began (`_newest_still`). Each segment is asked for by its key first,
+        and is not there only when that is said each time and no listing shows it
+        (`store.asked`). A request that the bucket carries out after that is not
+        seen: such a segment is read late, as after any write that failed in an index
+        without receipts, where nothing but a receipt would keep it out."""
+        def look(key: str) -> bool:
+            if not self.bucket.exists(key):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), key)
+            return True
+
+        def listed(key: str) -> bool:
+            return any(info.key == key for info in self.bucket.list(key))
+
+        try:
+            for segment_id in segment_ids:
+                key = self.prefix + segment_id + SUFFIX
+                try:
+                    asked(key, look, "the segment %s cannot be looked at" % (key,), listed)
+                    return False
+                except FileNotFoundError:
+                    pass
+            return bool(segment_ids) and self._newest_still(found, since)
+        except EngineError:
+            return False
+
+    def discard(self, segment_ids: Sequence[str]) -> List[str]:
+        """`IndexFolder.discard`: nothing a stored commit record speaks for is
+        deleted, and the ids that are left stored are returned. An object that was
+        not there is not told from one that was deleted."""
         wanted = set(segment_ids)
         self._forget()
         try:
             receipts = self._listing()[6]
+            if self._spoken_for(wanted):
+                return sorted(wanted)
         except EngineError:
-            return      # what has a receipt cannot be told: everything stays, unread
+            # What has a receipt, or what a record names, cannot be told: everything
+            # stays, unread.
+            return sorted(wanted)
         kept = set()
         for name, parts in receipts.items():
             if parts[0] in wanted:
@@ -2709,9 +3597,10 @@ class IndexBucket(IndexFolder):
             try:
                 self.bucket.delete(self.prefix + segment_id + SUFFIX)
             except EngineError:
-                pass
+                kept.add(segment_id)
             self.bucket.cache.drop(self.group, segment_id)
         self._forget()
+        return sorted(kept)
 
     def retire(self, segments: Sequence[Segment]) -> None:
         """Segments a merge has just replaced are out of the index from the commit
@@ -2755,7 +3644,8 @@ class IndexBucket(IndexFolder):
         due = self._due(looked.found, looked.removed) + looked.strange \
             + self._abandoned(looked)
         # Receipts nothing needs go before any segment does.
-        spare = looked.spare + looked.stray + self._old_voids(looked.voids)
+        spare = looked.spare + looked.stray \
+            + self._recorded(looked.uid, self._old_voids(looked.voids, self._void_age()))
         for name in self._old_voids(list(looked.publishing.values())):
             self._renew()
             self._cancel_receipt(self.prefix + name)

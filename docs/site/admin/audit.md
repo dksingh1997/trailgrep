@@ -50,6 +50,9 @@ _index=_audit action=access.denied | stats count() by actor.name, detail.permiss
 | An API key is made for another person | `api_key.create_for_other`, next to the `api_key.create` event | `success` |
 | A caller goes over the rate limit, once per caller and minute | `rate_limit.exceeded` | `denied` |
 | The secret encryption key is rotated | `secrets.rotate` | `success` |
+| The data directory is restored from a backup | `workspace.restored`, once per restore. `detail` holds the name of the backup and when it was made (`backup`, `backup_made_at`), who ran the command (`by`), what was done with keys, users and roles (`mode`, `credentials_as_of_backup`, `carried_over` or `brought_back`, `counts`) and `sessions_ended`. The actor is `restore`, of the type `system` | `success` |
+| A restore takes away what was taken away since the backup | The event of the change itself (`api_key.delete`, `user.delete`, `user.update`, `role.update`, `session.delete` and so on) with the actor `restore` and the reason in `detail`; `mfa.kept` when an authenticator that was set up since the backup stays | `success` |
+| An administrator acknowledges the keys, users and roles a restore gave back | `workspace.restore_acknowledged` | `success` |
 
 Other parts of Trailgrep add their own events, such as queries that were run. Those are
 described with the built-in indexes. An event for a request that the server answered
@@ -104,7 +107,7 @@ This is the event for the role created on the
 | `action` | What was done |
 | `outcome` | `success`, `failure` or `denied` |
 | `resource` | What it was done to: `kind`, `id` and `name`. In the `_audit` index this object is named `target` |
-| `before`, `after` | The record before and after a change |
+| `before`, `after` | The record before and after a change. For an alert and a case, see below |
 | `changed` | The paths of the fields that changed, for updates |
 | `detail` | Anything else, such as the reason for a failure or the permission that was missing |
 
@@ -120,6 +123,29 @@ An update shows both sides and names what changed. A refusal looks like this:
   }
 }
 ```
+
+### Alerts and cases: no copy of an event
+
+An alert is made from events: it holds sample events and text the rule wrote from them.
+The audit log is read with `audit:read`, also by people whose
+[data scope](data-scope.md) hides the index those events are in. So the audit event of
+an alert carries only what people and the rule say about it:
+
+- `resource.name` is the name of the rule, not the title of the alert.
+- `before` and `after` hold `rule_id`, `rule_name`, `severity`, `status`, `assignee`,
+  `resolution`, `case_id`, `detection_id` and the times and names of who acknowledged,
+  closed, resolved or reopened it. The title, the group values, the summary fields, the
+  sample events, the runbook link and the notes are left out.
+- `changed` still lists every path that changed, `notes` and `samples` included.
+
+The audit event of a case leaves out `pins`, which hold whole events. `changed` says
+that a pin was added or removed.
+
+Audit events written by an earlier version still hold the title and the sample events
+of alerts. They are not rewritten: the ones that were moved stay in `_audit` until its
+retention removes them, and the ones that still wait in the outbox are moved there as
+they are. If a role with `audit:read` has a limited data scope, take `audit:read` from
+it until then.
 
 ### Secrets never appear
 
@@ -193,9 +219,66 @@ store.ack_audit([event["id"] for event in events])
 - Delivery is at least once. If indexing fails, or the process stops between the two
   calls, the events stay in the outbox and are drained again. The `event_id` lets the
   indexer drop a repeat.
+- The server's own background task does drop it. Before the built-in search engine
+  makes a batch part of `_audit`, the task writes the request down in the metadata
+  store, and it asks the engine about every such request before it sends anything. So
+  an event is in `_audit` once, also after a stop, a kill, or when a second server
+  takes the work over. [System indexes](../system-indexes/index.md#limits) says what
+  holds with another engine.
 - `store.audit_backlog()` returns the number of events waiting. A number that keeps
   growing means the background task is not running.
 - Until an event is indexed, it exists only in `trailgrep.db`.
+
+### Reading events that still wait
+
+`GET /v1/audit` reads both places: the events that still wait in the outbox and the
+`_audit` index. It starts with the newest event, so a change made a second ago is on the
+first page whether or not it is indexed yet.
+
+- The order is by the millisecond of an event's time and, inside one millisecond, by
+  the event id, the greater first. Both are the same in the outbox and in the index, so
+  an event that is indexed while you read keeps its place and a pass over the pages
+  shows it once. The store makes the ids so that the events of one millisecond sort as
+  their times do. The ids an earlier build gave do not: those events are listed by id
+  inside their millisecond, each once all the same.
+- `next` names a place in that order: a millisecond and an event id. It stays short
+  whatever the log holds, also when thousands of events share one millisecond.
+- `truncated` says that older events match, or may. To read everything, follow `next`
+  until `truncated` is false. A page can hold no event and still have a `next`.
+- A read takes the time its page needs, however many events wait: the outbox is
+  indexed by the order of the log. A page of 50 took 1.4 ms with a million events
+  waiting and 1.0 ms with a hundred thousand.
+- One read looks at 20,000 waiting events at most. `TRAILGREP_AUDIT_OUTBOX_SCAN` changes
+  that number, from 100 to 1,000,000; it is read when the server starts. When more
+  events wait and the page is not full yet, `note` says so and `next` goes on where the
+  look stopped. This only happens when the background task is far behind and the filters
+  match few of the waiting events. The note counts the waiting events up to five times
+  that number and says "more than" from there on.
+- The index returns the events of one millisecond in no fixed order, so a read takes a
+  millisecond from it whole. Where one search does not return all of it
+  (`query_max_limit`, 10,000 events unless set), the read goes on with the same search
+  from its last event, up to eight times. One millisecond that holds more indexed
+  events than those searches return together (90,000 with that setting) cannot be read
+  past: the answer then has `truncated` true, `next` null and a `note` that says so.
+  Narrow the filters.
+- An event that is in the index more than once is shown once. The index can hold a
+  copy after a server was killed between storing a batch and removing it from the
+  outbox; [System indexes](../system-indexes/index.md) says when. Each copy counts as
+  an event of its millisecond for the limit above.
+- A query of `_index=_audit` reads the index only. It shows an event once the background
+  task has moved it.
+
+The Audit log page under Settings reads this route and follows it the same way:
+
+- It shows the newest 100 entries that match. While it has fewer, it follows `next` by
+  itself, also from a page that holds no entry, for at most 40 requests.
+- While the server says `truncated`, the page says that it shows a part, for example
+  "The 100 newest entries are shown", and **Show older entries** reads the 100 after
+  them. There is no upper limit to how far back this goes.
+- When no entry was found within those requests, the page says "No entry found so far"
+  and offers **Look further back**. It does not say that nothing was recorded.
+- When an answer says `truncated` and carries no `next`, the page says that older
+  entries are not shown and that the period or the filters must be narrowed.
 
 ## What is not recorded here
 

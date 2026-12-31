@@ -79,16 +79,32 @@ The overall level is the worst level of the components.
 Alert on `level`. `status` is the word the web app shows. A check that cannot run
 answers `unknown` and never an error, so the health page always loads.
 
+No check waits for ever. Each one runs on a thread of its own and is waited for up to
+`TRAILGREP_HEALTH_CHECK_SECONDS` (30 seconds; from 0.05 to 600). A check that has not
+finished by then answers `unknown` with `unfinished: true` and a summary that says how
+long it has been running: something it asks does not answer, the engine, the disk of
+the data directory or a database in it. The overall level is then `warn`, never `ok`,
+and the reason names the check. While a check is still out it is not started a second
+time, so a call that hangs holds one thread however often health is asked for. The
+variable is read once, when the server starts.
+
 ## The six checks
 
 | Check | Call | Warns when | Fails when |
 |---|---|---|---|
 | Search engine | `GET /v1/health/engine` | Never | The engine does not answer |
 | Ingest | `GET /v1/health/ingest` | A source indexed its live data later than is normal for it in two measured windows in a row | Never |
-| Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing` | Every source that is not paused is `failing` |
+| Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing`; a syslog listener is `failed`; or the thread that stores syslog lines is not running | Every source that is not paused is `failing` |
 | Detection rules | `GET /v1/health/rules` | A rule has errors or is slow | Every rule has errors |
-| Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed | Every destination that delivered anything is failing |
+| Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed, or a case message has waited longer than 15 minutes to be sent | Every destination that delivered anything is failing |
 | Storage | `GET /v1/health/storage` | Less than 10% or 5 GB is free | Less than 3% or 1 GB is free |
+
+A service that was to start and did not is not `unknown`: without the connections
+service the sources check fails, and without the detect service the rules check fails,
+each with the error that stopped the service. A detect service that runs without its
+state file (`detect.db` could not be opened) makes the rules check `warn` and says that
+the detection state is not being saved. `GET /v1/status` lists both kinds under
+`services.failed` and `services.impaired`.
 
 ### Search engine
 
@@ -106,12 +122,37 @@ together:
   "indexes": 1,
   "system_indexes": 0,
   "per_index": [{"name": "okta-system", "events": null, "size_bytes": null}],
+  "indexes_listed": 1,
   "ingest_lag_seconds": 7900
 }
 ```
 
 `events` and `size_bytes` are null when the engine does not report them, as in this run
 against the test engine.
+
+The engine has `TRAILGREP_HEALTH_ENGINE_SECONDS` (5 seconds; from 0.05 to 120) to answer
+its health call and to list its indexes. An engine that hangs, a network mount that
+stopped answering for one, is `fail` like an engine that refuses: the summary reads
+"cannot be used: it has not answered for 5 seconds". The same bound holds for the
+engine part of `GET /v1/status`, of Home, of the metric `trailgrep_engine_up` and of
+the engine alert below.
+
+`indexes` counts every index. `per_index` has a row for the first 200 by name and no
+more, with any engine. `indexes_listed` says how many rows that is, so when it is less
+than `indexes` the engine holds indexes that have no row.
+
+`events` and `size_bytes` at the top are sums over the indexes. With an engine that
+describes its indexes one call at a time (Quickwit), the first 200 are the ones that
+are asked about. When the sums do not cover every index, because there are more than
+200 or because one could not be described, `partial` is `true`, `indexes_counted` says
+how many indexes the sums cover, and the summary reads "at least 2,000 events, 200.0 kB
+(counted in 200 of them)". The built-in engine sums every index, however many there
+are.
+
+`TRAILGREP_HEALTH_INDEXES_DESCRIBED` sets the 200 (from 1 to 10,000; read when the
+server starts). With Quickwit each index that is asked about is one more call inside
+the time a check may take. If the engine check then ends as `unknown`, raise
+`TRAILGREP_HEALTH_CHECK_SECONDS` as well.
 
 ### Ingest
 
@@ -171,9 +212,41 @@ check is `unknown` when the connections service is not running.
 One item for each connection, the troubled ones first. The statuses and their
 thresholds are described in [Source health](../ingestion/source-health.md).
 
+The check also says two things that no connection reports. A
+[syslog listener](../ingestion/forwarders/syslog.md) that is `failed` takes nothing in:
+its port is closed. And when the server has no thread to store the lines the listeners
+have buffered, they are stored every five seconds and not every second. While either
+lasts the check is at least `degraded`. Its summary counts the listeners and names the
+first three, its `fix` carries the first one's own `status_reason`, and the summary of
+the whole system says it in a few words:
+
+```text
+1 healthy; 1 syslog listener is not listening and takes nothing in: "edge" (tcp port 5514)
+```
+
+The server tries the listener and the thread again by itself, and the check goes back
+when they are there. Every process of an install says the same: one that does not open
+the ports goes by what the one that does last reported, as
+`GET /v1/intake/listeners` does. The same two are counted on the
+[metrics page](metrics.md) of the process that opens the ports.
+
 ### Detection rules
 
 One item for each rule that runs. See [Rule health](../detections/rule-health.md).
+
+What an item says of alerts (`alerts`, `alerts_per_day`, `false_positive_share`,
+`noisy`, `last_fired_at`, `never_fired`) is counted over the alerts the caller may
+see. For a caller whose [data scope](../admin/data-scope.md) is limited the check is
+made again from those alerts when they ask, and a rule whose alerts are all hidden
+from them reads as one that never fired. In `GET /v1/health` and in the history the
+summary of this check then says how many rules run, fail, are slow, muted or waiting,
+and not how many never fired or are noisy.
+
+The items name the rules and quote their errors, as the rule list does. A caller
+without `rules:read` (the built-in role `ingest`, for one) is told the state of the
+check and how many rules run, fail and are slow, in `GET /v1/health/rules` and in
+`GET /v1/health`. They get no items, and where the thing to do would name a rule it
+says that someone who reads rules sees which.
 
 A rule that alerts on a combination it has not seen before keeps what it has seen, at
 most 50,000 combinations for each rule. Its item says how much that is under `seen`
@@ -194,6 +267,23 @@ Counts the deliveries of the last 24 hours for each destination: delivered, fail
 retried and skipped, with the last error. A destination is `failing` when its last
 delivery failed and at least half of its deliveries failed. See
 [Alert destinations](../detections/sinks.md).
+
+The check also reads the case messages that wait to be sent. The answer has them under
+`case_events`: how many wait, how long the oldest has waited, how many were sent, failed
+or were removed. "Case messages" in [Alert destinations](../detections/sinks.md)
+describes each figure. A case message normally leaves within seconds. When the oldest
+has waited longer than 15 minutes, the check warns, and its summary ends like this:
+
+```text
+1 delivering; 2 case messages wait to be sent, the oldest for 23 minutes
+```
+
+`TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from 30 to 86400 seconds. It is read
+when the server starts. The check does not warn about messages that a server found
+waiting when it started, until its first run of the job has ended. Case messages are sent
+by the process that does the background work, in its job `housekeeping.cases`. See that
+this process runs, and read the last error of the job in `GET /v1/status` and in the
+server log.
 
 ### Storage
 
@@ -273,8 +363,9 @@ change. See [Running more than one process](running-more-than-one.md).
 
 `GET /v1/health` lists under `lifecycle.items` what is not a fault of a part and
 still wants a person: the monthly ingest budget is close or used up, a connection
-reached its daily cap, or a deletion of events does not finish. With a budget of 1 GB
-and 1.5 GB ingested, the answer held:
+reached its daily cap, a deletion of events does not finish, or the data directory
+was restored from a backup and a part of the server has not settled since. With a
+budget of 1 GB and 1.5 GB ingested, the answer held:
 
 ```json
 {
@@ -301,6 +392,13 @@ and 1.5 GB ingested, the answer held:
 | `budget_exceeded` | The monthly budget is used up. `detail` says how many connections were paused | `usage:read` |
 | `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
 | `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
+| `retention_restored` | The server was restored from a backup that asks for a shorter retention period for an index than the search engine held. The engine's period stayed in force; set the period again to settle it. See [Data lifecycle](../admin/data-lifecycle.md) | nobody |
+| `deletion_waiting` | A deletion was pending in the backup the server was restored from. It is not sent again by itself: `detail` says what it would remove now and how to send or end it | nobody |
+| `restore_unsettled` | The data directory was restored from a backup, and a part of the server has not yet compared the restored state with what happened since. `detail` names the backup and the open parts, `count` is how many are open. See "The note a restore leaves" in [Backup and restore](backup-and-restore.md) | nobody |
+
+A `deletion_stuck` item names its index and says how many events are left, so beside
+the permission it is listed, here and on Home, only for a caller whose
+[data scope](../admin/data-scope.md) reads that whole index.
 
 The same items are on Home under "needs attention". They do not change the status of
 the health answer: with the budget used up and everything else in order, the status
@@ -318,13 +416,62 @@ the fault ends.
 | Rule | Severity | Raised when | Cleared when |
 |---|---|---|---|
 | `system.platform.engine-unreachable` | critical | The search engine failed two checks in a row | It answers again |
-| `system.platform.scheduler-stalled` | high | The scheduler thread stopped, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
+| `system.platform.scheduler-stalled` | high | The scheduler thread stopped or could not be started, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
 | `system.platform.disk-nearly-full` | high | The disk of the data directory has less than 3% or 1 GB free | At least 5% and 2 GB are free |
 | `system.platform.audit-writer-failing` | high | Three audit events in a row could not be saved, or the oldest saved event has waited 15 minutes to reach the `_audit` index | Audit events are written again |
 
 A watchdog thread checks every 30 seconds. It is not a scheduler job, so it still runs
 when the scheduler has stopped. One alert is raised for each episode, however long it
 lasts, and a restart of the server during an episode does not raise a second one.
+
+Nothing the watchdog asks about the four conditions can stop it. It asks the engine
+what the engine check asks, its health call and then the list of its indexes, and an
+engine that has not come back from either after `TRAILGREP_HEALTH_ENGINE_SECONDS` has
+failed that check. So an engine that hangs raises the alert after two checks, like one
+that refuses, and so does one that says it is healthy and then does not list its
+indexes; the alert says which of the two has not answered. The disk and the audit
+checks are waited for up to `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check
+did not finish stays as it was, has `checked: false` and says so in its `summary`, and
+the other conditions are still checked. The same holds for a check that could not be
+made because the server had no thread to spare for it: that says nothing about the
+engine or the disk, so no alert is raised for it. `GET /v1/health` never waits for the
+watchdog:
+`platform.checking_since` is the time a check that is still under way began, and null
+between checks.
+
+An alert that is raised is written to the database of the data directory, and from
+there it goes to the alert destinations and to the `_detections` index. None of that
+waits for the engine, so the alert about an engine that answers nothing is raised all
+the same. The watchdog does wait for the database, as every request of the server
+does: `platform.checking_since` then shows since when.
+
+The watchdog's own thread is started when the process takes the worker lease. When the
+system has no thread for it at that moment, the process does not stay without a
+watchdog until a restart: at every renewal of the lease it asks for the thread again,
+no sooner than `TRAILGREP_HEALTH_WATCHDOG_RETRY_SECONDS` (5 seconds; from 0.1 to 3600)
+after the last refusal, and the watchdog runs from the first thread it is given. A
+watchdog thread that ended is started again the same way. Until it runs, the health
+job of the scheduler still checks the four conditions once a minute, but nothing
+reports a scheduler that stopped. The log says so at every refused start,
+`GET /v1/status` answers `degraded` with the reason under `reasons.watchdog`, and the
+metrics `trailgrep_platform_watchdog_expected`, `trailgrep_platform_watchdog_running`
+and `trailgrep_platform_watchdog_start_failures_total` say the same. Giving up the
+lease and stopping the server end the asking.
+
+`GET /v1/health` says it as well. `platform.watchdog` has `expected` (this process
+holds the worker lease, so the watchdog is meant to run in it), `running`, and
+`start_failures`, the starts of its thread that the system has refused since the
+process began. While the watchdog is expected and not running, the overall status is
+`degraded` and never `ok`, whatever the six checks found: the summary reads "The
+platform watchdog is not running", or ends with those words after the checks that
+have a problem, and the change is in the history. The watchdog is looked at when the
+answer is made, not with the checks, so the answer is `ok` again as soon as it runs.
+A process that does not hold the lease has `expected: false` and is not degraded by
+it.
+
+A server that is starting is not `degraded` for the moment in which the thread is
+being started: the watchdog counts as expected only once its start is over, whichever
+way it went.
 
 `GET /v1/health` reports the four conditions under `platform`. A real answer from the
 server code, with a disk that had 2 GB of 100 GB free; three conditions that were not
@@ -368,6 +515,7 @@ with the tag `system.platform`.
 | Probe | Call | Use it for |
 |---|---|---|
 | Liveness | `GET /healthz` | Load balancers and container probes. No sign-in. It touches neither the engine nor the database, so it answers while they are slow |
+| Readiness | `GET /readyz` | Deciding whether to send the server requests: a Kubernetes readiness probe, a load balancer's target check. No sign-in. It answers 200 with `{"status": "ready"}` when the database opens and the engine answers its health call, each within two seconds (`TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`, from 0.05 to 30, read when the server starts; keep their sum below the timeout of the probe, which is 5 seconds in the Helm chart). Otherwise it answers 503 with `{"status": "not ready", "reason": "database"}` or `"engine"`, and says nothing else. A process that is out of threads and cannot make a check answers 503 with the reason `"threads"`, and the next probe tries again. An engine that hangs holds the answer for its bound and no longer. A process of every role answers it, a `worker` process too, so one probe fits every process |
 | Health | `GET /v1/health` | Paging. Alert when `level` is `fail`, and open a ticket when it is `warn` for longer than you accept |
 | Status | `GET /v1/status` | A dashboard: the version, uptime, counts of sources, rules and sinks, the schema version, and every scheduler job with its runs and failures |
 
@@ -396,13 +544,29 @@ nothing. Add `?refresh=true` to run the checks now.
 | `store.schema_version` | The version of the metadata database, to compare before and after an upgrade |
 | `store.audit_backlog` | Audit events not yet written to the `_audit` index. A number that keeps growing means the engine refuses them |
 | `store.secret_key_set` | Whether a secret key is configured. Without one, inline secrets cannot be stored |
-| `services.missing` | Services that did not start. The server log says why |
+| `case_events` | The case messages that wait to be sent to the alert destinations: `waiting`, `begun`, `oldest_seconds`, `late`, `sent`, `failed` and `removed`. A `waiting` number that keeps growing means they are not being sent. See "Case messages" in [Alert destinations](../detections/sinks.md) |
+| `store.secrets_unreadable` | Stored secrets that are encrypted with a key the server was not started with, so it cannot read them. More than 0 after a restore means the server runs with another secret key than the one the backup was made with |
+| `services.missing` | Services that are not running in this process |
+| `services.failed` | Services that were to start and did not, each with the error. What such a service does is not done: without `connections` nothing is ingested, without `reports` no report is sent |
+| `services.impaired` | Services that run without something they need, each with the reason. The detect service is listed when it could not open `detect.db`: rules are evaluated, the state is kept in memory only, and a change to overrides or maintenance windows is refused with 503 `detect_state_unavailable` because it would be lost at the next restart |
 | `routes.skipped` | Route modules that did not load |
 | `scheduler.jobs` | Each background job: its interval, runs, failures, skipped runs and last error |
+| `watchdog` | The platform watchdog of this process: `expected` (the process holds the worker lease, so the watchdog is meant to run), `running`, and `start_failures`, the starts of its thread that the system refused. Null without the health service |
 | `process` | The role of the process that answered, and which process holds the worker lease and does the background work. See [Running more than one process](running-more-than-one.md) |
 
 A job with a rising `failures` count or a `last_error` is the first thing to read when
 ingestion or detection stops without an error in the web app.
+
+`status` at the top is `ok` only when none of this is wrong. It is `down` when the
+engine does not answer, and `degraded` when a route module was skipped, a job failed,
+the scheduler or the platform watchdog is meant to run and does not, `services.failed`
+or `services.impaired` names a service, `store.secrets_unreadable` is not 0, or the
+keys, users and roles are as of a backup that was restored and no administrator has
+acknowledged it.
+`reasons` says which in words, under `scheduler`, `watchdog`, `services.<name>`,
+`store.secrets` and `restore.access`, and `trailgrep status` prints them and exits with
+status 1. For `restore.access` see
+"Keys, users and sessions after a restore" in [Backup and restore](backup-and-restore.md).
 
 ## Watch Trailgrep with Trailgrep
 
@@ -438,11 +602,12 @@ _index=_audit action=api_key.create | stats count() by actor.id
 - Slow rules are not detected today: the rule runs carry no duration, so the `slow`
   status is never reached. See [Rule health](../detections/rule-health.md).
 - The storage check sees the API server's disk only.
-- The search engine check does not report a damaged index of the built-in engine: an
-  index that lost a segment or its commit record. The engine still answers and lists
-  the index, so the check stays `ok`, and the events of that index are missing from
-  its total. Searches of the index fail and say so; see
-  [The chunk engine](chunk-engine.md).
+- The built-in engine can be reachable while its publication survey fails.
+  The health check now reports a failure for an index that cannot be verified
+  or has unresolved receipts. Check the survey time on the [metrics page](metrics.md).
+  A routine survey does not decode every chunk. Use the read-only
+  `trailgrep engine verify --deep` check described in
+  [The chunk engine](chunk-engine.md) to investigate possible data damage.
 - A used-up ingest budget and a deletion that does not finish are listed, not counted
   into the status. The top bar stays green; Home shows them.
 - A first-seen rule at its cap of 50,000 combinations is noted on its item and stays

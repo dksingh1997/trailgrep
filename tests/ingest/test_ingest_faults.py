@@ -806,8 +806,10 @@ def test_a_part_the_engine_has_after_all_is_metered_and_the_rest_when_it_is_sent
 
 
 def test_the_meter_counts_only_what_the_engine_was_asked_about():
-    """An answer about a request the meter did not see fail counts nothing, the same
-    request asked about twice counts once, and what is remembered has an end."""
+    """An answer about a request the meter wrote nothing down for counts nothing, the
+    same request asked about twice counts once, and what is remembered has an end.
+    That end loses no request: what one is billed is written in what its error
+    carried, which is what a file state gives back after a restart."""
     from trailgrep.connections import metering
 
     class Engine(object):
@@ -824,8 +826,11 @@ def test_the_meter_counts_only_what_the_engine_was_asked_about():
         def resolve(self, name, pending):
             return self.verdict
 
-    inner, told = Engine(), []
-    engine = metering.MeteredEngine(inner, lambda batch: told.append(batch.events))
+    inner, told, void = Engine(), [], []
+    # The meter also says when a part it named is not stored, so that the name can be
+    # taken out (`Batch.void`): that is no count.
+    engine = metering.MeteredEngine(
+        inner, lambda batch: (void if batch.void else told).append(batch.events))
     events = [{"_time": "2026-12-24T10:00:0%dZ" % n, "msg": "m%d" % n} for n in range(3)]
 
     def failed(sent):
@@ -834,21 +839,27 @@ def test_the_meter_counts_only_what_the_engine_was_asked_about():
         return raised.value.pending
 
     pending = failed(events)
-    assert engine.resolve("trail", dict(pending)) is True and told == [], "another one"
+    unmarked = dict((key, value) for key, value in pending.items()
+                    if key != metering.TOKEN_KEY)
+    assert engine.resolve("trail", unmarked) is True and told == [], "another one"
     inner.verdict = None
     assert engine.resolve("trail", pending) is None and told == [], "not known yet"
     inner.verdict = True
-    assert engine.resolve("trail", pending) is True and told == [3]
+    # A copy of what the error carried is the same request: a file state gives one back.
+    assert engine.resolve("trail", dict(pending)) is True and told == [3]
     assert engine.resolve("trail", pending) is True and told == [3], "once"
     inner.verdict = False
     assert engine.resolve("trail", failed(events)) is False and told == [3]
+    assert void == [0], "said once, as a part that is not stored, with nothing to add"
     # An error that claims more events than were sent is not kept.
     inner.verdict, inner.claims = True, 4
     assert engine.resolve("trail", failed(events)) is True and told == [3]
     inner.claims = None
     kept = [failed(events[:1]) for _ in range(metering.UNSURE_KEPT + 3)]
-    assert engine.resolve("trail", kept[0]) is True and told == [3], "forgotten"
-    assert engine.resolve("trail", kept[-1]) is True and told == [3, 1]
+    assert len(engine._unsure) == metering.UNSURE_KEPT, "what is remembered has an end"
+    assert engine.resolve("trail", kept[0]) is True and told == [3, 1], "not remembered"
+    assert engine.resolve("trail", kept[-1]) is True and told == [3, 1, 1]
+    assert engine.resolve("trail", kept[0]) is True and told == [3, 1, 1], "once"
 
 
 def test_the_seconds_an_engine_is_asked_are_a_setting(monkeypatch):

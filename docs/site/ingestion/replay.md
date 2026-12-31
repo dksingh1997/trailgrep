@@ -94,7 +94,8 @@ ones it already held are indexed a second time; see "When duplicates appear" bel
 | None | `done`, after the engine accepted the request that holds the object's last event | Never reads the object again |
 | The search engine refuses or is down | `partial`, with the number of events it did accept. The run stops | Resumes the object after those events |
 | The object cannot be read to its end (truncated, damaged compression) | `failed`. The events before the damage are indexed | Tries again, skipping what was sent, up to 3 attempts in total |
-| The object is gone or access is denied | `failed` | Tries again, up to 3 attempts in total |
+| The object is not in the store any more | `failed` | Tries again, up to 3 attempts in total |
+| The store does not hand the object out: an I/O error, a 5xx answer, access denied, or bytes that stop coming | `failed`. The events before the break are indexed | A connection reads it again on its next runs, and a backfill leaves it to the next backfill. Neither uses up one of the 3 attempts; see [Landed objects](landed-objects.md) |
 | The object was replaced or written to after it was listed | Nothing. The object is left out, the run goes on, and the server log has a warning | The next listing shows the object with its new ETag, and it is read as a new object from its first event |
 | A record cannot be parsed | Nothing changes for the object; the record is counted in `bad_records` and kept in the connection's [rejected records](rejected-records.md) | Nothing. The object is `done` |
 | The server process is killed | Objects whose events were waiting to be sent, or were accepted a moment before, have no row | Reads those objects from the start |
@@ -121,6 +122,11 @@ ten events with four distinct ids. For a local folder the ETag is the file's siz
 modification time, so writing the same bytes again counts as a change. Deliver files
 that are complete and are not changed afterwards: a new key for every delivery, which
 is what cloud services do when they write logs to a bucket.
+
+The files Trailgrep itself writes for pushed, pulled and streamed events are the
+exception. Each has a key of its own and is written once, so one that was put back
+with a copy of the data directory is read on from where it stopped; see
+[Landed objects](landed-objects.md).
 
 An object is read only as the one the listing described: an object in a bucket by its
 ETag, a file in a local folder by its size and modification time. One that was

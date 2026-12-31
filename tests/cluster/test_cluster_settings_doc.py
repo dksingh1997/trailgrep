@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List
 
 import pytest
@@ -15,14 +16,20 @@ from trailgrep.cli.commands import node
 from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
 from trailgrep import objstore
 from trailgrep.engine import EngineError, registry
-from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, remote, rows, search,
-                                    store, tokenindex)
+from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, receipt, remote,
+                                    rows, search, segment, store, tokenindex)
 from trailgrep.engine.chunk import engine as chunk_engine
 from trailgrep.objstore import lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, "src")
 PATH = os.path.join(ROOT, "docs", "architecture", "cluster-settings.json")
+#: `started` hands back whole numbers: seconds are asked for in milliseconds.
+MILLISECONDS = 1000
+#: A segment of this many bytes has a size of eleven digits.
+TEN_GB = 10 ** 10
+#: An identity of an index, as the examples of the names give it.
+UID = "5f3a9c0d2b7e4a18"
 
 with open(PATH, encoding="utf-8") as handle:
     DOC = json.load(handle)
@@ -60,6 +67,38 @@ def node_workers(entry: Dict[str, Any], option: Any, variable: str, least: int) 
     assert node.default_workers() == max(1, min(os.cpu_count() or 1, node.MAX_WORKERS))
 
 
+def engine_at(root: Any, bucket: bool, cache: str) -> chunk_engine.ChunkEngine:
+    """An engine on the folder `root`/data, read as a folder or as a bucket."""
+    return chunk_engine.ChunkEngine(str(root / "data"), scan_workers=0, as_bucket=bucket,
+                                    cache_dir=str(root / cache), lease_settle=0,
+                                    grace_seconds=0)
+
+
+def event(number: int) -> Dict[str, Any]:
+    return {"_time": "2026-12-20T10:00:00Z", "_type": "custom:json", "_id": str(number),
+            "n": number}
+
+
+def stored(root: Any, start: str) -> Dict[str, bytes]:
+    """What is stored under `root` whose name begins with `start`, by name."""
+    return dict((path.name, path.read_bytes()) for path in (root / "data").rglob(start + "*")
+                if path.is_file() and not path.name.endswith(".tmp"))
+
+
+def swept_after(root: Any, engine: chunk_engine.ChunkEngine, seconds: float) -> None:
+    """One sweep of the index `t` with its lock held, as a tidy makes it, after nobody
+    touched what is stored for `seconds`."""
+    then = time.time() - seconds
+    for path in (root / "data").rglob("*"):
+        if path.is_file():
+            os.utime(str(path), (then, then))
+    folder = engine._folder("t")
+    folder.refresh()
+    with folder.locked():
+        folder.sweep()
+    folder.refresh()
+
+
 def test_the_built_in_engine_is_the_default_and_is_named_first():
     assert DOC["engine_default"] == registry.DEFAULT_PROVIDER
     assert DOC["engine_order"] == list(registry.BUILT_IN) == registry.provider_names()[:3]
@@ -92,6 +131,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert "at most %d" % fanout.MAX_WORKERS in settings["TRAILGREP_CHUNK_SCAN_WORKERS"]["default"]
     assert settings["TRAILGREP_CHUNK_CACHE_BYTES"]["default"] == \
         "%dGiB" % (remote.DEFAULT_CACHE_BYTES >> 30)
+    for role in (settings, DOC["readers"]["settings"]):
+        assert role[remote.CACHE_FREE_VARIABLE]["default"] == \
+            "%dMiB" % (remote.DEFAULT_CACHE_FREE >> 20)
+    assert remote.CACHE_FREE_VARIABLE == "TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES"
     assert settings["TRAILGREP_CHUNK_GRACE_SECONDS"]["default_seconds"] == \
         remote.DEFAULT_GRACE_SECONDS
     fixed = server["fixed_in_code"]
@@ -116,7 +159,7 @@ def test_the_reader_settings_are_those_of_the_command():
     fixed = readers["fixed_in_code"]
     assert fixed["largest_request_bytes"] == searchnode.MAX_REQUEST_BYTES
     assert fixed["signature_valid_for_seconds"] == signing.WINDOW_SECONDS
-    assert fixed["requests_served_at_once"] == 1
+    assert fixed["in_process_scans_at_once"] == 1
     # What a node keeps in memory of its answers: the size of the replies is a setting,
     # the other numbers are in the code.
     kept = readers["settings"][searchnode.REPLY_CACHE_VARIABLE]
@@ -439,21 +482,29 @@ def test_the_commit_record_is_the_one_the_code_writes():
         assert "trailgrep engine repair --index NAME" in failures[name]
     assert "--without-record" in failures["commit_record_lost_or_not_copied"]
     assert "commit record" in DOC["server"]["settings"][remote.LIST_VARIABLE]["meaning"]
+    # A record is written from a look that holds what its writer knows, or not at all,
+    # and a file that a listing left out is asked for by its name before it counts as
+    # gone: for as long as the setting says, and for as many records as the code asks.
+    for word in (store.RECEIPT_WAIT_VARIABLE, "status 503", "status 409"):
+        assert word in record["written_by"], word
+    for name in ("a_segment_the_record_names_is_gone", "the_record_is_gone"):
+        assert store.RECEIPT_WAIT_VARIABLE in record[name], name
+    assert record["fixed_in_code"][
+        "commit_records_asked_for_by_name_after_the_one_read_last"] == store.RECORDS_AHEAD
+    assert "the %d after it" % store.RECORDS_AHEAD in record["the_record_is_gone"]
+    assert "receipt says that it is published" in record["new_events"]
 
 
 def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
-    from trailgrep.engine.chunk import engine as chunk_engine
-    from trailgrep.engine.chunk import receipt
-
     doc = DOC["receipts"]
     assert doc["object"].startswith(
         "<index>/%s<segment>.<size in bytes>.<identity of the index>" % receipt.PREFIX)
-    assert receipt.name_of("abc", 12, "5f3a9c0d2b7e4a18") == "added.abc.12.5f3a9c0d2b7e4a18"
+    assert receipt.name_of("abc", 12, UID) == "added.abc.12." + UID
     from trailgrep.ingest import runner
 
     assert sorted(doc["settings"]) == sorted([
         store.RECEIPTS_VARIABLE, chunk_engine.CHECK_VARIABLE, store.UNACKED_VARIABLE,
-        runner.RESOLVE_VARIABLE])
+        store.RECEIPT_WAIT_VARIABLE, runner.RESOLVE_VARIABLE])
     assert doc["settings"][store.RECEIPTS_VARIABLE]["default"] == "on"
     code = "from trailgrep.engine.chunk import store as s; print(s.COMMITS())"
     assert started(code, {}) == [2]
@@ -468,9 +519,19 @@ def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
     fixed = doc["fixed_in_code"]
     assert fixed["a_segment_whose_upload_was_given_up_is_removed_after_seconds"] == \
         store.STALE_SECONDS
-    assert fixed["a_void_receipt_is_removed_after_seconds"] == store.STALE_SECONDS
+    assert fixed["a_reservation_nobody_published_is_cancelled_after_seconds"] == \
+        store.STALE_SECONDS
+    # A receipt says its state by its length, and the document gives the lengths.
+    for state, held in (("bytes_of_a_reservation", receipt.PENDING),
+                        ("bytes_of_a_void_receipt", receipt.VOID)):
+        assert fixed[state] == len(held), state
+        assert "%d bytes (%s and a newline)" % (len(held), held.decode().strip()) \
+            in doc["object"], state
+    assert "No content: the segment is published" in doc["object"]
     assert fixed["a_segment_without_a_receipt_is_counted_by_repair_after_seconds"] == \
         store.UNACKED_AFTER
+    assert fixed["looks_at_an_index_before_a_search_says_it_cannot_tell"] == store.LOOKS
+    assert "%d looks at most" % store.LOOKS in doc["a_receipt_the_listing_leaves_out"]
     assert fixed["pauses_between_two_looks_at_the_index_seconds"] == [
         chunk_engine._CHECK_PAUSE, chunk_engine._CHECK_LONGEST]
     assert fixed["pauses_between_two_questions_of_the_ingest_runner_seconds"] == [
@@ -504,6 +565,295 @@ def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
     for word in ("--unacknowledged adopt", "--unacknowledged drop", store.UNACKED_VARIABLE):
         assert word in doc["a_segment_with_neither_a_receipt_nor_a_void_one"], word
     assert runner.RESOLVE_VARIABLE in doc["an_ingest_call_that_does_not_know"]
+    # How long a file that a listing does not show is looked for: the default and the
+    # ends of the range are the ones a process starts with, and so are the pauses.
+    waits = doc["settings"][store.RECEIPT_WAIT_VARIABLE]
+    assert waits["default_seconds"] == store.DEFAULT_RECEIPT_WAIT_SECONDS
+    assert waits["range"][1] == store.RECEIPT_WAIT_MOST
+    code = ("from trailgrep.engine.chunk import store as s; "
+            "print(int(round(s.RECEIPT_WAIT_SECONDS * %d)))" % MILLISECONDS)
+    assert started(code, {}) == [waits["default_seconds"] * MILLISECONDS]
+    assert started(code, {store.RECEIPT_WAIT_VARIABLE: "soon"}) == \
+        [waits["default_seconds"] * MILLISECONDS]
+    assert started(code, {store.RECEIPT_WAIT_VARIABLE: "-5"}) == \
+        [waits["range"][0] * MILLISECONDS]
+    assert started(code, {store.RECEIPT_WAIT_VARIABLE: "1e9"}) == \
+        [waits["range"][1] * MILLISECONDS]
+    pauses = [store.RECEIPT_FIRST_PAUSE, store.RECEIPT_LONGEST_PAUSE]
+    assert fixed["pauses_between_two_looks_for_what_a_listing_does_not_show_seconds"] == pauses
+    assert "from %g ms to %g ms" % tuple(pause * MILLISECONDS for pause in pauses) \
+        in waits["meaning"]
+    assert store.RECEIPT_WAIT_VARIABLE in doc["a_receipt_request_without_an_answer"]
+    # The writer of the built-in indexes holds what the engine cannot tell of.
+    from trailgrep.sysindex import writer as sysindex_writer
+    assert "%s (%d)" % (sysindex_writer.UNSURE_VARIABLE,
+                        sysindex_writer.DEFAULT_UNSURE_SECONDS) \
+        in doc["an_ingest_call_that_does_not_know"]
+
+
+def test_the_proof_of_a_cancelled_publication_is_where_the_document_says():
+    """What the document says of a void receipt, against the names and the numbers of
+    the code. What it says happens is in the test after this one."""
+    doc = DOC["receipts"]
+    told = doc["a_void_receipt"]
+    assert "for as long as the index is" in told
+    assert "<index>/%s.<identity of the index>" % receipt.VOIDED in told
+    assert receipt.voided_name(UID) == "%s.%s" % (receipt.VOIDED, UID)
+    # It is put away at the age a segment without a receipt is kept to: that age has no
+    # setting of its own, and the document names none and no age at which it is removed.
+    assert store.UNACKED_VARIABLE in told
+    assert store.VOID_SECONDS == store.UNACKED_SECONDS
+    assert "VOID_SECONDS" not in json.dumps(DOC)
+    assert "a_void_receipt_is_removed_after_seconds" not in doc["fixed_in_code"]
+    assert "put away" in doc["settings"][store.UNACKED_VARIABLE]["meaning"]
+    assert "the void receipt stays" in doc["a_segment_without_a_receipt"]
+    assert "void receipt stays" in DOC["failures"]["upload_of_new_events_arrives_late"]
+    for name in ("upload_of_new_events_arrives_late",
+                 "writer_stopped_between_its_reservation_and_its_receipt",
+                 "job_asks_about_a_cancelled_publication_long_after"):
+        assert "a_void_receipt under receipts" in DOC["failures"][name], name
+    # A name in the record takes its length and one byte. The longest is that of a
+    # segment whose size has ten digits, in an index with an identity.
+    longest = receipt.name_of(segment.new_segment_id(), TEN_GB - 1, os.urandom(8).hex())
+    most = len(receipt.voided_lines([longest], b"\n"))
+    assert most == len(longest) + 1
+    assert doc["fixed_in_code"][
+        "most_bytes_of_one_name_in_the_record_of_cancelled_publications"] == most
+    assert "%d bytes at most for a segment of less than 10 GB" % most in told
+    assert "at most %d MB" % most in told
+    assert "kept for as long as the index" in " ".join(
+        DOC["failure_handling_you_can_set"]["not_settable"])
+
+
+@pytest.mark.parametrize("bucket", [False, True])
+def test_a_cancelled_publication_is_told_so_at_any_age_as_the_document_says(tmp_path, bucket):
+    """`receipts.a_void_receipt`, done: the void receipt of a cancelled publication
+    stays, an old one is put away into the one record of the index and removed only
+    then, whoever asks is told "not stored" before and after, and the record goes with
+    the index."""
+
+    class Stopped(BaseException):
+        """The writer is gone: nothing after this line of it runs."""
+
+    keeper = engine_at(tmp_path, bucket, "keeper")
+    keeper.create_index("t")
+    saved = []
+
+    def stop(token, before, rejected):
+        saved.append(token)
+        raise Stopped()
+
+    writer = engine_at(tmp_path, bucket, "writer")
+    with writer.checkpoint_publication(stop), pytest.raises(Stopped):
+        writer.ingest("t", [event(1)])
+    token, = saved
+    # A reservation, and its segment beside it. Whoever asks cancels it.
+    assert list(stored(tmp_path, receipt.PREFIX).values()) == [receipt.PENDING]
+    assert keeper.resolve("t", token) is False
+    (name, held), = stored(tmp_path, receipt.PREFIX).items()
+    assert held == receipt.VOID
+    assert name == receipt.name_of(token["segment"], token["size"], token["uid"])
+    # The segment goes once it is an hour old. The void receipt stays.
+    swept_after(tmp_path, keeper, store.STALE_SECONDS + store.UNACKED_AFTER)
+    assert not stored(tmp_path, token["segment"])
+    assert stored(tmp_path, receipt.PREFIX) == {name: receipt.VOID}
+    assert not stored(tmp_path, receipt.VOIDED)
+    assert engine_at(tmp_path, bucket, "asks-early").resolve("t", token) is False
+    # Older than a segment without a receipt is kept: it is put away.
+    swept_after(tmp_path, keeper, store.VOID_SECONDS + store.STALE_SECONDS)
+    assert not stored(tmp_path, receipt.PREFIX)
+    (record, names), = stored(tmp_path, receipt.VOIDED).items()
+    assert record == receipt.voided_name(token["uid"])
+    assert names == b"\n" + name.encode("ascii") + b"\n"
+    assert engine_at(tmp_path, bucket, "asks-late").resolve("t", token) is False
+    # No search reads the cancelled publication, and none is told of a gap.
+    found = keeper.search(["t"], {"size": 10, "track_total_hits": True,
+                                  "query": {"match_all": {}}})
+    assert found["hits"]["total"] == {"value": 0, "relation": "eq"}
+    assert not found.get("partial")
+    keeper.delete_index("t")
+    assert not stored(tmp_path, receipt.VOIDED)
+
+
+def test_a_search_says_so_when_a_receipt_is_lost_as_the_document_says(tmp_path, monkeypatch):
+    """`failures.receipt_lost_before_a_record_names_its_segment`: the document once
+    said "no search says so"."""
+    from trailgrep.server import admission
+    from trailgrep.server.config import SETTINGS
+
+    told = DOC["failures"]["receipt_lost_before_a_record_names_its_segment"]
+    allowed = "search_allow_partial_results"
+    assert "TRAILGREP_" + allowed.upper() in told and SETTINGS[allowed][1] is False
+    for word in ("partial", "unacknowledged", "a lower bound", "status 503",
+                 "incomplete_index", "`trailgrep engine verify`", "status 1",
+                 store.UNACKED_VARIABLE, "--unacknowledged adopt"):
+        assert word in told, word
+    assert "no search says so" not in json.dumps(DOC)
+    engine = engine_at(tmp_path, False, "cache")
+    engine.create_index("t")
+    # No commit record comes to name the segment: its receipt is all that makes it
+    # part of the index.
+    monkeypatch.setattr(engine, "_maintain", lambda *args, **kwargs: None)
+    engine.ingest("t", [event(1)])
+    (name, held), = stored(tmp_path, receipt.PREFIX).items()
+    assert held == b""
+    body = {"size": 10, "track_total_hits": True, "query": {"match_all": {}}}
+    whole = engine.search(["t"], body)
+    assert whole["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert not whole.get("partial") and engine.verify_index("t")["unresolved"] == 0
+    for path in (tmp_path / "data").rglob(name):
+        path.unlink()
+    found = engine.search(["t"], body)
+    assert found["hits"]["hits"] == []
+    assert found["partial"] is True and found["unacknowledged"] is True
+    assert found["hits"]["total"]["relation"] == "gte"
+    assert admission.outcome({"unacknowledged": found["unacknowledged"]}) == "integrity"
+    assert engine.verify_index("t")["unresolved"] == 1
+    # `repair` counts it once it is older than two minutes, and can take it in.
+    then = time.time() - store.UNACKED_AFTER - store.UNACKED_AFTER
+    for path in (tmp_path / "data").rglob("*"):
+        if path.is_file():
+            os.utime(str(path), (then, then))
+    assert len(engine.repair("t")["unacknowledged"]) == 1
+    assert engine.repair("t", unacknowledged=store.ADOPT)["unacknowledged_action"] == \
+        store.ADOPT
+    assert engine.search(["t"], body)["hits"]["total"] == {"value": 1, "relation": "eq"}
+
+
+def test_the_requests_of_an_ingest_call_are_the_ones_the_document_counts(tmp_path, monkeypatch):
+    """`receipts.costs`: what a receipt costs in a bucket, counted against the stand-in
+    with and without receipts, without the tidying that follows a call."""
+    doc = DOC["receipts"]
+    counted = doc["fixed_in_code"]["requests_of_an_ingest_call_of_one_segment_in_a_bucket"]
+    counters = {"writes": "puts", "reads": "gets", "listings": "lists"}
+    first, second = event(0), event(1)
+    for receipts, row in ((True, "with_receipts"), (False, "without_receipts")):
+        monkeypatch.setattr(store, "RECEIPTS", receipts)
+        engine = engine_at(tmp_path / row, True, "cache")
+        engine.create_index("t")
+        assert store.by_receipt(engine._folder("t").meta()) is receipts
+        monkeypatch.setattr(engine, "_maintain", lambda *args, **kwargs: None)
+        engine.ingest("t", [first])
+        before = engine.bucket.stats()
+        engine.ingest("t", [second])
+        after = engine.bucket.stats()
+        assert dict((name, after[counter] - before[counter])
+                    for name, counter in counters.items()) == counted[row], row
+        assert after["deletes"] == before["deletes"], row
+        # One receipt for each of the two segments, or none at all.
+        assert len(stored(tmp_path / row, receipt.PREFIX)) == \
+            (len([first, second]) if receipts else 0), row
+    more = dict((name, counted["with_receipts"][name] - counted["without_receipts"][name])
+                for name in counters)
+    assert more == {"writes": 2, "reads": 1, "listings": 0}
+    assert "two small writes and one read more for each segment" in doc["costs"]
+    assert "%d writes and %d read with receipts and %d write and no read without" % (
+        counted["with_receipts"]["writes"], counted["with_receipts"]["reads"],
+        counted["without_receipts"]["writes"]) in doc["costs"]
+    assert "both made %d listings" % counted["with_receipts"]["listings"] in doc["costs"]
+    assert "two writes and one read less" in \
+        doc["settings"][store.RECEIPTS_VARIABLE]["meaning"]
+
+
+def test_no_such_file_is_asked_again_as_the_document_says(monkeypatch):
+    """`index_settings.read` and its two settings: the defaults and the ends of the
+    ranges are the ones a process starts with, and a look is what the document says."""
+    doc = DOC["index_settings"]
+    assert sorted(doc["settings"]) == sorted([store.SETTINGS_LOOKS_VARIABLE,
+                                              store.SETTINGS_PAUSE_VARIABLE])
+    looks = doc["settings"][store.SETTINGS_LOOKS_VARIABLE]
+    assert looks["default"] == store.DEFAULT_SETTINGS_LOOKS
+    code = "from trailgrep.engine.chunk import store as s; print(s.SETTINGS_LOOKS)"
+    assert started(code, {}) == [looks["default"]]
+    assert started(code, {store.SETTINGS_LOOKS_VARIABLE: "-5"}) == [looks["range"][0]]
+    assert started(code, {store.SETTINGS_LOOKS_VARIABLE: "1000"}) == [looks["range"][1]]
+    assert started(code, {store.SETTINGS_LOOKS_VARIABLE: "2.5"}) == [looks["default"]]
+    assert "Not a whole number: %d" % looks["default"] in looks["meaning"]
+    pause = doc["settings"][store.SETTINGS_PAUSE_VARIABLE]
+    assert pause["default_seconds"] == store.DEFAULT_SETTINGS_PAUSE
+    code = ("from trailgrep.engine.chunk import store as s; "
+            "print(int(round(s.SETTINGS_PAUSE * %d)))" % MILLISECONDS)
+    assert started(code, {}) == [round(pause["default_seconds"] * MILLISECONDS)]
+    assert started(code, {store.SETTINGS_PAUSE_VARIABLE: "soon"}) == \
+        [round(pause["default_seconds"] * MILLISECONDS)]
+    assert started(code, {store.SETTINGS_PAUSE_VARIABLE: "-1"}) == \
+        [pause["range"][0] * MILLISECONDS]
+    assert started(code, {store.SETTINGS_PAUSE_VARIABLE: "99"}) == \
+        [pause["range"][1] * MILLISECONDS]
+    for name in (store.SETTINGS_LOOKS_VARIABLE, store.SETTINGS_PAUSE_VARIABLE):
+        assert name in doc["read"], name
+        assert name in DOC["failures"]["no_such_file_answered_for_something_that_is_there"]
+
+    # "No such file", every time and in no listing: there is none, after as many looks
+    # as the setting says and without a pause between them.
+    asked: List[str] = []
+    slept: List[float] = []
+    monkeypatch.setattr(store, "SETTINGS_LOOKS", store.DEFAULT_SETTINGS_LOOKS)
+    monkeypatch.setattr(store, "SETTINGS_PAUSE", store.DEFAULT_SETTINGS_PAUSE)
+    monkeypatch.setattr(store.time, "sleep", slept.append)
+
+    def gone(path: str) -> None:
+        asked.append(path)
+        raise FileNotFoundError(path)
+
+    with pytest.raises(FileNotFoundError):
+        store.asked("index.json", gone, "the settings cannot be read", lambda path: False)
+    assert (len(asked), slept) == (store.SETTINGS_LOOKS, [])
+    # "No such file" for settings a listing shows settles nothing: it is asked again
+    # after the pause, once more than the setting says (the file may have been put in
+    # its place between the last question and its listing), and then the call fails
+    # without "not found".
+    del asked[:]
+    with pytest.raises(EngineError) as failed:
+        store.asked("index.json", gone, "the settings cannot be read", lambda path: True)
+    assert len(asked) == store.SETTINGS_LOOKS + 1
+    assert slept == [store.SETTINGS_PAUSE] * store.SETTINGS_LOOKS
+    assert failed.value.status is None
+    assert "asked %d times" % (store.SETTINGS_LOOKS + 1) in str(failed.value)
+    assert "nothing was changed" in str(failed.value)
+    # An answer that comes is the answer, whatever was said before it.
+    del asked[:]
+
+    def late(path: str) -> str:
+        asked.append(path)
+        if len(asked) < store.SETTINGS_LOOKS:
+            raise OSError("not now")
+        return "settings"
+
+    assert store.asked("index.json", late, "the settings cannot be read") == "settings"
+    assert len(asked) == store.SETTINGS_LOOKS
+
+
+def test_the_failures_this_round_added_name_what_the_code_reads():
+    failures = DOC["failures"]
+    late = failures["listing_leaves_out_a_file_that_is_stored"]
+    assert store.RECEIPT_WAIT_VARIABLE in late
+    wrong = failures["no_such_file_answered_for_something_that_is_there"]
+    assert store.RECEIPT_WAIT_VARIABLE in wrong and "status 503" in wrong
+    silent = failures["store_silent_when_ingest_checks_its_index_or_writes_a_receipt"]
+    assert "sends the events again and stores them twice" not in silent
+    assert "written down" in silent
+    for name in ("writer_stopped_between_its_reservation_and_its_receipt",
+                 "job_asks_about_a_cancelled_publication_long_after",
+                 "two_creators_of_one_index_at_the_same_moment"):
+        assert failures[name], name
+    # Where the document sends the reader, there is something to read.
+    for section, name in (("receipts", "a_void_receipt"),
+                          ("receipts", "a_receipt_the_listing_leaves_out"),
+                          ("receipts", "an_ingest_call_that_does_not_know"),
+                          ("receipts", "a_segment_with_neither_a_receipt_nor_a_void_one"),
+                          ("commit_record", "a_segment_the_record_names_is_gone"),
+                          ("commit_record", "the_record_is_gone"),
+                          ("commit_record", "written_by"),
+                          ("index_settings", "read"),
+                          ("failures", "listing_leaves_out_a_file_that_is_stored"),
+                          ("failures", "receipt_lost_before_a_record_names_its_segment")):
+        assert DOC[section][name], name
+    text = json.dumps([DOC[name] for name in ("commit_record", "receipts", "index_settings",
+                                              "failures")])
+    import re
+    for name, section in re.findall(r"see ([a-z_0-9]+) under ([a-z_]+)", text):
+        assert name in DOC[section], (name, section)
 
 
 def test_the_settings_of_an_index_are_written_as_the_document_says():
@@ -560,7 +910,17 @@ def test_the_summaries_say_what_the_code_does():
                               (remotefan.PROBE_VARIABLE, remotefan.DEFAULT_PROBE),
                               (remotefan.HEDGE_VARIABLE, remotefan.DEFAULT_HEDGE)):
         assert "%s (server, %d s)" % (variable, seconds) in can_set
+    # What every machine that reads or writes an index does about a listing or an
+    # answer that is not the truth of the moment.
+    everywhere = "server, readers and writers"
+    assert "%s (%s, %g s)" % (store.RECEIPT_WAIT_VARIABLE, everywhere,
+                              store.DEFAULT_RECEIPT_WAIT_SECONDS) in can_set
+    assert "%s (%s, %d)" % (store.SETTINGS_LOOKS_VARIABLE, everywhere,
+                            store.DEFAULT_SETTINGS_LOOKS) in can_set
+    assert "%s (%s, %g s)" % (store.SETTINGS_PAUSE_VARIABLE, everywhere,
+                              store.DEFAULT_SETTINGS_PAUSE) in can_set
     fixed = " ".join(can_set["not_settable"])
+    assert "after %d s" % store.STALE_SECONDS in fixed
     assert "every %d s" % ingestnode.RETRY_SECONDS in fixed
     assert "after %d failures" % ingestnode.MAX_FAILURES in fixed
     assert "%d attempts" % ingestnode.MAX_ATTEMPTS in fixed
@@ -621,6 +981,105 @@ def test_the_variables_it_names_are_read_by_the_code():
                     code.append(handle.read())
     code = "\n".join(code)
     import re
+    # The server derives environment names from its typed setting registry.
+    from trailgrep.server.config import SETTINGS
+    server_names = {"TRAILGREP_" + key.upper() for key in SETTINGS}
     for name in sorted(set(re.findall(r"TRAILGREP_[A-Z0-9_]+", text))):
         short = name[len("TRAILGREP_S3_"):] if name.startswith("TRAILGREP_S3_") else None
-        assert name in code or (short and '"%s"' % short in code), name
+        assert name in server_names or name in code or (short and '"%s"' % short in code), name
+
+
+
+def test_reader_admission_limits_match_the_published_defaults_and_ranges(monkeypatch):
+    from trailgrep.cluster.readerpool import ReaderPool
+
+    settings = DOC["readers"]["settings"]
+    fields = {"MAX_INFLIGHT": "capacity", "QUEUE_SIZE": "queue_capacity",
+              "QUEUE_TIMEOUT_MS": "queue_seconds", "MAX_INFLIGHT_BYTES": "byte_capacity",
+              "TASK_TIMEOUT_SECONDS": "timeout"}
+    for short in fields:
+        monkeypatch.delenv("TRAILGREP_READER_" + short, raising=False)
+    defaults = ReaderPool()
+    for short, field in fields.items():
+        variable = "TRAILGREP_READER_" + short
+        low, high = settings[variable]["range"]
+        scale = 1000 if short == "QUEUE_TIMEOUT_MS" else 1
+        assert getattr(defaults, field) == settings[variable]["default"] / scale
+        for bound in (low, high):
+            monkeypatch.setenv(variable, str(bound))
+            assert getattr(ReaderPool(), field) == bound / scale
+        for invalid in (low - 1, high + 1):
+            monkeypatch.setenv(variable, str(invalid))
+            with pytest.raises(ValueError, match=variable):
+                ReaderPool()
+        monkeypatch.delenv(variable)
+
+
+def test_server_admission_settings_follow_real_defaults_and_acceptance_ranges():
+    from trailgrep.server.config import ConfigError, load_config
+
+    settings = DOC["server"]["settings"]
+    defaults = load_config({})
+    names = [name for name in settings if name.startswith("TRAILGREP_SEARCH_")]
+    assert len(names) >= 8
+    for name in names:
+        key = name[len("TRAILGREP_"):].lower()
+        row = settings[name]
+        assert row["default"] == defaults[key]
+        if "range" in row:
+            low, high = row["range"]
+            assert load_config({name: str(low)})[key] == low
+            with pytest.raises(ConfigError):
+                load_config({name: str(low - 1)})
+            if high is not None:
+                assert load_config({name: str(high)})[key] == high
+                with pytest.raises(ConfigError):
+                    load_config({name: str(high + 1)})
+        elif "exclusive_min" in row:
+            with pytest.raises(ConfigError):
+                load_config({name: str(row["exclusive_min"])})
+
+
+def test_pressure_storage_and_writer_controls_match_documented_limits(monkeypatch):
+    from trailgrep.aws import capacity
+    from trailgrep.cluster import telemetry, writerlimits
+
+    shared = DOC["shared_by_every_machine"]
+    writers = DOC["writers"]["worker_processes"]
+
+    def storage(key):
+        # These limits are cached per process. Do not retain overridden test settings.
+        capacity.limits.cache_clear()
+        try:
+            return capacity.limits()[key]
+        finally:
+            capacity.limits.cache_clear()
+
+    readers = {
+        "TRAILGREP_PRESSURE_MEMORY_PERCENT": lambda: round(telemetry._Pressure().memory * 100),
+        "TRAILGREP_PRESSURE_CPU_PERCENT": lambda: round(telemetry._Pressure().periods * 100),
+        "TRAILGREP_PRESSURE_CPU_LOST_MS": lambda: telemetry._Pressure().lost // 1000,
+        "TRAILGREP_PRESSURE_CPU_SECONDS": lambda: telemetry._Pressure().duration,
+        "TRAILGREP_STORAGE_MAX_READS": lambda: storage("reads"),
+        "TRAILGREP_STORAGE_MAX_WRITES": lambda: storage("writes"),
+        "TRAILGREP_STORAGE_MAX_CONTROL": lambda: storage("control"),
+        writerlimits.MAX_INPUT: lambda: writerlimits.batch_limit(1, 1 << 52),
+        writerlimits.MIN_FREE: writerlimits.reserve,
+        writerlimits.STALL: writerlimits.stall_seconds,
+        "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": writerlimits.pressure_wait,
+        writerlimits.MERGE_MEMORY: writerlimits.merge_factor,
+    }
+    for name in readers:
+        monkeypatch.delenv(name, raising=False)
+    for name, read in readers.items():
+        entry = (shared if name in shared else writers)[name]
+        assert read() == entry["default"], name
+        low, high = entry["range"]
+        for value in (low, high):
+            monkeypatch.setenv(name, str(value))
+            assert read() == value, name
+        for value in (low - 1, high + 1):
+            monkeypatch.setenv(name, str(value))
+            with pytest.raises(ValueError, match=name):
+                read()
+        monkeypatch.delenv(name)

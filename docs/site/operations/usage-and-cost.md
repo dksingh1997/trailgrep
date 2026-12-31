@@ -79,6 +79,27 @@ Consequences worth knowing:
 - An event that is ingested twice is counted twice. Files from object storage are
   ingested once; an HTTP push that your sender repeats is not. See
   [Replay and exactly-once behavior](../ingestion/replay.md).
+- An event that is stored is counted, also when the request that carried it failed.
+  When the search engine stores a part of a request and then fails, that part is
+  counted at once, and the rest when it is sent again and accepted. When the engine
+  cannot say whether a request was stored, nothing is counted until it can. The
+  request is counted when the engine says that it is stored, which may be a later
+  run of the connection or the server after a restart, and it is not counted when
+  the engine says that it is not. Such a request is counted once, however many files
+  its events came from. The usage record carries the time of the count, which is
+  then later than the time the events were stored.
+- An answer of the engine that does not account for every event of a request is not
+  counted. The events are sent again, and are counted with the request that is
+  accepted.
+- An event that a server process stored and did not count, because the process
+  stopped before the search engine answered, is counted by the process that starts
+  next. With the built-in engine the record of finished files holds a receipt for
+  every request that was on its way. The next process asks the engine about it, and
+  counts the events when the engine says that they are in the index: once, with the
+  time of that count. It does not count them when the engine says that they are not;
+  they are then sent again and counted with that request. This holds for a
+  connection that reads a bucket, polls an API or reads a stream, and for a
+  [backfill](../ingestion/backfill.md), under "A server that stops".
 
 Not metered at all: queries, scanned bytes, users, API calls, rules, alerts, sources
 and agents. The usage API says so itself, in the `not_metered` list of `GET /v1/usage`.
@@ -141,9 +162,12 @@ counted in the usage counters and not written to the audit log.
 `bytes_scanned` is an estimate unless the query executor reports the bytes it read,
 which the built-in executor does not do today. The estimate is the number of events
 scanned times the average size of an event in each index, taken from the engine's
-index statistics and remembered for a while. When the engine gives no statistics for
-an index, the field is left out and nothing is invented. Treat it as a guide to which
-queries are heavy, not as a bill.
+index statistics and remembered for a while. The statistics are read apart from the
+query, so a slow store does not hold an answer back: a size that is remembered is
+used while it is read again, and the first query of an index waits for its statistics
+only until the search deadline (`TRAILGREP_SEARCH_TIMEOUT_SECONDS`). When they are
+not there by then, or the engine gives none for an index, the field is left out and
+nothing is invented. Treat it as a guide to which queries are heavy, not as a bill.
 
 A refused query is recorded too, as `access.denied` with the query text. In the tests
 a query over two indexes of 250-byte events recorded `events_scanned` times 250 as
@@ -570,6 +594,22 @@ full. These are planning figures built on the assumptions above. See
   over the `_usage` index.
 - Usage is counted for each index and source type. Per-connection figures are exact
   only in the `_usage` index.
+- With the built-in engine the server writes down what a part of a request is billed
+  before the engine stores it, and counts it by taking that note out, in one change
+  with the count. A server process that is killed at any moment leaves either the
+  note or the count: the next run of the connection or of the backfill, or the server
+  itself once the note is `TRAILGREP_METERING_SETTLE_SECONDS` old (5 minutes unless
+  set), asks the engine and counts what is stored, once. This also holds when the
+  files of the request are gone by then, when the connection was deleted, and when
+  the count failed while the events were stored. Events of an index that was deleted
+  before they were counted are not counted. With an engine that gives no receipt
+  (Quickwit, or an index of the built-in engine that was created before segments had
+  receipts) the events of a request that was on its way when the process was killed
+  are sent again by the next run and counted with that request. A request that
+  fails, or whose outcome the engine can only tell later, is counted as described
+  under "What is metered".
+- `trailgrep ingest` and the ingest nodes of a cluster (`trailgrep node ingest`) do
+  not count what they store: it is in the index and not in these figures.
 - Usage cannot be attributed to a team except through the index or the source type. Give
   each team its own index when you need chargeback.
 - The estimate rounds each index to cents and adds the rounded amounts and the base
@@ -579,4 +619,5 @@ full. These are planning figures built on the assumptions above. See
 - The hosted service does not exist. The Startup price is a proposal, and the Enterprise
   plan has no price to quote.
 - `bytes_scanned` of a query is an estimate from index statistics, and is missing when
-  the engine gives none. No price is attached to it.
+  the engine gives none or they are not there before the search deadline. No price is
+  attached to it.

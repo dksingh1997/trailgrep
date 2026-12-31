@@ -1111,7 +1111,13 @@ def test_the_folder_of_an_index_and_its_settings(tmp_path):
         folder.live()
     assert caught.value.status == 404
     os.makedirs(folder.path)
-    assert not folder.exists() and folder.live() == []
+    assert not folder.exists()
+    # A folder without settings is no index either, and a look at it is not the look
+    # at an empty index: a commit or a deletion took that for an index with nothing
+    # in it (`test_engine_chunk_settings.py`).
+    with pytest.raises(EngineError) as caught:
+        folder.live()
+    assert caught.value.status == 404
     settings = {"v": 1, "profile": "lean", "retention_days": None, "delete_tasks": [
         {"opstamp": 3, "query": "note:\"caf\u00e9\""}], "opstamp": 3}
     folder.write_meta(settings)
@@ -1484,6 +1490,26 @@ def test_small_segments_are_merged_unasked_once_enough_have_gathered(tmp_path, f
     assert len(segment_files(folder)) == 1 and folder.live()[0].rows == len(events)
     assert sorted(ids_of(folder)) == [event["_id"] for event in events]
     assert check_token_index(folder, events) == len(events)
+
+
+def test_automatic_merge_uses_live_backlog_to_override_pressure(tmp_path, formats, monkeypatch):
+    from trailgrep.cluster import writerlimits
+
+    folder = new_folder(tmp_path, formats)
+    limit = maintain.COMPACT_AT + 1
+    monkeypatch.setenv("TRAILGREP_MERGE_FORCE_SEGMENTS", str(limit))
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: True)
+    monkeypatch.setattr(writerlimits, "disk_full", lambda *args: False)
+    events = plain_events(limit)
+    for event in events[:-1]:
+        write(folder, [event])
+    assert maintain.wants_merge(folder.live())
+    assert maintain.compact(folder) == 0  # pressure, below the hard limit
+    write(folder, events[-1:])
+    assert len(folder.live()) == limit
+    assert maintain.compact(folder) == 1
+    assert len(folder.live()) == 1
+    assert sorted(ids_of(folder)) == sorted(event["_id"] for event in events)
 
 
 def test_a_merge_joins_small_chunks_and_leaves_large_ones_alone(tmp_path, formats, monkeypatch):

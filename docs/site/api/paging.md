@@ -91,6 +91,12 @@ audit log). Lists that page by a count, such as rules, can repeat or skip an ite
 records are added or removed during the pass. Rules change rarely; read that list
 again if exactness matters.
 
+Alerts and cases page by a position with every filter and for every caller: with
+`tag` or `sla`, and when your role limits the data you may read. A record that leaves
+the list while you read it (an alert you acknowledged in a list of open alerts, a case
+that was deleted) moves no other record, so a pass that follows `next` to the end has
+seen every record that stayed, once.
+
 ## Read a whole list
 
 ```python
@@ -124,7 +130,9 @@ def read_all(base, path, key, params=""):
 |---|---|
 | `GET /v1/dashboards`, `GET /v1/saved-queries`, `GET /v1/reports`, `GET /v1/playbooks` | Also take `offset`, a count of items to skip. `next` is the following offset |
 | `GET /v1/query/jobs/{id}` | Pages the rows of a finished job with `offset` and `limit`; the default page is 100 rows and the maximum 10,000 |
-| `GET /v1/audit` | Pages with `cursor`. The answer also carries `truncated`, `sources` and `note`, which say where the events were read from |
+| `GET /v1/audit` | Pages with `cursor`. The answer also carries `truncated`, `sources` and `note`, which say where the events were read from. Read until `truncated` is false: a page can hold no event and still have a `next` |
+| `GET /v1/cases`, for a caller whose role limits the data | Cases are checked one by one, and one call reads up to 5,000 of them to fill its page (`TRAILGREP_CASES_SCOPE_SCAN`, from 100 to 1,000,000). A page can then hold fewer cases than `limit`, or none, and still have a `next`: read until `next` is null. `total` counts the cases you may see among the newest 5,000 that match; when more match, the answer also carries `"partial": true` and a `note` |
+| `GET /v1/playbook-runs` and `GET /v1/playbooks/{id}/runs`, for a caller whose role limits the data | Runs are checked one by one, and one call reads up to 5,000 of them to fill its page (`TRAILGREP_PLAYBOOK_RUNS_SCOPE_SCAN`, from 100 to 1,000,000). A page can then hold fewer runs than `limit`, or none, and still have a `next`: read until `next` is null. `total` counts the runs you may see among the newest 5,000 that match; when more match, the answer also carries `"partial": true` and a `note` |
 | `POST /v1/query` | Not paged. A query returns up to its `limit`; for more rows, start a job or export. See [Query and analysis](../query/index.md) |
 | `GET /v1/dashboards/builtin`, `GET /v1/rule-packs`, `GET /v1/health/sources` | Return everything in one answer with `"next": null` |
 

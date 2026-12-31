@@ -113,7 +113,9 @@ use and how to give a default.
 all, only for an action that is safe to repeat and only when the failure may be
 temporary: a timeout, a dropped connection, or an answer of 408, 429 or 500 and above.
 And a step that was interrupted by a server restart is picked up again only when the
-action is safe to repeat.
+action is safe to repeat and the run may still go on. A step that is merely slow is not
+interrupted: see "A step that takes long, and a server that stops" in
+[Response playbooks](index.md).
 
 > **Note** Every action that calls a vendor was written from that vendor's public API documentation and tested against a stand-in for the network that checks the method, the address, the headers and the body. None of them has been sent to the real service. Try each one against a test account first. "What each action changes and how to undo it" below lists them.
 
@@ -139,6 +141,12 @@ repeated.
 | `resolution` | no | `true_positive`, `false_positive`, `benign` or `duplicate` |
 | `note` | no | A note added when the alert is closed. A template |
 
+The step's `detail` holds `"closed": true` when it closed the alert and
+`"already_closed": true` when it found it closed. It looks and closes in one write, so
+this also holds when an analyst or another run closes the alert at the same moment: of
+the two, one closes it, and the step never puts its verdict and its note on an alert
+that somebody else has just closed.
+
 ### create_case
 
 Opens a case. When the run is for an alert, the alert is linked to the case.
@@ -163,6 +171,11 @@ Alert alr_01makgjs23qe21zfbgknc2ezyn is already in case case_01makgjs35zh275e4w6
 The step's `detail` holds the `case_id`, the case's `title` and `"existing_case": true`,
 so a script can tell the two outcomes apart. A dry run shows the note without adding
 it. With `"link_alert": false` the step always opens a new case.
+
+The step looks for the alert's case and opens its own in one write. When somebody links
+the alert to a case at the same moment, either they are first and the step adds its
+note to their case, or the step is first and their request is answered with 409, which
+names the case the step opened. The step does not fail over it.
 
 ### add_to_lookup
 
@@ -554,6 +567,14 @@ every action when `aws:TokenIssueTime` is before the moment the step runs. This 
 policy AWS documents for revoking a role's active sessions. Sessions started afterwards
 work. There is no action that takes it back: delete that inline policy from the role.
 The step gives back `role` and `issued_before`.
+
+The moment is the one at which the step was first started in its run
+(`first_started_at` of the step). The action is idempotent, so the step is tried again
+after a timeout or a 5xx and repeated when the server was restarted in the middle of
+it. Every one of those requests carries the same moment as the first, however much
+later it is sent: a session that someone started after the first request is not
+revoked by the repeat. The request an approver reads before the step has started shows
+the time the run was asked for; the step uses the time it starts, after the approval.
 
 ## Tickets
 

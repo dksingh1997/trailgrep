@@ -15,14 +15,40 @@ When it is full a UDP datagram is dropped and counted, because UDP has no way to
 "wait". A TCP connection is simply not read until there is room, so the sender's own
 queue fills and it slows down; nothing is lost.
 
+Threads. A listener has one thread that reads its socket (datagrams, or new
+connections) and one for each TCP or TLS connection. `status` is "listening" only
+while the first of them is there to read the port:
+
+- A listener whose thread cannot be started ("can't start new thread") is `failed`,
+  its port is closed, and `start` returns False as for a port it cannot bind.
+- A connection whose thread cannot be started is closed and counted under
+  `connection_limit`; the listener goes on taking connections, and the sender
+  connects again.
+- Nothing a datagram or a connection raises ends the listener's thread: the loop is
+  entered again (`_serve`). Should the thread end all the same, `serving` is False
+  and `ensure` starts another one.
+
+Who may send. `networks` is the listener's allow list, and it is a permission, not
+only a check at the door: a datagram is checked when it arrives, a connection when it
+is taken, and when the list is replaced (`listener.networks = ...`) every connection
+that is open from an address the new list does not admit is closed. From that moment
+nothing such a connection delivers goes into the buffer: the lines it had read and not
+buffered yet, and what arrives before its socket is closed, are dropped and counted
+under `not_allowed`.
+
 Counters (since the listener was created in this process):
 
     received          datagrams and framed messages seen, refused connections included
+                      (also a connection closed because the allow list changed)
     accepted          lines put in the buffer
     stored            lines written to object storage
     dropped           by reason: too_large, not_allowed, buffer_full, malformed,
-                      connection_limit, no_receiver (the receiver was deleted),
-                      not_stored (storage refused them until the listener stopped)
+                      connection_limit (also a connection no thread could be
+                      started for), no_receiver (the receiver was deleted),
+                      not_stored (storage refused them until the listener stopped),
+                      not_writable (a line that can never be written to storage, such
+                      as JSON with half a surrogate pair; it is in the connection's
+                      rejected records, and the reason is listed once it happened)
     last_message_at   when the last message arrived
 """
 
@@ -226,6 +252,9 @@ class Session(object):
         self.pending: Deque[bytes] = deque()
         self.ready = listener.protocol != "tls"   # false until the TLS handshake is done
         self.ended = False                        # the sender closed; only draining is left
+        #: Its address was taken off the allow list while it was connected. Set by the
+        #: listener under its lock; nothing of this connection is buffered after it.
+        self.refused = False
         self.thread: Any = None
 
     def run(self) -> None:
@@ -241,11 +270,15 @@ class Session(object):
     def step(self) -> bool:
         """Do one thing for this connection. False when it is finished."""
         listener = self.listener
+        if self.refused:
+            return self._turned_away()
         if not self.ready:
             try:
                 self.conn = listener.layer.handshake(listener.context, self.conn,
                                                      HANDSHAKE_SECONDS)
             except (OSError, ValueError) as err:
+                if self.refused:  # the handshake ended because the listener closed it
+                    return self._turned_away()
                 listener.counters.drop("malformed")
                 listener.note("A sender at %s did not complete the TLS handshake (%s). "
                               "Check that it speaks TLS to this port and accepts the "
@@ -256,8 +289,13 @@ class Session(object):
             self.ready = True
             return True
         if self.pending and not self._drain():
+            if self.refused:
+                return self._turned_away()
             # The buffer is full: leave the socket unread, so the sender has to wait.
-            listener.buffer.wait_room(POLL_SECONDS)
+            # Wait for room for the line that waits, not for any room at all: a buffer
+            # full by its bytes has a byte to spare, and this thread would spin. The
+            # wait ends after `POLL_SECONDS` at the latest, so a stop is noticed.
+            listener.buffer.wait_room(POLL_SECONDS, len(self.pending[0]) + LINE_OVERHEAD)
             return True
         if self.ended:
             return False
@@ -267,6 +305,11 @@ class Session(object):
             return True
         except OSError:
             data = b""
+        if self.refused:
+            # The allow list changed while this read was waiting. What the read brought
+            # arrived from an address that may not send any more: it is not taken, and
+            # neither is the line the sender had begun.
+            return self._turned_away()
         if data:
             self._take(self.framer.feed(data))
         else:
@@ -275,8 +318,17 @@ class Session(object):
         if self.framer.closed and not self.ended:
             self.ended = True  # the framing is broken: stop reading, keep what is whole
         if not self._drain():
-            return True
+            return True if not self.refused else self._turned_away()
         return not self.ended
+
+    def _turned_away(self) -> bool:
+        """The end of a connection whose address was taken off the allow list: the
+        lines it had read and not buffered are dropped and counted. Always False."""
+        if self.pending:
+            self.listener.counters.drop("not_allowed", len(self.pending))
+            self.pending.clear()
+        self.ended = True
+        return False
 
     def _take(self, results: Sequence[Tuple[str, Any]]) -> None:
         listener = self.listener
@@ -292,10 +344,11 @@ class Session(object):
                 self.pending.append(payload)
 
     def _drain(self) -> bool:
-        """Move waiting messages into the buffer. False when it has no room left."""
+        """Move waiting messages into the buffer. False when it has no room left, and
+        when the connection may not send any more (`refused` is true then)."""
         listener = self.listener
         while self.pending:
-            if not listener.offer(self.pending[0], self.peer, listener.clock()):
+            if not listener.offer_from(self, self.pending[0]):
                 return False
             self.pending.popleft()
         return True
@@ -323,7 +376,7 @@ class Listener(object):
         self.receiver_id = receiver_id
         self.layer = layer or SocketLayer()
         self.clock = clock or time.time
-        self.networks = list(allow)
+        self._networks: List[Any] = list(allow)
         self.tls = dict(tls or {})
         self.counters = counters or Counters()
         self.buffer = buffer or LineBuffer()
@@ -338,19 +391,74 @@ class Listener(object):
         self._lock = threading.Lock()
         self._sessions: List[Session] = []
         self._threads: List[Any] = []
+        #: Held from `peek` to `drop`: two callers that store at the same moment (the
+        #: flusher, a tick, a stop) take turns, so no line is stored twice.
+        self._flushing = threading.Lock()
 
     @property
     def stopping(self) -> bool:
         return self._stop.is_set()
 
     @property
+    def networks(self) -> List[Any]:
+        """The allow list: the networks that may send. Empty means everyone."""
+        return self._networks
+
+    @networks.setter
+    def networks(self, allow: Sequence[Any]) -> None:
+        """Replace the allow list. A connection that is open from an address the new
+        list does not admit is closed and counted like one that was refused at the
+        door. When this returns, nothing more of such a connection is buffered: its
+        thread finds the socket closed, drops what it holds and ends."""
+        allow = list(allow)
+        with self._lock:
+            if allow == self._networks:
+                return
+            self._networks = allow
+            shut = [session for session in self._sessions
+                    if not syslog.is_allowed(allow, session.peer)]
+            for session in shut:
+                session.refused = True
+                self._sessions.remove(session)
+            self.counters.connections = len(self._sessions)
+        for session in shut:
+            _close(session.conn)
+            self.counters.got(self.clock())
+            self.counters.drop("not_allowed")
+        if shut:
+            self._say("The allow list changed: %d open connection%s from %s %s closed, "
+                      "because the list does not include %s any more."
+                      % (len(shut), "" if len(shut) == 1 else "s",
+                         ", ".join(sorted(set(session.peer for session in shut))[:5]),
+                         "was" if len(shut) == 1 else "were",
+                         "that address" if len(shut) == 1 else "those addresses"))
+
+    @property
     def sessions(self) -> List[Session]:
         with self._lock:
             return list(self._sessions)
 
+    @property
+    def serving(self) -> bool:
+        """Whether the thread that reads the socket is there. A thread a `spawn`
+        started nothing for (tests run the steps themselves) counts as there."""
+        for thread in self._threads:
+            alive = getattr(thread, "is_alive", None)
+            if callable(alive) and not alive():
+                return False
+        return True
+
     def note(self, message: str) -> None:
         """Remember the last thing that went wrong, for `GET /v1/intake/listeners`."""
         self.last_error = {"message": message, "at": stamp(self.clock())}
+
+    def _say(self, message: str) -> None:
+        """`note`, where an error was just caught: never raises, because a note that
+        fails must not end the thread that wrote it."""
+        try:
+            self.note(message)
+        except Exception:  # noqa: BLE001
+            pass
 
     # -- start and stop --------------------------------------------------------------
 
@@ -374,11 +482,41 @@ class Listener(object):
         except Exception as err:  # noqa: BLE001 - it must not take the server along
             return self._failed("The listener could not start: %s: %s."
                                 % (type(err).__name__, err))
+        try:
+            self._spawn()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            return self._no_thread(err)
+        # Only now: a listener is listening when a thread reads its port.
         self.status = LISTENING
         self.reason = None
-        loop = self._serve_udp if self.protocol == "udp" else self._serve_tcp
-        self._threads.append(self.spawn(loop, "trailgrep-intake-%s" % (self.id,)))
         return True
+
+    def _spawn(self) -> None:
+        """Start the thread that reads the socket. Raises what `spawn` raises."""
+        self._threads = [self.spawn(self._serve, "trailgrep-intake-%s" % (self.id,))]
+
+    def ensure(self) -> bool:
+        """Have the thread that reads the socket running: start another one when it
+        ended although nobody stopped the listener. False, with `status` "failed" and
+        the port closed, when none can be started. Never raises."""
+        if self.status != LISTENING or self.stopping or self.serving:
+            return self.status == LISTENING
+        try:
+            self._spawn()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            return self._no_thread(err)
+        self._say("The thread that reads this listener had ended. It was started again.")
+        return True
+
+    def _no_thread(self, err: BaseException) -> bool:
+        """The thread that reads the socket could not be started. The port is closed,
+        so that a sender is refused and not left with a connection nobody reads."""
+        if self._socket is not None:
+            _close(self._socket)
+        self._threads = []
+        return self._failed("The server could not start the thread that reads this "
+                            "listener (%s: %s), so its port is closed. It is tried "
+                            "again by itself." % (type(err).__name__, err))
 
     def _failed(self, reason: str) -> bool:
         self.status = FAILED
@@ -403,6 +541,21 @@ class Listener(object):
         self._socket = None
         if self.status == LISTENING:
             self.status = STOPPED
+
+    def _serve(self) -> None:
+        """What the listener's thread runs: the loop of its protocol, and the loop
+        again should it ever end although nobody stopped the listener. Nothing in the
+        loops lets an error out; this is for the one nobody foresaw, so that a port is
+        never left open with nobody reading it."""
+        loop = self._serve_udp if self.protocol == "udp" else self._serve_tcp
+        stop = self._stop
+        while not stop.is_set():
+            try:
+                loop()
+            except BaseException as err:  # noqa: BLE001
+                self._say("The thread that reads this listener met an error and goes "
+                          "on: %s: %s." % (type(err).__name__, err))
+                stop.wait(POLL_SECONDS)
 
     # -- UDP -------------------------------------------------------------------------
 
@@ -460,7 +613,28 @@ class Listener(object):
                           % (type(err).__name__, err))
                 continue
             if session is not None:
-                session.thread = self.spawn(session.run, "trailgrep-intake-%s-conn" % (self.id,))
+                self._hand_over(session)
+
+    def _hand_over(self, session: Session) -> bool:
+        """Start the thread that reads a connection that was just taken. When none can
+        be started the connection is closed and counted, its place is free again, and
+        the listener goes on taking connections: False then."""
+        try:
+            session.thread = self.spawn(session.run,
+                                        "trailgrep-intake-%s-conn" % (self.id,))
+            return True
+        except BaseException as err:  # noqa: BLE001 - "can't start new thread"
+            session.close()
+            self.counters.drop("connection_limit")
+            self._say("A connection from %s was closed: the server could not start a "
+                      "thread to read it (%s: %s). Nothing was read from it; the sender "
+                      "should connect again." % (session.peer, type(err).__name__, err))
+            if not isinstance(err, Exception):
+                raise
+        # A system out of threads is not asked for one by every waiting connection at
+        # once: they wait in the socket's queue meanwhile.
+        self._stop.wait(POLL_SECONDS)
+        return False
 
     def accept_step(self) -> Optional[Session]:
         """Take one connection. None when none is waiting, or when it was turned away
@@ -470,17 +644,21 @@ class Listener(object):
         except socket.timeout:
             return None
         host = peer_host(peer)
-        if not syslog.is_allowed(self.networks, host):
+        session = None
+        with self._lock:
+            # Asked under the lock that a change of the list takes: a connection is
+            # either refused by the new list here, or it is among those the change
+            # closes. None slips in between the two.
+            allowed = syslog.is_allowed(self._networks, host)
+            if allowed and len(self._sessions) < self.max_connections:
+                session = Session(self, conn, host)
+                self._sessions.append(session)
+                self.counters.connections = len(self._sessions)
+        if not allowed:
             self.counters.got(self.clock())
             self.counters.drop("not_allowed")
             _close(conn)
             return None
-        session = None
-        with self._lock:
-            if len(self._sessions) < self.max_connections:
-                session = Session(self, conn, host)
-                self._sessions.append(session)
-                self.counters.connections = len(self._sessions)
         if session is None:
             self.counters.drop("connection_limit")
             self.note("A connection from %s was refused: the listener already holds %d. "
@@ -503,6 +681,16 @@ class Listener(object):
 
     # -- the buffer ------------------------------------------------------------------
 
+    def offer_from(self, session: Session, message: bytes) -> bool:
+        """Buffer one message of a connection. False when the buffer is full, and when
+        the connection's address was taken off the allow list (`session.refused`). The
+        lock is the one a change of the list holds, so no message of a connection goes
+        in after the change that shut it out."""
+        with self._lock:
+            if session.refused:
+                return False
+            return self.offer(message, session.peer, self.clock())
+
     def offer(self, message: bytes, peer: str, now: float) -> bool:
         """Buffer one message. False when the buffer is full."""
         if not self.buffer.offer((syslog.text(message), peer, now, len(message)),
@@ -521,19 +709,29 @@ class Listener(object):
     def flush(self, store: Callable[[List[Dict[str, Any]], int], Any]) -> int:
         """Hand the oldest buffered lines to `store(records, size)`. They leave the
         buffer only when `store` returns; when it raises they stay for the next try.
-        Returns how many were stored."""
-        items = self.buffer.peek(FLUSH_LINES, FLUSH_BYTES)
-        if not items:
-            return 0
-        records = [self.record(line, peer, at) for line, peer, at, _ in items]
-        store(records, sum(size for _, _, _, size in items))
-        self.buffer.drop(len(items))
-        self.counters.kept(len(items))
-        return len(items)
+        `store` may return how many of the lines can never be written: those leave
+        the buffer too, counted as dropped (`not_writable`), so that one such line
+        does not hold up every line behind it. Returns how many were stored."""
+        with self._flushing:
+            items = self.buffer.peek(FLUSH_LINES, FLUSH_BYTES)
+            if not items:
+                return 0
+            records = [self.record(line, peer, at) for line, peer, at, _ in items]
+            refused = store(records, sum(size for _, _, _, size in items))
+            if type(refused) is not int or not 0 < refused <= len(items):
+                refused = 0
+            self.buffer.drop(len(items))
+            self.counters.kept(len(items) - refused)
+            if refused:
+                self.counters.drop("not_writable", refused)
+            return len(items) - refused
 
     def discard(self, reason: str) -> int:
-        """Throw away what is buffered and count it under `reason`."""
-        count = self.buffer.clear()
+        """Throw away what is buffered and count it under `reason`. Waits for a
+        `flush` that is under way, so its lines are counted as stored or as thrown
+        away and not as both."""
+        with self._flushing:
+            count = self.buffer.clear()
         if count:
             self.counters.drop(reason, count)
         return count

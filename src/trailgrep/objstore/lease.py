@@ -124,6 +124,9 @@ class Lease(object):
         self._atomic = atomic
         #: The generation this object holds; 0: none.
         self.generation = 0
+        # Validity starts at the timestamp in the request, even if its reply
+        # arrives much later. A lost generation must never regain permission.
+        self.valid_until: Optional[float] = None
 
     # -- the objects ---------------------------------------------------------------
 
@@ -198,17 +201,22 @@ class Lease(object):
                 if held.get("owner") != self.owner:
                     return False
                 self.generation = newest
+                self.valid_until = float(held["expires"])
                 return self.renew()
         target = newest + 1
-        if self.atomic:
-            if not put_if_absent(self.store, self._name(target), self._body()):
+        atomic = self.atomic
+        body = self._body()
+        expires = float(json.loads(body)["expires"])
+        if atomic:
+            if not put_if_absent(self.store, self._name(target), body):
                 # Someone else's, unless it is our own write that a client sent twice
                 # (the first try arrived, its answer did not).
                 again = self._read(target)
                 if again is None or again.get("owner") != self.owner:
                     return False
+                expires = float(again.get("expires") or 0)
         else:
-            self.store.put(self._name(target), self._body())
+            self.store.put(self._name(target), body)
             if self.settle > 0:
                 time.sleep(self.settle)
             again = self._read(target)
@@ -224,23 +232,37 @@ class Lease(object):
                 except Exception:  # noqa: BLE001 - it is not the newest: it does no harm
                     pass
             return False
-        self.generation = target
+        self.valid_until = expires
         for old in after[:-1]:
             try:
                 self.store.delete(self._name(old))
             except Exception:  # noqa: BLE001 - an old generation that stays does no harm
                 pass
+        if self.clock() >= expires:
+            self.generation = 0
+            return False
+        self.generation = target
         return True
 
     def renew(self) -> bool:
         """Write the lease again. False when it is no longer ours: stop the work."""
         if not self.generation:
             return False
+        generation = self.generation
+        until = self.valid_until
         found = self.generations()
-        if not found or found[-1] != self.generation:
+        if not found or found[-1] != generation or self.generation != generation \
+                or (until is not None and self.clock() >= until):
             self.generation = 0
             return False
-        self.store.put(self._name(self.generation), self._body())
+        body = self._body()
+        self.store.put(self._name(generation), body)
+        # The old generation may have expired and been replaced while the
+        # network blocked. Its late PUT cannot override the later generation.
+        if self.generation != generation or (until is not None and self.clock() >= until):
+            self.generation = 0
+            return False
+        self.valid_until = float(json.loads(body)["expires"])
         return True
 
     def release(self) -> None:
@@ -265,12 +287,13 @@ class Renewer(object):
     its time has run out without a renewal.
     """
 
-    def __init__(self, lease: Lease) -> None:
+    def __init__(self, lease: Lease, observe: Optional[Callable[[str], None]] = None) -> None:
         self.lease = lease
+        self._observe = observe
         self.lost = False
         self._done = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._good_until = lease.clock() + lease.seconds
+        self._good_until = lease.valid_until or lease.clock() + lease.seconds
 
     def __enter__(self) -> "Renewer":
         self._thread = threading.Thread(target=self._run, name="trailgrep-lease",
@@ -294,11 +317,20 @@ class Renewer(object):
         lease = self.lease
         while not self._done.wait(max(0.05, lease.seconds / 3.0)):
             try:
-                if not lease.renew():
+                from ..aws.capacity import control_requests
+                with control_requests():
+                    renewed = lease.renew()
+                if not renewed:
+                    if self._observe:
+                        self._observe("lease_failures_total")
                     self.lost = True
                     return
-                self._good_until = lease.clock() + lease.seconds
+                self._good_until = lease.valid_until or lease.clock() + lease.seconds
+                if self._observe:
+                    self._observe("lease_renewals_total")
             except Exception:  # noqa: BLE001 - the store did not answer: try again
+                if self._observe:
+                    self._observe("lease_failures_total")
                 if lease.clock() >= self._good_until:
                     self.lost = True
                     return

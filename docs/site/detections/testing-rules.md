@@ -74,6 +74,17 @@ How a test runs:
   search engine that holds the test's events. An event can say which index it is in with
   `_index`.
 - Dedup does not apply inside one test: there is one evaluation.
+- A correlation rule's test that gives raw `events` runs the member rules at each of
+  their evaluation times from the oldest event to `now`. One test runs at most 5,000 of
+  them (`TRAILGREP_DETECT_TEST_TICKS`, from 1 to 1,000,000): 83 hours and 20 minutes
+  for members that run every minute. A test that needs more is not run in part. It
+  fails, and the message says how many evaluation times it needs. Move the oldest
+  event closer to `now`, or give what the members raise as `detections`.
+- A rule whose query has a subquery, a `let` or a lookup table is run through the
+  query engine for its tests. One such test evaluates at most 10,000 matching
+  events (`TRAILGREP_DETECT_TEST_EVENTS`, from 1 to 1,000,000). A test whose
+  events match more is not judged on the newest of them: it fails, and the
+  message says so. Give the test fewer events.
 - No server, no search engine and no network are needed.
 
 Write at least two tests for each rule: one that expects an alert and one that expects
@@ -232,11 +243,18 @@ To run every rule, or a selection of them, over a range in one call, see
 | `new_value` | In `new_value` mode, how many combinations the history holds. See [First-seen rules](first-seen-rules.md) |
 | `took_ms` | How long the backtest took |
 | `approximate` | `true` when evaluations were spread more thinly than `every` to bound the work |
-| `partial` | `true` when not every matching event or every evaluation that could fire could be looked at. The counts are then a lower bound: `lower_bound` is `true` |
+| `partial` | `true` when not every matching event or every evaluation that could fire could be looked at, or when an evaluation failed. The counts are then a lower bound: `lower_bound` is `true` |
+| `evaluations_failed`, `failed_windows` | How many evaluations failed, for example because a search failed or timed out, and their windows with the error (`window_start`, `window_end`, `error`; the first 100). What those windows would have raised is missing from the result, so it is `partial`, and their days are marked `partial` in `days`. See "When an evaluation fails" below |
 | `events_read`, `events_matched` | Events the backtest read, and events that match the rule's filter in the range when the engine could count them exactly |
 | `complete_from` | With `partial`: the time from which the result is complete. Earlier events were not read |
 | `first_at`, `last_at` | Time of the first and the last event that would have raised an alert |
 | `warnings`, `notes` | What limited the backtest, in words |
+
+The rule page shows a `partial` backtest as a lower bound: "At least 7 alerts would have
+been raised", marked **Partial**, with the time from which the result is complete and
+the days that are not covered in full. **Approximate** marks a backtest whose
+evaluations were spread more thinly. The list of earlier checks under "Check past data"
+says "At least" before the number of a check in which a rule was partial.
 
 ### How a backtest reads events
 
@@ -305,6 +323,54 @@ Columns the engine does not aggregate, such as `values(...)`, are made from a re
 at most 1,000 events of each group that becomes an alert. Whether the rule fires never
 depends on that read.
 
+One request of the screen asks for at most 20,000 buckets. A range that holds more
+windows than that (about 69 days of a five-minute window, 14 of a one-minute window) is
+asked for in pieces, and every piece ends where a bucket ends, wherever the range
+starts. Each bucket of a group is so counted once, with all its events. The number is
+`TRAILGREP_DETECT_SCREEN_BUCKETS`, from 1 to 60000, read from the environment when the
+server starts; a value that is not a whole number is replaced by the default, and one
+outside the range by the nearest end of it. A smaller number makes more and smaller
+requests and changes no result. When the pass that counts per group, or the one with
+shorter buckets, would need more than 16 requests, that pass is not made: every
+candidate the pass before it left is then decided by the rule's own query, which is
+slower and leaves nothing out.
+
+A group value that is a number in some events and the same digits as text in others
+(`7` and `"7"`) is two rows of the rule's result and one group of the screen. The screen
+adds the two, so it can only keep such a group as a candidate, and the rule's own query
+decides it: the buckets never settle it.
+
+### When an evaluation fails
+
+A backtest evaluates the rule many times, and one evaluation can fail by itself: the
+search engine does not answer for a moment, a search times out, the stored detections of
+a correlation rule cannot be read. The backtest does not stop there and does not hide
+it. It goes on with the next evaluation time and says in the result what is missing:
+
+```json
+{
+  "evaluations": 3,
+  "evaluations_failed": 1,
+  "failed_windows": [
+    {
+      "window_start": "2026-12-20T10:10:00.000Z",
+      "window_end": "2026-12-20T10:20:00.000Z",
+      "error": "EngineError: the search engine answered 503"
+    }
+  ],
+  "alerts": 2,
+  "partial": true,
+  "lower_bound": true
+}
+```
+
+`warnings` and `notes` say the same in words and name the first windows that failed. The
+command line prints them as notes, and the MCP tool `backtest_rule` returns them in
+`warnings`. It makes no difference where in the range the evaluation failed: the first,
+one in the middle and the last are reported the same way. Run the backtest again to
+cover the windows that failed. When not one evaluation could be made, there is no
+result to mark and the backtest fails with the error.
+
 ## Limits
 
 - A backtest covers at most 366 days.
@@ -313,8 +379,16 @@ depends on that read.
   the newest events were read, `complete_from` says from when, and `alerts` is a lower
   bound. Narrow the filter or shorten the range. A rule with `stats` is not affected:
   it runs in `screened` or `aggregate` mode and its counts are exact.
+- In `query` mode a window that holds more matching events than one read returns is
+  read on to its end, as the live rule reads it, through the API, the command line and
+  the MCP tool. Only a window that holds more than the live rule reads of one window
+  (200,000 events by default, see [Rule health](rule-health.md)) is evaluated on what
+  was read, and the result is then `partial`.
 - In `screened` and `aggregate` mode at most 1,500 evaluations are run. Beyond that the
   newest ones are, and the result is `partial`.
+- In `screened` mode a range of more than 20,000 windows
+  (`TRAILGREP_DETECT_SCREEN_BUCKETS`) is screened in pieces. The result is the same as
+  for a shorter range; it is not `partial` for that.
 - A rule whose first stage the engine cannot compute, or whose filter the engine cannot
   answer exactly (a pattern made of punctuation, for example), is computed from events.
   When they do not fit one read, the newest are read and the result is `partial`.

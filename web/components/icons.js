@@ -79,16 +79,13 @@ export function icon(name, opts) {
   );
 }
 
-// The product mark, the same geometry as site/sitegen/brand.py and favicon.svg.
-export function logoMark(size) {
-  const px = size || 24;
+// The swift shares its paths with the site and standalone favicon.
+export function logoMark(size = 32) {
   return s(
     "svg",
-    { class: "logo-mark", viewBox: "0 0 32 32", width: px, height: px, "aria-hidden": "true", focusable: "false" },
-    s("rect", { class: "logo-tile", x: 1, y: 1, width: 30, height: 30, rx: 7 }),
-    s("rect", { class: "logo-line", x: 7, y: 8, width: 13, height: 3, rx: 1.5 }),
-    s("rect", { class: "logo-hit", x: 7, y: 14.5, width: 8, height: 3, rx: 1.5 }),
-    s("rect", { class: "logo-hit", x: 18, y: 12.5, width: 7, height: 7, rx: 1.75 }),
-    s("rect", { class: "logo-line", x: 7, y: 21, width: 16, height: 3, rx: 1.5 }),
+    { class: "logo-mark", viewBox: "0 0 40 40", width: size, height: size, "aria-hidden": "true", focusable: "false" },
+    s("path", { class: "logo-wing", d: "M.4 2.5 22.8 10.7 24 15.5 15.5 21.1Z M.8 14.7 13.3 22.5 9.5 25Z" }),
+    s("path", { class: "logo-body", d: "M.5 34.6 25.8 15.3 27.1 11.8Q28.7 6.7 34.5 9.5L40 11.9 34.8 13.2 30.3 21.4Q29 24 24 24.8L17.3 26 6.3 38.3 9.5 29Z" }),
+    s("path", { class: "logo-eye", d: "M30.1 11.3a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 1 0-2.3 0" }),
   );
 }

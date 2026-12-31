@@ -23,6 +23,8 @@ from decimal import Decimal
 from operator import length_hint
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from trailgrep.core import jsondepth, jsonnumber
+
 # Turns one line of text into a record, or into None to skip the line.
 LineParser = Callable[[str], Optional[Dict[str, Any]]]
 # Told about a record the reader refused: `(code, text, line, offset, cut)`. See
@@ -42,6 +44,9 @@ SNIFF_BYTES = 1 << 16
 # A single JSON record larger than this is treated as damaged rather than read into memory.
 MAX_RECORD_CHARS = 64 * 1024 * 1024
 LOOKAHEAD_CHARS = 1 << 16
+# The largest window of JSON text that is copied to count its brackets in one pass; in
+# a larger one, which a single huge record makes, they are counted in two.
+_MARKED_CHARS = 4 << 20
 # Enough text to recognise how a JSON document opens (`[`, `{"Records": [`).
 _OPENING_CHARS = 256
 
@@ -56,9 +61,29 @@ _WRAPPER_NEXT = re.compile(r"[ \t\n\r]*([},])")
 _WRAPPER_OPENINGS: Dict[Tuple[str, ...], Any] = {}
 _COMPRESSED_SUFFIX = re.compile(r"\.(gz|gzip|zst|zstd)$")
 _ARRAY_OPEN = re.compile(r"\[[ \t\n\r]*[{\]]")
+_INFINITY = float("inf")
+
+
+def _finite(text: str, _float: Any = float, _most: float = _INFINITY) -> Optional[float]:
+    """The value of a JSON number that has a fraction or an exponent. One too large for
+    a float (`1e999`) reads as infinity, which is no more JSON than `Infinity` written
+    out: a search answer that holds it cannot be read by a browser, and one such value
+    turns every sum and average over its field into NaN. It becomes null as well."""
+    value = _float(text)
+    return None if value == _most or value == -_most else value
+
+
 # NaN and Infinity are not JSON; the engine would reject them, so they become null.
+# A whole number beyond the largest float becomes null as well (`jsonnumber.whole`): it
+# is `1e999` in another spelling, and one such value fails every sum over its field.
 # `strict=False` accepts raw control characters inside strings, which real logs contain.
-_DECODER = json.JSONDecoder(strict=False, parse_constant=lambda name: None)
+_DECODER = json.JSONDecoder(strict=False, parse_constant=lambda name: None,
+                            parse_float=_finite, parse_int=jsonnumber.whole)
+#: `json.loads` for JSON that a record holds as text in one of its fields: the values
+#: that are not JSON become null there as they do in the record itself.
+decode_field_json = json.JSONDecoder(parse_constant=lambda name: None,
+                                     parse_float=_finite,
+                                     parse_int=jsonnumber.whole).decode
 _SCAN = _DECODER.scan_once
 _DECODE = _DECODER.decode
 _ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str)
@@ -369,19 +394,77 @@ class _JsonText(object):
             raise self.failure
 
 
-def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any]:
+def _too_deep(buf: _JsonText, stats: ParseStats, text: str, pos: int, end: int) -> None:
+    """Count the value in `text[pos:end]` as one bad record: it is nested deeper than
+    `jsondepth.MAX_DEPTH`. Reading goes on right after it."""
+    stats.bad_records += 1
+    if stats.on_reject is not None:
+        stop = min(end, pos + REJECT_TEXT_CHARS)
+        stats.on_reject(INVALID_JSON, text[pos:stop], None, buf.base + pos, stop < end)
+    buf.pos = end
+
+
+def _damaged(buf: _JsonText, stats: ParseStats, text: str, pos: int, where: int) -> None:
+    """Count the value that starts at `pos` as one bad record and leave the window at
+    `where`, from where the caller looks for the next line."""
+    size = len(text)
+    stats.bad_records += 1
+    buf.pos = min(max(where, pos), size)
+    if stats.on_reject is not None:
+        # What is skipped: from the start of the value to the end of the line the
+        # error is on, as far as the window and the limit reach.
+        stop = text.find("\n", buf.pos)
+        whole = 0 <= stop <= pos + REJECT_TEXT_CHARS
+        if not whole:
+            stop = min(size, pos + REJECT_TEXT_CHARS)
+        stats.on_reject(INVALID_JSON, text[pos:stop], None, buf.base + pos,
+                        not whole and not (buf.eof and stop == size))
+
+
+def _json_values(buf: _JsonText, stats: ParseStats, array: bool,
+                 whole: bool = False) -> Iterator[Any]:
     """Yield JSON values from `buf`, one at a time.
 
     With `array` the values are the elements of an array whose `[` was already consumed,
     and the generator stops after the closing `]`. Otherwise they are values that follow
     one another with optional whitespace between, until the input ends.
 
-    A syntax error counts one bad record, and decoding resumes on the next line.
+    With `whole` as well, that array opened the input and the input is read to its end:
+    the closing `]` ends the array and not the reading. What follows is read the same
+    way, be it another array (pages saved one after another, a second file appended),
+    objects on lines of their own, or text that is neither, which is counted as bad
+    records. A `]` can also be met early, on the line the reader resumes at after a
+    damaged record; the records after it are then still read. A byte order mark between
+    two values (the start of an appended file) is skipped.
+
+    A syntax error counts one bad record, and decoding resumes on the next line. A value
+    nested deeper than `jsondepth.MAX_DEPTH` counts one bad record too, and decoding
+    resumes right after it: its end is known, so what follows it on the line is read.
+
+    That is so for a value that every decoder reads, which is one of up to
+    `jsondepth.MOST_MAX_DEPTH` levels. Past that it depends on the interpreter whether
+    the decoder reads the value or gives up on it (Python 3.9 does near 950 levels,
+    newer ones far later), and one that gives up cannot say where the value ends. So
+    such a value is answered the way that one answers it, whichever decoder this is:
+    one bad record, and decoding resumes on the next line. Damage that lies deeper
+    than that is the same case, as only a decoder that goes that deep ever meets it.
     """
     scan = _SCAN
     skip_space = _WHITESPACE.match
     lookahead = buf.lookahead
+    count = str.count
+    deep = jsondepth.is_deep
+    limit = jsondepth.MAX_DEPTH
+    # A value has a "[" or a "{" for every level it is deep, and a character more to
+    # close each. So one that is short, or has few of them, is not looked at again.
+    # They are counted in a copy of the window in which "{" is written as "[": making
+    # the copy costs little, and one count over a value is half the work of two.
+    gate = 2 * limit
+    reach = max(limit, jsondepth.MOST_MAX_DEPTH)    # as deep as every decoder reads
+    marked = None   # the window `marks` was made from
+    marks = ""
     resync = False
+    inside = True   # with `whole`: between the `[` and the `]` of an array
     while True:
         text = buf.text
         size = len(text)
@@ -411,12 +494,27 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
                 continue
             if lead == "]":
                 buf.pos = pos + 1
-                return
+                if not whole:
+                    return
+                inside = False
+                continue
+            if whole and (lead == "\ufeff" or (lead == "[" and not inside)):
+                # Between two values of the input: the mark an appended file starts
+                # with, or the next array. Inside an array a `[` opens an element
+                # that is an array, which is one value that is not an object.
+                inside = inside or lead == "["
+                buf.pos = pos + 1
+                continue
         try:
             value, end = scan(text, pos)
-        except (StopIteration, ValueError) as err:
+        except (StopIteration, ValueError, RecursionError) as err:
             if isinstance(err, StopIteration):
                 where, unterminated = err.value, False
+            elif isinstance(err, RecursionError):
+                # A value nested deeper than the decoder goes (it takes a hostile
+                # sender to make one). It is one bad record, like damaged JSON, and
+                # not the end of the object: the records after it are still read.
+                where, unterminated = pos, False
             else:
                 where = getattr(err, "pos", pos)
                 unterminated = getattr(err, "msg", "").startswith("Unterminated string")
@@ -427,17 +525,12 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
                 buf.pos = pos
                 buf.fill()
                 continue
-            stats.bad_records += 1
-            buf.pos = min(max(where, pos), size)
-            if stats.on_reject is not None:
-                # What is skipped: from the start of the value to the end of the line
-                # the error is on, as far as the window and the limit reach.
-                stop = text.find("\n", buf.pos)
-                whole = 0 <= stop <= pos + REJECT_TEXT_CHARS
-                if not whole:
-                    stop = min(size, pos + REJECT_TEXT_CHARS)
-                stats.on_reject(INVALID_JSON, text[pos:stop], None, buf.base + pos,
-                                not whole and not (buf.eof and stop == size))
+            if where - pos > reach and jsondepth.brackets(text, pos, where) > reach \
+                    and jsondepth.opened(text, pos, where) > reach:
+                # The damage lies deeper than every decoder reads. One that gives up
+                # before it never meets it, so this is answered as that one answers.
+                where = pos
+            _damaged(buf, stats, text, pos, where)
             resync = True
             continue
         if end == size and not buf.eof:
@@ -446,6 +539,22 @@ def _json_values(buf: _JsonText, stats: ParseStats, array: bool) -> Iterator[Any
             buf.pos = pos
             buf.fill()
             continue
+        if end - pos > gate:
+            if size > _MARKED_CHARS:
+                opened = count(text, "{", pos, end) + count(text, "[", pos, end)
+            else:
+                if marked is not text:
+                    marked = text
+                    marks = text.replace("{", "[")
+                opened = count(marks, "[", pos, end)
+            if opened > limit and deep(text, value, pos, end, limit):
+                if opened > reach and deep(text, value, pos, end, reach):
+                    # This decoder read it, and not every one does.
+                    _damaged(buf, stats, text, pos, pos)
+                    resync = True
+                else:
+                    _too_deep(buf, stats, text, pos, end)
+                continue
         if array and end < size and text[end] == ",":
             end += 1
         buf.pos = end
@@ -512,7 +621,8 @@ def _wrapped(buf: _JsonText, stats: ParseStats, keys: Tuple[str, ...]) -> Iterat
     start = _WHITESPACE.match(buf.text, buf.pos).end()
     if buf.text[start:start + 1] == "[":
         buf.pos = start + 1
-        for record in _unwrap(_json_values(buf, stats, array=True), keys, stats):
+        for record in _unwrap(_json_values(buf, stats, array=True, whole=True), keys,
+                              stats):
             yield record
         return
     opening = _wrapper_opening(keys)
@@ -555,6 +665,10 @@ def parse_jsonl(stream: BinaryIO, stats: ParseStats,
                 chunk_bytes: int = CHUNK_BYTES) -> Iterator[Dict[str, Any]]:
     """One JSON object per line. Blank lines are ignored."""
     decode = _DECODE
+    count = str.count
+    deep = jsondepth.is_deep
+    limit = jsondepth.MAX_DEPTH
+    gate = 2 * limit    # a line needs two characters for every level it is deep
     before = 0  # lines of the blocks that were read to their end
     for block in _line_blocks(stream, chunk_bytes):
         lines = block.split("\n")
@@ -566,7 +680,15 @@ def parse_jsonl(stream: BinaryIO, stats: ParseStats,
                 continue
             try:
                 record = decode(line)
-            except ValueError:
+                # Deeper than the limit only with more brackets than the limit: "{" is
+                # written as "[" first, which is quicker than counting the two apart.
+                if len(line) > gate and count(line.replace("{", "["), "[") > limit \
+                        and deep(line, record, 0, None, limit):
+                    raise jsondepth.TooDeep()
+            except (ValueError, RecursionError):
+                # RecursionError: a line nested deeper than `jsondepth.MAX_DEPTH`, or
+                # than the decoder goes. It is refused like a line that is not JSON;
+                # the lines after it are read.
                 if line.strip():
                     stats.bad_records += 1
                     if stats.on_reject is not None:
@@ -616,8 +738,9 @@ def parse_json_array(stream: BinaryIO, stats: ParseStats,
     array = buf.text[start:start + 1] == "["
     if array:
         buf.pos = start + 1
-    # Without the opening bracket, read whatever objects are there.
-    for value in _json_values(buf, stats, array=array):
+    # Without the opening bracket, read whatever objects are there. With it, read what
+    # follows the array as well: the file is not done at the first `]`.
+    for value in _json_values(buf, stats, array=array, whole=array):
         if type(value) is dict:
             yield value
         else:
@@ -792,9 +915,9 @@ def detect_format(head: bytes, key: str = "") -> str:
         line, newline, _ = text.partition("\n")
         if newline:
             try:
-                _DECODE(line)
+                jsondepth.loads(line, None, _DECODE)
                 return "jsonl"
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         return "json_concat"
     return "text"

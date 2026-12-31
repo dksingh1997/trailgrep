@@ -105,8 +105,16 @@ def test_home_has_a_week_of_ingest_and_two_weeks_of_alerts(served):
     assert home["month"]["gb_ingested"] > 0
 
 
-def test_nothing_is_wrong_on_arrival(served):
-    health = _get(served["app"], "/v1/health")
+def test_nothing_is_wrong_on_arrival(served, monkeypatch):
+    # The storage check reads the disk of the machine the tests run on and warns under
+    # a tenth of free room. That says nothing of the demo, so the disk here has room.
+    from trailgrep.health import checks
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(checks.shutil, "disk_usage",
+                        lambda path: usage(200 << 30, 100 << 30, 100 << 30))
+    # The answer is kept for a while, and an earlier test of this module may have had it
+    # made with the real disk: the checks are run again.
+    health = _get(served["app"], "/v1/health?refresh=true")
     assert health["status"] == "ok", health
 
 

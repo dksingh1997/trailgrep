@@ -40,6 +40,7 @@ from trailgrep.store.records import parse_timestamp, timestamp
 
 from . import sessionstate
 from .errors import Forbidden, KeyAddressNotAllowed, Unauthenticated
+from .grants import deciding
 from .rbac import API_KEY, USER, AccessControl, Principal, account_scope
 
 KEY_PREFIX = "tgk_"
@@ -150,7 +151,34 @@ class ApiKeys:
         roles: a subset of the roles the user holds now. Left out, the key carries all
         of them. key: only for bootstrapping from TRAILGREP_ADMIN_API_KEY. allowed_cidrs:
         network ranges the key may be used from; left out, any address.
+
+        Everything the key is decided on is read inside the store transaction that
+        writes it: the owner and the roles they hold, the session of whoever makes the
+        key, the workspace's settings for keys and what the maker may hand out. Each of
+        those changes in a transaction as well (a user is disabled or deleted, a role
+        is taken away or deleted, a session ends, a setting is changed), so the two
+        take turns: the key is made on what the other one left, or the other one finds
+        the key there and revokes it or takes the role name off it. A refusal leaves
+        nothing but its audit event (`grants.deciding`).
         """
+        with deciding(self.store):
+            return self._create(user_id, name, roles, expires_at, expires_in_days, actor,
+                                key, allowed_cidrs)
+
+    def _refuse(self, actor: Any, target: Any, message: str, reason: str) -> None:
+        """Record that a key was refused, and raise the refusal. The event goes with
+        the error: the transaction the refusal undoes writes it again
+        (`grants.deciding`)."""
+        detail = {"permission": "keys:manage", "reason": reason}
+        error = Forbidden(message, permission="keys:manage", reason=reason)
+        error.audit = (actor, target, detail)  # type: ignore[attr-defined]
+        self.store.record_audit(actor, "access.denied", target, "denied", detail)
+        raise error
+
+    def _create(self, user_id: str, name: str, roles: Optional[Sequence[str]],
+                expires_at: Any, expires_in_days: Optional[float], actor: Any,
+                key: Optional[str], allowed_cidrs: Any) -> Tuple[str, Any]:
+        """`create`, inside its transaction: every read here is of what is stored now."""
         self._check_second_step(actor)
         user = self.store.get("users", user_id)
         if user.body.get("active") is False:
@@ -159,13 +187,11 @@ class ApiKeys:
         human = user.body.get("type", "human") != "service"
         for_other = creator is not None and creator != user.id and human
         if for_other and not self._settings()["keys_for_other_people"]:
-            self.store.record_audit(actor, "access.denied", {"kind": "users", "id": user.id},
-                                    "denied", {"permission": "keys:manage",
-                                               "reason": "keys_for_other_people is off"})
-            raise Forbidden(
+            self._refuse(
+                actor, {"kind": "users", "id": user.id},
                 "this workspace does not allow creating an API key for another person; "
                 "they create their own, or use a service account",
-                permission="keys:manage", reason="keys_for_other_people is off")
+                "keys_for_other_people is off")
         held = self.access.user_role_names(user.body, user.id)
         if roles is None:
             carried = [name_ for name_ in held if self.access.role(name_) is not None]
@@ -196,15 +222,14 @@ class ApiKeys:
             body["expires_at"] = expiry
         if creator is not None:
             body["created_by_user_id"] = creator
-        with self.store.transaction():
-            record = self.store.create("api_keys", body, actor=actor, internal=True)
-            if for_other:
-                # What this key does will be recorded under its owner's name. Say plainly
-                # who made it, as an event of its own.
-                self.store.record_audit(
-                    actor, "api_key.create_for_other", {"kind": "api_keys", "id": record.id},
-                    "success", {"owner_id": user.id, "owner": user.body.get("username"),
-                                "created_by": creator, "name": name, "roles": carried})
+        record = self.store.create("api_keys", body, actor=actor, internal=True)
+        if for_other:
+            # What this key does will be recorded under its owner's name. Say plainly
+            # who made it, as an event of its own.
+            self.store.record_audit(
+                actor, "api_key.create_for_other", {"kind": "api_keys", "id": record.id},
+                "success", {"owner_id": user.id, "owner": user.body.get("username"),
+                            "created_by": creator, "name": name, "roles": carried})
         return key, record
 
     @staticmethod
@@ -265,13 +290,11 @@ class ApiKeys:
                 sessionstate.passed_mfa(session.body)
                 or not sessionstate.mfa_needed(self.store, actor.user_id, self._settings())):
             return
-        reason = "session has ended" if session is None else \
-            "the session did not pass two-step sign-in"
-        self.store.record_audit(actor, "access.denied", outcome="denied",
-                                detail={"permission": "keys:manage", "reason": reason})
-        raise Forbidden("creating an API key needs a session that passed two-step sign-in; "
-                        "sign in again and enter the code from your authenticator app",
-                        permission="keys:manage", reason=reason)
+        self._refuse(actor, None,
+                     "creating an API key needs a session that passed two-step sign-in; "
+                     "sign in again and enter the code from your authenticator app",
+                     "session has ended" if session is None else
+                     "the session did not pass two-step sign-in")
 
     def authenticate(self, key: Any, ip: Optional[str] = None) -> Principal:
         """The principal behind an API key. Raises Unauthenticated otherwise.

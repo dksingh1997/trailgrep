@@ -234,6 +234,7 @@ def test_a_file_that_cannot_be_read_is_an_exit_status(tmp_path):
     (INGEST + ("--partitions", "5000"), "--partitions"),
     (INGEST + ("--workers", "0"), "--workers"),
     (INGEST + ("--batch-events", "0"), "--batch-events"),
+    (INGEST + ("--batch-bytes", "0"), "--batch-bytes"),
     (INGEST + ("--lease-seconds", "1"), "--lease-seconds"),
     (INGEST + ("--interval", "0"), "--interval"),
 ])
@@ -275,6 +276,7 @@ def test_a_search_node_is_started_with_what_the_command_line_says(tmp_path, monk
     started = []
 
     class Listening(object):
+        scheme = "http"
         server_address = ("0.0.0.0", 8291)
 
     def serve(node, host, port, ready):
@@ -312,8 +314,28 @@ def test_a_search_node_is_started_with_what_the_command_line_says(tmp_path, monk
     started[3][0].close()
     assert cli.ok("node", "search", "--json", "--workers", "4", env=keyed).json()["workers"] == 4
     started[4][0].close()
+    Listening.scheme = "https"
+    assert cli.ok("node", "search", "--json", env=keyed).json()["listening"] == "https://127.0.0.1:8291"
+    started[5][0].close()
     keyed["TRAILGREP_CHUNK_SCAN_WORKERS"] = "a few"
     one_error(cli.run("node", "search", env=keyed), 2, "TRAILGREP_CHUNK_SCAN_WORKERS")
+
+
+def test_incomplete_node_tls_closes_the_reader_and_reports_configuration(tmp_path, monkeypatch):
+    closed = []
+    close = searchnode.SearchNode.close
+
+    def remember(node):
+        closed.append(node)
+        close(node)
+
+    monkeypatch.setattr(searchnode.SearchNode, "close", remember)
+    monkeypatch.setenv("TRAILGREP_CLUSTER_REQUIRE_TLS", "1")
+    monkeypatch.delenv("TRAILGREP_CLUSTER_TLS_CERT", raising=False)
+    monkeypatch.delenv("TRAILGREP_CLUSTER_TLS_KEY", raising=False)
+    result = real(tmp_path).run("node", "search", env={"TRAILGREP_CLUSTER_KEY": KEY})
+    one_error(result, 2, "TRAILGREP_CLUSTER_TLS_CERT")
+    assert len(closed) == 1
 
 
 def test_a_port_that_is_taken_is_said(tmp_path, monkeypatch):
@@ -335,3 +357,17 @@ def test_a_node_says_when_it_started_a_worker_again():
     once = node._ingest_text(dict(summary, restarted=1))
     assert "A worker process of this node ended on its own once and was started again" in once
     assert "ended on its own 3 times" in node._ingest_text(dict(summary, restarted=3))
+
+
+def test_ingest_node_reports_a_source_without_its_private_url_options(tmp_path):
+    from pathlib import Path
+    folder, events = fill(tmp_path)
+    path = Path(folder).as_uri()
+    cli = real(tmp_path)
+    result = cli.ok("node", "ingest", path + "?sig=private-sas-value#private-fragment",
+                    *INGEST, "--json")
+    assert "private-" not in result.out and "private-" not in result.err
+    assert result.json()["events"] == events and result.json()["path"] == path
+    repeated = cli.ok("node", "ingest", path + "?sig=another-value", *INGEST, "--json")
+    assert repeated.json()["events"] == 0
+    assert repeated.json()["job"] == result.json()["job"]

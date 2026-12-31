@@ -83,6 +83,30 @@
   align-self: stretch;
 }
 
+/* Where the browser can, the three cards share their rows, so that the prices, the
+   rules above the feature lists and the buttons line up across the row. */
+
+@supports (grid-template-rows: subgrid) {
+  .plan {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 6;
+    row-gap: 0;
+  }
+
+  .plan-status {
+    justify-self: start;
+  }
+
+  .plan .btn {
+    align-self: end;
+  }
+}
+
+.plan {
+  box-shadow: var(--shadow);
+}
+
 @media (max-width: 56rem) {
   .plan-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -342,13 +366,6 @@
   margin: 0;
 }
 
-.compare-table .cmp-source {
-  margin-top: var(--s-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-
 .compare-table td:last-child {
   background: var(--accent-soft);
 }
@@ -519,8 +536,11 @@
   margin: 0;
 }
 
-.prose-narrow {
-  max-width: 46rem;
+/* Narrow prose keeps the left edge of the page: the container stays as wide as every
+   other band and its children take the reading width. */
+
+.prose-narrow > * {
+  max-width: 44rem;
 }
 
 .prose-narrow p,

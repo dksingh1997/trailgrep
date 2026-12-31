@@ -78,14 +78,20 @@ class PendingDeletions(object):
 
 
 def system_runner(app: Any) -> Optional[Callable[..., Any]]:
-    """`run(query, engine, start, end, limit, max_scan=..., lookups=..., now=...)` for the
-    detection service's own queries, or None for an app without an access layer.
+    """`run(query, engine, start, end, limit, max_scan=..., lookups=..., now=...,
+    after=...)` for the detection service's own queries, or None for an app without an
+    access layer. `after` is the cursor of an earlier result of the same query: the
+    evaluator reads a window on with it past the most events one read returns.
 
     query: a parsed query. engine: the search engine to ask. The rest is what
     `trailgrep.query.execute` takes. Returns a `trailgrep.query.Result`."""
     context = getattr(getattr(app, "access", None), "context", None)
     if not callable(context):
         return None
+    from trailgrep.server.admission import SystemAdmission
+    gate = getattr(app, "system_search_admission", None)
+    if gate is None:  # An embedded app can supply access without the server's admission gates.
+        gate = SystemAdmission(getattr(app, "config", {}) or {})
     pending = PendingDeletions(app)
     held: List[Any] = []
 
@@ -96,11 +102,13 @@ def system_runner(app: Any) -> Optional[Callable[..., Any]]:
         return held[0]
 
     def run(query: Any, engine: Any, start: Any, end: Any, limit: int,
-            max_scan: int = 200000, lookups: Any = None, now: Any = None) -> Any:
+            max_scan: int = 200000, lookups: Any = None, now: Any = None,
+            after: Any = None) -> Any:
         from trailgrep.query import execute, parse
         from trailgrep.server.scoped import run_scoped
-        return run_scoped(query, engine, scope(), execute, start, end, limit=limit,
-                          max_scan=max_scan, lookups=lookups, now=now, parse=parse,
-                          exclusions=pending.exclusions())
+        with gate.slot():
+            return run_scoped(query, engine, scope(), execute, start, end, limit=limit,
+                              max_scan=max_scan, lookups=lookups, now=now, parse=parse,
+                              exclusions=pending.exclusions(), after=after)
 
     return run

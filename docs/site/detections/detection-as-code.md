@@ -150,6 +150,14 @@ file, from the server code:
 | `unsafe_archive` | A member has an absolute path, a `..` part, a backslash or a control character in its name, or is a link or a device |
 | `bad_archive` | The body is not a zip or tar archive |
 | `too_large` | A size limit was passed |
+| `rule_changed` | A rule of the archive, or one the sync would delete, was changed through the API while the sync checked the archive. Answered with 409 |
+
+The stored rules are read before the tests run, and the tests take a while. A rule that
+someone changes, deletes or creates through the API in that time is not the rule the
+sync decided on. The sync is then refused with `rule_changed` and changes nothing: it
+does not call a rule `unchanged` that no longer is what the archive says, and it does
+not write over or delete a change it has not seen. `errors` names each such rule. Send
+the same archive again.
 
 ### Options
 

@@ -78,7 +78,7 @@ references in the rendered tree. A test that starts a server must register
 |---|---|
 | `index.html`, `app.js`, `theme-init.js` | The single page, the boot code, the pre-paint theme setter |
 | `routes.js` | **The one place pages and navigation items are registered** |
-| `lib/` | Pure logic, no DOM where possible: `router.js`, `state.js`, `api.js`, `endpoints.js`, `perms.js`, `time.js`, `format.js`, `safe.js`, `sort.js`, `scale.js`, `jsonview.js`, `dom.js`, `query/` (tokenizer, autocomplete, query editing) |
+| `lib/` | Pure logic, no DOM where possible: `router.js`, `state.js`, `api.js`, `endpoints.js`, `perms.js`, `time.js`, `format.js`, `listing.js`, `limits.js`, `safe.js`, `sort.js`, `scale.js`, `jsonview.js`, `dom.js`, `query/` (tokenizer, autocomplete, query editing) |
 | `components/` | Functions that return DOM nodes. One import point: `components/index.js` |
 | `shell/` | Navigation rail, top bar, global search, the not-found and no-access pages |
 | `pages/<area>/` | One ES module per page, with its logic that needs no DOM in a `model.js` beside it: `home/`, `search/`, `alerts/` (the queue, one alert, `kit.js` with the helpers every page uses), `cases/`, `playbooks/` (list, one playbook, editor, one run, the block on the alert page), `detections/` (rules, packs, coverage, check past data, Sigma import, editor), `connections/` (list, catalog, the setup wizard, one connection), `entities/`, `dashboards/`, `reports/`, `compliance/`, `library/`, `settings/` (one file per section; `quote.js` is the cost calculator the connection wizard shares), `auth/` (`login.js`, `setup.js`), `dev/components.js` (the gallery) |
@@ -133,6 +133,13 @@ export function render(ctx) {
   searches should read the range from `ctx.query` in `update` (`rangeFromQuery` in
   `lib/time.js`), so that the store subscription that follows sees nothing new and one
   request is sent, not two. `pages/search/index.js` is the worked example.
+- A page with an editor and a result keeps apart what the editor holds and what gave the
+  result on screen. Whatever is made from the result (its chart, a dashboard panel, an
+  export, "Load more") uses the query and the time range that gave it, and says so when
+  the editor holds another text: one that was typed and not run. A result that has left
+  the screen, because an error or a live view stands in its place, is forgotten, so that
+  nothing draws it again and nothing is made of it. In `pages/search` these are
+  `resultQuery` and `editorMoved` (model.js) and `forgetResult` (index.js).
 
 `ctx` holds: `params` (path parameters), `query` (query-string values), `path`, `route`,
 `navigate(path, query)`, `replace(path, query)`, `setQuery(patch, {push})`,
@@ -192,7 +199,7 @@ Hash-based, so the app works from any static host. `#/search?q=errorCode%3A*&sta
 | `me` | `GET /v1/me`: `{user, workspace, roles, permissions, data_scope, csrf_token}`, or `null` signed out |
 | `timeRange` | `{start, end}`; each side is relative (`-24h`, `now`) or RFC 3339. Send it to the API unchanged |
 | `theme` | `system`, `light` or `dark` |
-| `health` | The last `GET /v1/health`, refreshed every minute |
+| `health` | The last `GET /v1/health`, read again every minute while someone is signed in. The timer is the page's and the session's (`app.js`): it stops at sign-out and when the page is put away, so a page that is gone asks for nothing |
 
 Permissions: `import { can } from "../../lib/perms.js"` then `can("rules:write")` or
 `can(["rules:write", "rules:promote"])` (any of); `ctx.can` is the same function. Hide
@@ -222,6 +229,42 @@ const result = await api.runQuery({ query, start, end, limit: 200 }, { cancelKey
 - `{raw: true}` returns text (exports). `api.cancel(key)` aborts on `destroy()`.
 - To add an endpoint: add a line to `endpoints.js` and a fixture to `mock/`. A test fails
   when either is missing.
+
+### Lists
+
+The server pages its lists: `{items, next, total}`, 50 rows unless `limit` asks for more
+and never more than 500. A page that asks once and draws `items` shows the first page
+under the name of the whole list, so a list is read with `everyPage` from
+`lib/listing.js`:
+
+```js
+const read = await everyPage((query) => ctx.api.listApiKeys(query), { query: { limit: PAGE_ROWS }, from });
+read.items      // every row that was read
+read.complete   // false when the list did not end within MAX_PAGES pages
+read.total      // how many rows there are
+listCut(read, "API key", "API keys", { onMore: () => load(read) })   // null, or the notice "The first 20,000 of 31,400 API keys are shown." with "Load more"
+```
+
+- `from` is an earlier answer for the same list: reading goes on where it stopped.
+- An answer that says `truncated: true` is never the end of a list: with a `next` it is
+  followed, without one the list is not complete (`read.stuck`) and the page says so.
+- `{enough: 100, gaps: true, key: (row) => row.id}` reads a screen at a time from a
+  route whose page may hold no row and still have a `next` (the audit log): it stops
+  once 100 rows were added, follows empty pages, and lists no row twice. `read.last` is
+  the server's last answer, for what it says beside its rows (`note`).
+- `{limit: 20, pages: 1}` reads the newest page only (the latest runs); the notice then
+  offers the page after.
+- The `loader` of `pages/settings/layout.js` and of `pages/connections/ui.js` draws the
+  notice itself when it is given `rows: ["API key", "API keys"]`.
+- A count in a heading or a status line is `read.total`, or says "Of the N shown".
+- `tests/web/web_lists_whole.test.mjs` looks through the source: a request for a list
+  that is not read with `everyPage` fails it until it is listed there with the reason.
+
+The numbers that are a choice are in `lib/limits.js` and nowhere else: `PAGE_ROWS` (500
+rows a page), `MAX_PAGES` (40 pages before a list stops and says so) and `REFRESH_MS`
+(a live queue and the health mark ask again every 60 seconds). The server has no answer that tells the app
+its settings (`GET /v1/me` carries the caller and the permissions), so they are constants;
+change them there.
 
 ## Components
 
@@ -325,3 +368,36 @@ See every component live at `#/dev/components`.
   is prefixed by area (`home-`, `search-`).
 - Product name is `Trailgrep` everywhere. Sentence case for headings and buttons.
 - Files stay small: about 400 lines at most. Split by responsibility.
+
+## Search and landing screens
+
+Home docks the same search box and time picker used by the header on every other page.
+Press `/` outside a field to focus it. A suggestion fills the box so you can inspect or edit
+the query before pressing Enter or the arrow. An ingest-only role gets page navigation
+in the header and no query suggestions. Desktop navigation can collapse to icons. The
+preference lives in `trailgrep.rail` in the browser and works for the current session
+when storage is unavailable.
+
+Home uses a chart, warning and clock icon for its query suggestions. Sign-in shares
+the local illustration in `styles/art/` with the public homepage. The additional
+generated illustrations on the product and use-case pages stay out of the app bundle. No
+third-party fonts, image hosts or analytics are needed.
+
+To preview the public landing page and a real sign-in together, start the seeded
+demo and the website in separate terminals from the repository root.
+
+```sh
+PYTHONPATH=src python3 web/dev_server.py --demo --port 8290
+python3 site/build.py --serve --port 8000 --app-url http://127.0.0.1:8290/
+```
+
+Open `http://127.0.0.1:8000/` and select **Sign in**. Use the disposable demo
+credentials printed by the server. A new, empty workspace still opens first-admin
+setup. An existing session goes straight to Home. For a deployed site, pass the
+HTTPS root of your own workspace to `--app-url`. Without a workspace URL the
+public header links to the quick start. Never point a published site at a demo.
+
+To review the flow, run the empty demo first and visit setup at a narrow width.
+Then start the seeded demo, open an example on Home, change its time window, run it,
+and return Home. Check that the search control appears once, that the time window
+survives, and that light, dark, collapsed and expanded navigation remain usable.

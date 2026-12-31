@@ -207,7 +207,7 @@ def test_long_tokens_and_long_values(engine):
         return ids(engine, {"match_phrase": {field: text}})
 
     assert phrase("blob", "head") == ["a3"] and phrase("blob", "tail") == ["a3"]
-    assert phrase("blob", LONG) == []                  # a token over 255 bytes is not indexed
+    assert phrase("blob", LONG) == []                  # a token of 255 bytes or more is not indexed
     assert phrase("blob", "head tail") == []           # and it leaves a gap in the positions
     assert phrase("blob", "head %s tail" % LONG) == []
     assert ids(engine, {"wildcard": {"blob": {"value": "q*"}}}) == []

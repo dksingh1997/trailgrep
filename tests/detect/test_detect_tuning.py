@@ -122,7 +122,7 @@ def test_a_maintenance_window_mutes_a_rule_and_is_shown_on_it(env):
     assert made == {"id": made["id"], "scope": "rule", "target": KEY_RULE, "start": iso(T0),
                     "end": iso(T0 + 3600), "reason": "Planned key rotation.",
                     "author": "detection_engineer-user", "created_at": iso(T0),
-                    "state": "active"}
+                    "mutes_active": True, "state": "active"}
     assert [(item["target"], item["detail"]) for item in audited(env, "rule.mute")] == [
         ({"kind": "rules", "id": KEY_RULE},
          {"window_id": made["id"], "start": iso(T0), "end": iso(T0 + 3600),

@@ -30,8 +30,12 @@ main(['serve', '--failover', '--data-dir', sys.argv[1]], env={}, app_factory=ent
                                 text=True, env=env)
 
     def line(peer):
-        import select
-        assert select.select([peer.stdout], [], [], 10)[0]
+        # Not select(): it refuses a descriptor numbered 1024 or more, and late in a
+        # long run of the suite the pipe of a new process gets such a number.
+        import selectors
+        with selectors.DefaultSelector() as ready:
+            ready.register(peer.stdout, selectors.EVENT_READ)
+            assert ready.select(10)
         return peer.stdout.readline().strip()
 
     with start() as first:

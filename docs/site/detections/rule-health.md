@@ -87,7 +87,7 @@ is muted, whether it caught up after downtime and whether it waits for a lookup 
 
 | Field | Meaning |
 |---|---|
-| `alerts_7d`, `alerts_per_day` | Alerts the rule opened in the last 7 days, and their daily average |
+| `alerts_7d`, `alerts_per_day` | Alerts the rule opened in the last 7 days, and their daily average. Every alert of those days is counted, however many alerts other rules opened since |
 | `closed_7d`, `closed_false_positive_share` | Alerts of those 7 days that were closed, and the share of them closed as false positive. `null` when none was closed |
 | `false_positive_share` | Alerts closed as false positive divided by all alerts of the 7 days |
 | `noisy` | The rule opens 20 or more alerts a day, or half or more of at least 5 judged alerts were false positives |
@@ -218,7 +218,65 @@ recorded. The rule evaluates that window again at its next evaluation time, befo
 newer windows, and once for each evaluation time and not on every tick. So what
 happened during an outage of the search engine is evaluated when the engine is back,
 and a restart begins at the window that failed. What a cut-short search did find is
-raised at once, and the second evaluation records nothing twice.
+raised at once, and the second evaluation records nothing twice. A first-seen rule
+counts a value as seen only once its detection is recorded, so the second evaluation
+raises the alert that the first could not record, also after a restart.
+
+An alert that is raised from a window that was not read whole says so. The detection
+and the alert carry `partial: true`, and their `count` is a lower bound: the number of
+matching events in the part that was read. The alert page and `trailgrep alerts show`
+read "At least 4 matching events", and the default text for a sink begins the same
+way. The evaluation that reads the window whole writes the count, the title, the
+summary fields and the sample events into the detection and its alert, and takes
+`partial` away. What people did to the alert in between stays, and no sink is told a
+second time. The mark stays in three cases:
+
+- The window is never read whole, for example because it holds more events than the
+  scan limit allows.
+- The whole window does not raise the group again. A first-seen rule is one case: the
+  value is known by then.
+- The copy in the detections index. It is written once, when the detection is
+  recorded, with the count and the mark of that moment.
+
+A rule whose query is a filter reads the matching events of its window 10,000 at a
+time. A window that holds more is read on until none is left, so a group whose events
+are all older than the newest 10,000 is raised like any other, and every count is of
+the whole window.
+
+At most 200,000 matching events of one window are read and evaluated, to the event:
+the last read asks only for what is left of that number, whatever the size of a read.
+A window that holds exactly 200,000 is whole, and the rule moves on to the next one.
+Whether a window goes on past that number is asked of the search engine: its count of
+the matching events says so when it is larger, and otherwise one further event is
+asked for, which is looked at and not evaluated.
+
+A window that cannot be read to its end counts as cut short: one with more than
+200,000 matching events, or a query with a stage after the filter that still returns
+events (`| where ...`, `| eval ...`) and more than 10,000 of them. The rule's `error`
+then says that the window holds more matching events than one read returns and why,
+for the first kind `more than 200000 events match`. What was read is raised. The
+window is tried again at every evaluation time until the rule has fallen behind,
+which is described below: it does not hold the later windows for ever. Narrow the
+filter, or end the query in `| stats ... by ...`, which counts every event.
+
+The numbers are read from the environment when the server starts. A value that is not
+a whole number is replaced by the default, and one outside the range by the nearest
+end of it.
+
+- `TRAILGREP_DETECT_RULE_EVENTS`, by default 10000, from 1 to 100000: the events one
+  read of a rule's window returns.
+- `TRAILGREP_DETECT_RULE_SCAN`, by default 200000, from 1 to 100000000: the most
+  matching events of one window that are read and evaluated, and the most hits one
+  search of a rule reads.
+- `TRAILGREP_DETECT_WHOLE_KEEP`, by default 64, from 6 to 65536: the events of one
+  group that are held while a window is read on, before all but the newest 5 are
+  dropped. It changes the memory a busy group takes, and no result.
+
+A backtest of a rule that is run through the engine at every evaluation time (its
+query holds a subquery) reads a window the same way where its search can read on.
+Where it cannot, the evaluation is counted in the report (`partial`, with a warning
+that says how many evaluations could not read every matching event) and the backtest
+goes on.
 
 A rule that keeps failing falls behind. It is then treated like a rule that missed
 its windows while the server was down; see "Catch-up after downtime":

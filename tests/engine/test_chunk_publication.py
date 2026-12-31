@@ -123,7 +123,10 @@ def test_missing_segment_does_not_confirm_a_receipt(tmp_path, monkeypatch, arriv
     with pytest.raises(EngineError) as failed:
         writer.ingest("t", [event(1)])
     assert failed.value.unknown and failed.value.accepted == 0
-    assert writer.resolve("t", failed.value.pending) is None
+    # A receipt that arrived stands for a segment that is lost: that cannot be told
+    # from here. A reservation that was cancelled instead is no publication, with its
+    # segment or without: the void receipt says so, and the events are sent again.
+    assert writer.resolve("t", failed.value.pending) is (None if arrived else False)
 
 
 def lose_receipt(tmp_path, writer, batch):
@@ -146,6 +149,8 @@ def test_a_missing_receipt_is_not_an_exact_zero(tmp_path):
     reader = engine(tmp_path, "two")
     raw = search(reader)
     assert raw["partial"] and raw["hits"]["total"] == {"value": 0, "relation": "gte"}
+    with pytest.raises(EngineError, match="exactly"):
+        reader.count_delete_query("t", "*")
     for result in (count(reader), execute(parse("_index=t"), reader, None, None)):
         assert result.meta["partial"] and not result.meta["exact"]
         assert "receipt" in " ".join(result.meta["notes"])
@@ -285,6 +290,17 @@ def test_saved_checkpoint_before_receipt_does_not_leave_a_permanent_gap(
         os.utime(path, (then, then))
     other.compact("t")
     assert ids(writer) == ["1"]
+    # The segment that is part of nothing is removed. Its void receipt stays: it is
+    # what answers a writer that asks only now.
+    left = [path.name for path in (tmp_path / "data").rglob("*" + token["segment"] + "*")]
+    assert len(left) == 1 and left[0].startswith("added.")
+    assert other.resolve("t", token) is False
+    then = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    for path in (tmp_path / "data").rglob("*" + token["segment"] + "*"):
+        os.utime(path, (then, then))
+    other.ingest("t", [event(2)])
+    other.compact("t")
+    assert ids(writer) == ["1", "2"]
     assert not list((tmp_path / "data").rglob("*" + token["segment"] + "*"))
 
 
@@ -500,8 +516,11 @@ def test_a_look_across_a_commit_is_taken_again(tmp_path, monkeypatch):
 def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, monkeypatch):
     """A writer reserves the receipt and then writes the segment. A reader whose
     listing is past the receipt's place by then sees the segment alone. It has a
-    receipt: the segment is not part of this look, no gap, and no reason to list the
-    folder again, which under many writers would never end."""
+    receipt, which is asked for by its name: no gap, and no reason to list the
+    folder again, which under many writers would never end. The receipt is
+    published by then and no commit came in between, so its event is in the answer:
+    a listing that leaves out the receipt of a segment published long before looks
+    the same, and its events must not be missing from an answer that is exact."""
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
     listing, torn, later = os.listdir, [], []
 
@@ -522,7 +541,7 @@ def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, m
     monkeypatch.setattr(store.os, "listdir", during)
     found = search(chunk)
     assert torn and not later                    # one listing, and no second look
-    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert found["hits"]["total"] == {"value": 2, "relation": "eq"}
     assert not found.get("partial") and not found.get("unacknowledged")
     assert ids(chunk) == ["1", "2"]
 
@@ -549,8 +568,11 @@ def test_a_segment_without_a_receipt_is_asked_of_the_files(tmp_path, monkeypatch
     following = os.path.join(folder.path, name_of(found.record.number + 1, found.uid))
     assert folder._gaps(found) == [segment] and not found.doubted
 
-    back(receipt)                                # it has a receipt after all: no gap
-    assert folder._gaps(found) == []
+    # It has a receipt after all, which neither the listing nor the first question
+    # found: the look is taken again, and the next one reads the receipt. It was once
+    # taken for a segment that was being written, and left out without a word.
+    back(receipt)
+    assert folder._gaps(found) is None
     away(receipt)
     with open(following, "wb"):                  # a commit wrote the next record
         pass
@@ -575,7 +597,7 @@ def test_a_look_that_never_settles_makes_the_answer_partial(tmp_path, monkeypatc
     is handed out and says that it is unproven: its search does not fail, and does not
     call its answer exact, whatever a later look finds."""
     chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
-    listing, asked = os.listdir, []
+    listing, size, asked = os.listdir, os.path.getsize, []
 
     def without(path):
         names = listing(path)
@@ -583,11 +605,18 @@ def test_a_look_that_never_settles_makes_the_answer_partial(tmp_path, monkeypatc
             return [name for name in names if name != receipt]
         return names
 
+    def unnamed(path):
+        # Not there when it is asked for by its name either (`IndexFolder._asked`).
+        if os.path.basename(path) == receipt:
+            raise FileNotFoundError(path)
+        return size(path)
+
     def never(found):
         asked.append(found)
         return None
 
     monkeypatch.setattr(store.os, "listdir", without)
+    monkeypatch.setattr(store.os.path, "getsize", unnamed)
     monkeypatch.setattr(folder, "_gaps", never)
     found = folder.survey()
     assert len(asked) == store.LOOKS and found.doubted and len(found.unacked) == 1

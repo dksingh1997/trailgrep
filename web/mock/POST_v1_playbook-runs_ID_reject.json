@@ -99,7 +99,8 @@
    "detail": {
     "note": "Picked up by demo-analyst. Ticket: SEC-1043"
    },
-   "error": null
+   "error": null,
+   "first_started_at": "2026-12-24T12:00:59.000000Z"
   },
   {
    "step": "handed-over",

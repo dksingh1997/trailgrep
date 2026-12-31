@@ -6,6 +6,7 @@ The logic is in `trailgrep.lifecycle`; retention is changed with `PATCH /v1/inde
     DELETE /v1/indexes/{name}/legal-hold   {"reason"}
     POST   /v1/indexes/{name}/deletions    {"query", "start", "end", "reason", "dry_run",
                                             "confirm"}
+                                           {"again", "dry_run", "confirm", "keep", "reason"}
     GET    /v1/indexes/{name}/deletions
     GET    /v1/usage/budget
     PUT    /v1/usage/budget                {"monthly_gb", "warn_at", "on_exceed",
@@ -84,10 +85,18 @@ def release_hold(app: Any, request: Any) -> Any:
 def list_deletions(app: Any, request: Any) -> Any:
     """The deletions of the index, newest first: `pending` while the search engine has
     not removed the events (they are hidden from every query meanwhile), then
-    `applied`."""
+    `applied`. A deletion carries its filter and how many events of the whole index it
+    matched, so the list is for a caller who reads the whole index: one whose roles
+    hide rows or fields of it is refused, as for a deletion of their own."""
+    from trailgrep.server.visibility import Visibility
     api = service.get(app)
     name = request.params["name"]
     public = api.indexes.get(request, name)["name"]   # 403 or 404 as for the index itself
+    if not Visibility.of(request).every_event(public, whole=True):
+        raise ApiError.forbidden(
+            "Your role shows you only a part of the index %s (a restriction filter or "
+            "masked fields), so the deletions made in it are not listed for you. Ask "
+            "someone whose role reads the whole index." % public, index=public)
     return lifecycle(app).deletions.list(public)
 
 
@@ -96,7 +105,12 @@ def delete_events(app: Any, request: Any) -> Any:
     `_time` in `[start, end)`. `dry_run: true` returns the count, five sample events and
     the copies kept in alerts and cases. A real deletion needs `reason` and `confirm`
     equal to that count. The events are hidden from every query at once; the search
-    engine removes them later, and the deletion is `pending` until it has."""
+    engine removes them later, and the deletion is `pending` until it has.
+
+    A deletion that was pending in a backup waits after a restore of that backup and is
+    answered here, with its id as `again` in place of `query`, `start` and `end`:
+    `dry_run: true` returns what it would remove now, `reason` and `confirm` with that
+    count send it, and `reason` and `keep: true` end it without deleting anything."""
     engine_name, public = _index(app, request)
     if public in BUILTIN:
         raise ApiError.conflict(
@@ -121,7 +135,8 @@ def delete_events(app: Any, request: Any) -> Any:
 def get_budget(app: Any, request: Any) -> Any:
     """The ingest budget, GB ingested this month to date, the projection for the whole
     month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or
-    `exceeded`."""
+    `exceeded`. `version` is the version of the stored budget, to send back with `PUT`:
+    0 while no budget was ever saved."""
     return lifecycle(app).budget.view()
 
 
@@ -131,5 +146,10 @@ def put_budget(app: Any, request: Any) -> Any:
     announced once a month each (default 0.8 and 1.0). `on_exceed`: `notify`, or `pause`
     to pause every connection when the budget is reached. `budget_sink_id`: the alert
     destination that is told. `connection_caps`: `[{"connection_id", "daily_gb"}]`,
-    each pausing one connection for the rest of the UTC day."""
+    each pausing one connection for the rest of the UTC day.
+
+    Because the whole budget is replaced, send `version` as well (the one `GET` gave, 0
+    while no budget was ever saved): the budget is then replaced only while it is still
+    at that version, and otherwise the answer is 409 `version_conflict` and nothing is
+    stored. Without `version` the budget replaces whatever is there."""
     return lifecycle(app).budget.put(request, request.json_object())

@@ -109,7 +109,7 @@ With --api-url the entry comes from the server's catalogue and lists the ways to
 Read log files, parse, normalize and index them.
 
 ```text
-trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files]
+trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files] [--retry-failed]
 ```
 
 | Argument or option | Meaning |
@@ -122,6 +122,7 @@ trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|
 | `--interval SECONDS` | With --watch, how often to look for new files (default 10) |
 | `--workers N` | Processes that parse and send files (default 1) |
 | `--all-files` | Ingest every file under the path, also files whose names do not look like this source type |
+| `--retry-failed` | Read again the files that were given up after they failed several times |
 
 Files that were ingested before are skipped, so the command can be run again after new files arrive or after a failure.
 
@@ -1117,6 +1118,16 @@ trailgrep admin rotate-secrets [--status]
 
 To change TRAILGREP_SECRET_KEY: set the new key as TRAILGREP_SECRET_KEY and the key before as TRAILGREP_SECRET_KEY_OLD, restart the server, run this command, then remove TRAILGREP_SECRET_KEY_OLD. Secrets kept as references (env:NAME, file:/path) are not stored and are not touched. No key and no secret is sent or printed.
 
+### trailgrep admin acknowledge-restore
+
+Say that the API keys, users and roles were looked at after a restore.
+
+```text
+trailgrep admin acknowledge-restore
+```
+
+After `trailgrep restore` into a data directory that did not hold the store of the workspace, or with --credentials-as-of-backup, keys, users and roles are as of the backup: what was revoked or removed since is valid again, and the status of the server is degraded. Look through them (trailgrep keys list, trailgrep users list), take away what should not be there, then run this command.
+
 ## trailgrep auth
 
 Passwords, sessions and two-step sign-in.
@@ -1295,7 +1306,7 @@ The backup holds every SQLite database of the data directory, copied with SQLite
 Restore the data directory from a backup file.
 
 ```text
-trailgrep restore <file> [--force] [--check]
+trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
 ```
 
 | Argument or option | Meaning |
@@ -1303,12 +1314,26 @@ trailgrep restore <file> [--force] [--check]
 | `<file>` | A file `trailgrep backup` wrote |
 | `--force` | Restore into a data directory that is not empty (what is replaced is kept in a replaced-<time> folder inside it), and restore a backup that was made under another index prefix |
 | `--check` | Only check the backup file; write nothing |
+| `--credentials-as-of-backup` | Leave API keys, users and roles exactly as the backup has them: what was revoked, removed or narrowed since comes back and is listed (to get a deleted user back) |
 
-Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given.
+Stop the server first. The backup is checked against its checksums before anything is written, and a backup from a newer Trailgrep is refused. So is a backup of a deployment with another index prefix than TRAILGREP_ENGINE_INDEX_PREFIX says here, unless --force is given. An API key that was revoked, a user that was removed or disabled and a role that was narrowed since the backup stay so when the data directory still holds the store they were taken away in; the command lists them. Every session of the backup is ended.
 
 ## trailgrep engine
 
 Show the search engine, or move to another.
+
+### trailgrep engine verify
+
+Verify committed segments and receipts without changing the index.
+
+```text
+trailgrep engine verify [--index NAME] [--deep]
+```
+
+| Argument or option | Meaning |
+|---|---|
+| `--index NAME` | Indexes to verify, defaults to all listed indexes |
+| `--deep` | Also read and validate every live token index and chunk |
 
 ### trailgrep engine show
 
@@ -1363,7 +1388,7 @@ trailgrep engine repair --index NAME [--without-record] [--unacknowledged adopt|
 | Argument or option | Meaning |
 |---|---|
 | `--index NAME` | The index to repair; repeat it or separate names with commas. Required. |
-| `--without-record` | When the record of an index is gone or cannot be read, write one from the segments that are stored. This can bring back events that were deleted, and have events of an unfinished merge there twice |
+| `--without-record` | When the record of an index is gone or cannot be read, write one from the segments that are stored. This can bring back events that were deleted, and have events of an unfinished merge there twice. A segment of new events that has no receipt is kept in the index and counted: the lost record may have named it |
 | `--unacknowledged adopt\|drop` | What to do with segments of new events that have no receipt: adopt applies deletions and retention before taking the remaining events into the index, which stores events twice when their writer was stopped and its caller sent them again; drop removes them. Without it they are counted and kept |
 
 The built-in engine (chunk) keeps a record of the segments that are part of an index. When a segment the record names is no longer stored, searches of the index fail and say so, because an answer would lack the events of that segment. Put the segment back when you can. When you cannot, this command writes a record of the segments that are stored: searches work again, and the events of the lost segments are gone from the index. It prints the segments it gave up. Nothing is changed in an index that lost nothing. When the record itself is gone or cannot be read, the command stops and changes nothing: what is stored does not say which merges and deletions were completed. Put the record back from a copy, or pass --without-record. The command also counts the segments of new events that are stored without a receipt: they are not part of the index, and what is stored does not say whether their writer was stopped before it was done or their receipt was lost. --unacknowledged says what to do with them. Exit status 1 when an index could not be repaired.
@@ -1385,14 +1410,14 @@ trailgrep node search [--listen HOST:PORT] [--workers N]
 | `--listen HOST:PORT` | Where to listen (default 127.0.0.1:8291; 0.0.0.0:8291 to be reached from other machines) |
 | `--workers N` | Worker processes that read chunks (default: TRAILGREP_CHUNK_SCAN_WORKERS, else one for each processor of the machine) |
 
-The node reads the place --engine-url (TRAILGREP_ENGINE_URL) names: the bucket or the folder the server has. Requests have to be signed with TRAILGREP_CLUSTER_KEY, the same value on the server and on every node; they are not encrypted, so keep the nodes on a network of their own. Name the nodes to the server in TRAILGREP_CHUNK_SEARCH_NODES. Ctrl-C or SIGTERM stops it.
+The node reads the place --engine-url (TRAILGREP_ENGINE_URL) names: the bucket or the folder the server has. Requests have to be signed with TRAILGREP_CLUSTER_KEY, the same value on the server and on every node. Enable node TLS for encryption and restrict access to planners. Name the nodes to the server in TRAILGREP_CHUNK_SEARCH_NODES. Ctrl-C or SIGTERM stops it.
 
 ### trailgrep node ingest
 
 Ingest the objects of a source together with every other node started with the same command.
 
 ```text
-trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitions N] [--state URL] [--all-files] [--profile full|lean|compact|slim] [--workers N] [--batch-events N] [--lease-seconds SECONDS] [--watch] [--interval SECONDS] [--forget]
+trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitions N] [--state URL] [--all-files] [--profile full|lean|compact|slim] [--workers N] [--batch-events N] [--batch-bytes N] [--lease-seconds SECONDS] [--watch] [--interval SECONDS] [--forget]
 ```
 
 | Argument or option | Meaning |
@@ -1407,6 +1432,7 @@ trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitio
 | `--profile full\|lean\|compact\|slim` | The profile of an index this command creates (default lean) |
 | `--workers N` | Processes of this node that ingest (default: TRAILGREP_INGEST_WORKERS, else one for each processor of the machine) |
 | `--batch-events N` | Events in one request to the engine (default 16000) |
+| `--batch-bytes N` | Input bytes per worker batch before flushing, subject to the node's input allowance (default 67108864) |
 | `--lease-seconds SECONDS` | How long after a node died its work is taken over (default 60) |
 | `--watch` | Keep running and ingest new files as they arrive |
 | `--interval SECONDS` | With --watch, how often to look for new files (default 30) |

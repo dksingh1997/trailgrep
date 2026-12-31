@@ -8,9 +8,11 @@
   gap: var(--s-4);
 }
 
+/* The text starts from a fixed share, not from its own length: a long subtitle then
+   wraps inside its block and the page's actions stay at the top right. */
 .alerts-kit-head-text {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 20rem;
 }
 
 .alerts-kit-head-text h1 {
@@ -20,6 +22,7 @@
 
 .alerts-kit-sub {
   margin: var(--s-1) 0 0;
+  max-width: 76ch;
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
@@ -43,6 +46,7 @@
 
 .alerts-kit-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-1);
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--s-4);
@@ -130,8 +134,15 @@
   min-width: 150px;
 }
 
+/* Open, acknowledged, closed: the view, on its own line. The filters that narrow it
+   follow as one row that starts at the same left edge, so none is left alone below. */
 .alerts-filter-status {
-  align-self: flex-end;
+  flex: 0 0 100%;
+  max-width: 100%;
+}
+
+.alerts-filter-status .segmented {
+  flex-wrap: wrap;
 }
 
 .alerts-chips {
@@ -175,8 +186,18 @@
   font-size: var(--fs-sm);
 }
 
-.alerts-title {
+.alerts-list .table-two-lines.mono {
+  font-size: var(--fs-sm);
+}
+
+.alerts-status > .muted {
   display: block;
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alerts-title {
   font-weight: 600;
 }
 

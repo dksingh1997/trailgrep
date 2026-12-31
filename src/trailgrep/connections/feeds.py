@@ -29,7 +29,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from trailgrep.collect import safeurl
-from trailgrep.store.secrets import is_marker
+from trailgrep.store.errors import SecretError
+from trailgrep.store.secrets import (ENV_PREFIX, SecretPolicy, is_encrypted, is_marker,
+                                     is_reference)
 
 from .errors import ConnectionsError, bad, conflict
 from .metering import rfc3339
@@ -46,6 +48,8 @@ _SECRETS = ("password", "bearer_token")
 _PLAIN_HEADERS = ("accept", "user-agent", "content-type")
 _SCHEDULE = ("interval_seconds", "expire_after_seconds", "max_age_seconds")
 _PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+_SECRET_WORDS = {"password": "password", "bearer_token": "token",
+                 "header_secrets": "headers", "url_secret": "URL"}
 _UNITS = ((86400, "d"), (3600, "h"), (60, "m"), (1, "s"))
 
 
@@ -62,19 +66,92 @@ def _missing(name: Any) -> ConnectionsError:
 # -- what is stored ----------------------------------------------------------------------
 
 
-def stored_items(svc: Any) -> List[Any]:
-    """The list the API keeps, with its secrets: built-in names and definitions."""
+def _policy(svc: Any) -> Tuple[Any, Any]:
+    """`(policy, environment)` that decide what a `${NAME}` of a feed may read: those of
+    the store, so that a placeholder is under the one rule of secret references."""
+    store = getattr(svc, "store", None)
+    policy = getattr(store, "policy", None)
+    return (policy, getattr(store, "env", None)) if policy is not None \
+        else (SecretPolicy.from_env(), None)
+
+
+def secrets(svc: Any) -> Any:
+    """What a fetch reads a `${NAME}` with (`threatintel.refresh(..., secrets=)`)."""
+    policy, env = _policy(svc)
+    return lambda name: policy.resolve(ENV_PREFIX + name, env)
+
+
+def refused_placeholder(svc: Any, feed: Any) -> Optional[str]:
+    """Why the feed is not fetched as it is written: the first `${NAME}` in it that a
+    secret reference may not name, in words. None when every one may be read."""
+    policy, _env = _policy(svc)
+    for where, name in _intel().placeholders(feed):
+        try:
+            policy.check(ENV_PREFIX + name)
+        except SecretError as err:
+            return ("The feed's %s names ${%s}: %s. The feed is not fetched until the "
+                    "name is allowed or the placeholder is taken out."
+                    % (where, name, err.message.rstrip(".")))
+    return None
+
+
+def _stored(svc: Any) -> Tuple[List[Any], Dict[int, str]]:
+    """`(items, unreadable)`: the list the API keeps, with its secrets, and for each
+    position whose secret cannot be read why not, in words that name the reference.
+
+    All feeds are one record. One secret of one feed that cannot be read (a reference
+    whose variable is gone, whose name is no longer allowed or whose file is missing, a
+    value under another key) must not make the others unreadable, so the secrets that
+    cannot be read are collected: that item keeps the secret as it is stored."""
     store = getattr(svc, "store", None)
     if store is None or not store.exists("settings", SETTING):
-        return []
-    value = store.reveal("settings", SETTING).body.get("value")
+        return [], {}
+    unread: Dict[Any, Any] = {}
+    value = store.reveal("settings", SETTING, unread=unread).body.get("value")
     if isinstance(value, str):
         value = [part.strip() for part in value.split(",") if part.strip()]
-    return list(value) if isinstance(value, (list, tuple)) else []
+    problems: Dict[int, str] = {}
+    for path, err in sorted(unread.items(), key=lambda pair: str(pair[0])):
+        if len(path) > 2 and isinstance(path[1], int):
+            problems.setdefault(path[1], "The feed's %s cannot be read: %s. Give the feed "
+                                "that secret again, or make it readable; the feed is not "
+                                "fetched until then." % (
+                                    _SECRET_WORDS.get(str(path[2]), str(path[2])),
+                                    str(getattr(err, "message", err)).rstrip(".")))
+    return (list(value) if isinstance(value, (list, tuple)) else []), problems
+
+
+def stored_items(svc: Any) -> List[Any]:
+    """The list the API keeps, with its secrets: built-in names and definitions."""
+    return _stored(svc)[0]
 
 
 def _save(svc: Any, items: List[Any], actor: Any) -> None:
-    svc.store.set_setting(SETTING, items, actor)
+    """Write the list. `items` came from `stored_items`, where a reference is already
+    read; a password or token that is stored as a reference and was not changed is
+    written as that reference again, so that writing one feed never turns the
+    reference of a feed (this one or another) into a copy of what it stood for."""
+    store = svc.store
+    shown = store.get_setting(SETTING) if store.exists("settings", SETTING) else None
+    held: Dict[Any, Dict[str, str]] = {}
+    for item in shown if isinstance(shown, list) else []:
+        if isinstance(item, dict):
+            held[_item_name(item)] = {
+                field: value["ref"] for field, value in item.items()
+                if isinstance(value, dict) and is_reference(value.get("ref"))}
+    policy, env = _policy(svc)
+    out = []
+    for item in items:
+        for field, reference in (held.get(_item_name(item)) or {}).items() \
+                if isinstance(item, dict) else ():
+            try:
+                same = item.get(field) == policy.resolve(reference, env)
+            except SecretError:
+                same = False  # not readable: the item holds the reference itself
+            if same:
+                item = dict(item, **{field: reference})
+        out.append(item)
+    store.set_setting(SETTING, out, actor)
 
 
 def _item_name(item: Any) -> Optional[str]:
@@ -143,13 +220,17 @@ def all_entries(svc: Any, configured: Any = None) -> List[Tuple[str, str, Any, O
     found: List[Tuple[str, str, Any, Optional[str]]] = []
     seen = set()
     configured = configured if configured is not None else svc.configured
+    stored, unreadable = _stored(svc)
     for managed_by, items in ((BY_CONFIGURATION, configured.configured_items()),
-                              (BY_API, stored_items(svc))):
-        for item in items:
+                              (BY_API, stored)):
+        for position, item in enumerate(items):
             name = _item_name(item) or str(item)[:64]
             if name in seen:
                 continue
             seen.add(name)
+            if managed_by == BY_API and position in unreadable:
+                found.append((name, managed_by, None, unreadable[position]))
+                continue
             try:
                 found.append((name, managed_by, to_feed(item), None))
             except (intel.FeedError, TypeError, ValueError) as err:
@@ -190,16 +271,23 @@ def _every(seconds: int) -> str:
 
 def _table_facts(svc: Any, feed: Any) -> Dict[str, Any]:
     """What the feed's lookup table says about the last fetch that wrote it."""
+    from trailgrep.enrich.tables import LookupTableError, LookupTableMissing
     intel = _intel()
     files = svc.configured.lookup_store()
-    if not files.exists(feed.table):
+    # One look, not a question whether the table is there and then a look: the table
+    # can be deleted between the two, and a feed that has no table is not an error.
+    try:
+        info = files.info(feed.table)
+    except LookupTableError:
         return {}
-    info = files.info(feed.table)
     extra = dict(info.extra or {})
     if extra.get("feed") != feed.name:
         return {"foreign": True}
     if "by_type" not in extra:  # written before the types were counted
-        extra["by_type"] = intel.count_types(files.get(feed.table).rows())
+        try:
+            extra["by_type"] = intel.count_types(files.get(feed.table).rows())
+        except LookupTableMissing:
+            return {}           # deleted since the look
     extra["total"] = sum(extra["by_type"].values())
     # The fetch wrote the file at `fetched_at`; queries read the table from when the
     # lookups service took it up, which a refresh makes happen before it returns.
@@ -252,6 +340,10 @@ def view(svc: Any, name: str, managed_by: str, feed: Any, problem: Optional[str]
         "last_error": {"at": status.get("at"), "message": status.get("error")}
         if failed else None,
     }
+    refused = refused_placeholder(svc, feed)
+    if refused:
+        out["status"] = "failed"
+        out["last_error"] = {"at": status.get("at") if failed else None, "message": refused}
     if facts.get("foreign"):
         out["status"] = "failed"
         out["last_error"] = {"at": None, "message": "The lookup table %s exists and was not "
@@ -393,9 +485,14 @@ def _definition(body: Mapping[str, Any], saved: Any = None, name: Optional[str] 
         feed = intel.Feed.from_dict(values)
     except (intel.FeedError, TypeError) as err:
         raise bad(_sentence(str(err)))
-    if not _PLACEHOLDER.search(feed.url):
+    # A `${NAME}` does not excuse the URL from its check. What is written out is
+    # checked now, with a stand-in where a placeholder is; a host that is itself a
+    # placeholder is not known yet. The expanded URL is checked whole at every fetch.
+    host = feed.url.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0]
+    if "@" in host or not _PLACEHOLDER.search(host):
         try:
-            safeurl.check(feed.url, feed.allow_private, feed.allow_http, "feed")
+            safeurl.check(_PLACEHOLDER.sub("x", feed.url), feed.allow_private,
+                          feed.allow_http, "feed")
         except safeurl.Refused as err:
             raise bad("The feed's URL cannot be used. %s" % (err,), field="url")
     return feed
@@ -415,6 +512,30 @@ def _may_open_network(feed: Any, admin: bool, saved: Any = None) -> None:
             "setting it, or changing such a feed, needs the settings:write permission "
             "(the admin role has it)." % (" and ".join(flags),), "forbidden", 403,
             permission="settings:write", fields=flags)
+
+
+def _may_read(svc: Any, feed: Any) -> None:
+    """Refuse a feed with a `${NAME}` that a secret reference may not name, with the
+    answer a refused reference gets. The message names the placeholder, never a value."""
+    refused = refused_placeholder(svc, feed)
+    if refused:
+        raise SecretError(refused.split(" The feed is not fetched", 1)[0])
+    _readable(svc, feed)
+
+
+def _readable(svc: Any, feed: Any) -> Any:
+    """The feed as it is fetched: a password or token given as a secret reference
+    (`env:NAME`, `file:/path`) read, as the store reads it once the feed is saved. A
+    reference that cannot be read now raises SecretError, before anything is saved or
+    sent, so a draft never goes out with the text of a reference as its token."""
+    policy, env = _policy(svc)
+    read = {field: policy.resolve(getattr(feed, field), env) for field in _SECRETS
+            if is_reference(getattr(feed, field))}
+    if not read:
+        return feed
+    values = {field: getattr(feed, field) for field in _intel().Feed.FIELDS}
+    values.update(read)
+    return _intel().Feed.from_dict(values)
 
 
 def _read_only(name: str) -> ConnectionsError:
@@ -446,6 +567,7 @@ def create_feed(svc: Any, body: Any, actor: Any = None, admin: bool = True) -> D
     else:
         feed = _definition(body)
         _may_open_network(feed, admin)
+        _may_read(svc, feed)
         item = _to_stored(feed)
     for name, _by, other, _problem in all_entries(svc):
         if name == feed.name:
@@ -458,7 +580,8 @@ def create_feed(svc: Any, body: Any, actor: Any = None, admin: bool = True) -> D
     # The first fetch, now: the table is there for queries and rules when this returns.
     # A feed that cannot be fetched is still made; its status and last error say why,
     # and the tick tries again.
-    svc.configured.refresh_one(feed, svc.now(), REFRESH_WAIT_SECONDS)
+    svc.configured.refresh_one(feed if preset else _readable(svc, feed), svc.now(),
+                               REFRESH_WAIT_SECONDS)
     return get_feed(svc, feed.name)
 
 
@@ -489,6 +612,7 @@ def update_feed(svc: Any, name: str, body: Any, actor: Any = None,
     else:
         feed = _definition(body, saved, name)
         _may_open_network(feed, admin, saved)
+        _may_read(svc, feed)
         items[position] = _to_stored(feed)
     _save(svc, items, actor)
     svc.configured.forget_feed(name)
@@ -501,7 +625,18 @@ def delete_feed(svc: Any, name: str, actor: Any = None) -> Dict[str, Any]:
     _name, managed_by, feed, _problem = _entry(svc, name)
     if managed_by == BY_CONFIGURATION:
         raise _read_only(name)
-    _save(svc, [item for item in stored_items(svc) if _item_name(item) != name], actor)
+    items, unreadable = _stored(svc)
+    position = [index for index, item in enumerate(items) if _item_name(item) == name][0]
+    for later in sorted(index for index in unreadable if index > position):
+        # An encrypted value is bound to its place in the list and cannot be read to be
+        # written to another place: moving it would lose it for good.
+        if any(is_encrypted(value) for value in items[later].values()):
+            raise conflict(
+                "The feed %s, saved after this one, has a secret this server cannot "
+                "read, and deleting %s now would lose it. Delete %s first, or make "
+                "its secret readable." % (_item_name(items[later]), name,
+                                          _item_name(items[later])), code="secret_unread")
+    _save(svc, items[:position] + items[position + 1:], actor)
     svc.configured.forget_feed(name)
     table = feed.table if feed is not None else name
     return {"deleted": True, "id": name, "table": table,
@@ -534,7 +669,9 @@ def test_feed(svc: Any, body: Any, admin: bool = True) -> Dict[str, Any]:
                   "{\"id\": name}.")
     saved = None
     if body.get("id"):
-        saved = _entry(svc, str(body["id"]))[2]
+        saved, problem = _entry(svc, str(body["id"]))[2:]
+        if saved is None and set(body) == {"id"}:
+            raise bad(_sentence(problem or "The feed's definition cannot be used"))
     if body.get("preset"):
         if body["preset"] not in intel.FEEDS:
             raise bad("There is no built-in feed named %s." % (body["preset"],),
@@ -547,10 +684,14 @@ def test_feed(svc: Any, body: Any, admin: bool = True) -> Dict[str, Any]:
         feed = _definition(changes, saved, saved.name if saved is not None else None) \
             if changes or saved is None else saved
         _may_open_network(feed, admin, saved if changes else None)
+        _may_read(svc, feed)
     from trailgrep.core import parse_time, to_rfc3339
     now = to_rfc3339(parse_time(rfc3339(svc.now())))  # spelled as a refresh writes it
+    if not body.get("preset"):
+        feed = _readable(svc, feed)
     try:
-        found = intel.fetch(feed, getattr(svc.clients, "feed_transport", None), now)
+        found = intel.fetch(feed, getattr(svc.clients, "feed_transport", None), now,
+                            secrets(svc))
         rows, counts = intel.merge({}, found, feed.source, now, None)
     except intel.FeedError as err:
         return {"ok": False, "error": _scrub(feed, _sentence(str(err))), "indicators": [],
@@ -567,5 +708,5 @@ def test_feed(svc: Any, body: Any, admin: bool = True) -> Dict[str, Any]:
 
 __all__ = ["BY_API", "BY_CONFIGURATION", "SETTING", "TYPES", "all_entries", "create_feed",
            "delete_feed", "feeds_to_refresh", "get_feed", "list_feeds", "presets",
-           "refresh_feed", "shown_url", "stored_items", "test_feed", "to_feed", "update_feed",
-           "view"]
+           "refresh_feed", "refused_placeholder", "secrets", "shown_url", "stored_items",
+           "test_feed", "to_feed", "update_feed", "view"]

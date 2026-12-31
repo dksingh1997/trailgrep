@@ -13,8 +13,14 @@ sets several cookies has them in one `set-cookie` value, one per line.
 Two transports are here. `UrllibTransport` talks to a running server over HTTP.
 `LocalTransport` hands the request to an app in this process, so the same client works
 on a data directory with no server running. Tests pass their own callable.
+
+A body that ends before it is whole is never returned. The server sends a download such
+as an export in pieces and has said what the file holds before the first one; when it
+cannot go on, it ends the transfer part way. Both transports raise an `ApiError` with
+the code `incomplete_response` then, so half a file is not taken for the file.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -29,6 +35,13 @@ Transport = Callable[[str, str, Optional[Mapping[str, Any]], Any, Mapping[str, s
                      Tuple[int, Dict[str, str], bytes]]
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+#: What `ApiError.message` says for a body that broke off: how much arrived, then why
+#: (in process) or what to do (over HTTP, where only the server's log has the reason).
+INCOMPLETE = "The response ended before it was whole%s, so none of it is kept. %s"
+INCOMPLETE_HTTP = ("Run the request again. If an export ends this way again, the server could "
+                   "not read every matching event, and its log says why: narrow the time "
+                   "range or add a filter.")
 
 
 def encode_query(query: Optional[Mapping[str, Any]]) -> str:
@@ -107,6 +120,9 @@ class UrllibTransport(object):
         try:
             with self._open(request, timeout=self.timeout) as response:
                 return response.status, _gathered(response.headers.items()), response.read()
+        except http.client.IncompleteRead as err:
+            raise ApiError(0, "incomplete_response", INCOMPLETE % (
+                " (%d bytes arrived)" % len(err.partial or b""), INCOMPLETE_HTTP))
         except urllib.error.HTTPError as err:
             return err.code, _gathered(err.headers.items() if err.headers else ()), err.read()
         except urllib.error.URLError as err:
@@ -167,7 +183,15 @@ class LocalTransport(object):
         found = _gathered(response.headers)
         if response.content_type:
             found.setdefault("content-type", response.content_type)
-        return response.status, found, response.data()
+        try:
+            data = response.data()
+        except Exception as err:  # noqa: BLE001 - a streamed body that failed part way
+            if not response.streamed:
+                raise
+            reason = str(err).strip() or type(err).__name__
+            raise ApiError(0, "incomplete_response", INCOMPLETE % (
+                "", reason if reason.endswith(".") else reason + "."))
+        return response.status, found, data
 
     def _public(self, method: str, path: str) -> bool:
         """True for a route that does not sign the caller in (a push receiver, for one).

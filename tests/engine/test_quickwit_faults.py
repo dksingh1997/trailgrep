@@ -467,7 +467,8 @@ NO_TOTAL = [
     {"hits": {"total": {"value": 0.0}}}, {"hits": {"total": {"value": False}}},
     {"hits": {"total": {"value": -1}}}, {"hits": {"total": -1}},
     total(0, "gte"), total(0, None),
-    total(0, timed_out=True),
+    total(0, timed_out=True), total(0, approximate=True), total(0, partial=True),
+    total(0, unacknowledged=True),
     total(0, _shards={"total": 2, "successful": 1, "skipped": 0, "failed": 1}),
 ]
 
@@ -626,9 +627,12 @@ class Settings(object):
         self.value = {"items": items}
 
     def get_setting(self, name, default=None):
-        return self.value
+        # Only the list of deletions is kept here: asked for anything else (the note a
+        # restore leaves, say) this store has nothing.
+        return self.value if name == "lifecycle.deletions" else default
 
     def set_setting(self, name, value, actor=None):
+        assert name == "lifecycle.deletions", name
         self.value = value
 
 

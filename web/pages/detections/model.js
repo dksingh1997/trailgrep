@@ -256,6 +256,15 @@ export function sortErrors(errors) {
   return { byField, other };
 }
 
+// The server words a problem to be read after the field's name ("query: is required").
+// Beside the field no name stands in front of it, so a message that opens with a verb
+// gets "This" as its subject. Any other message is a sentence already and is left alone.
+const VERB_FIRST = /^(is|are|must|may|needs|names|does|cannot|belongs|has)\b/;
+export function besideField(message) {
+  const text = message === null || message === undefined ? "" : String(message).trim();
+  return VERB_FIRST.test(text) ? "This " + text : text;
+}
+
 // The YAML with its top-level status line changed (pause, resume).
 export function withStatus(yaml, status) {
   const text = String(yaml || "");

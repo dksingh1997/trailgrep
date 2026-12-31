@@ -12,6 +12,21 @@ Null rules: a missing column is null; arithmetic with null or a non-number is nu
 comparison with null is false; `not null` is true; `and` / `or` treat null as false.
 Functions never raise on bad input; they return null. The one exception is a regular
 expression that does not compile, which is a QueryError.
+
+A function does not make a text longer than `TRAILGREP_QUERY_MAX_VALUE_CHARS`
+(`searchlimits.max_value_chars`): it gives null. `concat(a, a)` over and over, a
+replacement inside a replacement and a join of many values otherwise make a text of any
+size out of a small one, in one expression, where no memory budget sees it. A text an
+event holds may be longer than that, and a function that does not make it longer hands
+it on.
+
+That bounds each value, and an expression has as many values on the way to its own as it
+has function calls. So inside a search a text of more than `_SHORT` characters that a
+function makes is also held against the memory budget of the search for as long as the
+expression works on the record (`searchlimits.lend`), and making one is a moment at which
+the deadline of the search is looked at (`_made`). A value that the caller keeps
+(`compile_expr(..., kept=True)`: what `eval` adds to a record, what `let` binds) is
+charged to that budget when it is larger than an ordinary field (`KEPT_FREE_CHARS`).
 """
 
 import base64
@@ -20,16 +35,20 @@ import json
 import math
 import operator
 import re
+import sys
+import threading
 import time
 import urllib.parse
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .. import searchguard, searchlimits
 from ..core.flatten import leaf_to_str
 from ..core.timeutil import TimeError, from_epoch, parse_duration
 from . import ast
 from .errors import QueryError
+from .lexer import _LARGEST
 from .predicate import (
     _EPOCH, compile_predicate, instant_key, ipv4_int, ipv6_int, parse_network, parse_number,
     path_leaves, rfc3339_micros,
@@ -101,10 +120,128 @@ def to_text(value: Any) -> Optional[str]:
     return leaf_to_str(value)
 
 
+#: The largest whole number arithmetic gives: the largest a float holds, which is the
+#: limit the lexer gives a number that a query writes.
+_MOST = int(_LARGEST)
+_LEAST = -_MOST
+_INFINITIES = (math.inf, -math.inf)
+
+
 def _finite(value: Any) -> Any:
-    if type(value) is float and (value != value or value in (math.inf, -math.inf)):
+    """What arithmetic or a function worked out, or None when it is not a number: a
+    float that is not finite, or a whole number beyond the largest float. Whole numbers
+    have no size of their own, so without this `n * n` over and over is a number of
+    millions of digits."""
+    kind = type(value)
+    if kind is float:
+        if value != value or value in (math.inf, -math.inf):
+            return None
+    elif kind is int and (value > _MOST or value < _LEAST):
         return None
     return value
+
+
+#: A text of up to this many characters is never too long for a function to make: it is
+#: the smallest value `TRAILGREP_QUERY_MAX_VALUE_CHARS` takes. The setting is only asked
+#: for beyond it, so a function that makes short texts pays nothing for the limit.
+_SHORT = searchlimits.MIN_VALUE_CHARS
+
+
+def _too_long(size: int, given: Any) -> bool:
+    """Whether a text of `size` characters is more than a function may make: longer than
+    the limit, and longer than every text the function was given (`given`). The second
+    half is what lets `lower(message)` answer for a message that is itself longer than the
+    limit: an event may hold such a text, and handing it on makes nothing larger."""
+    try:
+        limit = searchlimits.max_value_chars()
+    except ValueError as err:
+        # A process that did not check its settings when it started. Said as it is, and
+        # not taken for bad input, which would make every long text null without a word.
+        raise QueryError(str(err))
+    if size <= limit:
+        return False
+    for value in given:
+        kind = value.__class__
+        if kind is str:
+            if len(value) >= size:
+                return False
+        elif kind is list or kind is tuple:     # the values of a field (`mvjoin`, `mvindex`)
+            for leaf in value:
+                if leaf.__class__ is str and len(leaf) >= size:
+                    return False
+    _unmade.count = getattr(_unmade, "count", 0) + 1
+    return True
+
+
+#: How many texts the functions of this thread did not make for their length. A search
+#: reads the null it gets instead. A transform script asks (`unmade`), because a script
+#: that would go on with a null in place of the text has not done what it says.
+_unmade = threading.local()
+
+
+def unmade() -> int:
+    """The number of texts a function of this thread gave null for, being too long."""
+    return getattr(_unmade, "count", 0)
+
+
+#: A text of up to this many characters that the caller of an expression keeps is not
+#: charged to the memory budget of the search: it is the size of an ordinary field, and
+#: what a search holds of those is bounded by the events it may read (`query_max_scan`),
+#: as the events themselves are. A longer one is charged in full.
+KEPT_FREE_CHARS = 512
+assert KEPT_FREE_CHARS <= _SHORT
+
+
+def _made(value: str, given: Any, measured: bool, row: Any, root: Any, site: Any,
+          kept: bool) -> Any:
+    """What becomes of a long text that a function gave when an expression called it: the
+    text, or None when it is longer than a function may make (`measured`: the function
+    did not measure it itself). Long is more than `_SHORT` characters, and more than
+    `KEPT_FREE_CHARS` when the caller of the expression keeps the text (`kept`).
+
+    A text of more than `_SHORT` characters takes time to make and to work on, so this
+    is where an expression looks at the deadline of the search: the stages look every
+    `LOOK_EVERY` records, and a record whose expression makes texts of a million
+    characters is not one of a thousand that take a millisecond. And the text takes
+    memory: for good when it is kept, which is charged to the memory budget of the
+    search, and otherwise until the expression is done with the record, which is held
+    against that budget."""
+    long = len(value) > _SHORT
+    if long:
+        searchguard.check()
+    for one in given:
+        if one is value:
+            return value        # handed on as it was given: nothing was made
+        if one.__class__ is list:
+            for leaf in one:
+                if leaf is value:
+                    return value
+    if long and measured and _too_long(len(value), given):
+        return None
+    if kept:
+        searchlimits.charge(sys.getsizeof(value))
+    else:
+        searchlimits.lend(sys.getsizeof(value), row, root, site)
+    return value
+
+
+def _made_list(parts: List[Any], text: Any, row: Any, root: Any, site: Any,
+               kept: bool) -> None:
+    """The same for the list `split` made of `text`, which weighs more than the text: every
+    part is a text of its own. What it weighs is worked out without a look at each part:
+    a part is written as the text is (one, two or four bytes a character), so it has the
+    same bytes before its first character, and the parts together have no more characters
+    than the text."""
+    size = sys.getsizeof(text)
+    before = 49
+    if text.__class__ is str:
+        before = size - len(text) if size - len(text) <= 73 else 76
+    weight = sys.getsizeof(parts) + before * len(parts) + size
+    if kept:
+        searchlimits.charge(weight)
+    else:
+        searchguard.check()
+        searchlimits.lend(weight, row, root, site)
 
 
 def compare(op: Callable[[Any, Any], bool], left: Any, right: Any) -> bool:
@@ -306,10 +443,51 @@ def _substitute(value: Any, pattern: Any, replacement: Any, count: int) -> Any:
     text, regex, replacement = to_text(value), _regex(pattern), to_text(replacement)
     if text is None or regex is None or replacement is None:
         return None
+    # The most the result can be: every place in the text a match, and each replaced by
+    # the whole replacement, or, when the replacement names groups, by that and by as
+    # much of the text as it names. Nearly always that is within the limit and the text
+    # is replaced in one call; otherwise the result is measured before it is made.
+    matches = 1 if count == 1 else len(text) + 1
+    each = len(replacement) if "\\" not in replacement else len(replacement) * (len(text) + 1)
+    most = len(text) + matches * each
     try:
+        if most > _SHORT and _too_long(most, (text,)):
+            return _substitute_within(regex, replacement, text, count)
         return regex.sub(replacement, text, count=count)
     except (re.error, IndexError) as err:
         raise QueryError("bad replacement %r: %s" % (replacement, err))
+
+
+def _substitute_within(regex: "re.Pattern", replacement: str, text: str, count: int) -> Any:
+    """`regex.sub(replacement, text, count=count)`, or None when that is a text longer than
+    a function may make. The size of the result is known before the result is made:
+    `replace(s, "a", <100 characters>)` inside itself three times is a thousand million
+    characters from a field of a thousand."""
+    regex.sub(replacement, "", 1)       # a replacement that cannot be used is an error now
+    if "\\" not in replacement:
+        # The replacement is put in as it is written. Taking the matches out says how
+        # many there are and what is left of the text, and makes nothing longer.
+        rest, found = regex.subn("", text, count=count)
+        if _too_long(len(rest) + found * len(replacement), (text,)):
+            return None
+        return regex.sub(replacement, text, count=count)
+    # The replacement names groups: each match is expanded, and counted, as it is found.
+    pieces = []
+    size = len(text)
+    last = 0
+    for match in regex.finditer(text):
+        piece = match.expand(replacement)
+        start, end = match.span()
+        size += len(piece) - (end - start)
+        if size > _SHORT and _too_long(size, (text,)):
+            return None
+        pieces.append(text[last:start])
+        pieces.append(piece)
+        last = end
+        if count == 1:
+            break
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def _fn_replace(value: Any, pattern: Any, replacement: Any) -> Any:
@@ -345,7 +523,7 @@ def _fn_round(value: Any, digits: Any = 0) -> Any:
     number, digits = to_number(value), to_number(digits)
     if number is None or digits is None or digits != int(digits) or abs(digits) > 300:
         return None
-    return round_half_up(number, int(digits))
+    return _finite(round_half_up(number, int(digits)))
 
 
 def _fn_abs(value: Any) -> Any:
@@ -355,12 +533,12 @@ def _fn_abs(value: Any) -> Any:
 
 def _fn_floor(value: Any) -> Any:
     number = to_number(value)
-    return None if number is None else math.floor(number)
+    return None if number is None else _finite(math.floor(number))
 
 
 def _fn_ceil(value: Any) -> Any:
     number = to_number(value)
-    return None if number is None else math.ceil(number)
+    return None if number is None else _finite(math.ceil(number))
 
 
 def _address(text: str) -> Optional[Tuple[int, int]]:
@@ -527,7 +705,17 @@ def _fn_mvjoin(value: Any, separator: Any) -> Any:
     leaves, separator = all_leaves(value), to_text(separator)
     if not leaves or separator is None:
         return None
-    return separator.join(leaf_to_str(leaf) for leaf in leaves)
+    pieces = [leaf_to_str(leaf) for leaf in leaves]
+    if len(pieces) * len(separator) > _SHORT:
+        # The separators can add up to more than the values themselves, so the result
+        # is measured before it is made: 10,000 values joined by a text of 10,000
+        # characters are 100 million characters, from an event of 30 KB.
+        if _too_long(sum(map(len, pieces)) + (len(pieces) - 1) * len(separator), pieces):
+            return None
+    joined = separator.join(pieces)
+    if len(joined) > _SHORT and _too_long(len(joined), pieces):
+        return None
+    return joined
 
 
 def _fn_mvindex(value: Any, index: Any) -> Any:
@@ -568,8 +756,10 @@ def _fn_to_epoch(moment: Any) -> Any:
     return micros // 1000000 if micros % 1000000 == 0 else micros / 1000000.0
 
 
-def _safe(function: Callable[..., Any]) -> Callable[..., Any]:
-    """Bad input is null, never an exception. QueryError (a bad regex) still surfaces."""
+def _safe(function: Callable[..., Any], measured: bool = False) -> Callable[..., Any]:
+    """Bad input is null, never an exception. QueryError (a bad regex) still surfaces.
+    With `measured`, a text longer than a function may make is null as well
+    (`_too_long`)."""
 
     def call(*args: Any) -> Any:
         try:
@@ -579,6 +769,19 @@ def _safe(function: Callable[..., Any]) -> Callable[..., Any]:
         except Exception:
             return None
 
+    def call_measured(*args: Any) -> Any:
+        try:
+            value = function(*args)
+        except QueryError:
+            raise
+        except Exception:
+            return None
+        if value.__class__ is str and len(value) > _SHORT and _too_long(len(value), args):
+            return None
+        return value
+
+    if measured:
+        call = call_measured
     call.__name__ = function.__name__[4:]
     call.__doc__ = function.__doc__
     return call
@@ -605,8 +808,30 @@ _TABLE = {
     "time_bucket": (_fn_time_bucket, 2, 2), "to_epoch": (_fn_to_epoch, 1, 1),
 }
 
+#: The functions whose result is measured after it is made: those that give a text longer
+#: than the texts they were given. What `concat` gives is as long as its arguments
+#: together, so `concat(a, a)` over and over doubles a text each time; the others write
+#: a character as several (`%2F`, `\u00e9`, `Wednesday` for `%A`, `SS` for a sharp s).
+#: `replace` and `mvjoin` can make a text many times the size of what they were given,
+#: and measure theirs before they make it. No other function gives a text longer than
+#: the one it was given.
+_MEASURED = frozenset(("concat", "urlencode", "strftime", "json_extract", "upper", "lower"))
+
+#: The functions that give a text or a list that was not there before, of a size the
+#: event or the query sets. Not among them: the functions that give one of their
+#: arguments as it is (`if`, `coalesce`, `case`, `mvindex`), and those that give a
+#: number, a boolean or a text of a fixed size (a digest, the start of a time bucket).
+MAKERS = _MEASURED | frozenset((
+    "replace", "replace_first", "mvjoin", "split", "extract", "tostring", "substr", "trim",
+    "urldecode", "base64_decode"))
+
 #: Canonical function name -> callable taking already evaluated arguments.
-FUNCTIONS: Dict[str, Callable[..., Any]] = {name: _safe(row[0]) for name, row in _TABLE.items()}
+FUNCTIONS: Dict[str, Callable[..., Any]] = {
+    name: _safe(row[0], name in _MEASURED) for name, row in _TABLE.items()}
+#: The same for a call inside an expression, which looks at what a function made itself
+#: (`_compile_call`), so that one look measures it, holds it against the memory budget
+#: and looks at the deadline.
+_CALLS: Dict[str, Callable[..., Any]] = {name: _safe(row[0]) for name, row in _TABLE.items()}
 
 # The parser maps these already; they are accepted here too so a hand-built AST may use them.
 _ALIASES = {
@@ -641,9 +866,9 @@ def _compile_col(name: str, every_leaf: bool = False) -> Compiled:
     return column
 
 
-def _compile_binary(node: ast.Binary) -> Compiled:
+def _compile_binary(node: ast.Binary, root: Any = None) -> Compiled:
     op = node.op
-    left, right = _compile(node.left), _compile(node.right)
+    left, right = _compile(node.left, root), _compile(node.right, root)
     if op == "and":
         return lambda row, now: truthy(left(row, now)) and truthy(right(row, now))
     if op == "or":
@@ -662,18 +887,28 @@ def _compile_binary(node: ast.Binary) -> Compiled:
             if b is None:
                 return None
             try:
-                return _finite(apply(a, b))
+                value = apply(a, b)
             except (ArithmeticError, ValueError):
                 return None
+            # What `_finite` does, here because this runs once for every record.
+            kind = value.__class__
+            if kind is int:
+                return value if _LEAST <= value <= _MOST else None
+            if kind is float and (value != value or value in _INFINITIES):
+                return None
+            return value
 
         return arithmetic
     raise QueryError("unknown operator %r in an expression" % (op,))
 
 
-def _compile_call(node: ast.Call) -> Compiled:
+def _compile_call(node: ast.Call, root: Any = None, kept: bool = False) -> Compiled:
+    """`root` stands for the whole expression this call is part of: what the call makes
+    is held against the memory budget in its name (`_made`). `kept` says that what the
+    call gives is what the expression gives, and that its caller keeps it."""
     name = str(node.name).lower()
     name = _ALIASES.get(name, name)
-    function = FUNCTIONS.get(name)
+    function = _CALLS.get(name)
     if function is None:
         raise QueryError("unknown function %s()" % node.name)
     count = len(node.args)
@@ -682,6 +917,9 @@ def _compile_call(node: ast.Call) -> Compiled:
         if count < low or (high is not None and count > high):
             wanted = "%d" % low if low == high else "%d or more" % low if high is None else "%d to %d" % (low, high)
             raise QueryError("%s() takes %s arguments, not %d" % (name, wanted, count))
+    # The functions that give one of their arguments as it is pass `kept` on to those
+    # arguments: in `if(a > 1, concat(b, c), d)` it is `concat` that makes what is kept.
+    passes_on = _PASSES_ON.get(name) if kept else None
     args: List[Compiled] = []
     for position, arg in enumerate(node.args):
         if isinstance(arg, ast.Regex):
@@ -689,7 +927,7 @@ def _compile_call(node: ast.Call) -> Compiled:
         elif name in _MULTI_VALUE and position == 0 and isinstance(arg, ast.Col):
             args.append(_compile_col(arg.name, every_leaf=True))
         else:
-            args.append(_compile(arg))
+            args.append(_compile(arg, root, passes_on is not None and passes_on(position, count)))
     if name == "now":
         return lambda row, now: now if now is not None else function()
     if name == "if":
@@ -716,6 +954,12 @@ def _compile_call(node: ast.Call) -> Compiled:
 
         return case
     keep_lists = 1 if name in _MULTI_VALUE else 0
+    if name in MAKERS:
+        return _compile_maker(function, args, keep_lists, name in _MEASURED, root, kept)
+    if kept and name == "mvindex" and not isinstance(node.args[0], ast.Col):
+        # One value of a list that the expression made, such as a part of a text that
+        # `split` cut up: the list goes, and the value is what is kept.
+        return _compile_maker(function, args, keep_lists, False, root, kept, handed=False)
 
     def call(row: Dict[str, Any], now: Any) -> Any:
         values = [arg(row, now) for arg in args]
@@ -737,6 +981,56 @@ def _compile_call(node: ast.Call) -> Compiled:
     return call
 
 
+#: A list of up to this many values weighs about what a text of `_SHORT` characters does.
+_FEW = _SHORT // 64
+#: The functions that give one of their arguments as it is, and which: (position, count).
+_PASSES_ON = {
+    "if": lambda position, count: position > 0,
+    "coalesce": lambda position, count: True,
+    "case": lambda position, count: position % 2 == 1 or (count % 2 == 1 and position == count - 1),
+}
+
+
+def _compile_maker(function: Callable[..., Any], args: List[Compiled], keep_lists: int,
+                   measured: bool, root: Any, kept: bool, handed: bool = True) -> Compiled:
+    """A call of a function that makes a text or a list (`MAKERS`): the call as every
+    other, and then one look at how long what it made is. Nearly always that is short
+    and the look is all there is; `_made` is for the rest. `handed` is whether a text
+    that is one of the arguments, or in a list among them, was there before."""
+    count = len(args)
+    short = KEPT_FREE_CHARS if kept else _SHORT
+    if count == 1 and not keep_lists:
+        only = args[0]
+
+        def call_one(row: Dict[str, Any], now: Any) -> Any:
+            value = only(row, now)
+            if value.__class__ in (list, tuple, dict):
+                value = scalar(value)
+            made = function(value)
+            if made.__class__ is str and len(made) > short:
+                return _made(made, (value,), measured, row, root, call_one, kept)
+            return made
+
+        return call_one
+
+    def call(row: Dict[str, Any], now: Any) -> Any:
+        values = [arg(row, now) for arg in args]
+        for i in range(keep_lists, count):
+            if values[i].__class__ in (list, tuple, dict):
+                values[i] = scalar(values[i])
+        made = function(*values)
+        kind = made.__class__
+        if kind is str:
+            if len(made) > short:
+                return _made(made, values if handed else (), measured, row, root, call, kept)
+        elif kind is list and (len(made) > _FEW or (
+                values[0].__class__ is str and len(values[0]) > short)):
+            _made_list(made, values[0], row, root, call, kept)       # only `split` gives a list
+        return made
+
+    return call
+
+
 def _compile_regex_literal(node: ast.Regex) -> Compiled:
     holder: List[Any] = []
 
@@ -748,24 +1042,24 @@ def _compile_regex_literal(node: ast.Regex) -> Compiled:
     return regex
 
 
-def _compile(node: Any) -> Compiled:
+def _compile(node: Any, root: Any = None, kept: bool = False) -> Compiled:
     if isinstance(node, ast.Lit):
         value = node.value
         return lambda row, now: value
     if isinstance(node, ast.Col):
         return _compile_col(node.name)
     if isinstance(node, ast.Binary):
-        return _compile_binary(node)
+        return _compile_binary(node, root)
     if isinstance(node, ast.Call):
-        return _compile_call(node)
+        return _compile_call(node, root, kept)
     if isinstance(node, ast.Unary):
-        operand = _compile(node.operand)
+        operand = _compile(node.operand, root)
         if node.op == "not":
             return lambda row, now: not truthy(operand(row, now))
         if node.op == "-":
             def negate(row: Dict[str, Any], now: Any) -> Any:
                 number = to_number(operand(row, now))
-                return None if number is None else -number
+                return None if number is None else _finite(-number)
 
             return negate
         if node.op == "+":
@@ -785,18 +1079,26 @@ def _compile(node: Any) -> Compiled:
 
 
 _COMPILED: Dict[int, Tuple[Any, Compiled]] = {}
+_COMPILED_KEPT: Dict[int, Tuple[Any, Compiled]] = {}
 
 
-def compile_expr(expr: Any) -> Compiled:
+def compile_expr(expr: Any, kept: bool = False) -> Compiled:
     """Compile an expression into `(row, now) -> value`. Cached by node identity; the cache
-    keeps the node alive, so an identity is never reused while its entry exists."""
-    entry = _COMPILED.get(id(expr))
+    keeps the node alive, so an identity is never reused while its entry exists.
+
+    `kept` says that the caller keeps what the expression gives for as long as the search
+    runs, as `eval` does when it adds it to the record. A text or a list that the
+    expression made is then charged to the memory budget of the search when it is larger
+    than an ordinary field (`KEPT_FREE_CHARS`). A value that was there before, a column
+    or a literal, is not: the record or the query holds it already."""
+    cache = _COMPILED_KEPT if kept else _COMPILED
+    entry = cache.get(id(expr))
     if entry is not None and entry[0] is expr:
         return entry[1]
-    compiled = _compile(expr)
-    if len(_COMPILED) >= 4096:
-        _COMPILED.clear()
-    _COMPILED[id(expr)] = (expr, compiled)
+    compiled = _compile(expr, object(), kept)       # a root of its own: see `_compile_call`
+    if len(cache) >= 4096:
+        cache.clear()
+    cache[id(expr)] = (expr, compiled)
     return compiled
 
 

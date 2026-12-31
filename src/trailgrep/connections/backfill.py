@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import BrokenExecutor
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -39,6 +40,7 @@ from .drafts import ACCOUNT_SECRETS
 from .errors import bad, conflict, not_found
 from .health import human_duration
 from .ingestrules import build_rule, compile_checked
+from . import metering
 from .metering import Batch, rfc3339, source_bytes
 from .runtime import BUSY, ClaimedState, event_hook, explain
 
@@ -844,11 +846,77 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
         last_accept: List[Optional[float]] = [None]
         failure: List[Any] = []
 
-        def absorb(result: Dict[str, Any]) -> None:
-            """Take in what one chunk reports: file records, metering, young events."""
-            raised = result.get("raised")
-            if raised and not failure:
-                failure.append(parallel.rebuild_error(raised))
+        # The named parts whose names this run could not write down everywhere
+        # (`metering.write_down`): the name, and the records it is not in.
+        loose: Dict[str, Tuple[str, ...]] = {}
+        # The names this run wrote down last, so that none is written a second time.
+        written: "OrderedDict[str, bool]" = OrderedDict()
+
+        def count(batch: Any) -> None:
+            index, events, size, rejected, newest, key, void = batch[:7]
+            with lock:
+                missing = loose.pop(key, ()) if key else ()
+            # A named part is one part for every chunk that reports it, and for the
+            # live reader as well: it is counted where its name is still written down.
+            if svc.worker.on_batch(connection_id, source_type,
+                                   Batch(index, events, size, rejected, newest, [],
+                                         key=key, void=bool(void), loose=missing), None):
+                with lock:
+                    progress["events"] += events
+                    progress["bytes"] += size
+
+        def write_names(records: List[Any]) -> None:
+            """Write down what the parts are billed that these positions name, before
+            the positions are saved and the engine publishes: the meter of a worker
+            names the parts and has nowhere to write (`metering.MeteredEngine`). A
+            name that cannot be written down is counted when the worker reports it,
+            as a part without a name is."""
+            for record in records:
+                token = record.pending
+                found = metering.named(token.get("request") if isinstance(token, dict)
+                                       else None)
+                if found is None:
+                    continue
+                key, entry = found
+                with lock:
+                    if key in written:
+                        continue
+                    written[key] = True
+                    while len(written) > metering.COUNTED_KEPT:
+                        written.popitem(last=False)
+                try:
+                    missing = metering.write_down(
+                        svc.store, svc.state, connection_id, key,
+                        dict(entry, connection_id=connection_id, source_type=source_type),
+                        svc.now())
+                except Exception as err:  # noqa: BLE001 - the meter is no part of the request
+                    missing = (metering.USAGE, metering.STATE)
+                    svc.app.log("connections: backfill %s: what a request is billed could "
+                                "not be written down before it was stored: %s: %s"
+                                % (backfill_id, type(err).__name__, err))
+                if missing:
+                    with lock:
+                        loose[key] = missing
+
+        def take_in(result: Dict[str, Any]) -> None:
+            """Count what a chunk stored and write down what it read: of a chunk
+            that reports, and of one that is still reading (`parallel.Crew.so_far`),
+            so a thread calls it while another does.
+
+            A named part is counted before its files are written down as read. Until
+            they are, they hold the receipt, and a backfill that finds it there asks
+            the engine and reports the part by the same name: whoever of the two
+            comes second finds the name gone and counts nothing. Written down as read
+            first, the files of a process that was gone before it counted said
+            nothing of their events any more. A part without a name is counted after
+            its files are written down, as it was: nothing would say of it that it is
+            counted, and its events would be sent again."""
+            batches = result["batches"]
+            if batches:
+                last_accept[0] = time.monotonic()
+            for batch in batches:
+                if batch[5]:
+                    count(batch)
             if result.get("piece"):
                 # The piece's own row is written; the object's row follows its last piece.
                 whole = splitter.settle(result["piece"], result["records"])
@@ -857,16 +925,24 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
             else:
                 for item in result["records"]:
                     files.put(item)
+            for batch in batches:
+                if not batch[5]:
+                    count(batch)
+
+        def so_far(part: Dict[str, Any]) -> None:
+            """What a chunk finished since its last positions were saved."""
+            take_in(part)
+            with lock:
+                svc.state.update_backfill(backfill_id, **progress)
+
+        def absorb(result: Dict[str, Any]) -> None:
+            """Take in what one chunk reports: file records, metering, young events."""
+            raised = result.get("raised")
+            if raised and not failure:
+                failure.append(parallel.rebuild_error(raised))
+            take_in(result)
             if keeper is not None and result.get("refused"):
                 keeper.take(result["refused"])
-            if result["batches"]:
-                last_accept[0] = time.monotonic()
-            for index, events, size, rejected, newest in result["batches"]:
-                svc.worker.on_batch(connection_id, source_type,
-                                    Batch(index, events, size, rejected, newest, []), None)
-                with lock:
-                    progress["events"] += events
-                    progress["bytes"] += size
             for event in result.get("relayed") or ():
                 try:
                     hook(event)
@@ -885,6 +961,17 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
                 svc.state.update_backfill(backfill_id, **progress)
             if result["stopped"] and not failure:
                 failure.append(RuntimeError(result["stopped"]))
+
+        def written_down(records: List[Any]) -> None:
+            """The positions a worker would resume from, saved before its engine
+            publishes: with them the next backfill asks the engine what became of
+            the request, and does not send its events again. Every worker's go
+            through here, whether it is a process, a thread or this function itself
+            (`parallel.Crew.checkpoint`), so a thread calls it while another does."""
+            write_names(records)
+            # `checkpoint`, not `put`: the worker is still reading these objects, and
+            # a `put` would let go of them for a live run to read at the same time.
+            files.checkpoint(records)
 
         held: List[Any] = []   # one small object, sent last and waited for
 
@@ -917,8 +1004,8 @@ def run(svc: Any, backfill_id: str) -> Optional[str]:
 
         with parallel.Crew(svc, rule, plan, store, settings, hook, workers,
                            relay_since=svc.now() - RELAY_SECONDS,
-                           max_rejects=rejected.PER_OBJECT if keeper is not None else 0
-                           ) as crew:
+                           max_rejects=rejected.PER_OBJECT if keeper is not None else 0,
+                           checkpoint=written_down, so_far=so_far) as crew:
             with lock:
                 progress.update(objects_total=total, bytes_total=stored, phase="reading",
                                 workers=crew.workers, mode=crew.mode)

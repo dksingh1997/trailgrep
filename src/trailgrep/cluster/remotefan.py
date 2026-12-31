@@ -48,7 +48,9 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import select
 import socket
+import ssl
 import threading
 import time
 from array import array
@@ -57,11 +59,12 @@ from concurrent.futures import wait as wait_for
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
+from .. import searchguard
 from ..engine import EngineError
 from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
 from ..engine.fake import DEFAULT_SIZE
-from . import NODES_VARIABLE, signing, wire
+from . import NODES_VARIABLE, signing, telemetry, transport, wire
 from .searchnode import DEFAULT_PORT, HEALTH_PATH, PAGE_PATH, SCAN_PATH, STATS_PATH
 
 __all__ = ["RemoteFan", "parse_nodes", "TIMEOUT_VARIABLE", "DEFAULT_TIMEOUT",
@@ -96,6 +99,10 @@ _HEALTH_TIMEOUT = 2.0
 #: The threads that ask the nodes a search waits for whether they are there.
 _LOOKERS = 8
 _MAX_THREADS = 64
+# One spare socket per address. Never retain a connection across discovery
+# intervals, even if a busy planner keeps it in use.
+_MAX_IDLE = 8
+_IDLE_SECONDS = 0.25
 _CODE_BYTES = array("I").itemsize   # search._Thin.export
 
 
@@ -147,8 +154,13 @@ def parse_nodes(text: Any) -> List[str]:
     else:
         items = str(text or "").replace(",", " ").split()
     out = []
+    strict = transport.required()
     for item in items:
         parts = urlsplit(item)
+        if strict and parts.scheme != "https":
+            raise ValueError(NODES_VARIABLE + " requires https:// when " + transport.REQUIRE + " is set")
+        if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+            raise ValueError(NODES_VARIABLE + " disallows credentials, queries and fragments")
         if parts.scheme not in ("http", "https") or not parts.hostname \
                 or parts.path not in ("", "/") or parts.query or parts.username:
             raise ValueError("%s: an address of a search node is written as "
@@ -164,6 +176,10 @@ def parse_nodes(text: Any) -> List[str]:
 
 class _Down(Exception):
     """A node did not give an answer that can be used: its chunks go elsewhere."""
+
+
+class _Busy(_Down):
+    """Retry elsewhere on this search. A saturated reader is still alive."""
 
 
 def _seconds(value: Optional[float], variable: str, default: float, least: float) -> float:
@@ -185,6 +201,8 @@ class _Call(object):
     """One request on its way, which the search that waits for it can give up."""
 
     def __init__(self) -> None:
+        left = searchguard.remaining()
+        self.deadline = None if left is None else time.monotonic() + left
         self.given_up = False
         self._connection: Any = None
         self._lock = threading.Lock()
@@ -195,6 +213,12 @@ class _Call(object):
             if self.given_up:
                 raise _Down("the request was given up before it was sent")
             self._connection = connection
+
+    def detach(self) -> bool:
+        """Transfer a completed call's socket only if cancellation has not won."""
+        with self._lock:
+            self._connection = None
+            return not self.given_up
 
     def give_up(self) -> None:
         """Wake the thread that waits for the answer: it then sees a connection that
@@ -272,6 +296,12 @@ class RemoteFan(object):
             raise ValueError("search nodes are named, and the cluster key is not set: "
                              "set %s to the key the nodes have" % (signing.KEY_VARIABLE,))
         self.key = key
+        # Some system TLS libraries ignore SSL_CERT_FILE when loading the
+        # platform defaults. Load a configured bundle explicitly, once, and
+        # keep both chain and host name verification enabled.
+        self._tls = None
+        if any(urlsplit(address).scheme == "https" for address in self.addresses):
+            self._tls = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
         self.root = os.path.abspath(root) if root else None
         self.reference = bool(reference)
         self.local = local
@@ -286,9 +316,13 @@ class RemoteFan(object):
                            _seconds(connect, CONNECT_VARIABLE, DEFAULT_CONNECT, 0.1))
         self.probe = _seconds(probe, PROBE_VARIABLE, DEFAULT_PROBE, 0.0)
         self.hedge = _seconds(hedge, HEDGE_VARIABLE, DEFAULT_HEDGE, 0.0)
+        self._idle: Dict[Tuple[str, int, bool], Tuple[float, float, Any]] = {}
+        self._closing = False
         self._nodes: List[_Node] = []
+        self._saturated: set = set()
         self._looked = 0.0
         self._first_look = threading.Lock()
+        self._discovery: Optional[Future] = None
         self._lock = threading.Lock()
         self._threads: Optional[ThreadPoolExecutor] = None
         self._lookers: Optional[ThreadPoolExecutor] = None
@@ -333,7 +367,8 @@ class RemoteFan(object):
                     found.append((address, host, port, secure))
         return found
 
-    def _health(self, place: Tuple[str, str, int, bool]) -> Optional[_Node]:
+    def _health(self, place: Tuple[str, str, int, bool],
+                readiness: bool = True) -> Optional[_Node]:
         name, host, port, secure = place
         try:
             status, _, body = self._request(host, port, secure, "GET", HEALTH_PATH, b"", {},
@@ -341,7 +376,15 @@ class RemoteFan(object):
             said = _said(body) if status == 200 else None
         except (OSError, http.client.HTTPException, ValueError):
             return None
-        if not isinstance(said, dict) or said.get("role") != "search":
+        if readiness:
+            with self._lock:
+                if (isinstance(said, dict) and said.get("role") == "search"
+                        and said.get("ok") is not False and said.get("ready") is False):
+                    self._saturated.add((host, port))
+                else:
+                    self._saturated.discard((host, port))
+        if (not isinstance(said, dict) or said.get("role") != "search"
+                or said.get("ok") is False or (readiness and said.get("ready") is False)):
             return None
         try:
             return _Node(name, host, port, secure, int(said.get("workers") or 1))
@@ -356,9 +399,23 @@ class RemoteFan(object):
             # an empty fleet and all start scanning on the planner at once.
             with self._first_look:
                 if not self._looked:
-                    found = self._look()
-                    self._looked = time.monotonic()
-                    return found
+                    if self._discovery is None:
+                        self._discovery = self._pool().submit(self._look)
+                    future = self._discovery
+                else:
+                    future = None
+            if future is not None:
+                # A slow name lookup must not hold all cold callers past their
+                # deadlines. Discovery belongs to the fleet, not to its first caller.
+                while not future.done():
+                    wait_for([future], timeout=searchguard.wait_time(None))
+                searchguard.check()
+                with self._first_look:
+                    if self._discovery is future:
+                        self._discovery = None
+                        if future.exception() is None:
+                            self._looked = time.monotonic()
+                return list(future.result())
         with self._lock:
             due = fresh or time.monotonic() - self._looked >= REFRESH_SECONDS
             kept = list(self._nodes)
@@ -376,18 +433,94 @@ class RemoteFan(object):
     def _look(self) -> List[_Node]:
         try:
             places = self._places()
+            with self._lock:
+                self._saturated.intersection_update((host, port) for _, host, port, _ in places)
             found = [node for node in self._pool().map(self._health, places)
                      if node is not None]
         except RuntimeError:
             return []
+        # A DNS change must not leave old endpoints occupying the idle cache.
+        active = {(node.host, node.port, node.secure) for node in found}
         with self._lock:
             self._nodes = found
+            removed = [self._idle.pop(k) for k in list(self._idle) if k not in active]
+        for _, _, connection in removed:
+            connection.close()
         return list(found)
+
+    def known(self) -> Dict[str, Any]:
+        """What the last look found, for the metrics page. Nothing is asked and nothing
+        is waited for: a search makes the looks, so an idle planner keeps the count of
+        its last one. `ready`: the nodes that take chunks. `busy`: those that answered
+        and take none for now. `age`: the seconds since that look, None before the
+        first."""
+        with self._lock:
+            ready, busy, looked = len(self._nodes), len(self._saturated), self._looked
+        return {"addresses": len(self.addresses), "ready": ready, "busy": busy,
+                "age": max(0.0, time.monotonic() - looked) if looked else None}
+
+    def survey(self) -> List[Dict[str, Any]]:
+        """Every address that was named, asked now and side by side, for `trailgrep
+        engine show`: the node behind it, whether a search node answers there, whether
+        it takes chunks and how many worker processes it has. An address whose name
+        gives no host is listed without a node. The searches are told nothing of it.
+
+        The nodes have, all together, as long as one look may take (a connection and
+        an answer). The timeout of a request is for each step of it, so a node that
+        sends its answer a byte at a time would never run into it: such a node does
+        not answer, and its request is given up, which frees the thread that made it.
+        A node that no thread was free to ask in that time is listed with
+        `asked: False`: nothing is known of it."""
+        def ask(place: Tuple[str, str, int, bool], call: _Call) -> Dict[str, Any]:
+            name, host, port, secure = place
+            try:
+                status, _, body = self._request(host, port, secure, "GET", HEALTH_PATH, b"",
+                                                {}, _HEALTH_TIMEOUT, call)
+                said = _said(body) if status == 200 else None
+            except (OSError, http.client.HTTPException, ValueError, _Down):
+                said = None
+            workers = 0
+            there = (isinstance(said, dict) and said.get("role") == "search"
+                     and said.get("ok") is not False)
+            if there:
+                try:
+                    workers = int(said.get("workers") or 1)
+                except (TypeError, ValueError):
+                    there = False
+            return {"address": name, "node": "%s:%d" % (host, port), "answers": there,
+                    "ready": there and said.get("ready") is not False, "workers": workers}
+
+        places = self._places()
+        calls = [_Call() for _ in places]
+        asked = [self._pool().submit(ask, place, call) for place, call in zip(places, calls)]
+        wait_for(asked, timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        # What was not started is taken back first: a thread that a request given up
+        # below sets free then finds nothing left to ask.
+        unasked = set(future for future in asked if future.cancel())
+        found = []
+        for (name, host, port, _), call, future in zip(places, calls, asked):
+            if future not in unasked and future.done():
+                found.append(future.result())
+                continue
+            call.give_up()
+            late = {"address": name, "node": "%s:%d" % (host, port), "answers": False,
+                    "ready": False, "workers": 0}
+            if future in unasked:       # every thread was held: nothing is known of it
+                late["asked"] = False
+            found.append(late)
+        reached = set(place[0] for place in places)
+        found.extend({"address": address, "node": None, "answers": False, "ready": False,
+                      "workers": 0} for address in self.addresses if address not in reached)
+        return found
 
     def _drop(self, node: _Node) -> None:
         with self._lock:
             self._nodes = [kept for kept in self._nodes if kept.place != node.place]
+            idle = self._idle.pop((node.host, node.port, node.secure), None)
             self.counts["failed"] += 1
+            telemetry.inc("search_remote_failures_total", 1)
+        if idle is not None:
+            idle[2].close()
 
     # -- what the search code asks ---------------------------------------------------------
 
@@ -402,6 +535,8 @@ class RemoteFan(object):
         total = sum(node.workers for node in self.nodes())
         if total:
             return max(2, total)
+        if self.local is None and self._saturated:
+            raise searchguard.SearchBusy("no reader has capacity")
         return self.local.workers if self.local is not None else 0
 
     def worth(self, chunks: int, rows: int) -> bool:
@@ -451,8 +586,12 @@ class RemoteFan(object):
 
     def close(self) -> None:
         with self._lock:
+            self._closing = True
+            idle, self._idle = self._idle, {}
             threads, self._threads = self._threads, None
             lookers, self._lookers = self._lookers, None
+        for _, _, connection in idle.values():
+            connection.close()
         for pool in (threads, lookers):
             if pool is not None:
                 pool.shutdown(wait=False)
@@ -500,9 +639,12 @@ class RemoteFan(object):
 
         results: List[Any] = [None] * len(items)
         left = list(range(len(items)))
-        failed: set = set()
+        # None denotes a live but saturated peer. Only actual node loss
+        # starts the recovery timer, even if several rounds are needed.
+        failed: Dict[Tuple[str, int], Optional[float]] = {}
         moved = False
         while left:
+            searchguard.check()
             nodes = [node for node in self.nodes() if node.place not in failed]
             if not nodes:
                 break
@@ -529,19 +671,26 @@ class RemoteFan(object):
                 break
             if moved:
                 self.counts["moved_chunks"] += len(left)
+                telemetry.inc("search_moved_chunks_total", len(left))
             idle = [node for node, share in zip(nodes, shares) if not share]
             left = self._round(path, asked, payloads, items, payload_of, read, valid,
                                results, failed, idle)
             left.sort()
             moved = True
         if left:
+            if self.local is None and (None in failed.values() or self._saturated):
+                raise searchguard.SearchBusy("no reader has capacity")
             # No node could: the worker processes of this machine, else the caller.
             self.counts["local_chunks"] += len(left)
+            telemetry.inc("search_local_fallback_chunks_total", len(left))
             got = here([items[at] for at in left])
             if not valid(left, got):
                 return None
             for at, result in zip(left, got):
                 results[at] = result
+        dropped = [at for at in failed.values() if at is not None]
+        if dropped:
+            telemetry.observe("search_recovery_seconds", time.monotonic() - min(dropped))
         return results
 
     # -- one round: every share on its way, until each is answered or given up ---------------
@@ -549,7 +698,12 @@ class RemoteFan(object):
     def _answer(self, node: _Node, path: str, payload: Any, read: Any, call: _Call) -> Any:
         """What a node says of a share, or the error that makes the share another's."""
         try:
-            return read(self._ask(node, "POST", path, payload, self.timeout, call))
+            timeout = self.timeout
+            if call.deadline is not None:
+                timeout = min(timeout, call.deadline - time.monotonic())
+            if timeout <= 0:
+                raise _Busy("the caller stopped waiting before dispatch")
+            return read(self._ask(node, "POST", path, payload, timeout, call))
         except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
             return err
         except Exception:  # noqa: BLE001 - what a socket that was shut under it raises
@@ -558,7 +712,8 @@ class RemoteFan(object):
             raise
 
     def _alive(self, node: _Node) -> bool:
-        return self._health((node.name, node.host, node.port, node.secure)) is not None
+        # A saturated node still owns the share it accepted earlier.
+        return self._health((node.name, node.host, node.port, node.secure), False) is not None
 
     def _there(self, nodes: List[_Node]) -> Set[Tuple[str, int]]:
         """The places of those of `nodes` that say they are there. They are asked side
@@ -576,8 +731,19 @@ class RemoteFan(object):
             asked = [(lookers.submit(self._alive, node), node) for node in nodes]
         except RuntimeError:        # the threads were stopped: `close` was called
             return set([node.place for node in nodes])
-        done, _ = wait_for([future for future, _ in asked],
-                           timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        pending = {future for future, _ in asked}
+        until = time.monotonic() + 2 * _HEALTH_TIMEOUT + _TICK
+        done: set = set()
+        try:
+            while pending and time.monotonic() < until:
+                ready, pending = wait_for(
+                    pending, timeout=searchguard.wait_time(max(0.0, until - time.monotonic())))
+                done.update(ready)
+            searchguard.check()
+        except (searchguard.SearchCancelled, searchguard.SearchTimeout):
+            for pending_call in pending:
+                pending_call.cancel()
+            raise
         there = set()
         for future, node in asked:
             if future in done:
@@ -592,7 +758,7 @@ class RemoteFan(object):
 
     def _round(self, path: str, asked: List[Tuple[_Node, List[int]]], payloads: List[Any],
                items: List[Any], payload_of: Any, read: Any, valid: Any,
-               results: List[Any], failed: set,
+               results: List[Any], failed: Dict[Tuple[str, int], Optional[float]],
                idle: Sequence[_Node] = ()) -> List[int]:
         """Send every share to its node and wait. The answers go into `results`; the
         places of the chunks nobody answered for are returned, and the nodes that
@@ -617,13 +783,14 @@ class RemoteFan(object):
         def forget(future: Future) -> _Share:
             node, share, call = waiting.pop(future)
             call.give_up()
+            telemetry.inc("search_abandoned_total")
             share.asked.discard(future)
             return share
 
         def give_up(node: _Node) -> None:
             """The node is not waited for, in this call and in those to come, until a
             look at the nodes finds it again."""
-            failed.add(node.place)
+            failed[node.place] = time.monotonic()
             self._drop(node)
             self.counts["given_up"] += 1
             for future in [future for future, sent in waiting.items()
@@ -645,8 +812,9 @@ class RemoteFan(object):
         look = last + self.probe        # when the nodes are asked next whether they are there
         try:
             while waiting:
-                done, _ = wait_for(list(waiting), timeout=tick if watched else None,
-                                   return_when=FIRST_COMPLETED)
+                delay = searchguard.wait_time(tick if watched else None)
+                done, _ = wait_for(list(waiting), timeout=delay, return_when=FIRST_COMPLETED)
+                searchguard.check()
                 for future in done:
                     if future not in waiting:
                         continue                # given up a moment ago: its twin answered
@@ -670,8 +838,11 @@ class RemoteFan(object):
                                 and first.place not in failed):
                             give_up(first)      # not there, and another did its work
                         continue
-                    failed.add(node.place)
-                    self._drop(node)
+                    if isinstance(answer, _Busy):
+                        failed.setdefault(node.place, None)
+                    else:
+                        failed[node.place] = time.monotonic()
+                        self._drop(node)
                     if not share.asked:
                         left.extend(share.places)
                 if not waiting:
@@ -719,6 +890,7 @@ class RemoteFan(object):
                             continue
                         share.hedged = True
                         self.counts["hedged_chunks"] += len(share.places)
+                        telemetry.inc("search_hedged_chunks_total", len(share.places))
                         send(others[number % len(others)], share, payload)
                         number += 1
         finally:
@@ -728,48 +900,117 @@ class RemoteFan(object):
 
     # -- one request -----------------------------------------------------------------------
 
+    def _borrow(self, key: Tuple[str, int, bool]) -> Tuple[float, Any]:
+        now = time.monotonic()
+        with self._lock:
+            saved = self._idle.pop(key, None)
+        if saved is not None:
+            opened, returned, connection = saved
+            if now - returned < _IDLE_SECONDS and now - opened < REFRESH_SECONDS:
+                try:
+                    # A FIN or unexpected unread bytes invalidate an idle socket.
+                    if not select.select([connection.sock], [], [], 0)[0]:
+                        return opened, connection
+                except (OSError, ValueError, TypeError):
+                    pass
+            connection.close()
+        return now, None
+
     def _request(self, host: str, port: int, secure: bool, method: str, path: str,
                  body: bytes, headers: Dict[str, str], timeout: float,
-                 call: Optional[_Call] = None) -> Tuple[int, Optional[str], bytes]:
-        opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
-        connection = opener(host, port, timeout=min(timeout, self.connect))
+                 call: Optional[_Call] = None, *, signed: bool = False, fresh: bool = False
+                 ) -> Tuple[int, Optional[str], bytes]:
+        key = (host, port, secure)
+        keep = signed and call is not None and method == "POST"
+        started = time.monotonic()
+        opened, connection = self._borrow(key) if keep and not fresh else (started, None)
+        reused = connection is not None
         try:
-            connection.connect()
+            if connection is None:
+                opening = min(timeout, self.connect)
+                if secure:
+                    connection = http.client.HTTPSConnection(host, port, timeout=opening,
+                                                             context=self._tls)
+                else:
+                    connection = http.client.HTTPConnection(host, port, timeout=opening)
+                connection.connect()
             if call is not None:
                 call.attach(connection)
+            if keep:
+                telemetry.inc("search_reader_connections_total",
+                              labels={"kind": "reused" if reused else "new"})
+            else:
+                headers["Connection"] = "close"
             connection.sock.settimeout(timeout)
             connection.request(method, path, body=body or None, headers=headers)
             response = connection.getresponse()
-            return (response.status, response.getheader(signing.SIGNATURE_HEADER),
-                    response.read())
-        finally:
+            status = response.status
+            signature = response.getheader(signing.SIGNATURE_HEADER)
+            data = response.read()
+            if signed and status == 200 and not signing.verify_reply(
+                    self.key, headers[signing.SIGNATURE_HEADER], status, data, signature):
+                raise _Down("%s:%d gave an answer that is not signed with the cluster key"
+                            % (host, port))
+            if (keep and call is not None and status == 200 and not response.will_close
+                    and response.getheader(transport.REUSE) == "1" and connection.sock is not None
+                    and call.detach()):
+                with self._lock:
+                    if (not self._closing and key not in self._idle
+                            and len(self._idle) < _MAX_IDLE):
+                        self._idle[key] = opened, time.monotonic(), connection
+                        connection = None
+            return status, signature, data
+        except (OSError, http.client.HTTPException):
+            # An idle keep-alive may have expired between the probe and write.
+            # Retry this read-only RPC once, on a new socket, within the same budget.
+            left = timeout - (time.monotonic() - started)
+            if not reused or not call or not call.detach() or left <= 0:
+                raise
             connection.close()
+            connection = None
+            if call.deadline is not None:
+                headers.update(signing.sign(self.key, method, path, body,
+                                            budget=str(max(1, int(left * 1000))), reuse="1"))
+            return self._request(host, port, secure, method, path, body, headers,
+                                 left, call, signed=signed, fresh=True)
+        finally:
+            if connection is not None:
+                connection.close()
 
     def _ask(self, node: _Node, method: str, path: str, payload: Any, timeout: float,
              call: Optional[_Call] = None) -> Any:
         """The results of one signed request. `_Down` when the node cannot be used;
         `Vanished` or `EngineError` when it says what is wrong with the index. `call`:
         what the request can be given up through while it is on its way."""
+        if call is not None and call.given_up:
+            raise _Down("the caller stopped waiting before dispatch")
         body = wire.dumps(payload) if payload is not None else b""
-        headers = dict(signing.sign(self.key, method, path, body))
+        budget = ""
+        if call is not None and call.deadline is not None:
+            timeout = min(timeout, call.deadline - time.monotonic())
+            if timeout <= 0:
+                raise _Busy("reader deadline elapsed before dispatch")
+            budget = str(max(1, int(timeout * 1000)))
+        reuse = "1" if call is not None and method == "POST" else ""
+        headers = dict(signing.sign(self.key, method, path, body, budget=budget, reuse=reuse))
         headers["Content-Type"] = "application/octet-stream"
         self.counts["requests"] += 1
         try:
-            status, signature, data = self._request(node.host, node.port, node.secure,
-                                                    method, path, body, headers, timeout,
-                                                    call)
+            status, _, data = self._request(node.host, node.port, node.secure,
+                                            method, path, body, headers, timeout,
+                                            call, signed=True)
         except (OSError, http.client.HTTPException) as err:
+            if call and call.deadline is not None and time.monotonic() >= call.deadline:
+                raise _Busy("planner deadline elapsed") from err
             raise _Down("%s: %s: %s" % (node.name, type(err).__name__, err))
+        if status in (429, 503, 504):
+            raise _Busy("reader at capacity or out of time")
         if status == 401:
             raise _Down("%s refused the request: it has another cluster key, or its "
                         "clock is more than %d seconds off"
                         % (node.name, signing.WINDOW_SECONDS))
         if status != 200:
             raise _Down("%s answered with status %d" % (node.name, status))
-        if not signing.verify_reply(self.key, headers[signing.SIGNATURE_HEADER], status,
-                                    data, signature):
-            raise _Down("%s gave an answer that is not signed with the cluster key"
-                        % (node.name,))
         said = wire.loads(data)
         if not isinstance(said, dict):
             raise _Down("%s gave an answer that cannot be read" % (node.name,))

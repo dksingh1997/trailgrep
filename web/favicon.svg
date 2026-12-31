@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#0f211d"/><rect x="7" y="8" width="13" height="3" rx="1.5" fill="#6f8a83"/><rect x="7" y="14.5" width="8" height="3" rx="1.5" fill="#45d6b0"/><rect x="18" y="12.5" width="7" height="7" rx="1.75" fill="#45d6b0"/><rect x="7" y="21" width="16" height="3" rx="1.5" fill="#6f8a83"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <!-- On a dark tab strip the mark takes the colours it has in the dark theme. -->
+  <style>@media (prefers-color-scheme: dark) { .logo-wing { fill: #93adff } .logo-body { fill: #f2f4ff } .logo-eye { fill: #121c3e } }</style>
+  <path class="logo-wing" fill="#2b50dc" d="M.4 2.5 22.8 10.7 24 15.5 15.5 21.1Z M.8 14.7 13.3 22.5 9.5 25Z"/>
+  <path class="logo-body" fill="#111935" d="M.5 34.6 25.8 15.3 27.1 11.8Q28.7 6.7 34.5 9.5L40 11.9 34.8 13.2 30.3 21.4Q29 24 24 24.8L17.3 26 6.3 38.3 9.5 29Z"/>
+  <path class="logo-eye" fill="#ffffff" d="M30.1 11.3a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 1 0-2.3 0"/>
+</svg>

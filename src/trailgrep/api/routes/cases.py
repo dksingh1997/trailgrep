@@ -34,6 +34,13 @@ or send `event_id` (and `index`) and the server looks it up as the caller and co
 `kind` may be left out: `event` or `event_id` means an event, `query` a query,
 `saved_query_id` a saved query.
 
+The pin records whether the server read the event from an index itself (`stored`, never
+shown and never taken from the request): it did for `event_id`, and for an `event` that
+is the same as the event it finds under that event's `_id`. Only such a pin is judged
+as a stored event for a reader with a limited data scope; a case with any other pinned
+event is not there for them (`Visibility.case`). A caller with a limited data scope is
+refused an `event` that cannot be found like that.
+
 A saved query is pinned only by someone who may see it: one that is private to somebody
 else, or shared with roles the caller does not hold, answers 404 like the saved-query
 routes do. Everywhere a case is read (the page, the timeline, the export) a pinned saved
@@ -50,16 +57,18 @@ A query parameter or a body field that a route does not know is refused: 400
 `invalid_request` with the name in `field` and the names the route takes in `accepted`.
 """
 
+import os
 import re
 from typing import Any, Dict
 
 from trailgrep.api import ApiError, Response
-from trailgrep.cases import case_metrics, export_json, export_markdown
+from trailgrep.cases import canonical_json, case_metrics, export_json, export_markdown
 from trailgrep.cases.manager import note_view, pin_kind, pin_view, task_view
 from trailgrep.cases.pins import hidden_pins, saved_query_for
 from trailgrep.core.timeutil import TimeError, parse_duration
 from trailgrep.entities.manager import resolve_window
 from trailgrep.entities.quoting import quote
+from trailgrep.query.errors import QueryError
 
 _INDEX = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,254}\Z")
 
@@ -146,9 +155,45 @@ def _owner(body: Dict[str, Any]) -> Dict[str, Any]:
 # is left out of lists and counts. Notes and tasks are written by people; `cases:read`
 # is what grants them.
 
-CASE_SCAN = 5000
-#: How many of the newest cases the metrics read. More than this and the answer says so.
-METRICS_SCAN = 20000
+#: For a caller with a limited data scope, the most cases one call of the list reads to
+#: fill its page, and the most it reads to count `total`:
+#: `TRAILGREP_CASES_SCOPE_SCAN`, from 100 to 1,000,000. A page that is not full after
+#: that many is short and its `next` goes on; a `total` that stopped there says so.
+CASE_SCAN_VARIABLE = "TRAILGREP_CASES_SCOPE_SCAN"
+DEFAULT_CASE_SCAN = 5000
+
+
+def _case_scan() -> int:
+    """`TRAILGREP_CASES_SCOPE_SCAN`, read once when the program starts: the default when
+    it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(CASE_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_CASE_SCAN
+    except ValueError:
+        found = DEFAULT_CASE_SCAN
+    return max(100, min(found, 1000000))
+
+
+CASE_SCAN = _case_scan()
+#: The most cases the case figures are made of, newest first:
+#: `TRAILGREP_CASES_METRICS_SCAN`, from 100 to 1,000,000. With more cases than that the
+#: figures are of the newest ones only, and the answer says so (`partial` and `note`).
+METRICS_SCAN_VARIABLE = "TRAILGREP_CASES_METRICS_SCAN"
+DEFAULT_METRICS_SCAN = 20000
+
+
+def _metrics_scan() -> int:
+    """`TRAILGREP_CASES_METRICS_SCAN`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(METRICS_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_METRICS_SCAN
+    except ValueError:
+        found = DEFAULT_METRICS_SCAN
+    return max(100, min(found, 1000000))
+
+
+METRICS_SCAN = _metrics_scan()
 
 
 def _view(request: Any) -> Any:
@@ -222,29 +267,35 @@ def list_cases(app: Any, request: Any) -> Any:
                                    **criteria)
         return {"items": [cases.brief(record) for record in items],
                 "total": cases.count(**criteria), "next": cursor}
-    # A limited data scope decides case by case: read the matching cases, keep the ones
-    # the caller may see, and page over those. The cursor is the id of the last one shown.
-    visible, cursor, read = [], None, 0
-    while read < CASE_SCAN:
-        items, cursor = cases.list(limit=500, cursor=cursor, **criteria)
-        read += len(items)
-        visible.extend(record for record in items if _visible(app, view, record))
-        if cursor is None:
-            break
-    after = request.str_query("cursor")
-    ids = [record.id for record in visible]
-    start = ids.index(after) + 1 if after in ids else 0
-    page = visible[start:start + limit]
-    more = start + limit < len(visible)
-    return {"items": [cases.brief(record) for record in page], "total": len(visible),
-            "next": page[-1].id if more and page else None}
+    # A limited data scope decides case by case. The page is read on from the cursor,
+    # which is the same position in the order of the store as for anyone else, until it
+    # is full of cases the caller may see or `CASE_SCAN` cases were read: then it is
+    # short and `next` goes on, so following `next` reaches every case. `total` counts
+    # the cases they may see among the newest `CASE_SCAN` that match, and the answer
+    # says when there are more than those.
+    def seen(record: Any) -> bool:
+        return _visible(app, view, record)
+
+    items, cursor = cases.list(limit=limit, cursor=request.str_query("cursor"), only=seen,
+                               scan=CASE_SCAN, **criteria)
+    total, whole = cases.count_seen(seen, CASE_SCAN, **criteria)
+    out = {"items": [cases.brief(record) for record in items], "total": total,
+           "next": cursor}
+    if not whole:
+        out["partial"] = True
+        out["note"] = ("total counts the cases you may see among the newest %s that match; "
+                       "there are more cases than that. Follow next to read them all."
+                       % format(CASE_SCAN, ","))
+    return out
 
 
 def get_metrics(app: Any, request: Any) -> Any:
     """Case figures over a period (the last 30 days unless `start` and `end` say
     otherwise; `start=all` is from the first case): opened, resolved, open now by
     severity, the median and 90th percentile time to resolve, per owner and per
-    resolution. Only the cases the caller may see are counted. See
+    resolution. Only the cases the caller may see are counted. The figures are made of
+    the newest cases, 20,000 unless the server is set otherwise; when there are more,
+    `partial` is true and `note` says how many were read. See
     `trailgrep.cases.metrics`."""
     _only_query(request, "start", "end")
     first, last = resolve_window(request.str_query("start"), request.str_query("end"),
@@ -253,7 +304,9 @@ def get_metrics(app: Any, request: Any) -> Any:
     view = _view(request)
     records, cursor, read = [], None, 0
     while read < METRICS_SCAN:
-        items, cursor = cases.list(limit=500, cursor=cursor)
+        # No more than is left of the bound, so the figures are of that many cases.
+        items, cursor = cases.list(limit=max(1, min(500, METRICS_SCAN - read)),
+                                   cursor=cursor)
         read += len(items)
         records.extend(record for record in items
                        if view.unrestricted or _visible(app, view, record))
@@ -331,13 +384,13 @@ def suggest_alerts(app: Any, request: Any) -> Any:
         raise ApiError.forbidden("Suggestions list alerts. Your role needs the permission "
                                  "alerts:read to see them.", needs=["alerts:read"])
     view = _guard(app, request)
-    found = app.service("cases").suggest_alerts(
+    # Suggest only alerts the caller may see in full. The test is made before `limit`
+    # is applied: an alert they may not see takes no place of one they may.
+    return app.service("cases").suggest_alerts(
         request.params["id"], window_seconds=window,
-        limit=request.int_query("limit", 20, minimum=1, maximum=100))
-    if not view.unrestricted:       # suggest only alerts the caller may see in full
-        found["items"] = [item for item in found.get("items") or []
-                          if _alert_in_full(app, view, (item.get("alert") or {}).get("id"))]
-    return found
+        limit=request.int_query("limit", 20, minimum=1, maximum=100),
+        only=None if view.unrestricted
+        else lambda alert: _alert_in_full(app, view, alert.id))
 
 
 def _deleted(ident: str) -> Any:
@@ -391,14 +444,21 @@ def delete_task(app: Any, request: Any) -> Any:
 
 
 def _event_pin(app: Any, request: Any, body: Any) -> Any:
-    """A pin as the case manager takes it, with its kind worked out when the body does
-    not name it. For an event that is the event itself and where it came from: a pin
-    that names only `event_id` gets the event looked up as the caller."""
+    """`(pin, stored)`: a pin as the case manager takes it, with its kind worked out
+    when the body does not name it, and for an event what the server itself read of it.
+
+    For an event the pin is the event itself and where it came from: a pin that names
+    only `event_id` gets the event looked up as the caller. `stored` is None unless the
+    server read the event from an index as the caller (`Visibility.read_from`): by its
+    id, or, for an event that was sent in, by finding the same event under its id. A
+    copy that cannot be found is pinned as it was sent, and a reader with a limited
+    data scope will not see the case. From a caller with a limited data scope it is
+    refused: the case would be gone for them too."""
     if not isinstance(body, dict):
-        return body
+        return body, None
     body = dict(body, kind=pin_kind(body))
     if body["kind"] != "event":
-        return body
+        return body, None
     pin = {key: value for key, value in body.items() if key not in ("event_id", "index")}
     origin = dict(body["origin"]) if isinstance(body.get("origin"), dict) else {}
     event_id, index = body.get("event_id"), body.get("index")
@@ -411,22 +471,61 @@ def _event_pin(app: Any, request: Any, body: Any) -> Any:
             raise ApiError.bad_request("`event_id` must be the `_id` of an event.",
                                        field="event_id")
         origin.setdefault("event_id", event_id)
-    if not isinstance(pin.get("event"), dict) and event_id is not None:
-        text = "_id=%s" % quote(event_id)
-        if index is not None:
-            text = "_index=%s %s" % (index, text)
-        result = app.query(request, text, limit=1, source=getattr(request, "source", "api"))
-        events = getattr(result, "events", None) or []
-        if not events:
+    sent = pin.get("event") if isinstance(pin.get("event"), dict) else None
+    view, found, looked_in = _view(request), [], index
+    if sent is None and event_id is not None:
+        found = _stored_events(app, request, event_id, index, limit=1)
+        if not found:
             raise ApiError.bad_request(
                 "No event with that id was found%s. It may be past its retention, or "
                 "outside what your role may read. Send the event itself under `event` to "
                 "pin it anyway." % (" in the index %s" % index if index else ""),
                 field="event_id")
-        pin["event"] = {key: value for key, value in events[0].items() if key != "_all"}
+    elif sent is not None:
+        claimed = [name for name in (index, origin.get("index"), sent.get("_index"))
+                   if isinstance(name, str) and _INDEX.match(name)]
+        looked_in = claimed[0] if claimed else None
+        same = canonical_json({key: value for key, value in sent.items() if key != "_all"})
+        try:
+            found = _stored_events(app, request,
+                                   sent.get("_id") if event_id is None else event_id, looked_in)
+        except QueryError:
+            found = []                  # an index that is not there holds no such event
+        except ApiError as error:
+            if error.status >= 500:
+                raise
+            found = []                  # a search that is refused found nothing
+        found = [event for event in found if canonical_json(event) == same]
+    stored = None
+    if found:
+        # The copy that is kept is the one the server read, not the one that was sent:
+        # they are the same but for `_all`, which is not compared.
+        pin["event"] = found[0]
+        real = found[0].get("_index")
+        stored = view.read_from(real if isinstance(real, str) and real else looked_in)
+    if stored is None and not view.unrestricted and (sent is not None or found):
+        raise ApiError.bad_request(
+            "This event cannot be checked against an index: no event with its `_id` that "
+            "is the same was found in an index your role reads. With a role that limits "
+            "indexes, rows or fields, pin an event by `event_id` and `index`.",
+            field="event")
     if origin:
         pin["origin"] = origin
-    return pin
+    return pin, stored
+
+
+def _stored_events(app: Any, request: Any, event_id: Any, index: Any, **limit: int) -> Any:
+    """The stored events with this `_id` (in this index), read as the caller and without
+    `_all`: one with `limit=1`, else as many as one search returns. There is none for
+    something that is not an id."""
+    if not isinstance(event_id, str) or not event_id or len(event_id) > 512:
+        return []
+    text = "_id=%s" % quote(event_id)
+    if index is not None:
+        text = "_index=%s %s" % (index, text)
+    result = app.query(request, text, source=getattr(request, "source", "api"), **limit)
+    return [{key: value for key, value in event.items() if key != "_all"}
+            for event in getattr(result, "events", None) or [] if isinstance(event, dict)]
 
 
 def _saved_query(app: Any, request: Any, saved_id: str) -> Any:
@@ -440,10 +539,10 @@ def _saved_query(app: Any, request: Any, saved_id: str) -> Any:
 
 def add_pin(app: Any, request: Any) -> Any:
     _only_query(request)
-    body = _event_pin(app, request, _only_body(request, *_PIN_FIELDS))
+    body, stored = _event_pin(app, request, _only_body(request, *_PIN_FIELDS))
     pin = app.service("cases").add_pin(
         request.params["id"], body, actor=request.principal,
-        saved_query=lambda saved_id: _saved_query(app, request, saved_id))
+        saved_query=lambda saved_id: _saved_query(app, request, saved_id), stored=stored)
     return 201, pin_view(pin)
 
 

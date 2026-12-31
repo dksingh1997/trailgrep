@@ -373,8 +373,11 @@ def test_a_dot_double_star_covers_everything_under_a_but_not_a_itself():
     scope = deep_scope(["a.**"])
     assert scope.is_masked("a.b") and scope.is_masked("a.b.c") and scope.is_masked("a.b.c.d")
     assert not scope.is_masked("a") and not scope.is_masked("ab") and not scope.is_masked("b.a")
-    # the object is emptied; a scalar `a` is not under `a`, so it stays
-    assert scope.mask_event({"a": {"b": 1, "c": {"d": 2}}, "n": 1}) == {"a": {}, "n": 1}
+    # the object is emptied, and an object that masking emptied goes with what it held:
+    # `{}` would say that something is hidden there. An `a` that was stored empty stays,
+    # and a scalar `a` is not under `a`, so it stays
+    assert scope.mask_event({"a": {"b": 1, "c": {"d": 2}}, "n": 1}) == {"n": 1}
+    assert scope.mask_event({"a": {}, "n": 1}) == {"a": {}, "n": 1}
     assert scope.mask_event({"a": "scalar", "a.b": 2}) == {"a": "scalar"}
     assert not scope.may_reference("a.b") and not scope.may_reference("a.*")
     assert scope.may_reference("a") and scope.may_reference("b.c")
@@ -601,3 +604,30 @@ def test_partition_groups_cover_exactly_the_readable_indexes():
                 exact = scope.for_index(index)
                 assert exact.restriction_filters == group_scope.restriction_filters
                 assert exact.mask_sets == group_scope.mask_sets
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ({"n": 1, "user": {"email": "e"}}, {"n": 1}),
+    ({"n": 1, "user": {"email": "e", "name": "ana"}}, {"n": 1, "user": {"name": "ana"}}),
+    ({"n": 1, "user": {}}, {"n": 1, "user": {}}),
+    ({"n": 1, "people": [{"email": "e"}]}, {"n": 1}),
+    ({"n": 1, "people": [{"email": "e"}, {"name": "ana"}, {}]},
+     {"n": 1, "people": [{"name": "ana"}, {}]}),
+    ({"n": 1, "people": []}, {"n": 1, "people": []}),
+    ({"n": 1, "people": [[{"email": "e"}]], "tags": [[], {}]}, {"n": 1, "tags": [[], {}]}),
+    ({"n": 1, "user": [{"email": "a"}, "plain", {"email": "b", "id": 2}]},
+     {"n": 1, "user": ["plain", {"id": 2}]}),
+    ({"n": 1, "a": {"user": {"email": "e"}}}, {"n": 1, "a": {"user": {"email": "e"}}}),
+    ({"n": 1, "deep": {"x": {"y": 1}}, "deeper": {"deep": 1}}, {"n": 1, "deeper": {"deep": 1}}),
+    ({"secret": "s"}, {}),
+    ({"user.email": "e", "user.name": "ana"}, {"user.name": "ana"}),
+])
+def test_what_masking_empties_goes_with_what_it_held(stored, shown):
+    """An event whose `user` held only masked fields reads like one without `user`: an
+    empty object or an empty list left behind would say that something is hidden there.
+    What was stored empty stays as it was stored."""
+    scope = deep_scope(["user.email", "people.email", "secret", "deep.**"])
+    before = repr(stored)
+    assert scope.mask_event(stored) == shown
+    assert repr(stored) == before, "the stored event is not changed"
+

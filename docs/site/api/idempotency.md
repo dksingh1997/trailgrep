@@ -50,6 +50,7 @@ Send a key of your own choice with a `POST`. A random UUID is a good key.
 | Who a key belongs to | The caller: one API key, or one user in the web app. Two callers may use the same key text |
 | What is kept | The first answer, when its status is 2xx, for 24 hours |
 | A repeat within 24 hours | Gets the first answer back with `Idempotent-Replayed: true`. The handler does not run and nothing is written |
+| A repeat after your data scope changed | 409 `idempotency_access_changed`. The first answer was made under the indexes, filters and hidden fields your roles had then, and it can hold events (a dashboard that was run), so it is not shown again. The call is not run a second time either: look up what it made, or send it again with a new key. When your scope is again what it was, the repeat gets the first answer |
 | The same key with another path or body | 409 `idempotency_key_reused` |
 | A repeat while the first is still running | 409 `idempotency_in_progress` with `Retry-After: 1` |
 | A failed first call | Nothing is kept. Send it again with the same key |
@@ -176,6 +177,20 @@ to whatever is there, and the last writer wins.
 This also makes a retried change detectable: if your first `PUT` arrived, the retry
 with the old version is refused, and the record you read back already has your change.
 
+Settings follow the same rule. `GET /v1/settings/{name}` gives the `version`, and
+`PUT /v1/settings/{name}` with `{"value": ..., "version": N}` is stored only while the
+setting is still at version `N`. A setting is one value for everything it configures
+(`auth` is the whole sign-in policy), so send the version whenever you change one field
+of a value you read: otherwise your copy writes over a field someone else changed in
+between. A setting that was deleted since you read it also answers `version_conflict`,
+and is not created again from the old copy. A setting that is not stored yet (`GET`
+answers 404) is at version 0: `{"value": ..., "version": 0}` stores the first value
+only while there is still none. `GET /v1/alerts/sla` and `PUT /v1/alerts/sla`, which
+read and write the setting `alert_sla`, hand out and take the same version. So do
+`GET` and `PUT /v1/usage/budget` (the ingest budget, which `PUT` replaces as a whole)
+and `GET` and `PUT /v1/playbooks/settings` (the off switch for response actions and
+the approval expiry): their answers carry `version`, 0 while nothing was ever saved.
+
 ## Events are different
 
 Ingestion has its own rules, because there a duplicate is an event that is indexed and
@@ -211,7 +226,12 @@ that stays the same across its retries. Webhook destinations receive it in the
 - The header examples on this page were run in one process with a test clock: a
   create, its replay, a reused key and a malformed key. The 409
   `idempotency_in_progress` answer is covered by a unit test and was not produced for
-  this page.
+  this page. Nor was the 409 `idempotency_access_changed` answer: a test runs a
+  dashboard, takes an index away from the caller's role and repeats the call.
+- **The scope check compares your data scope, not each record.** A repeat is refused
+  after the indexes, filters or hidden fields of your roles changed. A change to one
+  record, such as a dashboard that is no longer shared with you, does not stop the
+  repeat of an answer you were given before.
 - No transaction spans several calls. A script that creates a storage account, an
   index rule and a backfill can stop halfway; make each step check what exists.
   `POST /v1/connections` does those steps as one call.

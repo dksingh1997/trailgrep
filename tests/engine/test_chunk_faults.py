@@ -944,10 +944,12 @@ def test_an_index_that_lost_a_segment_does_not_answer_with_the_rest(place, monke
     monkeypatch.setattr(store, "SEAL_SECONDS", 0)
     engine = place.open()
     engine.create_index("t")
-    for number in (1, 2):
-        engine.ingest("t", [event(number)])
+    # A fast filesystem can publish both segments in the same millisecond.
+    # Their random suffixes do not identify which one contains event 1.
+    engine.ingest("t", [event(1)])
+    lost, = place.segment_files()
+    engine.ingest("t", [event(2)])
     assert len(place.records()) == 1 and len(place.records()[0].segments) == 2
-    lost = sorted(place.segment_files())[0]
     os.unlink(lost)
     name = os.path.basename(lost)[:-len(".tgs")]
     count = {"size": 0, "track_total_hits": True, "query": {"match_all": {}}}
@@ -1033,7 +1035,12 @@ def test_an_index_whose_record_is_gone_is_not_read_by_guessing(place, monkeypatc
     with pytest.raises(EngineError) as refused:
         engine.repair("t")
     assert refused.value.status == 409 and place.records() == []
-    assert engine.repair("t", without_record=True) == {
+    answer = engine.repair("t", without_record=True)
+    # In a folder the record that is gone had named the segment of event 3, and its
+    # receipt went with that: it is taken without one, and the answer says so.
+    taken = answer.pop("assumed", [])
+    assert [item["events"] for item in taken] == ([1] if place.kind == "folder" else [])
+    assert answer == {
         "index": "t", "lost_segments": [], "record_rewritten": True, **NO_BARE}
     reader = place.open()
     assert ids(reader) == ["1", "2", "3", "4"] and len(reader._folder("t").live()) == 3
@@ -1048,7 +1055,8 @@ def test_a_new_index_has_a_record_before_it_has_settings(place, monkeypatch):
     assert json.loads(settings_path(place).read_text())["commits"] == 2
     assert ids(place.open()) == []
     # A creation that got as far as the record and no further leaves a record of an
-    # index that never was; the next creation numbers its own after it and removes it.
+    # index that never was; the next creation gives its own record that number, under
+    # its own name, and removes the one that was left (`IndexFolder.start`).
     engine.delete_index("t")
     settings_path(place).parent.mkdir(parents=True, exist_ok=True)
     (settings_path(place).parent / commit.name_of(7)).write_bytes(
@@ -1057,7 +1065,7 @@ def test_a_new_index_has_a_record_before_it_has_settings(place, monkeypatch):
     engine.create_index("t")
     (record,) = place.records()
     assert record.index == engine.index_uid("t")
-    assert record.number == (1 if place.kind == "bucket" else 8), \
+    assert record.number == (1 if place.kind == "bucket" else 7), \
         "a bucket is cleared of what a deleted index left before the name is used again"
     engine.ingest("t", [event(1)])
     assert ids(place.open()) == ["1"]
@@ -1946,7 +1954,12 @@ def test_void_receipts_are_removed_when_they_are_old(bucket, monkeypatch):
         os.utime(path, (old, old))
     engine.ingest("t", [event(3)])
     engine.compact("t")
-    assert not void.exists() and ids(bucket.open()) == ["2", "3"]
+    assert void.exists(), "while the writer of the cancelled publication may still ask"
+    old = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    os.utime(str(void), (old, old))
+    engine.ingest("t", [event(4)])
+    engine.compact("t")
+    assert not void.exists() and ids(bucket.open()) == ["2", "3", "4"]
     assert late.kept, "the receipt never arrived"
 
 
@@ -2539,7 +2552,13 @@ def test_an_upload_that_failed_is_marked_and_goes_after_an_hour(bucket, monkeypa
     os.utime(path, (then, then))
     os.utime(str(void), (then, then))
     engine.compact("t")
-    assert bucket.segment_files() == {} and receipts(bucket) == []
+    # The segment goes with other leftovers after an hour. The void receipt stays while
+    # the writer of the cancelled publication may still ask, and goes after that.
+    assert bucket.segment_files() == {} and receipts(bucket) == [name]
+    then = time.time() - store.VOID_SECONDS - store.STALE_SECONDS
+    os.utime(str(void), (then, then))
+    bucket.open().compact("t")
+    assert receipts(bucket) == []
 
 
 def test_the_days_a_segment_without_a_receipt_is_kept_are_a_setting(monkeypatch):

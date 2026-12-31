@@ -223,10 +223,25 @@ def write_segment(folder: str, segment_id: str, chunks: Sequence[Tuple[ChunkInfo
                   token_index: bytes, kinds: Dict[str, int], replaces: Sequence[str] = (),
                   opstamp: int = 0, created: Optional[float] = None,
                   index_end: int = 0, index_uid: Optional[str] = None,
-                  before_publish: Optional[Callable[[int], None]] = None) -> str:
-    """Write a segment file and return its path (see `pack_segment`)."""
+                  before_publish: Optional[Callable[[int], None]] = None,
+                  stands: bool = False) -> str:
+    """Write a segment file and return its path (see `pack_segment`).
+
+    The file is written under a temporary name and renamed. A shared folder can
+    carry the rename out and answer it with an error, so its answer is not what says
+    whether the segment is stored: the files are. It is stored when the file that was
+    written is under the name of the segment, and this returns as if the rename had
+    answered. It is not when the temporary file could still be removed: a rename that
+    was carried out leaves none. Otherwise it cannot be told.
+
+    `stands`: the segment is part of its index from the moment it is stored (new
+    events, in an index that does not go by receipts). When it cannot be told whether
+    such a one is stored, the error says so (`EngineError.unknown`) and carries what
+    `ChunkEngine.resolve` asks by; of any other segment the error is a plain one,
+    because a receipt or a commit record has yet to make it count."""
     path = os.path.join(folder, segment_id + SUFFIX)
     temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+    written: Any = None              # the status of the file, once its rename is tried
     try:
         with open(temporary, "wb") as out:
             for part in pack_segment(segment_id, chunks, token_index, kinds, replaces,
@@ -236,15 +251,39 @@ def write_segment(folder: str, segment_id: str, chunks: Sequence[Tuple[ChunkInfo
             os.fsync(out.fileno())
             if before_publish is not None:
                 before_publish(out.tell())
+            status = os.fstat(out.fileno())
+        written = status
         os.replace(temporary, path)
         sync_folder(folder)
     except OSError as err:
+        if written is not None and _is_file(path, written):
+            try:
+                sync_folder(folder)
+            except OSError:
+                pass                     # as `sync_folder` itself: it is stored
+            return path                  # renamed, whatever the answer was
         try:
             os.unlink(temporary)
-        except OSError:
-            pass
+        except OSError as left:
+            if written is not None and not _is_file(temporary, written):
+                error = EngineError("chunk engine: it cannot be told whether %s was "
+                                    "written (%s, then %s)" % (path, err, left))
+                if stands:
+                    error.unknown = True
+                    error.pending = {"kind": "index", "segments": [segment_id],
+                                     "unseen": True}
+                raise error
         raise EngineError("chunk engine: cannot write %s: %s" % (path, err))
     return path
+
+
+def _is_file(path: str, written: Any) -> bool:
+    """Whether the file under `path` is the one `written` is the status of. False
+    when it is another one, when there is none, and when it cannot be looked at."""
+    try:
+        return os.path.samestat(os.stat(path), written)
+    except OSError:
+        return False
 
 
 class Segment(object):
@@ -513,6 +552,25 @@ class Segment(object):
     def types_mask(self, value: str) -> int:
         """A bitmap of the chunks that can hold an event with this `_type`."""
         return self._types.get(value, 0) | self._any_type
+
+    def origin_numbers(self) -> Any:
+        """The segments in which the events of this one were first written, each as
+        the number `identify_chunks` put into the numbers of its chunks, as far as
+        the chunks that hold rows say: a chunk from before chunks named their
+        segment names none. Worked out when it is first asked and kept, because a
+        segment never changes."""
+        found = getattr(self, "_origin_numbers", None)
+        if found is None:
+            low, mask = 1 << 112, (1 << _SEGMENT_ID_BITS) - 1
+            pieces = set()
+            for chunk in self.chunks:
+                if not chunk.rows:
+                    continue
+                for number in chunk.origins if chunk.origins is not None else (chunk.uid,):
+                    if type(number) is int and low <= number < low << _SEGMENT_ID_BITS:
+                        pieces.add(number & mask)
+            found = self._origin_numbers = frozenset(pieces)
+        return found
 
     def in_time(self, low: Optional[int], high: Optional[int]) -> int:
         """A bitmap of the chunks that can hold an event with `low <= _time < high`."""

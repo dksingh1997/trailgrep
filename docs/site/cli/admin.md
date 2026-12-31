@@ -10,8 +10,9 @@ These commands cover the administration you most often script: keeping a lookup 
 in step with a file, creating the first users of an installation, and issuing API keys
 for CI jobs and agents. The page also covers threat feeds, which fill lookup tables
 (`trailgrep feeds`), passwords, sessions and two-step sign-in (`trailgrep auth`), the ingest
-budget and cost quotes (`trailgrep usage`), and rotating the secret key
-(`trailgrep admin rotate-secrets`).
+budget and cost quotes (`trailgrep usage`), rotating the secret key
+(`trailgrep admin rotate-secrets`), and acknowledging the keys and users a restore gave
+back (`trailgrep admin acknowledge-restore`).
 
 ```bash
 trailgrep keys create --name ci-sync --role detection_engineer --expires-in-days 90
@@ -189,7 +190,7 @@ Test a feed before you add it. `feeds test` fetches and parses it once, shows th
 20 indicators and saves nothing:
 
 ```bash
-trailgrep feeds test --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}' --type plain
+trailgrep feeds test --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}' --type plain
 ```
 
 ```text
@@ -203,7 +204,7 @@ bad.example.com  domain  2026-12-24T10:00:00Z  2026-12-24T10:00:00Z  -          
 Then add it under a name. The lookup table gets the same name:
 
 ```bash
-trailgrep feeds add blocklist --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}' \
+trailgrep feeds add blocklist --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}' \
   --type plain --title 'Partner blocklist' --every 30m --token
 ```
 
@@ -242,12 +243,14 @@ secret header in the order given.
 
 ```bash
 printf '%s\n' "$FEED_TOKEN" | trailgrep feeds add blocklist --type plain --token \
-  --url 'https://feeds.example.com/blocklist.txt?key=${FEED_KEY}'
+  --url 'https://feeds.example.com/blocklist.txt?key=${TRAILGREP_SECRET_FEED_KEY}'
 ```
 
 A key that is part of the URL or of a plain `--header` is on the command line. Write it
 as `${NAME}`, in single quotes, and the server replaces that part with its own
 environment variable `NAME` each time it fetches the feed, as in the examples above.
+The server reads only names that a secret reference may read, `TRAILGREP_SECRET_*`
+unless `TRAILGREP_SECRET_ENV_ALLOW` lists more; another name is refused.
 
 No command prints a secret back. `feeds show` says what is saved, not its value:
 
@@ -648,7 +651,11 @@ WARN AT  GB         REACHED
 | `--cap CONNECTION=GB` | Pause this connection for the rest of the UTC day after this many GB. Repeat for more. `CONNECTION=none` removes a cap |
 
 What you leave out keeps its value, so `trailgrep usage budget set --on-exceed notify`
-changes only that. `trailgrep usage budget show` prints the same record without changing
+changes only that. The command reads the budget and saves it with your change. If
+someone else saves the budget between the two, the command does not write over
+theirs: it prints `Someone else changed the ingest budget after this command read it,
+so nothing was saved. Run the command again.` and ends with status 1. The same holds
+for `clear`. `trailgrep usage budget show` prints the same record without changing
 anything, and `trailgrep usage budget clear` removes the budget:
 
 ```bash
@@ -743,3 +750,24 @@ holds among the built-in roles. The rotation is in the audit log as `secrets.rot
   [usage and cost](../operations/usage-and-cost.md).
 - [Data lifecycle](../admin/data-lifecycle.md) explains the ingest budget in full.
 - [Command reference](reference.md) lists every option.
+
+## trailgrep admin acknowledge-restore
+
+After `trailgrep restore` into a data directory that did not hold the store of the
+workspace, or with `--credentials-as-of-backup`, API keys, users and roles are as of
+the backup: what was revoked or removed since then is valid again. The status of the
+server is `degraded` with the reason `restore.access` until an administrator has
+looked through them. Look (`trailgrep keys list`, `trailgrep users list`), take away
+what should not be there, then say so:
+
+```bash
+trailgrep admin acknowledge-restore
+```
+
+```text
+Acknowledged: the keys, users and roles of the backup made 2026-12-24T07:14:21Z, restored 2026-12-24T11:00:00.000000Z, were looked at.
+```
+
+The audit log records it as `workspace.restore_acknowledged`. Running the command
+again changes nothing and says that nothing waits. See
+"Keys, users and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).

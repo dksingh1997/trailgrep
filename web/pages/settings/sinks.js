@@ -5,6 +5,7 @@
 
 import { h, replace } from "../../lib/dom.js";
 import { formatAge } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, checkbox, codeBlock, confirmDialog, drawer, emptyState, errorPanel, input, kvList, notice, secretInput, select, statusDot, textarea, toast } from "../../components/index.js";
 import { errorExtra, loader, sectionTitle, settingsPage } from "./layout.js";
 
@@ -15,6 +16,21 @@ const SEVERITIES = [
   { value: "high", label: "High and above" },
   { value: "critical", label: "Critical only" },
 ];
+
+// What a destination can hold that this form does not show: they are set through the
+// API. The server replaces a destination with what it is sent, so an edit sends them
+// back as they are.
+const KEPT = ["exclude_tags", "rule_ids", "exclude_rule_ids", "digest_seconds", "digest_max", "digest_bypass_severity", "rate_limit_per_minute", "max_retries", "timeout_seconds", "backoff_seconds", "backoff_max_seconds", "max_retry_after_seconds", "breaker_threshold", "breaker_cooldown_seconds", "send_resolved", "allow_private", "allow_http", "app_url", "description"];
+// Of those, the ones that decide which alerts arrive. The form says that they are there.
+const HIDDEN_ROUTING = [
+  ["exclude_tags", "never alerts tagged"],
+  ["rule_ids", "only the rules"],
+  ["exclude_rule_ids", "never the rules"],
+];
+
+export function keptRouting(existing) {
+  return HIDDEN_ROUTING.filter(([key]) => existing && Array.isArray(existing[key]) && existing[key].length).map(([key, label]) => label + " " + existing[key].join(", "));
+}
 
 const words = (name) => name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const lines = (text) => String(text || "").split(/[\n,]/).map((part) => part.trim()).filter(Boolean);
@@ -82,6 +98,8 @@ function editor(ctx, type, existing, done) {
   for (const field of type.fields || []) controls[field.name] = schemaField(field, config[field.name]);
   const fields = Object.assign({ name: nameField, min_severity: severity, include_tags: tags }, Object.fromEntries(Object.keys(controls).map((k) => [k, controls[k].el])));
   const out = h("div", { class: "settings-sink-out", role: "status" });
+  const more = keptRouting(existing);
+  const also = more.length ? notice("Also set for this destination through the API, and kept when you save: " + more.join("; ") + ".", { tone: "info" }) : null;
 
   function body() {
     const cfg = {};
@@ -89,8 +107,10 @@ function editor(ctx, type, existing, done) {
       const value = controls[name].read();
       if (value !== undefined) cfg[name] = value;
     }
-    const b = { name: nameField.getValue().trim(), type: type.type, config: cfg, enabled: enabled.getValue(), include_tags: lines(tags.getValue()) };
-    if (severity.getValue()) b.min_severity = severity.getValue();
+    // Every severity is said as null: a restriction that is left out is kept by the server.
+    const lowest = severity.getValue();
+    const b = { name: nameField.getValue().trim(), type: type.type, config: cfg, enabled: enabled.getValue(), include_tags: lines(tags.getValue()), min_severity: SEVERITIES.some((s) => s.value && s.value === lowest) ? lowest : null };
+    for (const key of KEPT) if (existing && existing[key] !== undefined && existing[key] !== null) b[key] = existing[key];
     return b;
   }
 
@@ -145,7 +165,7 @@ function editor(ctx, type, existing, done) {
   const panel = drawer({
     title: (existing ? "Edit " + existing.name : "New destination") + ": " + type.label,
     width: 560,
-    body: h("div", { class: "stack" }, h("p", { class: "muted" }, type.summary), nameField, Object.keys(controls).map((k) => controls[k].el), severity, tags, enabled, out),
+    body: h("div", { class: "stack" }, h("p", { class: "muted" }, type.summary), nameField, Object.keys(controls).map((k) => controls[k].el), severity, tags, also, enabled, out),
     footer: [button({ label: "Cancel", onClick: () => panel.close() }), preview, save],
   });
   return panel;
@@ -229,7 +249,8 @@ export function render(ctx) {
     list = loader({
       what: "Could not load alert destinations",
       noun: "alert destinations",
-      load: () => ctx.api.listSinks({ limit: 200 }),
+      rows: ["destination", "destinations"],
+      load: (from) => everyPage((query) => ctx.api.listSinks(query), { limit: 200, from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ title: "Alerts are not sent anywhere yet", body: "They still appear on the Alerts page. Add a destination to send them to chat, a pager, a ticket or your own webhook.", action: write ? { label: "Add a destination", onClick: () => toTypes() } : null, note: write ? null : "Adding one needs the permission sinks:write." });

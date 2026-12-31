@@ -303,6 +303,12 @@ input: {keep: 1}
 output: {keep: 1, script_error: a value written to d is larger than 1048576 bytes}
 ```
 
+A function does not make a text longer than `TRAILGREP_QUERY_MAX_VALUE_CHARS`
+(1,048,576 characters unless it is set) and gives null in its place. A search reads the
+null. A script stops, as above, at an assignment that is left without a value because
+of it. An expression that has an answer for the null, such as `coalesce(..., "none")`,
+is written as usual.
+
 What the limits do not cover:
 
 - The time budget is checked between statements. One function call is not interrupted.

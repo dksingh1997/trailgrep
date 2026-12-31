@@ -58,17 +58,13 @@ scripts: [pricing.js]
 <div class="wrap">
 <div class="band-head">
 <h2 id="examples-title">Examples</h2>
-<p>Ingest into one index at the Startup list price, the base fee included, beside the examples Scanner publishes.</p>
+<p>How much does a year of logs cost? These estimates use one index, a steady daily volume and the proposed Startup rate.</p>
 </div>
 {{ pricing_examples }}
-<ul class="check-list">
-<li>Scanner's figures are the examples on its public pricing page on {{ checked_date }}: {{ price competitor 250 }} to {{ price competitor 500 }} a year for 250 to 500 GB a day on its multi-tenant plan, and up to {{ price competitor 2000 }} a year for 2,000 GB a day on its single-tenant plan. Its price also leaves the index in the customer's bucket.</li>
-<li>One month at 250 GB a day is {{ price month_usage 250 }} for the GB plus the base fee of {{ price base }}, which is {{ price month 250 }}. The calculator above starts with that month and shows the working.</li>
-<li>Our prices are a proposal for a service that does not exist yet. Scanner's are the published prices of a running service.</li>
-</ul>
-<p class="muted">Source: <a href="https://scanner.dev/pricing" rel="noopener noreferrer">scanner.dev/pricing</a>, checked on {{ checked_date }}. See <a href="@/compare/">how the two compare</a>.</p>
+<p>One month at 250 GB a day is {{ price month_usage 250 }} for the GB plus the base fee of {{ price base }}, which is {{ price month 250 }}. The calculator above starts with that month. Change the daily volume to match a typical week, then try the busiest week you have on record.</p>
+<p class="muted">The hosted service is still a proposal. If you run Trailgrep yourself, budget for compute, storage and requests to your bucket.</p>
 <h3>At the volumes of a small team</h3>
-<p>Here the base fee is most of the bill.</p>
+<p>At 1 GB a day, the base fee accounts for most of the bill. At 10 GB a day, usage already costs more than the base fee.</p>
 {{ pricing_small }}
 </div>
 </section>

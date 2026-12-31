@@ -39,6 +39,8 @@ def _rule_line(row: Dict[str, Any]) -> Dict[str, Any]:
            "would_raise": row.get("would_raise") or 0}  # type: Dict[str, Any]
     if row.get("suppressed"):
         out["suppressed"] = row["suppressed"]
+    if row.get("suppressed_is_lower_bound"):
+        out["suppressed_is_lower_bound"] = True
     if row.get("would_raise"):
         out["first_at"], out["last_at"] = row.get("first_at"), row.get("last_at")
         out["groups"] = row.get("group_count") or 0
@@ -55,9 +57,11 @@ def _rule_line(row: Dict[str, Any]) -> Dict[str, Any]:
         out["error"] = clip(str(row["error"]), 240)
     if row.get("waiting"):
         out["waiting"] = clip(str(row["waiting"]), 240)
-    notes = [clip(str(note), 200) for note in (row.get("notes") or [])[:2]]
+    notes = [clip(str(note), 200) for note in (row.get("notes") or [])]
     if notes:
-        out["notes"] = notes
+        out["notes"] = notes[:2]
+    if len(notes) > 2:
+        out["notes_not_shown"] = len(notes) - 2
     return out
 
 

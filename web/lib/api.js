@@ -11,12 +11,17 @@
 //   signal     an AbortSignal of your own
 //   cancelKey  a name; starting another request with the same name aborts this one
 //   query      extra query-string values on a POST, PUT or PATCH
-//   raw        true to get the response text instead of parsed JSON (exports)
+//   raw        true to get the response text instead of parsed JSON; "response" to get
+//              {text, header(name)}: an export says in its headers whether the file
+//              holds every match
 //   headers    extra request headers (for example Content-Type: application/yaml)
 //
 // Failures reject with ApiError: {status, code, message, position, details}. A request
 // that was superseded or aborted rejects with ApiError where `cancelled` is true, so a
-// caller can write `if (err.cancelled) return;`.
+// caller can write `if (err.cancelled) return;`. Two codes are made here and not by the
+// server: `network` (no answer came) and `incomplete_response` (an answer began and its
+// body broke off, which is how the server ends a download it cannot finish: no part of
+// such a body is handed on).
 //
 // The server writes an error as {"error": {"code", "message", ...more}}: whatever else
 // it has to say (`field`, `needs`, `retry_after`, `index`, ...) sits flat beside the
@@ -162,6 +167,17 @@ export function createApi(config) {
       textBody = response.status === 204 ? "" : await response.text();
     } catch (err) {
       if (controller.signal.aborted) throw cancelled();
+      if (response) {
+        // The server answered and the body ended part way. That is not a server that
+        // cannot be reached, and half a body must never pass for the whole of it.
+        throw new ApiError({
+          status: response.status,
+          code: "incomplete_response",
+          message: "The response ended before it was whole, so none of it is kept. Try again.",
+          method,
+          path,
+        });
+      }
       throw new ApiError({
         code: "network",
         message: "Could not reach the server. Check that it is running and that you are online.",
@@ -185,6 +201,10 @@ export function createApi(config) {
       const error = errorFromResponse(response.status, parsed, method, path);
       if (response.status === 401 && cfg.onUnauthenticated && !options.quiet401) cfg.onUnauthenticated(error);
       throw error;
+    }
+    if (options.raw === "response") {
+      const found = response.headers && response.headers.get ? response.headers : null;
+      return { text: textBody, header: (name) => (found ? found.get(name) : null) };
     }
     if (options.raw) return textBody;
     return parsed;

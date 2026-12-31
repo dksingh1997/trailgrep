@@ -647,3 +647,334 @@ def test_concurrent_first_searches_start_one_fan(tmp_path, monkeypatch):
         assert all(fan is made[0] for fan in answers)
     finally:
         engine.close()
+
+
+def test_deadline_retires_a_frozen_pool_and_new_work_can_run():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2, False)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [42]) == [42]
+        with searchguard.budget(0.1):
+            with pytest.raises(searchguard.SearchTimeout):
+                fan._map(pool, _sleeps, [30.0, 30.0])
+        import time
+        until = time.monotonic() + 5
+        while fan._pool is pool and time.monotonic() < until:
+            time.sleep(0.05)
+        assert fan.replaced == 1 and fan._pool is None
+        again, _ = fan._begin()
+        assert fan._map(again, _part, [43]) == [43]
+    finally:
+        fan.close()
+
+
+def test_retired_pool_error_cannot_disable_its_replacement(monkeypatch):
+    """A concurrent cancellation can retire this pool just before submission."""
+    fan = fanout.Fan(2)
+    ended = []
+    monkeypatch.setattr(fanout, "_end", ended.append)
+    replacement = object()
+
+    class Retired:
+        def map_async(self, *args):
+            # Model a cancellation and another caller's _begin between the
+            # ownership check and multiprocessing's call to _check_running.
+            with fan._lock:
+                fan._pool = replacement
+            raise ValueError("Pool not running")
+
+    pool = fan._pool = Retired()
+    assert fan._map(pool, _part, [1]) is None
+    assert fan._pool is replacement and fan.workers == 2
+    assert ended == []
+
+
+def test_client_disconnect_during_worker_processing_retires_abandoned_work():
+    import threading
+
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    cancelled = threading.Event()
+    timer = threading.Timer(0.05, cancelled.set)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [12]) == [12]
+        with searchguard.budget(5, cancelled.is_set):
+            timer.start()
+            with pytest.raises(searchguard.SearchCancelled):
+                fan._map(pool, _sleeps, [30.0, 30.0])
+        import time
+        until = time.monotonic() + 5
+        while fan._pool is pool and time.monotonic() < until:
+            time.sleep(0.05)
+        assert fan.replaced == 1 and fan._pool is None
+        again, _ = fan._begin()
+        assert fan._map(again, _part, [13]) == [13]
+    finally:
+        timer.cancel()
+        fan.close()
+
+
+def _busy_scan(pipe):
+    import time
+
+    pipe.send("started")
+    time.sleep(30)
+    pipe.send("orphan continued")
+
+
+def _reader_with_busy_child(pipe):
+    # Exercise the very same spawn factory that starts pooled scan workers.
+    context = multiprocessing.get_context("spawn")
+    worker = fanout._ScanPool.Process(context, target=_busy_scan, args=(pipe,))
+    worker.start()
+    pipe.close()
+    worker.join()
+
+
+def test_killing_a_reader_stops_a_busy_scan_without_waiting_for_its_result():
+    context = multiprocessing.get_context("spawn")
+    read, write = context.Pipe(duplex=False)
+    reader = context.Process(target=_reader_with_busy_child, args=(write,))
+    try:
+        reader.start()
+        write.close()
+        assert read.poll(15) and read.recv() == "started"
+        reader.kill()
+        reader.join(5)
+        assert not reader.is_alive()
+        # Only the worker holds the write end. It must exit long before the
+        # 30-second scan would have returned a result to its dead parent.
+        assert read.poll(5)
+        with pytest.raises(EOFError):
+            read.recv()
+    finally:
+        read.close()
+        write.close()
+        if reader.is_alive():
+            reader.kill()
+            reader.join(5)
+
+
+def test_live_reader_still_receives_broken_pipe_errors(monkeypatch):
+    from types import SimpleNamespace
+
+    # Do not start an orphan watcher in this test process.
+    monkeypatch.setattr(fanout.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: SimpleNamespace(
+        join=lambda timeout: None, is_alive=lambda: True))
+
+    def broken():
+        raise BrokenPipeError("still attached")
+
+    with pytest.raises(BrokenPipeError, match="still attached"):
+        fanout._while_reader_lives(broken)
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_abandoned_batches_do_not_retire_healthy_concurrent_search(disconnect):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(4)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [3]) == [3]
+        with ThreadPoolExecutor(1) as runner:
+            healthy = runner.submit(fan._map, pool, _sleeps, [0.6, 0.6])
+            until = time.monotonic() + 2
+            while not fan._running and time.monotonic() < until:
+                time.sleep(0.005)
+            cancel = threading.Event()
+            timer = threading.Timer(0.12, cancel.set)
+            if disconnect:
+                timer.start()
+            error = searchguard.SearchCancelled if disconnect else searchguard.SearchTimeout
+            with pytest.raises(error), searchguard.budget(4 if disconnect else 0.12, cancel.is_set):
+                fan._map(pool, _sleeps, [0.4] * 100)
+            assert healthy.result(timeout=3) == [0.6, 0.6]
+            # Abandoned batches would keep four workers busy for ten seconds.
+            assert runner.submit(fan._map, pool, _part, [7]).result(timeout=3) == [7]
+            assert fan._pool is pool and fan.replaced == 0
+    finally:
+        fan.close()
+
+
+def test_live_worker_deadline_cannot_turn_a_chunk_into_an_empty_result(monkeypatch):
+    from trailgrep import searchguard
+
+    monkeypatch.setattr(fanout, "_TICKETS", [4])
+    monkeypatch.setattr(fanout, "_worker_time", lambda: 12.0)
+    with pytest.raises(searchguard.SearchTimeout) as fault:
+        fanout._guarded((0, 4, 11.0, _part, 42))
+    assert fault.value.status == 504
+    # A late batch from an already abandoned generation does no work.
+    assert fanout._guarded((0, 3, 20.0, _part, 42)) == []
+
+
+def test_one_permanently_stuck_worker_is_recovered_when_the_pool_is_idle(monkeypatch):
+    from types import SimpleNamespace
+
+    fan = fanout.Fan(4)
+    pool = fan._pool = object()
+    ended = []
+    monkeypatch.setattr(fanout, "_end", ended.append)
+    ticks = iter(range(5))
+    monkeypatch.setattr(fanout, "time", SimpleNamespace(
+        monotonic=lambda: 42.0, sleep=lambda _: next(ticks)))
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: False), 1, 5.0, 42)]
+    fan._drain(pool)
+    assert fan.replaced == 1 and fan._pool is None and ended == [pool]
+    assert pool not in fan._draining
+
+
+def test_every_worker_stranded_is_replaced_even_with_a_waiting_peer():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _sleeps, [.1, .1]) == [.1, .1]
+        with pytest.raises(searchguard.SearchTimeout), searchguard.budget(.5):
+            fan._map(pool, _sleeps, [20.0, 20.0])
+        with searchguard.budget(8):
+            assert fan._map(pool, _part, [1, 2, 3]) == [1, 2, 3]
+        assert fan.replaced == 1 and fan._pool is not pool
+    finally:
+        fan.close()
+
+
+def test_one_healthy_worker_prevents_retirement_even_if_many_batches_expire():
+    from trailgrep import searchguard
+    from types import SimpleNamespace
+
+    import time
+
+    fan = fanout.Fan(2)
+    pool = fan._pool = type("Pool", (), {"active_generations": [3, 4]})()
+    fan._running[pool] = 1
+    intervals = iter((False, True))
+    # Abandoned 37 seconds ago by the clock the monitor reads: overdue however long
+    # this machine has been up.
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: next(intervals)), 55,
+                            time.monotonic() - 37.0, 3)]
+    fan._drain(pool)
+    assert fan._pool is pool and not fan.replaced
+    pool.tickets = [1, 2]
+    with pytest.raises(fanout.EngineError) as error, searchguard.budget(5):
+        fan._map(pool, _part, [7])
+    assert error.value.status == 429
+
+
+def _scan_budget(_):
+    from trailgrep import searchguard
+    return [searchguard.remaining()]
+
+
+def test_spawned_scan_worker_sees_the_remaining_budget():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [3]) == [3]
+        with searchguard.budget(10):
+            before = searchguard.remaining()
+            left, = fan._map(pool, _scan_budget, [None])
+            assert 0 < left <= before + .01
+    finally:
+        fan.close()
+
+
+def test_reused_ticket_cancels_a_batch_already_in_progress(monkeypatch):
+    from trailgrep import searchguard
+
+    tickets = [11]
+    monkeypatch.setattr(fanout, "_TICKETS", tickets)
+
+    def work(_):
+        searchguard.check()
+        tickets[0] = 12
+        searchguard.check()
+
+    with pytest.raises(searchguard.SearchCancelled):
+        fanout._guarded((0, 11, fanout._worker_time() + 10, work, None))
+
+
+def _one_look_of_the_drain_monitor(monkeypatch, workers, pool, running, count, age, generation):
+    """One look of the drain monitor at a batch that was abandoned `age` seconds ago,
+    on a clock that stands still; a second look finds the batch finished. Returns the
+    fan and what was ended."""
+    from types import SimpleNamespace
+
+    fan = fanout.Fan(workers)
+    fan._pool = pool
+    if running:
+        fan._running[pool] = 1
+    ended = []
+    monkeypatch.setattr(fanout, "_end", ended.append)
+    monkeypatch.setattr(fanout, "time", SimpleNamespace(monotonic=lambda: 42.0,
+                                                        sleep=lambda _: None))
+    states = iter((False, True))
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: next(states)), count, 42.0 - age,
+                            generation)]
+    fan._drain(pool)
+    return fan, ended
+
+
+def test_a_running_pool_gets_a_second_before_abandoned_work_counts(monkeypatch):
+    pool = type("Pool", (), {"active_generations": [3, 3]})()
+    fan, ended = _one_look_of_the_drain_monitor(monkeypatch, 2, pool, True, 2, 0.5, 3)
+    assert fan._pool is pool and not fan.replaced and not ended
+    assert not getattr(pool, "stranded", False)
+
+
+def test_one_healthy_worker_prevents_retirement_whatever_the_clock_says(monkeypatch):
+    pool = type("Pool", (), {"active_generations": [3, 4]})()
+    fan, ended = _one_look_of_the_drain_monitor(monkeypatch, 2, pool, True, 55, 37.0, 3)
+    assert fan._pool is pool and not fan.replaced and not ended
+    assert not getattr(pool, "stranded", False)
+
+
+def test_a_pool_without_an_activity_table_is_not_retired_under_a_peer(monkeypatch):
+    pool = type("Pool", (), {})()
+    fan, ended = _one_look_of_the_drain_monitor(monkeypatch, 2, pool, True, 55, 37.0, 3)
+    assert fan._pool is pool and not fan.replaced and not ended
+    assert not getattr(pool, "stranded", False)
+
+
+def test_an_idle_pool_gets_a_second_before_abandoned_batches_retire_it(monkeypatch):
+    pool = type("Pool", (), {})()
+    fan, ended = _one_look_of_the_drain_monitor(monkeypatch, 4, pool, False, 100, 0.5, 42)
+    assert fan._pool is pool and not fan.replaced and not ended
+
+
+def _pid_after(seconds):
+    import os
+    import time
+
+    time.sleep(seconds)
+    return [os.getpid()]
+
+
+def test_a_finished_abandoned_batch_does_not_count_against_its_worker():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _sleeps, [.1, .1]) == [.1, .1]
+        members = fanout._workers_of(pool)
+        with pytest.raises(searchguard.SearchTimeout), searchguard.budget(.5):
+            fan._map(pool, _sleeps, [20.0, .01, .01])
+        # One worker is stuck. The other served the abandoned search and is free: a
+        # peer without a deadline must finish on it, in the same pool.
+        served = fan._map(pool, _pid_after, [.4] * 5)
+        assert served and set(served) <= members
+    finally:
+        fan.close()

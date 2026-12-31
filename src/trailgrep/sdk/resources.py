@@ -56,8 +56,12 @@ class Group(object):
     def _get(self, path: str, **query: Any) -> Any:
         return self._client.get(path, _clean(query) or None)
 
-    def _iter(self, path: str, limit: Optional[int], filters: Mapping[str, Any]) -> Iterator[Any]:
-        return self._client.paginate(path, _clean(filters), limit)
+    def _iter(self, path: str, limit: Optional[int], filters: Mapping[str, Any],
+              allow_partial: bool = False) -> Iterator[Any]:
+        """The items of every page of a list. A list that is not whole raises, as
+        `Client.paginate` describes, unless `allow_partial` is true."""
+        return self._client.paginate(path, _clean(filters), limit,
+                                     allow_partial=allow_partial)
 
 
 # ------------------------------------------------------------------------------- query
@@ -78,17 +82,36 @@ class Query(Group):
     """
 
     def __call__(self, text: str, start: Any = None, end: Any = None, limit: int = 100,
-                 max_scan: Optional[int] = None, index: Any = None) -> Any:
+                 max_scan: Optional[int] = None, index: Any = None,
+                 allow_partial: bool = False) -> Any:
         """Run a query and wait. Returns `Rows`: a list of dicts with `columns` and
         `meta`. `rows.more` is true when the result is cut at `limit` or by the server's
-        own cap, and `rows.indexes` lists the indexes that were searched."""
-        from .client import Rows
-        return Rows.from_result(self.run(text, start, end, limit, max_scan, index))
+        own cap, and `rows.indexes` lists the indexes that were searched.
+
+        `limit` is the most events to return. It does not shorten what a `stats`, a
+        `sort` or any other stage is computed over: those run over every event that
+        matches, and a table is returned whole (up to the server's own cap).
+
+        A result that was made from part of the events that match is not returned as
+        if it were the answer. When the search stopped early (a scan limit, a read the
+        engine cut short), a count is short, a group can be missing and a sorted list
+        need not hold the rows that belong at its top: `ApiError` with the code
+        `incomplete_result` is raised, and its message carries what the server said.
+        `allow_partial=True` returns such a result as it is, with `rows.partial` true
+        and the reason in `rows.notes`."""
+        from .client import Rows, incomplete
+        found = Rows.from_result(self.run(text, start, end, limit, max_scan, index))
+        if found.partial and not allow_partial:
+            raise incomplete("The result of the query", len(found), found.notes)
+        return found
 
     def run(self, text: str, start: Any = None, end: Any = None, limit: int = 100,
             max_scan: Optional[int] = None, index: Any = None) -> Dict[str, Any]:
         """Run a query and return the result object as the API sends it: `columns`,
-        `rows`, `events` and `meta` (with `more`, `indexes` and `notes`)."""
+        `rows`, `events` and `meta` (with `more`, `partial`, `indexes` and `notes`).
+        Nothing is checked here: when `meta.partial` is true the rows were made from
+        part of the events that match, and it is for the caller to see that.
+        `client.query(...)` runs the same request and raises for such a result."""
         return self._client.post("/v1/query", _clean({
             "query": text, "start": start, "end": end, "limit": limit, "max_scan": max_scan,
             "index": _indexes(index)}))
@@ -111,29 +134,55 @@ class Query(Group):
 
     def histogram(self, text: str, start: Any = None, end: Any = None,
                   buckets: Optional[int] = None, span_seconds: Optional[int] = None,
-                  max_scan: Optional[int] = None, index: Any = None) -> Dict[str, Any]:
+                  max_scan: Optional[int] = None, index: Any = None,
+                  allow_partial: bool = False) -> Dict[str, Any]:
         """Event counts over time for the query's filter. Without `start` the range is
         the last 24 hours; with `start="all"` the chart begins at the first matching
-        event. `more` in the answer is true when the counts are short."""
-        return self._client.post("/v1/query/histogram", _clean({
+        event.
+
+        Counts that are short are not returned as if they were the counts. When the
+        search stopped before it had read every matching event (`more` in the answer),
+        `ApiError` with the code `incomplete_result` is raised, and its message carries
+        what the server said. `allow_partial=True` returns the answer as it is: the
+        counts are then a floor, `more` is true and `exact` is false."""
+        from .client import incomplete
+        found = self._client.post("/v1/query/histogram", _clean({
             "query": text, "start": start, "end": end, "buckets": buckets,
             "span_seconds": span_seconds, "max_scan": max_scan, "index": _indexes(index)}))
+        if isinstance(found, dict) and found.get("more") and not allow_partial:
+            meta = found.get("meta") if isinstance(found.get("meta"), dict) else {}
+            said = meta.get("notes") or []
+            raise incomplete("The histogram", len(found.get("buckets") or []),
+                             [said] if isinstance(said, str) else [str(note) for note in said])
+        return found
 
     def export(self, text: str, start: Any = None, end: Any = None, format: str = "csv",
                fields: Optional[Sequence[str]] = None, limit: Optional[int] = None,
                max_scan: Optional[int] = None, index: Any = None,
-               raw_cells: Optional[bool] = None) -> bytes:
+               raw_cells: Optional[bool] = None, allow_partial: bool = False) -> bytes:
         """The result as a file: `csv` or `jsonl`. Returns the file's bytes as an
         `Export`, which also says what the server said about the file: `.more` (True
         when the file is cut, None when the server could not tell), `.note` (what to do
         about it) and `.row_cap` (the most rows any export holds). `raw_cells=True`
-        writes CSV cells as they are, without the guard against spreadsheet formulas."""
-        from .client import Export
+        writes CSV cells as they are, without the guard against spreadsheet formulas.
+
+        A file whose rows were made from part of the events that match is not returned
+        as if it were the result: a table in it is built from the events the search
+        read before it stopped, so its numbers are short. `ApiError` with the code
+        `incomplete_result` is raised, and its message carries the server's note.
+        `allow_partial=True` returns the bytes as they are, with `.partial` true. A
+        file that holds the first rows of the whole answer (`.more` alone) is returned
+        as before."""
+        from .client import Export, incomplete
         _, answered, data = self._client.exchange("POST", "/v1/query/export", None, _clean({
             "query": text, "start": start, "end": end, "format": format,
             "fields": list(fields) if fields else None, "limit": limit,
             "max_scan": max_scan, "index": _indexes(index), "raw_cells": raw_cells}))
-        return Export.from_response(data, answered)
+        found = Export.from_response(data, answered)
+        if found.partial and not allow_partial:
+            raise incomplete("The exported file", None, [found.note] if found.note else [],
+                             {"bytes": len(found)})
+        return found
 
     def context(self, event_id: str, index: Optional[str] = None, before: Optional[str] = None,
                 after: Optional[str] = None, fields: Optional[Sequence[str]] = None,
@@ -168,26 +217,56 @@ class Query(Group):
             "index": _indexes(index)}))
 
     def follow(self, text: str, index: Any = None, start: Any = None, last: int = 0,
-               limit: Optional[int] = None, polls: Optional[int] = None
-               ) -> Iterator[Dict[str, Any]]:
+               limit: Optional[int] = None, polls: Optional[int] = None,
+               allow_partial: bool = False) -> Iterator[Dict[str, Any]]:
         """The events that match a filter as they arrive: a generator over `tail` that
         waits as long as each answer asks (`poll_after_ms`) and does not end by itself.
         Leave the loop to stop it.
 
-        last: how many of the newest events that are already there to yield first.
+        last: how many of the newest events that are already there to yield first. They
+            are a look back and not part of the stream: when more arrived in the last
+            seconds than one call reads, they are a sample of the newest, which the
+            notes of `tail` say.
         limit: the most events one call returns.
         polls: end after this many calls, for a script that watches for a while.
+
+        A tail with a hole in it does not pass for the stream. When an answer says that
+        events were left out (`skipped`, `meta.partial`) or that the tail fell too far
+        behind and began again at the newest events (`reset`), `ApiError` with the code
+        `incomplete_result` is raised before the events of that answer are yielded: the
+        hole lies before them. A search finds what was left out. `allow_partial=True`
+        goes on through such answers, as a tail on a screen does.
         """
+        from .client import not_whole, said, stopped_early
         answer = self.tail(text, limit=max(1, int(last)), start=start, index=index)
         calls = 1
+        given = 0
         for event in (answer.get("items") or []) if last > 0 else []:
+            given += 1
             yield event
         while polls is None or calls < polls:
             self._client._sleep(float(answer.get("poll_after_ms") or 2000) / 1000.0)
             answer = self.tail(text, after=answer.get("next"), limit=limit, start=start,
                                index=index)
             calls += 1
+            skipped = answer.get("skipped")
+            if not isinstance(skipped, int) or isinstance(skipped, bool):
+                skipped = 0
+            reset = bool(answer.get("reset"))
+            partial = stopped_early(answer.get("meta"))
+            if not allow_partial and (reset or skipped > 0 or partial):
+                if reset:
+                    why = ("fell too far behind and began again at the newest events, so "
+                           "the events in between were not shown.")
+                elif skipped:
+                    why = "left out %d event%s that matched." % (skipped,
+                                                                "" if skipped == 1 else "s")
+                else:
+                    why = "left out events that matched."
+                raise not_whole("The live tail", why, given, said(answer),
+                                {"skipped": skipped, "reset": reset, "partial": partial})
             for event in answer.get("items") or []:
+                given += 1
                 yield event
 
     def create_job(self, text: str, start: Any = None, end: Any = None,
@@ -826,11 +905,17 @@ class Alerts(Group):
         defaults."""
         return self._get("/v1/alerts/sla")
 
-    def set_sla(self, value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    def set_sla(self, value: Optional[Mapping[str, Any]],
+                version: Optional[int] = None) -> Dict[str, Any]:
         """Set the response targets, for example `{"critical": {"acknowledge": "10m",
         "resolve": "4h"}}`. A severity that is not named keeps its default; None for a
-        severity or a target means no target."""
-        return self._client.put("/v1/alerts/sla", {"value": value})
+        severity or a target means no target. `version` is the version `sla` gave: the
+        targets are stored only while they are still at that version, and a change
+        someone else made since is answered with 409 `version_conflict`."""
+        body = {"value": value}  # type: Dict[str, Any]
+        if version is not None:
+            body["version"] = version
+        return self._client.put("/v1/alerts/sla", body)
 
 
 class Sinks(_Crud):
@@ -992,12 +1077,21 @@ class Entities(Group):
 
     def iter(self, kind: Optional[str] = None, q: Optional[str] = None, start: Any = None,
              end: Any = None, sort: Optional[str] = None, limit: Optional[int] = None,
-             min_risk: Optional[int] = None) -> Iterator[Dict[str, Any]]:
+             min_risk: Optional[int] = None, allow_partial: bool = False
+             ) -> Iterator[Dict[str, Any]]:
         """Every entity of the list, in order, asking for the next page as needed.
-        `limit` stops after that many entities. The arguments are those of `search`."""
+        `limit` stops after that many entities. The arguments are those of `search`.
+
+        A list the server marks `partial` is not every entity: a field held more values
+        than the list reads, a field could not be listed, or the figures were made from
+        a sample or from the newest alerts only. `ApiError` with the code
+        `incomplete_result` is raised then, before an entity of that page is yielded,
+        and its message carries the server's notes. `allow_partial=True` yields the
+        entities as they are; `search` returns one page with `partial`, `capped` and
+        `notes` for code that wants to read them."""
         return self._iter("/v1/entities", limit, {"kind": kind, "q": q, "start": start,
                                                   "end": end, "sort": sort,
-                                                  "min_risk": min_risk})
+                                                  "min_risk": min_risk}, allow_partial)
 
     def resolve(self, q: str) -> Dict[str, Any]:
         """What kind of entity a piece of text is."""
@@ -1009,14 +1103,24 @@ class Entities(Group):
 
     def timeline(self, kind: str, value: str, start: Any = None, end: Any = None,
                  limit: Optional[int] = None, cursor: Optional[str] = None) -> Dict[str, Any]:
-        """The entity's events, newest first, one page."""
+        """The entity's events, newest first, one page. `partial` is true, with a
+        `note`, when the read stopped at the scan limit: events may then be missing
+        from this page and the ones after it."""
         return self._get("/v1/entities/%s/%s/timeline" % (quote(kind), quote(value)),
                          start=start, end=end, limit=limit, cursor=cursor)
 
     def iter_timeline(self, kind: str, value: str, start: Any = None, end: Any = None,
-                      limit: Optional[int] = None) -> Iterator[Dict[str, Any]]:
+                      limit: Optional[int] = None, allow_partial: bool = False
+                      ) -> Iterator[Dict[str, Any]]:
+        """Every event of the entity's timeline, newest first, asking for the next page
+        as needed. `limit` stops after that many events.
+
+        A read that stopped at the scan limit is not the timeline: `ApiError` with the
+        code `incomplete_result` is raised, before an event of that page is yielded,
+        and its message carries the server's note. Narrow the time range, or pass
+        `allow_partial=True` to take the events that were read."""
         return self._iter("/v1/entities/%s/%s/timeline" % (quote(kind), quote(value)), limit,
-                          {"start": start, "end": end})
+                          {"start": start, "end": end}, allow_partial)
 
     def update(self, kind: str, value: str, **changes: Any) -> Dict[str, Any]:
         """Set `tags` and the `watched` flag."""
@@ -1318,13 +1422,16 @@ class Playbooks(Group):
                                 _clean({"enabled": enabled, "reason": reason}))
 
     def update_settings(self, enabled: Optional[bool] = None, reason: Optional[str] = None,
-                        approval_expiry_hours: Optional[int] = None) -> Dict[str, Any]:
+                        approval_expiry_hours: Optional[int] = None,
+                        version: Optional[int] = None) -> Dict[str, Any]:
         """Change the playbook settings: the off switch (`enabled`, with an optional
         `reason`) and `approval_expiry_hours`, how long a run may wait for approval (1
-        to 720). A setting that is left out keeps its value."""
+        to 720). A setting that is left out keeps its value. `version` is the version
+        `settings` gave: the change is made only while the settings are still at that
+        version, and otherwise answered with 409 `version_conflict`."""
         return self._client.put("/v1/playbooks/settings", _clean({
             "enabled": enabled, "reason": reason,
-            "approval_expiry_hours": approval_expiry_hours}))
+            "approval_expiry_hours": approval_expiry_hours, "version": version}))
 
     def get(self, playbook_id: str) -> Dict[str, Any]:
         """One playbook. Its secrets are shown as markers."""
@@ -1746,8 +1853,14 @@ class Settings(Group):
     def get(self, name: str) -> Dict[str, Any]:
         return self._get("/v1/settings/%s" % quote(name))
 
-    def put(self, name: str, value: Any) -> Dict[str, Any]:
-        return self._client.put("/v1/settings/%s" % quote(name), {"value": value})
+    def put(self, name: str, value: Any, version: Optional[int] = None) -> Dict[str, Any]:
+        """Store the value of a setting. `version` is the version `get` gave: the
+        value is stored only while the setting is still at it, and a change someone
+        else made since is answered with 409 `version_conflict`."""
+        body = {"value": value}  # type: Dict[str, Any]
+        if version is not None:
+            body["version"] = version
+        return self._client.put("/v1/settings/%s" % quote(name), body)
 
     def delete(self, name: str) -> Dict[str, Any]:
         return self._client.delete("/v1/settings/%s" % quote(name))
@@ -1787,39 +1900,65 @@ class Audit(Group):
 
     def list(self, start: Any = None, end: Any = None, actor: Optional[str] = None,
              action: Optional[str] = None, outcome: Optional[str] = None,
-             limit: Optional[int] = None) -> Dict[str, Any]:
-        """Audit events, newest first. `action` may be a pattern such as `rule.*`;
-        `outcome` is `success`, `failure` or `denied`."""
+             limit: Optional[int] = None, cursor: Optional[str] = None) -> Dict[str, Any]:
+        """One page of audit events, newest first. `action` may be a pattern such as
+        `rule.*`; `outcome` is `success`, `failure` or `denied`. When `truncated` is
+        true, older events match, or may: `next` is the `cursor` of the page after this
+        one, to send with the same filters.
+
+        A page is not the trail. It can hold no event and still have a `next`, when the
+        server looked at as many waiting events as one read takes and found none that
+        match: `items` being empty says that the trail has no such event only when
+        `truncated` is false. `iter` reads on for you."""
         return self._get("/v1/audit", start=start, end=end, actor=actor, action=action,
-                         outcome=outcome, limit=limit)
+                         outcome=outcome, limit=limit, cursor=cursor)
 
     def iter(self, start: Any = None, end: Any = None, actor: Optional[str] = None,
              action: Optional[str] = None, outcome: Optional[str] = None,
-             limit: Optional[int] = None, page_size: int = 500) -> Iterator[Dict[str, Any]]:
-        """Every matching event, newest first. The log is paged by time: each request
-        asks for the events older than the oldest one seen."""
+             limit: Optional[int] = None, page_size: int = 500,
+             allow_partial: bool = False) -> Iterator[Dict[str, Any]]:
+        """Every matching event, newest first, each one once. A page is asked for with
+        the cursor the server gave with the page before it, so the log is read through
+        however many events share a second or a time. The cursor is followed for as
+        long as the server gives one, also from a page that holds no event: the server
+        looks at a limited number of waiting events in one read, and goes on from there
+        with the next.
+
+        Raises `ApiError` with the code `incomplete_result` when the server says that
+        older events match (`truncated`) and gives no cursor to read them with, or
+        gives one it gave before: the events yielded so far are not the whole log, and
+        ending quietly would say they were. `allow_partial=True` ends the read there
+        without an error. `limit` stops after that many events and raises nothing."""
+        from .client import _items, not_whole, said
         given = 0
-        seen = set()  # type: set
+        cursor = None  # type: Optional[str]
+        used = set()  # type: set
         while True:
-            page = self.list(start, end, actor, action, outcome, page_size)
-            items = page.get("items") or []
-            fresh = 0
-            oldest = None
-            for item in items:
-                key = item.get("id") or (item.get("at"), item.get("action"),
-                                         str(item.get("actor")), str(item.get("target")))
-                oldest = item.get("at") or item.get("_time") or oldest
-                if key in seen:
-                    continue
-                seen.add(key)
-                fresh += 1
+            page = self.list(start, end, actor, action, outcome, page_size, cursor)
+            for item in page.get("items") or []:
                 if limit is not None and given >= limit:
                     return
                 given += 1
                 yield item
-            if not page.get("truncated") or not fresh or oldest is None or oldest == end:
+            if limit is not None and given >= limit:
                 return
-            end = oldest
+            cursor = page.get("next")
+            if cursor and cursor not in used:
+                used.add(cursor)
+                continue
+            if not cursor and not page.get("truncated"):
+                return                               # the end of the trail
+            if allow_partial:
+                return
+            if cursor:
+                raise not_whole(
+                    "The audit log", "cannot be read to its end: after %s the server gave "
+                    "the cursor of an earlier page again." % _items(given, "event"),
+                    given, said(page), {"cursor": cursor})
+            raise not_whole(
+                "The audit log", "holds older events that match, and the server gave no "
+                "way to read on to them after %s." % _items(given, "event"),
+                given, said(page), {"truncated": True})
 
 
 class Usage(Group):
@@ -1866,8 +2005,8 @@ class Usage(Group):
     def set_budget(self, monthly_gb: Optional[float] = None,
                    warn_at: Optional[Iterable[float]] = None,
                    on_exceed: Optional[str] = None, budget_sink_id: Optional[str] = None,
-                   connection_caps: Optional[Iterable[Mapping[str, Any]]] = None
-                   ) -> Dict[str, Any]:
+                   connection_caps: Optional[Iterable[Mapping[str, Any]]] = None,
+                   version: Optional[int] = None) -> Dict[str, Any]:
         """Set the ingest budget. The whole budget is replaced, so give every part you
         want to keep.
 
@@ -1877,7 +2016,11 @@ class Usage(Group):
             budget is reached.
         budget_sink_id: the alert destination that is told.
         connection_caps: `[{"connection_id": ..., "daily_gb": ...}]`; each pauses one
-            connection for the rest of the UTC day."""
+            connection for the rest of the UTC day.
+        version: the `version` that `budget` gave. The budget is replaced only while it
+            is still at that version; a save someone else made since you read it is
+            answered with 409 `version_conflict` and nothing is stored. Give it whenever
+            you send back parts of a budget you read."""
         body = {"monthly_gb": monthly_gb}  # type: Dict[str, Any]
         if warn_at is not None:
             body["warn_at"] = list(warn_at)
@@ -1887,6 +2030,8 @@ class Usage(Group):
             body["budget_sink_id"] = budget_sink_id
         if connection_caps is not None:
             body["connection_caps"] = [dict(item) for item in connection_caps]
+        if version is not None:
+            body["version"] = version
         return self._client.put("/v1/usage/budget", body)
 
 

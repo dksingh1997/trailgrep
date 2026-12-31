@@ -19,6 +19,7 @@ Label values are bounded by the caller: routes are labelled by their pattern
 
 import math
 import threading
+from ..measurements import BUCKETS
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = ["Metrics", "Sample", "CONTENT_TYPE", "DURATION_BUCKETS", "METRICS",
@@ -28,7 +29,7 @@ __all__ = ["Metrics", "Sample", "CONTENT_TYPE", "DURATION_BUCKETS", "METRICS",
 PATH = "/metrics"
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+DURATION_BUCKETS = BUCKETS
 #: The most label sets one metric keeps. Past it new sets are counted under
 #: `{overflow="true"}` so a bug in a caller cannot grow memory without bound.
 MAX_SERIES = 5000
@@ -74,7 +75,7 @@ class Sample(object):
     __slots__ = ("name", "kind", "help", "values")
 
     def __init__(self, name: str, kind: str, help: str,
-                 values: Sequence[Tuple[Mapping[str, Any], float]]):
+                 values: Sequence[Tuple[Mapping[str, Any], Any]]):
         self.name = name
         self.kind = kind
         self.help = help
@@ -111,12 +112,14 @@ def _shown(labels: Iterable[Tuple[str, str]]) -> str:
 class Metrics(object):
     """Counters, histograms and collectors behind one lock."""
 
-    def __init__(self, buckets: Sequence[float] = DURATION_BUCKETS):
+    def __init__(self, buckets: Sequence[float] = DURATION_BUCKETS, *, standard: bool = True):
         self.buckets = tuple(sorted(float(bound) for bound in buckets))
         self._lock = threading.Lock()
         self._counters = {}  # type: Dict[str, Dict[Labels, float]]
         self._histograms = {}  # type: Dict[str, Dict[Labels, List[float]]]
-        self._declared = dict(METRICS)
+        self._declared = dict(METRICS) if standard else {
+            "trailgrep_metrics_collector_errors_total": METRICS["trailgrep_metrics_collector_errors_total"]
+        }
         self._collectors = []  # type: List[Tuple[str, Callable[[], Iterable[Sample]]]]
 
     # -- writing ---------------------------------------------------------------------
@@ -240,6 +243,12 @@ class Metrics(object):
             seen.add(sample.name)
             lines.append("# HELP %s %s" % (sample.name, _help(sample.help)))
             lines.append("# TYPE %s %s" % (sample.name, sample.kind))
+            if sample.kind == "histogram":
+                # Observations made by worker processes are already counted by bucket.
+                self._render_histogram(lines, sample.name, {
+                    _key(labels): cells for labels, cells in sample.values
+                })
+                continue
             for labels, value in sample.values:
                 if value is None:
                     continue

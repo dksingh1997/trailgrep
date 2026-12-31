@@ -3,6 +3,7 @@
  "reason": null,
  "changed_by": "admin@example.com",
  "changed_at": "2026-12-24T12:01:07.000000Z",
+ "version": 2,
  "approval_expiry_hours": 168,
  "waiting_for_approval": 1
 }

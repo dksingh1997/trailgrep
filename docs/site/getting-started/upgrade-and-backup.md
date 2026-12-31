@@ -54,7 +54,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 5, Trailgrep 0.1.0.
+Store schema version 7, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 

@@ -98,7 +98,7 @@ export function render(context) {
     { key: "severity", label: "Severity", width: 100, render: (row) => severityPill(row.severity) },
     { key: "owner", label: "Owner", width: 120, render: (row) => (row.owner ? h("span", { class: "truncate" }, row.owner) : h("span", { class: "dim" }, "Nobody")) },
     { key: "alert_count", label: "Alerts", width: 64, align: "right" },
-    { key: "tasks", label: "Tasks", width: 80, align: "right", render: (row) => (row.task_count ? row.tasks_done + " of " + row.task_count + " done" : h("span", { class: "dim" }, "None")) },
+    { key: "tasks", label: "Tasks", width: 116, align: "right", render: (row) => (row.task_count ? row.tasks_done + " of " + row.task_count + " done" : h("span", { class: "dim" }, "None")) },
     { key: "opened_at", label: "Opened", optional: 1, width: 100, render: (row) => timeAgo(row.opened_at || row.created_at) },
     { key: "updated_at", label: "Updated", width: 100, render: (row) => timeAgo(row.updated_at) },
   ];

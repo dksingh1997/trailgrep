@@ -264,8 +264,9 @@ def test_a_worker_process_runs_the_work_and_closes_the_api(tmp_path, clock):
 
 
 def test_what_a_worker_still_answers():
-    assert OPEN_PATHS == ("/healthz", "/metrics", "/v1/health", "/v1/status")
+    assert OPEN_PATHS == ("/healthz", "/readyz", "/metrics", "/v1/health", "/v1/status")
     assert open_path("/v1/health") and open_path("/v1/health/ingest")
+    assert open_path("/readyz"), "the readiness probe asks a worker as it asks every role"
     assert not open_path("/v1/healthy") and not open_path("/v1/me") and not open_path("/")
 
 

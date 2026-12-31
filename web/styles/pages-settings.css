@@ -23,14 +23,13 @@
 
 .settings-group-title {
   color: var(--text-2);
-  font-size: var(--fs-sm);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-lg);
+  letter-spacing: -0.01em;
 }
 
 .settings-home .settings-cards {
-  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
 }
 
 .settings-main {
@@ -86,11 +85,12 @@
   margin: 0;
 }
 
+/* Card grids share one gutter everywhere: Home, the compliance packs and these. */
 .settings-cards,
 .settings-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: var(--s-3);
+  gap: var(--s-4);
 }
 
 .settings-card,
@@ -130,6 +130,27 @@
 .settings-role-about,
 .settings-role-summary {
   margin: var(--s-1) 0 0;
+}
+
+.settings-user-name,
+.settings-user-status {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+  padding-block: var(--s-1);
+}
+
+.settings-user-status {
+  align-items: flex-start;
+  gap: var(--s-1);
+}
+
+.settings-user-status .badge {
+  height: auto;
+  min-height: 1.25rem;
+  white-space: normal;
+  padding-block: 2px;
+  border-radius: var(--radius);
 }
 
 .settings-roles-pick {
@@ -184,14 +205,15 @@
 .settings-matrix,
 .settings-prices {
   border-collapse: collapse;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.55;
 }
 
 .settings-matrix th,
 .settings-matrix td,
 .settings-prices th,
 .settings-prices td {
-  padding: var(--s-2) var(--s-3);
+  padding: var(--s-3) var(--s-4);
   border-bottom: 1px solid var(--border);
   text-align: center;
 }

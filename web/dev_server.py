@@ -56,6 +56,7 @@ CONTENT_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".jpg": "image/jpeg",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
 }
@@ -185,14 +186,17 @@ def handle_request(app, method, target, headers=None, body=b""):
 SETUP_KEY = "tgk_0123456789abcdef0123456789abcdef"
 
 
-def make_demo(first_run=False, live=False, now=None, admin_key=None):
-    # type: (bool, bool, Optional[float], Optional[str]) -> Any
+def make_demo(first_run=False, live=False, now=None, admin_key=None, fallback=True):
+    # type: (bool, bool, Optional[float], Optional[str], bool) -> Any
     """The real server app over a temporary data directory, seeded (mockgen/realapp.py).
     `now` is the moment the data ends: this moment unless given. `admin_key`, with
-    `first_run`, starts the server with that admin API key, so setup asks for it."""
+    `first_run`, starts the server with that admin API key, so setup asks for it.
+    `fallback=False` makes a demo package that cannot be loaded an error instead of a
+    reason for the small seeding (the web tests ask for that)."""
     import time
     from mockgen import realapp
-    return realapp.build(now=time.time() if now is None else now, first_run=first_run, live=live, admin_key=admin_key)
+    return realapp.build(now=time.time() if now is None else now, first_run=first_run, live=live, admin_key=admin_key,
+                         fallback=fallback)
 
 
 def demo_notes(demo):

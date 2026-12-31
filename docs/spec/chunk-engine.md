@@ -108,6 +108,7 @@ reached by trimming postings: the index has to be a different shape.
                                                (in a bucket, 25 bytes that say "deleted" after a deletion)
                     <time>-<random>.tgs        one segment, never changed after it is written
                     added.<segment>.<size>.<identity>   the receipt of a segment of new events
+                    voided.<identity>          the names of the void receipts that were put away
                     commit.<number>-<identity> which segments are part of the index (section 4.8)
                     footers.<n>-<crc32>.tgf    in a bucket only: a copy of the footers of the segments
 
@@ -380,7 +381,21 @@ events as before.
   the index was deleted meanwhile, or deleted and created again, the call removes
   its segments and fails with status 409: "the events of this call are not in it.
   Send them again." The look is tried three times; when the store does not answer,
-  the call does not fail for it, because the events are stored. A deletion of
+  the call does not fail for it, because the events are stored. The call removes
+  no segment that a stored commit record names or says is removed
+  (`IndexFolder.discard`). When it could not take back what it wrote, it fails with
+  status 503 and says that it does not know (`EngineError.unknown`), and `resolve`
+  is asked before the events are sent again. In a folder the records are read and
+  the segments removed with the lock held (`IndexFolder.take_back`), and a segment
+  that is not there counts as taken back only when the folder holds no commit
+  record. In a bucket a request can be carried out after its sender gave up, so
+  nothing is deleted while the index may be there (`IndexBucket.take_back`): that
+  it is gone is taken from the mark of a deleted index under the name of the
+  settings, or from the settings of another index. When nothing has that name, the
+  mark is written under the lease with `put_if_absent`: done, the index is gone;
+  refused, it is there and the call does not know. A store without conditional
+  writes leaves no mark: there the lease, the commit records and a look at the
+  segment are all there is. A deletion of
   events and a change of the retention period check the identity with the lock
   held: one that waited while the index was deleted and created again fails with
   status 409 and changes nothing in the new index. A deletion of the index that
@@ -400,6 +415,22 @@ events as before.
   4096; with 2 nothing is merged). The default was 64 until 26 Dec 2026. A segment of
   fewer than half that many chunks counts as small, so the segments an index wrote
   with 64 are merged into larger ones as events come in. Section 7 has what 256 gave.
+- **A tidy that fails.** `ingest` tidies the index after it stored its events: the
+  merge above, the removal of replaced segments, the commit record and, in a bucket,
+  the footers object (`ChunkEngine._tidy`). The events are stored by then, so nothing
+  the tidy fails with comes out of the call (`ChunkEngine._maintain`): the call
+  answers with what it stored. It used to raise whatever was not an `EngineError`
+  (a disk without room for the merged segment, a chunk that cannot be read, a merge
+  that ran out of memory), every caller took the call for failed and sent its events
+  again, and they were stored twice. Such a round is counted
+  (`trailgrep_writer_maintenance_failures_total`) and written to the log once for
+  each kind of failure, with the frames it came from and without anything that looks
+  like a credential, and once more when a round has done what was due again. The
+  next round, after the next events or at the regular retention call, tries again. A
+  round the engine gives up by itself (`EngineError`: other writers kept changing the
+  segments, a store did not answer, the lease was taken) is neither counted nor said,
+  as before. A call that is interrupted while it tidies (Ctrl-C) raises, and its
+  error says that every event is settled (`accepted`).
 - **Merging on request.** `ChunkEngine.compact` merges whatever the tier, and goes on
   until nothing is left to merge. It also writes again a segment whose token index is
   in one piece where a new one would be cut into slices; the chunks are copied as they
@@ -446,7 +477,8 @@ events as before.
 With an address such as `s3://bucket/prefix`, `gs://bucket/prefix` or
 `az://container/prefix` the index is in a bucket (`remote.py`). The objects are the files
 of the folder under the same names: `<prefix>/<index>/index.json`,
-`<prefix>/<index>/<segment>.tgs`, `<prefix>/<index>/added.<segment>.<size>.<identity>`
+`<prefix>/<index>/<segment>.tgs`, `<prefix>/<index>/added.<segment>.<size>.<identity>`,
+`<prefix>/<index>/voided.<identity>`
 and `<prefix>/<index>/commit.<number>-<identity>`. A folder copied
 into a bucket is an index there, and a bucket copied to a disk is a folder index. The
 copy has to hold the commit record: an index that goes by records and has none is not
@@ -564,9 +596,16 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   with a checksum and
   refused when it does not match, then read again from the bucket. The cache is
   trimmed by last use when it passes its limit
-  (`TRAILGREP_CHUNK_CACHE_BYTES`, 8 GiB). It holds nothing that is not in the bucket:
-  it can be deleted at any time. The engine refuses a cache folder that another user
+  (`TRAILGREP_CHUNK_CACHE_BYTES`, 8 GiB), and so that its disk keeps room
+  (`TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES`, 256 MiB): a part that would take the disk
+  under that is kept after older parts have made room, and not kept when they cannot.
+  A writer that lacks room for a batch asks the cache for it (`Cache.release`). It
+  holds nothing that is not in the bucket: it can be deleted at any time. The engine refuses a cache folder that another user
   can write to, since what is in it is trusted after the checksum.
+  Parts are removed for the limit or for room only by a process that keeps parts in
+  the folder itself (`Cache._mine`): one whose cache is off (a limit of 0) shares the
+  folder with those that have it on and removes none of theirs, and no process
+  removes parts from a folder it would refuse to write to.
 - **One query, one look.** The query layer makes several calls for one query: the index
   names, the settings, the kinds of the fields, a search to see what can be counted and
   the search. `Engine.snapshot`, an optional method of the contract, lets the engine
@@ -698,7 +737,15 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   its events are not part of the index, and the receipt that arrives late is
   refused. When the record cannot be read, or neither request got an answer, the
   call fails and says that it does not know (`EngineError.unknown`, below). A void
-  receipt is removed once it is an hour old. Before 26 Dec 2026 a void receipt that
+  receipt is the proof of the cancellation and is never dropped. One that is older
+  than a segment without a receipt is kept (`store.VOID_SECONDS`), and whose segment
+  is gone, is put away: its name is added to `voided.<identity>`, lines of names that
+  are only ever added to, and the receipt is removed after that
+  (`IndexFolder._put_away`, `IndexBucket._recorded`). `acknowledged` asks the
+  receipt first and that record second, so the answer has no age at which it
+  changes. A name is 54 bytes, 61 at most; no look at the index reads the record.
+  Until 30 Dec 2026 the void receipt was removed after seven days and whoever asked
+  later was told that it cannot be told. Before 26 Dec 2026 a void receipt that
   was stored always meant that the call had failed: a caller that sent the events
   again, as the error told it to, had them twice when a merge had taken the receipt
   in between.
@@ -730,7 +777,9 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   operation is done. When nothing is there, the operation fails with "it cannot be
   told whether the commit record NAME of the index NAME was stored (...). Run the
   operation again." What the writer wrote stays, because the record may still arrive
-  and name it.
+  and name it. A store that cannot make the conditional write is treated the same
+  way: its plain write of the record used to fail the operation without that look,
+  and the writer then removed a merge whose record was stored or arrived later.
 - **Segments of new events.** The next record names them: at the next merge, deletion
   or retention run, at `ChunkEngine.compact`, or when an `ingest` call finds the lock
   free and the oldest such segment is old enough (`IndexFolder.seal`). How old is
@@ -763,7 +812,15 @@ took about 17 bytes a segment: 17 KB for 1,000 segments and 170 KB for 10,000.
   failed. `ChunkEngine.resolve(name, pending)` finds out later: True, the events
   are part of the index; False, they are not and will not be; None, it still cannot
   be told. For `index` it checks the generation and requires publication evidence
-  for every segment. A different generation or a missing index means False.
+  for every segment. A different generation means False. A missing index means
+  False once what the call wrote is taken back (`take_back`), and None while any of
+  it is left. A segment whose write could not see what became of it (`unseen` in
+  `pending`: a rename or a request that failed in an index without receipts, and
+  no look after it) means False only on a proof that it never was stored
+  (`IndexFolder.unwritten`): its temporary file is still in the folder, or the
+  commit record its writer knew before it wrote (`record` in `pending`) is still
+  the newest, which is asked by name (`_crossed`). That it is not there is no
+  proof: a segment that was merged and emptied since is not there either.
   For `receipt` it tries to cancel a pending reservation and reads the record
   (`IndexBucket.acknowledged`). A live committed replacement can prove publication
   even after several merges have removed the original segment and its direct
@@ -1281,6 +1338,7 @@ Most of what is left of an ingest is `rows.prepare`, which is Python.
 | The sizes and the settings of a reader | `tests/engine/test_chunk_sizes.py` | New processes started with and without the variables: the defaults (8,000 events, 256 chunks, a merge at 8, the seven settings of the bucket path), values out of range brought into range, values that are no number left out; an index written with other sizes gives the same answers; with two chunks in a segment nothing is merged |
 | Merging on request | `tests/cli/test_cli_engine.py` | `trailgrep engine compact` on an index of five segments: one segment after it, the same events, the table and the JSON; `--index`; the refusal for an engine that merges by itself and for `--api-url` |
 | The commit record, the identity of an index and writes that fail | `tests/engine/test_chunk_faults.py` | An index made again under the same name; segments and records an earlier index left; a write that fails halfway and what it says is settled; a merge whose upload arrives late, after a deletion and after a second merge; a writer whose lease ended before it committed; a record whose answer was lost; an index that lost a segment, a segment of another size, a record that is gone or cannot be read; an index from before there were records; how soon a segment of new events is named, in a folder and in a bucket; a deletion that is one record whatever it touches, one that fails before its record and one that stops after it, and a search beside a deletion; a deletion, a change of the period and a deletion of the index that waited while the index was made again; chunk numbers made in one microsecond and a search read in pages over them; a settings write that arrives late and one made from settings that were changed since; `repair` on an index whose record is gone, refused and told to go on; an `ingest` that cannot look at the index, which says that it does not know; a segment lost before a record names it, in a bucket and in a folder whose lock was held; an upload of new events that arrives late; a receipt that is not stored, one that is stored and not answered, and one nobody can tell of; a kept listing of an index that was deleted and created again; the names of records and receipts; a request to delete an index that arrives late, the mark a deleted index leaves, an index made again over the mark and a creation that arrives late; a receipt that a seal or a merge took before its answer came; an outcome that was not known and is asked about again, for a receipt and for the look at the index; a segment with neither a receipt nor a void one, which `repair` counts, takes in or removes, a young one it leaves alone, and how long one is kept; an upload that failed, which is marked and removed after an hour |
+| A tidy that fails after the events are stored | `tests/engine/test_chunk_ingest_after_publish.py`, `tests/cluster/test_cluster_ingest_after_publish.py` | A merge that fails with a full disk, no memory, a damaged chunk or a failing library; each step of the tidy; the round counted and said once, and its end said; the next round merging; a round the engine gives up by itself; a call interrupted while it tidies; the thread of a worker and an engine that was closed; a copy in another process; a credential in the error; the runner, the writer of the built-in indexes and the metered engine sending nothing again; an ingest node with and without receipts |
 | Going on without lost segments | `tests/cli/test_cli_engine.py` | `trailgrep engine repair` on an index that lost nothing, on one that lost a segment and on one whose record is gone, which is refused and then done with `--without-record`: the table, the JSON and the line for each segment given up; the refusal without `--index`, for an index that does not exist, for an engine that keeps no segments and for `--api-url` |
 | Every chunk suite through the bucket path | the suites above with `TRAILGREP_CHUNK_AS_BUCKET=1` | The same cases with the folder read as a bucket: with and without the grace period, and with worker processes |
 | A write that replaces one object and no other | `tests/objstore/test_objstore_conditional.py`, `tests/bench/test_bench_s3_standin.py` | `put_if_match` and `read_tagged` for a folder, Amazon S3, Google Cloud Storage and Azure against the in-memory services: the header that is sent, the refusal for another object and for none, a service or a client without the condition; eight threads that add to one number lose no count; the same over HTTP against the stand-in, with a settings write that arrives late |
@@ -1324,7 +1382,13 @@ Most of what is left of an ingest is `rows.prepare`, which is Python.
   written (60 when the variable is not set) when an `ingest` call then finds the
   lock free. A segment that is lost before that is missing from searches without an
   error. In such an index an upload of new events that arrives after its call
-  failed is read as well, so events that were sent again are there twice. An index
+  failed is read as well, so events that were sent again are there twice. A write
+  that could not see what became of its segment is answered "not stored" by
+  `resolve` only on one of two proofs (section 4.8): the temporary file, which a
+  sweep removes after an hour and a bucket does not have, or a commit record that
+  is still the newest, which the first call of a process does not know and which
+  lasts until the next seal, merge or deletion. Without one the answer stays None
+  for as long as the index exists, and the caller's file stays pending. An index
   keeps what it was created with; nothing switches an existing one to receipts.
 - **`ingest` can fail without knowing whether its events are stored.** That is the
   error with `unknown` set (section 4.8): the store answered neither the receipt nor

@@ -87,6 +87,8 @@ engine could not be reached at all.
 | `health()` | Return true when the engine answers, false when it does not, within a few seconds and without raising |
 | `index_exists(name)` | Say whether the index exists |
 | `index_uid(name)` | Return a text that is different for every time an index was created under this name, or nothing when the engine cannot tell. An ingest job uses it to see that the index it wrote its progress down for is still the same one. Optional |
+| `index_origins(name)` | Return the indexes this one is a copy of, nearest first, each with the text `index_uid` gave for it in its own engine and the moment up to which its events are here; an empty list for an index that was not copied. An ingest job uses it to see that what it wrote down for the index the events were copied from is true of the copy as well. Optional |
+| `set_index_origins(name, origins)` | Keep what `index_origins` answers from now on. `trailgrep engine move` calls it for an index that verified, and nothing else does. Optional, and there when `index_origins` is |
 | `create_index(name, commit_timeout_secs, retention_days, exist_ok, profile)` | Create the index with the mapping events need. Leave an existing index alone when `exist_ok` is true |
 | `index_caps(name)` | Say what the index can answer without a row check. The query compiler sends the engine only what this allows |
 | `field_types(indexes, fields, start, end)` | Say which kinds of value each field holds in the range, from index metadata and not by reading events. Optional |
@@ -96,6 +98,8 @@ engine could not be reached at all.
 | `retention(name)` | Return the days the engine keeps events, or nothing when it keeps them for ever |
 | `set_retention(name, days)` | Change that on an existing index and return what the engine holds afterwards |
 | `apply_retention(name, now)` | Remove the events that are older than the retention period and return how many went. Only for an engine that does not remove old events by itself. Optional |
+| `legal_hold(name)` | Return the mark of a legal hold that is kept with the index itself, or nothing. Optional |
+| `set_legal_hold(name, mark)` | Keep the mark with the index, or remove it; while it is there the engine removes nothing from the index. Optional |
 | `delete_matching(name, query, start, end)` | Queue the removal of every stored event that matches the delete query text, and return the number of the task |
 | `delete_tasks(name)` | List the delete tasks of the index, oldest first |
 | `splits(name)` | List the parts of the index with the number of the last delete task each has had, so that a deletion can be seen to finish |
@@ -111,11 +115,17 @@ The optional methods may be left out. Without `describe`, the index list and the
 health page count events with a search and show no size on disk. Without
 `field_types`, the query compiler assumes a field may hold any kind of value and
 checks more rows itself. Without `apply_retention`, the removal of old events is left
-to the engine, which is right for Quickwit. Without `snapshot`, every call of a query
+to the engine, which is right for Quickwit. Without `legal_hold` and `set_legal_hold`
+a legal hold is known to the store of the server alone: a hold that was placed after
+a backup is not known after a restore of that backup
+(see [Backup and restore](backup-and-restore.md)). Without `snapshot`, every call of a query
 asks the engine as it is at that moment, which costs nothing where the engine is one
 connection away; the built-in engine has it for an index in a bucket, where each look is
 a request. Without `index_uid`, or when it returns nothing, an ingest job trusts what
-it wrote down about an index for as long as an index of that name exists. The
+it wrote down about an index for as long as an index of that name exists. Without
+`index_origins` and `set_index_origins`, `trailgrep engine move` keeps in the data
+directory which index a copy was made from, and an ingest job that works with
+another data directory sends the copy every file again; Quickwit has neither. The
 docstrings in `contract.py` are the full text of each guarantee: arguments, the shape
 of the answer and the errors.
 
@@ -226,7 +236,7 @@ difference. None of this is hidden by the contract yet.
 |---|---|---|
 | `src/trailgrep/query/enginefilter.py` | The query compiler turns a filter into a search body and decides whether the engine's answer is exact or needs a row check. It relies on measured facts: numbers and booleans are stored as typed values without tokens, a string in date form is stored as an instant, which wildcard and range forms work, and that a range bound of 255 bytes or more must not be sent | The same answers for the same search body, or a compiler path of its own. A provider that answers differently returns wrong results without an error |
 | `src/trailgrep/query/pushdown.py` | Aggregations sent to the engine. The `min` and `max` of `_time` come back as nanoseconds since the epoch as a float, at millisecond precision | The same aggregation names, bucket shapes and number forms |
-| `src/trailgrep/core/tokenize.py` | The tokenizer repeats Quickwit's `default` tokenizer: runs of letters and digits, lowercased, and tokens over 255 bytes dropped. Detection and row checks use it to agree with the engine | A text analyzer that cuts and drops tokens the same way |
+| `src/trailgrep/core/tokenize.py` | The tokenizer repeats Quickwit's `default` tokenizer: runs of letters and digits, lowercased, and tokens of 255 bytes or more dropped. Detection and row checks use it to agree with the engine | A text analyzer that cuts and drops tokens the same way |
 | `src/trailgrep/lifecycle/querytext.py` | A deletion is written in Quickwit's query language, and the time range goes into the text because Quickwit applies a delete task's own range to splits, not to events | `delete_matching` and `count_delete_query` that read this text, with the same meaning |
 | `src/trailgrep/core/flatten.py` | Which strings the engine stores as a date, and the rule that a string of 255 bytes or more has no value column and is listed in the `_long` field | The same date recognition and the same treatment of long values, or `index_caps` that says otherwise |
 | `describe`, `splits`, `delete_tasks` | The answers carry Quickwit's names: `num_published_docs`, `size_published_splits`, `delete_opstamp` | The same keys, filled from whatever the engine has |

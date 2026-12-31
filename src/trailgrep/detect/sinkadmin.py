@@ -13,9 +13,12 @@ from typing import Any, Callable, Dict, List, Optional
 from .alerting import epoch, iso
 from .delivery import delivery_record
 
-__all__ = ["SinkAdmin", "SinkProblem", "sink_view", "SEVERITIES"]
+__all__ = ["SinkAdmin", "SinkProblem", "sink_view", "SEVERITIES", "ROUTING"]
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+#: What decides which alerts a sink gets. A change that leaves one of them out, and
+#: gives no `routes` either, keeps what is stored (`SinkAdmin.update`).
+ROUTING = ("min_severity", "include_tags", "exclude_tags", "rule_ids", "exclude_rule_ids")
 _VIEW_KEYS = ("id", "kind", "status", "routes", "last_delivery_at", "failures_24h", "last_error",
               "last_error_at", "created_at", "updated_at", "created_by", "updated_by",
               "deliveries", "breaker")
@@ -58,8 +61,13 @@ def _routes(body: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def sink_view(record: Any, deliveries: Optional[List[Dict[str, Any]]] = None,
-              now: Optional[float] = None, breaker: Optional[str] = None) -> Dict[str, Any]:
-    """A stored sink (secrets already redacted by the store) with its delivery health."""
+              now: Optional[float] = None, breaker: Optional[str] = None,
+              counts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A stored sink (secrets already redacted by the store) with its delivery health.
+
+    counts: `delivery_counts` of the detection store for this sink, made over every
+    delivery to it. Without them the health is worked out from `deliveries`, which is
+    then all the caller has."""
     body = dict(record.body)
     out = dict(body)
     out["id"] = record.id
@@ -84,6 +92,10 @@ def sink_view(record: Any, deliveries: Optional[List[Dict[str, Any]]] = None,
         if status in ("delivered", "failed") and (
                 newest is None or (moment or 0) >= (epoch(newest.get("time")) or 0)):
             newest = item
+    if counts is not None:
+        last_ok, last_error_at = counts["last_delivered_at"], counts["last_failed_at"]
+        last_error, failures = counts["last_error"], counts["failures"]
+        newest = {"status": counts["newest"]} if counts["newest"] else None
     if not out["enabled"]:
         status = "disabled"
     elif breaker in ("open", "half_open") or (newest is not None
@@ -117,14 +129,17 @@ class SinkAdmin(object):
     # -- reading -----------------------------------------------------------------
 
     def _view(self, record: Any) -> Dict[str, Any]:
-        deliveries = self.detections.list_deliveries(sink_id=record.id, limit=200)
+        # Counted by the store over every delivery to this sink, not over the newest few.
+        now = self.now() if self.now else None
+        counts = self.detections.delivery_counts(
+            record.id, since=now - 86400 if now is not None else None)
         breaker = None
         if self.state is not None:
             try:
                 breaker = self.state.breaker_status(record.id)
             except Exception:  # noqa: BLE001
                 breaker = None
-        return sink_view(record, deliveries, self.now() if self.now else None, breaker)
+        return sink_view(record, None, now, breaker, counts=counts)
 
     def list(self) -> List[Dict[str, Any]]:
         return [self._view(record) for record in self.store.list_all("sinks")]
@@ -208,22 +223,68 @@ class SinkAdmin(object):
         except SinkError as err:
             raise SinkProblem(str(err), getattr(err, "field", None))
 
+    @staticmethod
+    def _routing(body: Dict[str, Any], raw: Dict[str, Any],
+                 stored: Optional[Dict[str, Any]] = None) -> None:
+        """A change that says nothing about where alerts go changes nothing about it.
+
+        The rest of a sink is replaced by what is sent. A routing restriction is kept
+        when the request names neither it nor `routes`: a form that shows two of the
+        five must not remove the other three, and so send a destination alerts it was
+        told to leave out. `routes`, when it is sent, is the whole routing. A
+        restriction named with null is removed, and so is one that is an empty list."""
+        whole = isinstance(raw.get("routes"), list)
+        for key in ROUTING:
+            if key in body:
+                if body[key] is None:
+                    del body[key]
+            elif not whole and (stored or {}).get(key):
+                body[key] = stored[key]
+
     def create(self, raw: Any, actor: Any = None) -> Dict[str, Any]:
         body = self._body(raw)
+        self._routing(body, raw)
         self._check(body)
         return self._view(self.store.create("sinks", body, actor=actor))
 
     def update(self, sink_id: str, raw: Any, actor: Any = None) -> Optional[Dict[str, Any]]:
+        """Replace a sink with what is sent, keeping the routing it does not name
+        (`_routing`). None when there is no such sink.
+
+        What is kept is taken from the sink as it is stored at the moment it is
+        written, inside the store's write (`Store.mutate`), and the result is checked
+        there too. Read before the write, the stored routing could be a moment old: a
+        restriction another administrator saved in between, in this process or in
+        another one on the same data directory, was then written over by a request
+        that never named it, and the destination got alerts it had just been told to
+        leave out."""
+        from trailgrep.store import NotFoundError
+
         if not self.store.exists("sinks", sink_id):
             return None
-        body = self._body(raw)
-        self._check(body, self._reveal(sink_id))
-        return self._view(self.store.update("sinks", sink_id, body, actor=actor))
+        sent = self._body(raw)
+
+        def change(stored: Dict[str, Any]) -> Dict[str, Any]:
+            body = dict(sent)
+            self._routing(body, raw, stored)
+            self._check(body, self._reveal(sink_id))
+            return body
+
+        try:
+            saved = self.store.mutate("sinks", sink_id, change, actor=actor)
+        except NotFoundError:      # deleted since the look above
+            return None
+        return self._view(saved)
 
     def delete(self, sink_id: str, actor: Any = None) -> bool:
+        from trailgrep.store import NotFoundError
+
         if not self.store.exists("sinks", sink_id):
             return False
-        self.store.delete("sinks", sink_id, actor=actor)
+        try:
+            self.store.delete("sinks", sink_id, actor=actor)
+        except NotFoundError:      # deleted by someone else since the look above
+            return False
         if self.state is not None:
             try:
                 self.state.reset(sink_id)

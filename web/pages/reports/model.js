@@ -7,7 +7,11 @@
 //              or {type: "sink", sink_id}: through any destination. Email and object
 //              storage get the files; every other type gets a summary with a link
 //   format     html, csv or json. There is no PDF.
-//   a run      finished when the call returns: succeeded, delivered or failed
+//   a run      finished when the call returns: succeeded, delivered or failed. What it
+//              holds less than the report asks for is in `incomplete`, `cut`, `skipped`
+//              and `complete` (see runShortfall)
+
+import { formatNumber, plural } from "../../lib/format.js";
 
 export const FORMATS = Object.freeze([
   { value: "html", label: "HTML page (charts and tables in one file)" },
@@ -117,6 +121,78 @@ export function sentText(run) {
   const outcome = run && run.delivery;
   if (!outcome || outcome.status !== "delivered") return "";
   return String(outcome.detail || "Sent through " + (outcome.sink || "the destination") + ".");
+}
+
+// "10 of 250 rows", "10 of at least 11 rows": what a part of a run kept of the rows its
+// query returned (an entry of the run's `cut`: kept, of, at_least).
+export function cutText(entry) {
+  const e = entry || {};
+  const kept = Number.isFinite(Number(e.kept)) ? Number(e.kept) : 0;
+  if (e.of === null || e.of === undefined || !Number.isFinite(Number(e.of))) return plural(kept, "row", "rows") + ", and not all of them";
+  return formatNumber(kept) + " of " + (e.at_least ? "at least " : "") + plural(Number(e.of), "row", "rows");
+}
+
+const partName = (entry) => String((entry && (entry.title || entry.id)) || "a part");
+
+// What a run, or the preview of a report, holds less than the report asks for. The
+// server says it in three fields (docs/site/reports/api.md):
+//   incomplete  the parts whose query did not read every matching event; the run failed
+//   cut         the parts that keep fewer rows than their query returned; not a failure
+//   complete    false when a part failed, is incomplete, was cut or was left out
+// -> {marks: [{label, tone}], lines: [{kind, text}], text}
+//   marks  what stands next to the status of the run, so that "Finished" is never read
+//          as "everything is in it"
+//   lines  one sentence for each such part, for the place that lists the run's output
+//   text   the same in one sentence, for a message
+// All three are empty for a complete run, and for a run made before the server said
+// `complete`: there is nothing to go by.
+// The same marks for the last run of a report, from what the report itself says of it:
+// `last_complete`, and how many parts of that run were cut (`last_cut`), did not read
+// every matching event (`last_incomplete`) or were left out (`last_skipped`). A list of
+// reports has no runs to read and goes by these. A report that says none of them (a
+// reader who may not read the run, a server that does not send them) gets no mark: what
+// is not said is not guessed. -> [{label, tone}]
+export function lastShortfall(report) {
+  const r = report || {};
+  const some = (value) => (typeof value === "number" && value > 0 ? value : 0);
+  const marks = [];
+  if (some(r.last_incomplete)) marks.push({ label: "Incomplete result", tone: "warn" });
+  if (some(r.last_cut)) marks.push({ label: "Rows left out", tone: "warn" });
+  // A failed run says so itself, as in runShortfall.
+  if (r.last_status !== "failed" && some(r.last_skipped)) marks.push({ label: some(r.last_skipped) === 1 ? "Section left out" : "Sections left out", tone: "warn" });
+  if (!marks.length && r.last_complete === false && r.last_status !== "failed") marks.push({ label: "Not complete", tone: "warn" });
+  return marks;
+}
+
+export function runShortfall(run) {
+  const r = run || {};
+  const list = (value) => (Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") : []);
+  const incomplete = list(r.incomplete);
+  const cut = list(r.cut);
+  const skipped = list(r.skipped);
+  const marks = [];
+  const lines = [];
+  const said = [];
+  if (incomplete.length) {
+    marks.push({ label: "Incomplete result", tone: "warn" });
+    for (const entry of incomplete) lines.push({ kind: "incomplete", text: "Incomplete: " + partName(entry) + ". " + String(entry.message || "Its query did not read every matching event.") });
+    said.push(plural(incomplete.length, "part does", "parts do") + " not cover every matching event: " + incomplete.map(partName).join(", ") + ".");
+  }
+  if (cut.length) {
+    marks.push({ label: "Rows left out", tone: "warn" });
+    for (const entry of cut) lines.push({ kind: "cut", text: "Rows left out: " + partName(entry) + ", " + cutText(entry) + "." });
+    said.push(cut.map((entry) => partName(entry) + " holds " + cutText(entry)).join("; ") + ".");
+  }
+  // A failed run says so itself; what was left out on purpose is listed with the output.
+  if (r.status !== "failed" && skipped.length) {
+    marks.push({ label: skipped.length === 1 ? "Section left out" : "Sections left out", tone: "warn" });
+    said.push(plural(skipped.length, "section was", "sections were") + " left out: " + skipped.map(partName).join(", ") + ".");
+  }
+  if (!marks.length && r.complete === false && r.status !== "failed") {
+    marks.push({ label: "Not complete", tone: "warn" });
+    said.push("The server says that it holds less than the report asks for.");
+  }
+  return { marks, lines, text: said.join(" ") };
 }
 
 // True when a file of a run is an HTML page, which a browser can print to PDF.

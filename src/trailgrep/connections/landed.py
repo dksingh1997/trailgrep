@@ -133,6 +133,8 @@ def sweep(svc: Any, now: Optional[float] = None) -> Dict[str, Any]:
     try:
         store = svc.clients.system_store()
         pending = _pending_keys(svc)
+        from . import unlisted    # here: it reads the layout of the keys from this module
+        open_from = unlisted.unsettled(svc)
         for info in store.list(ROOT):
             found = landed_hour(info.key)
             if found is None:
@@ -143,7 +145,10 @@ def sweep(svc: Any, now: Optional[float] = None) -> Dict[str, Any]:
             modified = _modified(info)
             if start + HOUR > cutoff or modified is None or modified > cutoff:
                 continue
-            if info.key in pending:
+            if info.key in pending or start >= open_from.get(prefix, start + 1):
+                # It waits to be indexed, or it is a buffer file of a push connection
+                # that has not looked through that hour yet: no list may name it, and
+                # it may hold events a sender was told are stored.
                 out["kept_pending"] += 1
                 continue
             try:

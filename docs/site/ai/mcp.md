@@ -50,7 +50,7 @@ to stderr. It exits when stdin closes.
 |---|---|---|
 | `--api-url` | `TRAILGREP_API_URL` | `http://127.0.0.1:8280` |
 | `--api-key` | `TRAILGREP_API_KEY` | none; the command exits with status 2 without one |
-| `--http HOST:PORT` | | off; serves the same bridge on a local port instead of stdio |
+| `--http HOST:PORT` | | off; serves the same bridge on a local port instead of stdio. See [The local HTTP bridge](#the-local-http-bridge) |
 
 A client configuration usually looks like this:
 
@@ -70,9 +70,33 @@ A client configuration usually looks like this:
 ```
 
 > **Note** The line loop, cancellation and the bridge to `/mcp` are tested with in-memory
-> streams and a stand-in for the HTTP call. `trailgrep mcp` was not run against a live server,
-> and the `--http` listener was not started in any test. The client configuration above
-> follows the common layout; check your client's documentation for the exact file.
+> streams and a stand-in for the HTTP call. `trailgrep mcp` was not run against a live server.
+> The `--http` listener is started in the tests, on a free port of `127.0.0.1`, with the
+> same stand-in behind it. The client configuration above follows the common layout; check
+> your client's documentation for the exact file.
+
+### The local HTTP bridge
+
+`trailgrep mcp --http 127.0.0.1:8281` serves the bridge on a local port, for a client that
+only speaks streamable HTTP. A request that brings its own `Authorization` header is sent
+on with it. To every other request the bridge adds the API key it was started with, so
+whoever the bridge answers can use that key. It therefore checks who it is talking to:
+
+- The `Host` header must name the bridge: `127.0.0.1`, `localhost`, `[::1]` or the host
+  given to `--http`, with the port it listens on. A request without `Host`, with two of
+  them, with another port, or with an absolute request target that names another host is
+  answered 403 and nothing is sent on. This is what stops a web page whose own name was
+  pointed at your machine (DNS rebinding): its browser sends that name as `Host`.
+- An `Origin` header, which a browser adds, must name one of the same hosts. `null` is
+  refused. A request without `Origin`, which is what a program sends, passes.
+- The address must be a loopback address (`127.0.0.1`, `[::1]`, `localhost`). With any
+  other address, `0.0.0.0` for example, the command exits with status 2 and says why:
+  the bridge would add your key for everyone who can reach that address.
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `TRAILGREP_MCP_ALLOWED_HOSTS` | none | More names the bridge answers to, comma-separated: `host` (with the bridge's port) or `host:port`, written as the `Host` header writes them. For a bridge behind a port forward or with a name of its own. |
+| `TRAILGREP_MCP_HTTP_FROM_ANYWHERE` | off | `true` lets `--http` listen on an address that is not loopback. Everyone who can reach it can then use the key the bridge was started with. Other machines call it by a name that must be in `TRAILGREP_MCP_ALLOWED_HOSTS`. |
 
 ## Connect over HTTP
 

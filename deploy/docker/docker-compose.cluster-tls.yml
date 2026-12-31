@@ -1,0 +1,26 @@
+# Overlay for the private node network. Supply the absolute host directory in
+# CLUSTER_TLS_DIR. The planner needs the CA bundle only, never a node private key.
+services:
+  trailgrep:
+    environment:
+      TRAILGREP_CLUSTER_REQUIRE_TLS: "1"
+      TRAILGREP_CHUNK_SEARCH_NODES: ${TLS_READERS:-https://search:8291}
+      SSL_CERT_FILE: /run/trailgrep/ca-bundle.pem
+    volumes:
+      - ${CLUSTER_TLS_DIR:?set CLUSTER_TLS_DIR}/ca-bundle.pem:/run/trailgrep/ca-bundle.pem:ro
+  search:
+    environment:
+      TRAILGREP_CLUSTER_REQUIRE_TLS: "1"
+      TRAILGREP_CLUSTER_TLS_CERT: /run/trailgrep/reader.crt
+      TRAILGREP_CLUSTER_TLS_KEY: /run/trailgrep/reader.key
+    volumes:
+      - ${CLUSTER_TLS_DIR:?set CLUSTER_TLS_DIR}/reader.crt:/run/trailgrep/reader.crt:ro
+      - ${CLUSTER_TLS_DIR:?set CLUSTER_TLS_DIR}/reader.key:/run/trailgrep/reader.key:ro
+  ingest:
+    environment:
+      TRAILGREP_CLUSTER_REQUIRE_TLS: "1"
+      TRAILGREP_CLUSTER_TLS_CERT: /run/trailgrep/writer.crt
+      TRAILGREP_CLUSTER_TLS_KEY: /run/trailgrep/writer.key
+    volumes:
+      - ${CLUSTER_TLS_DIR:?set CLUSTER_TLS_DIR}/writer.crt:/run/trailgrep/writer.crt:ro
+      - ${CLUSTER_TLS_DIR:?set CLUSTER_TLS_DIR}/writer.key:/run/trailgrep/writer.key:ro

@@ -306,7 +306,7 @@ test("Actions: save, share, export, create rule and add to dashboard", async () 
   // Export: the server makes the file; CSV carries the chosen columns.
   choose(s, "Export as CSV");
   await tick(10);
-  assert.deepEqual(s.lastCall("exportQuery").args, [{ query: "eventName=GetObject", start: "-24h", end: "now", format: "csv", columns: ["_time", "_type", "ecs.event.action", "ecs.user.name", "ecs.source.ip", "ecs.event.outcome"] }, { raw: true, cancelKey: "search-export" }]);
+  assert.deepEqual(s.lastCall("exportQuery").args, [{ query: "eventName=GetObject", start: "-24h", end: "now", format: "csv", columns: ["_time", "_type", "ecs.event.action", "ecs.user.name", "ecs.source.ip", "ecs.event.outcome"] }, { raw: "response", cancelKey: "search-export" }]);
   assert.ok(s.toasts().includes("Export downloaded"));
   choose(s, "Export as JSON lines");
   await tick(10);
@@ -358,6 +358,61 @@ test("Actions: save, share, export, create rule and add to dashboard", async () 
   assert.deepEqual(s.lastCall("createDashboard").args[0].name, "S3");
   assert.equal(s.lastCall("createDashboard").args[0].panels.length, 1);
   s.page.destroy();
+});
+
+test("an export says when the file is cut, and a download that broke off saves no file", async () => {
+  const saved = [];
+  const makeUrl = URL.createObjectURL;
+  URL.createObjectURL = (blob) => {
+    saved.push(blob);
+    return "blob:test-" + saved.length;
+  };
+  try {
+    const answers = [];
+    const s = await openSearch(document, { api: backend({ exportQuery: async () => answers.shift()() }) });
+    await tick(10);
+    const file = "_time,eventName\r\n2026-12-24T11:41:48.661Z,AssumeRole\r\n2026-12-24T11:41:49.002Z,GetObject\r\n";
+    const reply = (headers) => () => ({ text: file, header: (name) => (name in headers ? headers[name] : null) });
+    const last = () => s.toasts().slice(-1)[0];
+
+    // The server said the file holds every match.
+    answers.push(reply({ "X-Trailgrep-More": "false", "X-Trailgrep-Row-Cap": "100000" }));
+    choose(s, "Export as CSV");
+    await tick(10);
+    assert.equal(last(), "Export downloaded");
+    assert.equal(saved.length, 1);
+
+    // It said the file is cut: the file is saved, and the message says what it is.
+    answers.push(reply({ "X-Trailgrep-More": "true", "X-Trailgrep-Row-Cap": "2", "X-Trailgrep-Note": "Only the first 2 events are in the file; narrow the time range or add a filter." }));
+    choose(s, "Export as CSV");
+    await tick(10);
+    assert.equal(last(), "Export downloaded, but the file does not hold every matching row. Only the first 2 events are in the file; narrow the time range or add a filter.");
+    assert.equal(saved.length, 2);
+
+    // It could not tell: the file is whole exactly when it holds fewer rows than the cap.
+    answers.push(reply({ "X-Trailgrep-More": "unknown", "X-Trailgrep-Row-Cap": "2", "X-Trailgrep-Note": "The file holds at most 2 events. If it has that many, more may match; narrow the time range or add a filter." }));
+    choose(s, "Export as CSV");
+    await tick(10);
+    assert.match(last(), /^Export downloaded with 2 rows, the most an export holds, so more rows may match\. The file holds at most 2 events\./);
+    answers.push(reply({ "X-Trailgrep-More": "unknown", "X-Trailgrep-Row-Cap": "3" }));
+    choose(s, "Export as CSV");
+    await tick(10);
+    assert.equal(last(), "Export downloaded");
+    assert.equal(saved.length, 4);
+
+    // The download broke off: no file, and the message does not blame the network.
+    answers.push(() => {
+      throw Object.assign(new Error("The response ended before it was whole, so none of it is kept. Try again."), { code: "incomplete_response", status: 200 });
+    });
+    choose(s, "Export as JSON lines");
+    await tick(10);
+    assert.match(last(), /^Could not export: the download broke off before the file was whole, so no file was saved\. The server could not read every matching event\. Narrow the time range or add a filter, then export again\.$/);
+    assert.equal(saved.length, 4, "nothing was handed to the browser");
+    assert.ok(!s.toasts().some((text) => /Preparing the export/.test(text)), "the waiting message is gone");
+    s.page.destroy();
+  } finally {
+    URL.createObjectURL = makeUrl;
+  }
 });
 
 test("failures in the Actions dialogs say what failed and keep the dialog open", async () => {

@@ -11,6 +11,8 @@ import json
 import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+from trailgrep.core import jsondepth, jsonnumber
+
 __all__ = ["ApiError", "Request", "Response", "MAX_BODY_BYTES", "human_size"]
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -27,6 +29,11 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.details = details
+        # Both capacity rejections and per-caller rate limits include a wait
+        # in the JSON error. Expose that same hint to HTTP retry clients.
+        retry = details.get("retry_after")
+        if isinstance(retry, int) and not isinstance(retry, bool) and retry > 0:
+            self.retry_after = retry
 
     def to_dict(self) -> Dict[str, Any]:
         error: Dict[str, Any] = {"code": self.code, "message": self.message}
@@ -73,7 +80,6 @@ class ApiError(Exception):
                   "Too many requests: the limit is %d per minute. Wait %d second%s and "
                   "try again." % (limit, retry_after, "" if retry_after == 1 else "s"),
                   retry_after=int(retry_after), limit=int(limit), bucket=bucket)
-        err.retry_after = int(retry_after)  # `Response.error` sends it as Retry-After
         return err
 
 
@@ -84,6 +90,9 @@ def human_size(count: int) -> str:
     if count >= 1024:
         return "%d KB" % (count // 1024)
     return "%d bytes" % count
+
+
+_TOO_DEEP = "The %s body is nested too deep to read. Send a flatter document."
 
 
 class Request(object):
@@ -183,15 +192,34 @@ class Request(object):
             return None
         if self.content_type in ("application/yaml", "application/x-yaml", "text/yaml"):
             import yaml
+
+            from trailgrep.core import yamlnumber
             try:
-                self._json = yaml.safe_load(self.text())
+                # `yamlnumber`: PyYAML reads a whole number of any length with `int()`.
+                # A long one is refused unread, as in a JSON body.
+                self._json = yamlnumber.safe_load(self.text())
             except yaml.YAMLError as err:
                 raise ApiError.bad_request("The YAML body does not parse: %s" % (err,))
+            except RecursionError:
+                raise ApiError.bad_request(_TOO_DEEP % "YAML")
             return self._json
         try:
-            self._json = json.loads(self.text())
+            self._json = jsondepth.loads(self.text())
+        except jsonnumber.TooLarge as err:
+            # The decoder did not read the digits: a million of them take seconds on
+            # Python 3.9, with every other thread of the server waiting, and this is
+            # read for callers that have not signed in.
+            raise ApiError.bad_request("The JSON body holds %s. Send it as text, in "
+                                       "quotes, if it is not a number." % (err,))
         except ValueError as err:
             raise ApiError.bad_request("The JSON body does not parse: %s" % (err,))
+        except RecursionError:
+            # Not a ValueError: without this a few hundred kilobytes of "[" is a 500
+            # and a trace in the log on every route that reads a body, sign-in included.
+            # Raised by the decoder for a body deeper than it goes, and as
+            # `jsondepth.TooDeep` for one deeper than `TRAILGREP_JSON_MAX_DEPTH`, so
+            # that the same body is refused on every Python.
+            raise ApiError.bad_request(_TOO_DEEP % "JSON")
         return self._json
 
     def json_object(self, required: bool = True) -> Dict[str, Any]:

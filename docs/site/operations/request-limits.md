@@ -57,7 +57,7 @@ Every request is counted in one of three buckets:
 | `anonymous` | Requests without a credential: the sign-in page, a wrong key, a scrape with the metrics token | Source address | 120 |
 | `ingest` | Requests to the push receivers under `/v1/collect/` and `/services/collector` | Source address | 6,000 |
 
-`GET /healthz` is never counted, so a load balancer's probe cannot use up a limit.
+`GET /healthz` and `GET /readyz` are never counted, so a load balancer's probe cannot use up a limit.
 
 A bucket holds one minute's worth of requests. A caller may send that many at once and
 is then held to the rate: with 1,200 a minute, one more request is allowed every 50
@@ -212,6 +212,7 @@ The rules:
 | What is the same request | The same method, path, query string and body, from the same API key or the same user |
 | What is stored | The first answer with a 2xx status, for 24 hours. A failed request stores nothing, so the key can be used again |
 | A request that is still running | A second one with its key gets 409 `idempotency_in_progress` and a `Retry-After` header |
+| A repeat after the caller's data scope changed | It gets 409 `idempotency_access_changed`: the kept answer is not shown again and the request is not run again |
 | The key | 1 to 255 printable characters without spaces. A random UUID is a good key. Anything else gets 400 `invalid_idempotency_key` |
 | Permissions | Checked before a stored answer is returned. A stored answer is never a way around a role |
 

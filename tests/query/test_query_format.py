@@ -469,13 +469,26 @@ class Maker(object):
 
     def stage(self, depth):
         kind = self.rng.randint(0, 13)
+        # A stage is not a query when an aggregate is named like a field it is grouped by
+        # (the parser refuses it: the group's values would be written over), so the names
+        # are kept apart here: `top` and `rare` name their own `count` and `percent`,
+        # `timechart` its own `_time`.
         if kind == 0:
-            return A.Stats(self.aggs(depth), self.names(0, 3))
+            aggs = self.aggs(depth)
+            made = set(agg.alias for agg in aggs)
+            return A.Stats(aggs, tuple(name for name in self.names(0, 3) if name not in made))
         if kind == 1:
-            return A.Timechart(self.pick([1, 30, 45, 60, 90, 300, 3600, 7200, 86400, 604800]),
-                               self.aggs(depth), self.name() if self.chance(0.5) else None)
+            span = self.pick([1, 30, 45, 60, 90, 300, 3600, 7200, 86400, 604800])
+            aggs = (tuple(agg for agg in self.aggs(depth) if agg.alias != "_time")
+                    or (A.Agg("count", None, None, "count"),))
+            by = self.name() if self.chance(0.5) else None
+            if by == "_time" or by in set(agg.alias for agg in aggs):
+                by = None
+            return A.Timechart(span, aggs, by)
         if kind == 2:
-            return A.Top(self.rng.randint(1, 50), self.names(), self.chance(0.5))
+            n = self.rng.randint(1, 50)
+            fields = tuple(name for name in self.names() if name not in ("count", "percent"))
+            return A.Top(n, fields or ("host",), self.chance(0.5))
         if kind == 3:
             return A.Sort(tuple(A.SortKey(name, self.chance(0.5)) for name in self.names()))
         if kind == 4:

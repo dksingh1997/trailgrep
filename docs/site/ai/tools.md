@@ -60,7 +60,10 @@ goes in the query text. Each tool states its default range in its description; f
 **Results are summaries.** `run_query` returns the row count, the columns, the most common
 values of each column and the first rows, with a `result_id`. `fetch_results` reads more
 rows by `result_id`, with `offset`, `limit`, a list of `fields` and a `filter_regex`. A
-result is kept for 30 minutes and can be read only by the key that ran the query.
+result is kept for 30 minutes and can be read only by the key that ran the query, and
+only while the [data scope](../admin/data-scope.md) of that key is the one the query ran
+under. After a change of the key's roles the result is gone, with the same error as for
+one that expired: run the query again.
 
 **Results have a byte limit.** A result is at most 16,000 bytes of JSON unless the tool
 sets its own limit (`get_context`: 24,000). No argument raises a result above 48,000
@@ -76,6 +79,59 @@ the rest:
 ```
 
 That note is from a test server with the limit lowered to 2,000 bytes.
+
+**An answer made from part of the data says so.** A tool computes its numbers over
+everything that matches: it asks the search engine for the count and for the first and
+the last time, and it reads a stored list to its end. Where it cannot, the result says
+that it is partial and how, in a field and in a sentence beside it. Read these before
+you trust a number or an empty list:
+
+| In the result | It means |
+|---|---|
+| `partial`: `true`, or a sentence | A number or a list was made from part of the events or the records: the scan limit stopped a search, a list tool stopped at its bound, or `surrounding_events` could not read one side up to the anchor. The sentence names what is affected. Counts beside it are lower bounds. |
+| `complete: false`, `note`, `rows_left_out` | A kept result holds fewer rows than its query produced. `rows_left_out` is there when the server counted them. It is left out when nobody did: the filter is checked event by event, the scan limit stopped the read, or the query has stages. Every page of `fetch_results` repeats it, the last one included. |
+| `matched_exact: false`, `events_exact: false`, `events_total_exact: false`, `matching_exact: false` | The number named is a lower bound. `count_by` lists such numbers in `lower_bounds`. |
+| `source_types_not_listed`, `days_not_listed`, `notes_not_shown`, `not_all_shown` | A list is the head of a longer one: so many source types, days of a backtest or notes more, or, for the lists of an alert or a case (notes, tasks, linked alerts, pinned queries, the origins of pinned events), `notes: the newest 10 of 15`. The counts beside it are of the whole list. |
+| `filter_partial`, `rows_searched_in_part` | `filter_regex` searched some rows only as far as it searches one row. A match further in is not found. |
+| `first_event_unknown` in place of `first_event` | `first_last_seen` could not read the earliest event, and shows none under that name. |
+
+An empty list with `partial` does not mean that nothing matches. `list_alerts` returns
+`next` whenever more alerts match than it returned, also when `limit` cut the list:
+call it again with `cursor` set to that value and the same status and severity, and it
+reads the alerts after those. The cursor carries the time range of its call, so `start`
+and `end` are not needed again, and a relative time that has moved on changes nothing.
+
+An alert stands in a time range at its `time`, the moment the detection service raised
+it, which is also its `created_at`. The store reads only the alerts of the range, so a
+narrower range is a shorter read. The store cannot do that for an alert that has no
+`time`, because something other than the detection service stored it. Where there is
+one, the tool reads the alerts newest first and checks each, at `created_at` for an
+alert without a `time`, so that none is left out; it then stops at the bound below and
+says `partial` when it did. A `time` that is a text and no time is in no range.
+
+`surrounding_events` and `first_last_seen` need the oldest events of a range, and the
+search engine hands events out newest first. When a range holds more events than one
+read may sort, the tool narrows it from its start: it counts ranges that grow by fours
+from one second until one holds the events it needs, then halves what lies between the
+last two, and reads the range it ends at. So the first events are found wherever they
+lie in the range, with 32 counts at most for a range of 30 days. What cannot be read
+even so is said, in `partial` or in `first_event_unknown`: one second holds more events
+than one read may sort, or the counts of one call ran out (the bound below). When
+`first_last_seen` says that `events` is a lower bound and shows `first_event` all the
+same, that event and `first_seen` are of the whole range.
+
+The bounds are settings of the server process, read from the environment when it starts:
+
+| Variable | Default | Range | What it bounds |
+|---|---|---|---|
+| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The alerts of its filters one call of `list_alerts` looks through. An alert is read without being listed when a key's data scope hides it, or when it is outside the time range and the range is checked alert by alert. |
+| `TRAILGREP_MCP_CASE_SCAN` | 1,000 | 200 to 1,000,000 | The newest cases one call of `list_cases` looks through for a key whose data scope is limited. |
+| `TRAILGREP_MCP_RULE_SCAN` | 20,000 | 200 to 1,000,000 | The matching rules one call of `list_rules` counts. |
+| `TRAILGREP_MCP_FILTER_ROW_CHARS` | 1,000,000 | 1,000 to 100,000,000 | The characters of one row that `filter_regex` searches. |
+| `TRAILGREP_MCP_NARROW_QUERIES` | 64 | 0 to 500 | The counts of narrower ranges one call asks for to find the oldest events of a range that one read cannot sort. With 0 no range is narrowed. |
+
+A value outside the range is held to it, and one that is not a whole number gives the
+default.
 
 **Events are one line each.** An event is rendered as time, index, source type, id, the
 common fields, then as many other fields as fit in 360 characters. The time is printed as
@@ -110,7 +166,7 @@ by the same rules as in the app; see [Data scope](../admin/data-scope.md).
 |---|---|---|
 | `get_context` | `query:run` | Everything needed to write a correct query: readable indexes, source types with real field names and example values, the time span of the data, the query language on one page, the ten most common mistakes. Arguments: `start`, `end`. |
 | `get_docs` | `query:run` | One section of the language documentation: `syntax`, `stages`, `examples`, `mistakes`, or `fields:<source type>`. Arguments: `section`, `start`, `end`. |
-| `list_indexes` | `indexes:read` | Readable indexes with event count, first and last event time and source types. The built-in indexes are not listed; a query reaches them as `_index=_audit`, `_index=_usage` or `_index=_detections` when the key's role allows. Arguments: `start`, `end`. |
+| `list_indexes` | `indexes:read` | Readable indexes with event count, first and last event time and the eight largest source types; `source_types_not_listed` says how many more an index has. The built-in indexes are not listed; a query reaches them as `_index=_audit`, `_index=_usage` or `_index=_detections` when the key's role allows. Arguments: `start`, `end`. |
 | `top_fields` | `query:run` | The fields of one index from a sample: type, coverage, distinct values, most common values. Arguments: `index`, `source_type`, `sample`, `start`, `end`. |
 
 ## Search
@@ -118,20 +174,20 @@ by the same rules as in the app; see [Data scope](../admin/data-scope.md).
 | Tool | Permission | What it returns |
 |---|---|---|
 | `run_query` | `query:run` | A summary of a query's result and a `result_id`. Arguments: `query`, `start`, `end`, `max_rows` (1 to 200). |
-| `fetch_results` | `query:run` | Rows of a stored result. Arguments: `result_id`, `offset`, `limit` (1 to 500), `fields`, `filter_regex`. |
-| `count_by` | `query:run` | Events matching a filter, counted by one field, most common first. Arguments: `filter`, `field`, `top` (1 to 200), `start`, `end`. |
+| `fetch_results` | `query:run` | Rows of a stored result. `filter_regex` searches the rows the result keeps. Arguments: `result_id`, `offset`, `limit` (1 to 500), `fields`, `filter_regex`. |
+| `count_by` | `query:run` | Events matching a filter, counted by one field, most common first, with the number of matching events, of those that have the field and of distinct values. Arguments: `filter`, `field`, `top` (1 to 200), `start`, `end`. |
 | `explain_query` | `query:run` | Whether a query parses, its canonical form, the indexes it searches, how the server would run it (`plan`), what it returns, an estimate of matching events and warnings, without returning rows. Arguments: `query`, `start`, `end`, `estimate`. |
 | `get_event` | `query:run` | One event with every field, by `_id`. Arguments: `id`, `index`, `start`, `end`. |
-| `surrounding_events` | `query:run` | The events just before and after one event. Arguments: `id`, `index`, `before`, `after`, `same_field`, `limit`. |
-| `translate_query` | `query:run` | A query from Splunk SPL, a Sigma rule or Scanner syntax, converted to this language, with notes on what changed. Arguments: `query`, `from`. |
+| `surrounding_events` | `query:run` | The events just before and after one event, by the instant, also when many share its second. Arguments: `id`, `index`, `before`, `after`, `same_field`, `limit`. |
+| `translate_query` | `query:run` | Translate an SPL search, a pipeline query or a Sigma rule and review the changes. Arguments: `query`, `from`. |
 
 `translate_query` returns the converted `query`, `notes` on what changed, `warnings`,
 what was `unsupported`, and `complete: false` when something was left out. A time range
 found in the source comes back separately as `time_range`, to pass as `start` and `end`.
 For a Sigma rule it also returns the converted `rule`, in status `staging`.
 
-> **Note** `translate_query` was tested with Splunk SPL and Sigma input. Scanner syntax
-> goes through the same call but no test in this area covers it.
+Check the translated filter against a known event before you schedule it. For example,
+a change in case sensitivity can exclude an account from a sign-in rule.
 
 ### What explain_query says about the plan
 
@@ -183,8 +239,8 @@ fields about the plan:
 | Tool | Permission | What it returns |
 |---|---|---|
 | `search_entities` | `query:run` | Users, addresses, hosts, access keys, domains, file hashes and cloud resources whose value contains the given text, with how many events and alerts name each one and, when the key reads alerts, a risk score. Arguments: `q`, `kind`, `sort`, `min_risk`, `limit`, `cursor`, `start`, `end`. |
-| `entity_timeline` | `query:run` | What one entity did, oldest first, with a summary and a `result_id`. The entity is written `kind:value`, for example `user:alice`. Arguments: `entity`, `limit`, `start`, `end`. |
-| `first_last_seen` | `query:run` | How many events mention a value and when it was first and last seen. Arguments: `value`, `field`, `start`, `end`. |
+| `entity_timeline` | `query:run` | What one entity did, oldest first, with a summary and a `result_id`. The number of events and the first and last time are of every event in the range, also when the result keeps only the newest 1,000. The entity is written `kind:value`, for example `user:alice`. Arguments: `entity`, `limit`, `start`, `end`. |
+| `first_last_seen` | `query:run` | How many events mention a value and when it was first and last seen, over every source type; the ten largest are listed. Arguments: `value`, `field`, `start`, `end`. |
 
 ### What search_entities returns
 
@@ -221,7 +277,7 @@ page give the same figures for the same key.
 
 | Tool | Permission | What it returns |
 |---|---|---|
-| `list_alerts` | `alerts:read` | Alerts, newest first. Arguments: `status`, `severity`, `start`, `end`, `limit`. |
+| `list_alerts` | `alerts:read` | Alerts, newest first. Arguments: `status`, `severity`, `start`, `end`, `limit`, `cursor`. |
 | `get_alert` | `alerts:read` | One alert with the rule that fired, the group value, entities, up to five sample events, notes and suggested next calls. Sample events appear only if the key may read their index, with masked fields masked. Argument: `id`. |
 | `list_cases` | `cases:read` | Cases, newest first. Arguments: `status`, `limit`. |
 | `get_alert_metrics` | `alerts:read` | How the alerts opened in a range were answered: opened, acknowledged, resolved and reopened, the time to acknowledge and to resolve, how many met the response target of their severity, and the open alerts by age, in total and for each severity, rule, assignee or source type. The figures are those of `GET /v1/alerts/metrics`. Arguments: `start`, `end`, `group_by`, `limit`. |
@@ -232,7 +288,7 @@ page give the same figures for the same key.
 
 | Tool | Permission | What it returns |
 |---|---|---|
-| `list_rules` | `rules:read` | Rules with id, name, severity, status and tags. Arguments: `tag`, `status`, `limit`. |
+| `list_rules` | `rules:read` | Rules with id, name, severity, status and tags, and `matching`, the number of rules that match. Arguments: `tag`, `status`, `limit`. |
 | `get_rule` | `rules:read` | One rule in full, including its inline tests. Argument: `id`. |
 | `propose_rule` | `rules:write` | **Writes.** Validates a rule given as YAML, runs its tests and saves it in status `staging`. Argument: `yaml`. |
 | `backtest_rule` | `rules:read` and `query:run` | What a rule would have raised over past data: alerts, repeats held back by dedup, alerts per day, the groups that fired most, and the `step` it was evaluated at. Arguments: `rule_id` or `yaml`, `start`, `end`. |
@@ -246,6 +302,10 @@ page give the same figures for the same key.
 - Any `status` in the YAML is replaced by `staging`. The result says so.
 - If a rule with the same id exists and is `active` or `paused`, the call fails and tells
   the agent to choose a new id.
+- The rule's tests run before anything is saved. If a person creates, changes, promotes,
+  pauses or deletes the rule of that id while they run, the call fails with the code
+  `conflict` and changes nothing: the agent only ever replaces the staging rule it
+  looked at. It can read the rule again and propose again.
 - A rule with no tests is refused. A rule whose tests fail is refused, with the failing
   tests in the error.
 
@@ -255,10 +315,18 @@ their own permissions.
 ### What backtest_rule covers
 
 `backtest_rule` replays a rule with the same windows, grouping, exceptions and dedup as
-the live evaluator. It reads events with the key's data scope, so a role that hides an
-index backtests against less data than the live rule sees. It reads at most 20,000
-events; past that the result is marked `approximate`. Correlation rules are not
-supported and answer `unsupported`; `backtest_rules` handles them.
+the live evaluator. It applies every stored exception of the rule, however many there
+are, and it fails when it cannot read them: it does not run without them. It reads
+events with the key's data scope, so a role that hides an index backtests against less
+data than the live rule sees. It reads at most 20,000 events; past that the result is
+marked `approximate`. So is every other result that is a lower bound, and `warnings`
+says why: a window that holds more events than a rule reads of one window, or an
+evaluation that failed. A result made from part of the events of the range also says
+`partial: true` and `lower_bound: true`, because its counts are lower bounds, and
+`complete_from` when the report knows from which time on it is whole. A window that
+holds more events than the server returns for one query is read on to its end and is
+whole. Correlation rules
+are not supported and answer `unsupported`; `backtest_rules` handles them.
 
 ### What backtest_rules will and will not do
 

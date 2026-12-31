@@ -69,6 +69,13 @@ test("the YAML the form writes is read back by the server's YAML reader as the s
   const sorted = model.sortErrors([{ field: "severity", message: "bad" }, { field: "alert.title", message: "missing" }, { field: "tests.0.expect", message: "odd" }, { field: null, message: "not YAML" }]);
   assert.deepEqual(Object.keys(sorted.byField), ["severity", "alert_title"]);
   assert.deepEqual(sorted.other.map((e) => e.message), ["odd", "not YAML"]);
+  // Beside a field nothing names it, so a message that opens with a verb gets a subject.
+  assert.equal(model.besideField("is required"), "This is required");
+  assert.equal(model.besideField("must be one of info, low"), "This must be one of info, low");
+  assert.equal(model.besideField("does not parse: expected a value"), "This does not parse: expected a value");
+  assert.equal(model.besideField("a correlation rule reads detections and has no query"), "a correlation rule reads detections and has no query");
+  assert.equal(model.besideField("`fields` and `scope` may name at most 4 fields together"), "`fields` and `scope` may name at most 4 fields together");
+  assert.equal(model.besideField(null), "");
   assert.match(model.withStatus(RULE.yaml, "paused"), /^status: paused$/m);
   assert.equal(parseYaml(model.withStatus(RULE.yaml, "paused")).status, "paused");
 });
@@ -284,7 +291,7 @@ test("the editor: the form writes the YAML, and validation sits beside the field
   severity.value = "high";
   fire(severity, "change");
   await tick(450);
-  assert.match(textOf(severity.closest(".field").querySelector(".field-error")), /must be one of info, low, medium, high, critical/);
+  assert.match(textOf(severity.closest(".field").querySelector(".field-error")), /This must be one of info, low, medium, high, critical/);
   assert.equal(severity.getAttribute("aria-invalid"), "true");
   answer = P("validate_bad_query");
   type(q, "eventName= | x");

@@ -11,7 +11,9 @@ such records of each connection, in the table `connection_rejects` of `state.py`
               events the search engine refused, as one entry per minute and index with
               a count, because the engine says how many and not which;
               an item a push receiver refused, with the start of its text, and a push
-              request that was refused as a whole after its token was accepted
+              request that was refused as a whole after its token was accepted;
+              a pushed event or a listener's line that can never be written to storage
+              (text UTF-8 cannot hold), which is left out while the others are stored
     not       an event that got a fallback time; a record a transform step raised on
               (the step is skipped and the event is indexed); a record that `filter`,
               `drop`, `sample` or `dedupe` removed on purpose; a push request with a
@@ -60,6 +62,7 @@ DETAIL_CHARS = 300
 # Reason codes besides the ones the format readers give (`trailgrep.ingest.formats`).
 EMPTY_OBJECT = "empty_object"
 RECORD_TOO_LARGE = "record_too_large"
+RECORD_NOT_WRITABLE = "record_not_writable"
 OBJECT_UNREADABLE = "object_unreadable"
 ENGINE_REJECTED = "engine_rejected"
 REQUEST_REFUSED = "request_refused"
@@ -72,6 +75,9 @@ REASONS: Dict[str, str] = {
     LINE_NOT_PARSED: "The line parser of the source type could not read the line.",
     EMPTY_OBJECT: "The record is an empty JSON object.",
     RECORD_TOO_LARGE: "The record is larger than one pushed event may be.",
+    RECORD_NOT_WRITABLE: "The record holds text that cannot be written as UTF-8 (half of "
+                         "a surrogate pair, such as a cut emoji) or a value that cannot "
+                         "be written as JSON.",
     OBJECT_UNREADABLE: "The object could not be read to its end.",
     ENGINE_REJECTED: "The search engine refused events.",
     REQUEST_REFUSED: "A push request was refused as a whole.",
@@ -316,6 +322,46 @@ def push_refused(svc: Any, connection: Any, receiver: str, refused: Iterable[Any
     _write(svc, connection.id, rows)
 
 
+def collected_refused(svc: Any, connection: Any, by: str, refused: Iterable[Any],
+                      more: Optional[Mapping[str, int]] = None) -> None:
+    """Events that a pull or a stream connection collected and could not keep: `(code,
+    text or None)` each. by: what refused them (`buffer`, for an event that cannot be
+    written to a buffer object). more: how many others there were of each code, that
+    are counted and not kept.
+
+    An event that is collected a second time (a poll that is asked for again, a
+    stretch of a stream that is read again) gives the same entry, which the table
+    then ignores. Never raises."""
+    refused = list(refused or ())
+    counts = dict(more or {})
+    if not refused and not counts:
+        return
+    try:
+        keep_text = keeps_text(connection.body)
+        mask = mask_of(svc, connection.body)
+        now = svc.now()
+        rows: List[Any] = []
+        for code, text in refused:
+            if len(rows) >= PER_OBJECT:
+                counts[code] = counts.get(code, 0) + 1
+                continue
+            body: Dict[str, Any] = {"by": by}
+            kept, status, truncated = mask.keep(text) if keep_text else (None, OFF, False)
+            _with_text(body, keep_text, kept, status, truncated, mask.signature)
+            rows.append((now, code, 1, body,
+                         _digest("c|%s|%s|%s" % (by, code, text)) if text is not None
+                         else None, False))
+        for code, count in sorted(counts.items()):
+            if count > 0:
+                rows.append((now, code, count, {"by": by, "text_status": NO_TEXT},
+                             None, False))
+    except Exception as err:  # noqa: BLE001 - the run goes on all the same
+        svc.app.log("connections: rejected records of %s were not kept (%s)"
+                    % (connection.id, type(err).__name__))
+        return
+    _write(svc, connection.id, rows)
+
+
 def request_refused(svc: Any, connection: Any, receiver: str, message: str,
                     record: Optional[int] = None) -> None:
     """A push request that was refused as a whole after its token was accepted. One
@@ -535,6 +581,7 @@ def settle(svc: Any, record: Any) -> int:
 
 __all__ = ["DAY", "EMPTY_OBJECT", "ENGINE_REJECTED", "HIDDEN", "KEEP_SECONDS", "Keeper",
            "MAX_ENTRIES", "OBJECT_UNREADABLE", "OFF", "PER_OBJECT", "REASONS",
-           "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear", "empty_summary",
+           "RECORD_NOT_WRITABLE", "RECORD_TOO_LARGE", "REQUEST_REFUSED", "TEXT_BYTES", "clear",
+           "collected_refused", "empty_summary",
            "engine_refused", "entry", "keeps_text", "mask_of", "page", "push_refused",
            "read_option", "refused_of", "request_refused", "settle", "summaries", "summary"]

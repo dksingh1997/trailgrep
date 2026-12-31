@@ -12,6 +12,7 @@ read was ingested for the etag of the listing, and then again for its own.
 
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -22,7 +23,7 @@ from trailgrep.cluster.ingestnode import Claimer, job_status, partition_of
 from trailgrep.engine import EngineError, open_engine
 from trailgrep.engine.fake import FakeEngine
 from trailgrep.ingest import DONE, FAILED, PARTIAL, FileRecord
-from trailgrep.objstore import LocalStore
+from trailgrep.objstore import LocalStore, read_current
 from trailgrep.objstore.lease import Lease
 
 from test_cluster_ingest import (BATCH, INDEX, PER_OBJECT, RULE, Clock, Counting, Killed,
@@ -305,7 +306,8 @@ def test_a_job_of_the_release_before_goes_on_and_learns_its_index(tmp_path):
     report = run(settings, engine)
     assert report["ok"] is True and (report["events"], report["parts"]) == (0, 0)
     job = job_of(tmp_path)
-    assert job["v"] == 2 and job["index_uid"] == engine.index_uid(INDEX)
+    assert job["v"] == ingestnode.STATE_VERSION
+    assert job["index_uid"] == engine.index_uid(INDEX)
     assert job["destination"].startswith("chunk ")
     status = job_status(settings, engine=engine)
     assert (status["done"], status["left"], status["events"]) == (6, 0, len(wanted))
@@ -340,10 +342,103 @@ def test_a_job_of_a_later_release_is_left_alone(tmp_path):
     engine = FakeEngine()
     settings = apart(tmp_path)
     assert run(settings, engine)["ok"] is True
-    job = dict(job_of(tmp_path), v=3)
+    later = ingestnode.STATE_VERSION + 1
+    job = dict(job_of(tmp_path), v=later)
     with open(os.path.join(job_folder(tmp_path), "job.json"), "w", encoding="utf-8") as handle:
         json.dump(job, handle)
-    refused(run(settings, engine), "another release")
+    before = state_files(tmp_path)
+    refused(run(settings, engine), "another release", "its version is %d" % later)
+    assert job_of(tmp_path)["v"] == later and state_files(tmp_path) == before
+
+
+def tree(folder):
+    """Every file under a folder: its path from there to what it holds."""
+    return dict((str(path.relative_to(folder)), path.read_bytes())
+                for path in sorted(folder.rglob("*")) if path.is_file())
+
+
+def records(tmp_path):
+    """The records a job keeps with its chunk index: name to value."""
+    return dict((path.name, path.read_bytes())
+                for path in sorted((tmp_path / "chunks").rglob("ingested.*")))
+
+
+def as_the_release_before(tmp_path):
+    """Turn the job under `chunks/_ingest` into one as the public release before this
+    one left it (version 2): `job.json` says 2, a state object names no publication,
+    and there is neither a witness of a checkpoint nor a record with the index."""
+    chunks = tmp_path / "chunks"
+    root = chunks / "_ingest" / JOB
+    job = json.loads((root / "job.json").read_text(encoding="utf-8"))
+    job.pop("records", None)        # it did not say that its parts keep records
+    (root / "job.json").write_text(json.dumps(dict(job, v=2), sort_keys=True),
+                                   encoding="utf-8")
+    for path in sorted((root / "parts").iterdir()):
+        if path.name.endswith(".state.json"):
+            said = json.loads(path.read_text(encoding="utf-8"))
+            said["v"] = 2
+            for name in ("publication", "publishing"):
+                said.pop(name, None)
+            path.write_text(json.dumps(said, sort_keys=True, separators=(",", ":")),
+                            encoding="utf-8")
+        elif ".checkpoint." in path.name:
+            path.unlink()
+    for path in list(chunks.rglob("ingested.*")):
+        path.unlink()
+
+
+def test_a_job_says_which_release_wrote_it_in_every_object(tmp_path):
+    """Version 3: what the public release before this one (it knows 1 and 2) reads in
+    `job.json` before it does anything else."""
+    fill(tmp_path, objects=1, per_object=3 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    root = tmp_path / "chunks" / "_ingest" / JOB
+    assert ingestnode.STATE_VERSION == 3 and ingestnode._KNOWN_VERSIONS == (1, 2, 3)
+    assert json.loads((root / "job.json").read_text(encoding="utf-8"))["v"] == 3
+    states = list((root / "parts").glob("*.state.json"))
+    assert states and all(json.loads(path.read_text(encoding="utf-8"))["v"] == 3
+                          for path in states)
+
+
+def test_the_release_before_refuses_a_job_this_release_has_worked_on(tmp_path, monkeypatch):
+    """Never: a node of the release before going on with a job of this one.
+
+    It would remove the state object of this release and write one that names no
+    publication, next to a witness and a record with the index it knows nothing of:
+    this release would then refuse the part for good, although nothing was lost.
+    What stops it is the version in `job.json`: the release before knows 1 and 2.
+    Here as a roll-back goes: this release, the release before, this release."""
+    wanted = fill(tmp_path, objects=1, per_object=4 * BATCH + 3)
+    _ingest_batches(tmp_path, 2)
+    chunks = tmp_path / "chunks"
+    before = tree(chunks / "_ingest"), records(tmp_path)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(ingestnode, "_KNOWN_VERSIONS", (1, 2))
+        refused(run(one_part(tmp_path)), "another release",
+                "its version is 3, and this release knows 1 and 2")
+    assert (tree(chunks / "_ingest"), records(tmp_path)) == before, "it changed nothing"
+    assert sequences(tmp_path) == wanted[:2 * BATCH]
+
+    report = run(one_part(tmp_path))
+    assert report["ok"] is True and report["events"] == len(wanted) - 2 * BATCH, report
+    assert run(one_part(tmp_path))["events"] == 0
+    assert sequences(tmp_path) == wanted, "every event once"
+
+
+def test_a_job_of_the_public_release_before_becomes_one_of_this_release(tmp_path):
+    """A job of version 2 is taken over as it is, and says 3 from the first start
+    on: from then the release before refuses it."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH + 7)
+    _ingest_batches(tmp_path, 1)
+    as_the_release_before(tmp_path)
+    root = tmp_path / "chunks" / "_ingest" / JOB
+    assert json.loads((root / "job.json").read_text(encoding="utf-8"))["v"] == 2
+    report = run(one_part(tmp_path))
+    assert report["ok"] is True and report["events"] == len(wanted) - BATCH, report
+    assert json.loads((root / "job.json").read_text(encoding="utf-8"))["v"] == 3
+    state, = (root / "parts").glob("*.state.json")
+    assert json.loads(state.read_text(encoding="utf-8"))["v"] == 3
+    assert sequences(tmp_path) == wanted
 
 
 # ------------------------------------------------------------------- starting over
@@ -870,3 +965,1113 @@ def test_the_files_a_node_left_out_are_counted_over_its_worker_processes():
     other = dict(ingestnode._new_report(), changed=1, ok=True)
     assert ingestnode._summed([one, other], 1.0, 2)["changed"] == 3
 
+
+
+@pytest.mark.parametrize("damage", ["short", "unknown", "negative", "bad_type", "pending",
+                                    "done_pending", "nan_updated", "number_etag"])
+def test_corrupt_progress_cannot_silently_repeat_or_skip_an_object(tmp_path, damage):
+    store = LocalStore(str(tmp_path / "state"))
+    first = part_state(store, 1)
+    first.progress([("a", "e1", 10)])
+    with store.open(first.own) as file:
+        data = json.load(file)
+    if damage == "short":
+        data["files"]["a"].pop()
+    elif damage == "unknown":
+        data["files"]["a"][1] = "unknown"
+    elif damage == "negative":
+        data["files"]["a"][2] = -1
+    elif damage == "bad_type":
+        data["files"]["a"][2] = 1.5
+    elif damage == "done_pending":
+        data["files"]["a"][1] = DONE
+        data["pending"] = {"a": {"request": {}}}
+    elif damage == "nan_updated":
+        data["files"]["a"][-1] = float("nan")
+    elif damage == "number_etag":
+        data["files"]["a"][0] = 5
+    else:
+        data["pending"] = {"missing": {}}
+    store.put(first.own, json.dumps(data).encode())
+    with pytest.raises(ValueError, match="cannot read"):
+        part_state(store, 2).load()
+
+
+def test_unstable_checkpoint_listing_never_becomes_an_empty_partition(tmp_path):
+    state = part_state(LocalStore(str(tmp_path / "state")), 1)
+    state.names = lambda: ["parts/p0000.g0000000003.state.json"]
+    with pytest.raises(ValueError, match="every read"):
+        state.load()
+
+
+def test_publication_checkpoint_rechecks_lease_after_flush(tmp_path, monkeypatch):
+    clock = Clock()
+    state = part_state(LocalStore(str(tmp_path / "state")), 1)
+    deadline = clock.now + 10
+    state.writable = lambda: clock.now < deadline
+    original = state.flush
+
+    def slow_flush():
+        original()
+        clock.now = deadline
+
+    monkeypatch.setattr(state, "flush", slow_flush)
+    record = FileRecord(rule_id="r1", key="a", etag="e1", status=PARTIAL,
+                        events=10, pending={"request": {}})
+    with pytest.raises(ingestnode._Halted, match="while saving"):
+        state.checkpoint([record])
+
+
+def test_established_part_missing_its_checkpoint_cannot_replay(tmp_path):
+    wanted = fill(tmp_path, objects=4)
+    settings = one_part(tmp_path)
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={3: stop.set})
+    try:
+        first = Claimer(settings, stop, engine=engine).run()
+        assert first["events"] == 3 * BATCH < len(wanted)
+    finally:
+        engine.close()
+    original = sequences(tmp_path)
+    checkpoint, = (tmp_path / "chunks").rglob("*.state.json")
+    data = checkpoint.read_bytes()
+    checkpoint.unlink()
+    refused = Claimer(settings, threading.Event()).run()
+    assert not refused["ok"] and not refused["events"]
+    assert "restore" in refused["errors"][0] and "checkpoint" in refused["errors"][0]
+    assert sequences(tmp_path) == original
+    checkpoint.write_bytes(data)
+    assert Claimer(settings, threading.Event()).run()["ok"]
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("*.checkpoint.*"))) == 1
+
+
+def test_lease_ends_after_first_batch_before_second_send(tmp_path, monkeypatch):
+    fill(tmp_path, objects=1, per_object=3 * BATCH)
+    clock = Clock()
+    attempts = []
+    # Count calls before the engine can independently reject publication. A
+    # later checkpoint failure does not excuse sending a batch after expiry.
+    engine = Counting(engine_of(tmp_path), before={1: lambda: attempts.append(1),
+                                                   2: lambda: attempts.append(2)})
+    claimer = Claimer(one_part(tmp_path), threading.Event(), engine=engine, clock=clock)
+    original = ingestnode._PartState.progress
+
+    def commit_then_expire(state, items):
+        original(state, items)
+        clock.now += 120
+
+    monkeypatch.setattr(ingestnode._PartState, "progress", commit_then_expire)
+    try:
+        claimer.open()
+        assert claimer._pass(ingestnode._new_report()) == "lost"
+        assert attempts == [1]
+        assert engine.requests == 1
+        assert engine.events == BATCH
+    finally:
+        engine.close()
+
+
+def test_writer_passes_only_its_share_of_input_bytes_to_the_runner(tmp_path, monkeypatch):
+    fill(tmp_path, objects=1, per_object=1)
+    monkeypatch.setenv("TRAILGREP_INGEST_MAX_INFLIGHT_BYTES", str(4 << 20))
+    seen = []
+    original = ingestnode.IngestRunner
+
+    def capture(*args, **kwargs):
+        seen.append(kwargs["batch_bytes"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ingestnode, "IngestRunner", capture)
+    settings = one_part(tmp_path, workers=4, batch_bytes=16 << 20)
+    assert Claimer(settings, threading.Event()).run()["ok"]
+    assert seen == [1 << 20]
+
+
+def test_source_and_state_listing_advance_the_stall_watchdog(tmp_path, monkeypatch):
+    from trailgrep.cluster import writerwatch
+
+    fill(tmp_path, objects=7, per_object=2)
+    monkeypatch.setattr(ingestnode, "MAX_FAILURES", 1)
+    clock = Clock()
+    monkeypatch.setattr(writerwatch, "shared_time", clock)
+    progress = writerwatch.Progress(3)
+
+    class SlowStore(LocalStore):
+        def list(self, prefix=""):
+            for info in super().list(prefix):
+                clock.now += 1.25
+                assert not progress.stale(clock.now), "an advancing listing was declared stalled"
+                yield info
+
+    state = SlowStore(str(tmp_path / "state"))
+    # Include the leased part's own prefix. Its fresh listing must keep
+    # advancing even after the earlier all-parts listing has completed.
+    for number in range(6):
+        state.put("shared/parts/p0000.unused-%03d" % number, b"1")
+    source = SlowStore(str(tmp_path / "source"))
+    report = Claimer(one_part(tmp_path), threading.Event(), source=source, monitor=progress,
+                     state=(state, "shared/")).run()
+    assert report["ok"] and report["events"] == 14
+    assert progress.stale(clock.now + 4), "a genuinely idle worker must still expire"
+
+
+def test_pending_age_is_source_age_and_clears_on_commit(tmp_path):
+    from trailgrep.cluster import writerwatch
+
+    fill(tmp_path, objects=1, per_object=2)
+    source, = (tmp_path / "source").rglob("*.json.gz")
+    os.utime(source, (1000000000.0, 1000000000.0))
+    watch = writerwatch.Watch(1, 60)
+    seen = []
+    engine = Counting(engine_of(tmp_path), before={1: lambda: seen.append(watch.stats())})
+    try:
+        assert Claimer(one_part(tmp_path), threading.Event(), engine=engine,
+                       monitor=watch.workers[0]).run()["ok"]
+        assert seen[0]["writer_oldest_pending_seconds"] > 1000000
+        assert seen[0]["writer_pending_objects"] == 1
+        assert watch.stats()["writer_oldest_pending_seconds"] == 0
+    finally:
+        engine.close()
+
+
+def test_writer_retains_latest_errors_per_worker_and_in_aggregate(tmp_path, monkeypatch):
+    worker = Claimer(one_part(tmp_path), threading.Event())
+    monkeypatch.setattr(worker, "open", lambda: None)
+
+    def report_errors(report):
+        report["errors"].extend("failure %d" % n for n in range(23))
+        return ingestnode._IDLE
+
+    monkeypatch.setattr(worker, "_pass", report_errors)
+    report = worker.run()
+    assert report["errors"] == ["failure %d" % n for n in range(3, 23)]
+    result = ingestnode._summed([report, {"errors": ["newest"]}], 10, 2)
+    assert result["errors"] == report["errors"][1:] + ["newest"]
+
+
+def _ingest_batches(tmp_path, batches, settings=None):
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={batches: stop.set})
+    try:
+        report = Claimer(settings or one_part(tmp_path), stop, engine=engine).run()
+        assert report["ok"] and report["events"] == batches * BATCH, report
+    finally:
+        engine.close()
+
+
+def test_lease_missing_from_restore_keeps_checkpoint_generations_increasing(tmp_path):
+    wanted = fill(tmp_path, objects=1, per_object=4 * BATCH + 3)
+    _ingest_batches(tmp_path, 1)
+    _ingest_batches(tmp_path, 1)
+    lease, = (tmp_path / "chunks").rglob("*.lease.*")
+    lease.unlink()
+    _ingest_batches(tmp_path, 1)
+    _ingest_batches(tmp_path, 1)
+    assert run(one_part(tmp_path))["events"] == 3
+    assert run(one_part(tmp_path))["events"] == 0
+    assert sequences(tmp_path) == wanted
+    marker, = (tmp_path / "chunks").rglob("*.checkpoint.*")
+    assert ".g0000000005." in marker.name
+
+
+def test_a_newer_checkpoint_witness_cannot_be_satisfied_by_an_older_state(tmp_path):
+    fill(tmp_path, objects=1, per_object=3 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    marker, = (tmp_path / "chunks").rglob("*.checkpoint.*")
+    marker.with_name(marker.name.replace(".g0000000001.", ".g0000000002.")).write_bytes(b"1")
+    refused(run(one_part(tmp_path)), "StaleJob", "missing established ingest checkpoint")
+    assert sequences(tmp_path) == list(range(BATCH))
+
+
+@pytest.mark.parametrize("damage", ["state_and_marker", "whole_job_store", "job", "parts",
+                                    "lease_only", "external_store", "index_marker"])
+def test_index_rejects_lost_ingest_progress(tmp_path, damage):
+    fill(tmp_path, objects=1, per_object=4 * BATCH)
+    external = damage == "external_store"
+    settings = one_part(tmp_path, state=(tmp_path / "external").as_uri() if external else None)
+    _ingest_batches(tmp_path, 2, settings)
+    root = tmp_path / "chunks" / "_ingest"
+    if damage == "whole_job_store":
+        shutil.rmtree(root)
+    elif damage == "external_store":
+        shutil.rmtree(tmp_path / "external")
+    elif damage == "parts":
+        shutil.rmtree(root / JOB / "parts")
+    elif damage == "job":
+        (root / JOB / "job.json").unlink()
+    elif damage == "index_marker":
+        marker, = (tmp_path / "chunks").rglob("ingested.*")
+        marker.unlink()
+    else:
+        for f in root.rglob("*"):
+            if f.is_file() and ".lease." not in f.name:
+                if damage == "lease_only" or f.name != "job.json":
+                    f.unlink()
+    for _ in range(2):
+        refused(run(settings), "StaleJob", "checkpoint", "restore")
+        assert sequences(tmp_path) == list(range(2 * BATCH))
+        if damage in ("whole_job_store", "job"):
+            assert not (root / JOB / "job.json").exists(), "no new job over the old index"
+
+
+@pytest.mark.parametrize("later_index", [True, False])
+@pytest.mark.parametrize("completed", [True, False])
+def test_index_and_progress_must_be_from_the_same_snapshot(tmp_path, later_index, completed):
+    count = 3 * BATCH + (0 if completed else 5)
+    fill(tmp_path, objects=1, per_object=count)
+    _ingest_batches(tmp_path, 1)
+    chunks, saved = tmp_path / "chunks", tmp_path / "saved"
+    shutil.copytree(chunks, saved)
+    _ingest_batches(tmp_path, 2)
+    if completed:
+        # Exercise the fast path that would otherwise accept a completed part.
+        assert run(one_part(tmp_path))["events"] == 0
+    for folder in saved.iterdir():
+        if (folder.name == "_ingest") == later_index and folder.is_dir():
+            shutil.rmtree(chunks / folder.name)
+            shutil.copytree(folder, chunks / folder.name)
+    refused(run(one_part(tmp_path)), "StaleJob", "checkpoint", "restore")
+    assert sequences(tmp_path) == list(range((3 if later_index else 1) * BATCH))
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+@pytest.mark.parametrize("written", [False, True])
+@pytest.mark.parametrize("failure", [Killed, OSError])
+@pytest.mark.parametrize("cut_at", [1, 2, 3, 4],
+                         ids=["claim", "reservation", "settle", "next-reservation"])
+def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure, written,
+                                                  as_bucket, cut_at):
+    """The record a holder keeps with the index is written four times before its
+    second segment: its own record before the first checkpoint, the reservation
+    of the first segment, its settlement, and the next reservation. Cut at any of
+    them, written or not, the next holder goes on and every event is there once."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH + 5)
+    published = BATCH if cut_at > 2 else 0
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    clock = Clock()
+    claimer = Claimer(settings, threading.Event(), clock=clock)
+    claimer.open()
+    advance = ingestnode.IndexProgress.advance
+    attempts = []
+
+    def fail(self, generation, value, prior):
+        attempts.append(value)
+        if len(attempts) != cut_at or written:
+            advance(self, generation, value, prior)
+        if len(attempts) == cut_at:
+            raise failure("interrupted index checkpoint")
+
+    try:
+        with monkeypatch.context() as cut:
+            cut.setattr(ingestnode.IndexProgress, "advance", fail)
+            try:
+                claimer._pass(ingestnode._new_report())
+            except failure:
+                pass
+        assert len(attempts) == cut_at
+        assert attempts[0] == ingestnode.NOTHING, "the holder's own record comes first"
+        assert [value.startswith(b"pending/") for value in attempts[1:]] \
+            == [True, False, True][:cut_at - 1]
+        assert sequences(tmp_path) == wanted[:published]
+    finally:
+        claimer.engine.close()
+    clock.now += 70
+    again = run(settings, clock=clock)
+    assert again["ok"] and again["events"] == len(wanted) - published, again
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+
+
+def test_forget_clears_only_its_jobs_index_progress(tmp_path):
+    wanted = fill(tmp_path, objects=1, per_object=3)
+    first, second = one_part(tmp_path), one_part(tmp_path, job=JOB + ".other")
+    assert run(first)["ok"]
+    assert run(second)["ok"]
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 2
+    assert ingestnode.forget_job(first)["states"] == 1
+    assert not list((tmp_path / "chunks" / "_ingest" / JOB).rglob("*.checkpoint.*"))
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+    assert run(second)["events"] == 0
+    assert run(first)["events"] == len(wanted)
+    assert sequences(tmp_path) == sorted(wanted * 3)
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_checkpoint_store_failure_before_the_index_mark_is_recoverable(tmp_path, monkeypatch, written):
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    claimer = Claimer(settings, threading.Event())
+    claimer.open()
+    store = claimer.state_store
+    put = store.put
+    attempts = []
+
+    def fail(key, data):
+        if key.endswith(".state.json") and "publishing" in json.loads(data):
+            attempts.append(key)
+            if len(attempts) == 2:
+                if written:
+                    put(key, data)
+                raise OSError("lost checkpoint reply")
+        put(key, data)
+
+    try:
+        monkeypatch.setattr(store, "put", fail)
+        try:
+            claimer._pass(ingestnode._new_report())
+        except OSError:
+            pass
+        assert len(attempts) == 2
+    finally:
+        claimer.engine.close()
+    assert sequences(tmp_path) == wanted[:BATCH]
+    again = run(settings)
+    assert again["ok"] and again["events"] == len(wanted) - BATCH, again
+    assert sequences(tmp_path) == wanted
+
+
+def test_witness_alone_prevents_recreating_a_lost_index(tmp_path):
+    fill(tmp_path, objects=1, per_object=3)
+    settings = one_part(tmp_path)
+    assert run(settings)["ok"]
+    checkpoint, = (tmp_path / "chunks").rglob("*.state.json")
+    checkpoint.unlink()
+    engine = engine_of(tmp_path)
+    try:
+        engine.delete_index(INDEX)
+        refused(run(settings), "StaleJob", "does not exist")
+        assert not engine.index_exists(INDEX)
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+def test_settled_job_rejects_index_from_before_its_last_receipt(tmp_path, monkeypatch, as_bucket):
+    """Both snapshots name the same segment. Only one has its committed receipt."""
+    wanted = fill(tmp_path, objects=1, per_object=BATCH)
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    chunks, copy = tmp_path / "chunks", tmp_path / "before-receipt"
+    advance = ingestnode.IndexProgress.advance
+
+    def snapshot(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        # The holder's own record comes first and names no segment: the copy is
+        # the one that has the reservation and not yet the segment.
+        if not copy.exists() and value.startswith(b"pending/"):
+            shutil.copytree(chunks, copy)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ingestnode.IndexProgress, "advance", snapshot)
+        assert run(settings)["ok"]
+    assert sequences(tmp_path) == wanted
+    for folder in copy.iterdir():
+        if folder.name != "_ingest" and folder.is_dir():
+            shutil.rmtree(chunks / folder.name)
+            shutil.copytree(folder, chunks / folder.name)
+    assert sequences(tmp_path) == []
+    marker, = chunks.rglob("ingested.*")
+    assert marker.read_bytes().startswith(b"pending/")
+    refused(run(settings), "StaleJob", "checkpoint", "restore")
+    assert sequences(tmp_path) == []
+
+
+def test_resolving_one_file_settles_the_whole_shared_receipt(tmp_path, monkeypatch):
+    wanted = fill(tmp_path, objects=2, per_object=BATCH // 2)
+    settings = one_part(tmp_path)
+    advance = ingestnode.IndexProgress.advance
+
+    reserved = []
+
+    def interrupt_settlement(self, generation, value, prior):
+        if reserved and not value.startswith(b"pending/"):
+            raise Killed("after acknowledgement")
+        reserved.extend([value] if value.startswith(b"pending/") else [])
+        advance(self, generation, value, prior)
+
+    clock = Clock()
+    worker = Claimer(settings, threading.Event(), clock=clock)
+    worker.open()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(ingestnode.IndexProgress, "advance", interrupt_settlement)
+            with pytest.raises(Killed):
+                worker._pass(ingestnode._new_report())
+    finally:
+        worker.engine.close()
+    clock.now += 70
+    assert sequences(tmp_path) == wanted
+    chunks = tmp_path / "chunks"
+    state, = chunks.rglob("*.state.json")
+    assert len(json.loads(state.read_bytes())["pending"]) == 2
+    marker, = chunks.rglob("ingested.*")
+    assert marker.read_bytes().startswith(b"pending/")
+    # One source object is temporarily absent. Recovery settles the common
+    # receipt when it resolves the other, before saving that file's offset.
+    missing = next((tmp_path / "source").rglob("file-001.json.gz"))
+    missing.rename(tmp_path / "moved")
+    assert run(settings, clock=clock)["ok"]
+    marker, = chunks.rglob("ingested.*")
+    assert not marker.read_bytes().startswith(b"pending/")
+    (tmp_path / "moved").rename(missing)
+    assert run(settings, clock=clock)["ok"]
+    assert sequences(tmp_path) == wanted
+
+
+def _holder(settings, clock, **options):
+    """What a claimer of the job reports when it runs after the lease of the holder
+    before it has run out."""
+    clock.now += 70
+    return run(settings, clock=clock, **options)
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+@pytest.mark.parametrize("published", [True, False])
+def test_a_late_index_record_of_a_former_holder_does_not_take_the_part_back(
+        tmp_path, monkeypatch, published, as_bucket):
+    """Never: a part that no holder can work on again, because a write of a former
+    holder reached the store late.
+
+    A holder saves the checkpoint of the segment it is about to publish, and its
+    record with the index is still on its way when the node stops: it has an error,
+    the store applies the write later. The next holder finds the segment was never
+    published, writes that down and stops before it publishes anything itself. Then
+    the late write arrives. It lands on the generation of the former holder, which
+    is not the newest record any more, because the next holder wrote its own before
+    its first checkpoint."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    clock = Clock()
+    before = 0
+    if published:
+        stop = threading.Event()
+        send = ingestnode._Guarded.ingest
+
+        def once(self, index, events):
+            reply = send(self, index, events)
+            stop.set()
+            return reply
+
+        with monkeypatch.context() as first:
+            first.setattr(ingestnode._Guarded, "ingest", once)
+            report = Claimer(settings, stop, clock=clock).run()
+        assert report["ok"] and report["events"] == BATCH, report
+        before = BATCH
+
+    advance = ingestnode.IndexProgress.advance
+    late = []
+    stop = threading.Event()
+
+    def held_up(self, generation, value, prior):
+        if value.startswith(b"pending/") and not late:
+            late.append((self.store, self.prefix + generation, value))
+            stop.set()                      # the node is stopped while its write is under way
+            raise OSError("timed out")
+        advance(self, generation, value, prior)
+
+    clock.now += 70
+    with monkeypatch.context() as former:
+        former.setattr(ingestnode.IndexProgress, "advance", held_up)
+        report = Claimer(settings, stop, clock=clock).run()
+    assert not report["ok"] and report["events"] == 0 and len(late) == 1, report
+    assert sequences(tmp_path) == wanted[:before]
+
+    stop = threading.Event()
+
+    def not_sent(self, index, events):
+        stop.set()
+        raise OSError("stopped before its own publication")
+
+    clock.now += 70
+    with monkeypatch.context() as next_holder:
+        next_holder.setattr(ingestnode._Guarded, "ingest", not_sent)
+        report = Claimer(settings, stop, clock=clock).run()
+    assert report["events"] == 0, report
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    assert "pending" not in json.loads(state.read_bytes()), "the receipt is settled"
+
+    store, key, value = late[0]
+    store.put(key, value)                   # the write of the former holder arrives
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 2
+
+    for expected in (len(wanted) - before, 0, 0):
+        report = _holder(settings, clock)
+        assert report["ok"] and report["events"] == expected, report
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+
+
+def test_a_holder_writes_its_own_index_record_before_its_first_checkpoint(tmp_path, monkeypatch):
+    """The order that keeps a late write of a former holder below the newest record:
+    the record of the generation, then its checkpoint. And only a holder that has
+    something to write down leaves one."""
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    settings = one_part(tmp_path)
+    clock = Clock()
+    order = []
+    advance = ingestnode.IndexProgress.advance
+    put = LocalStore.put
+
+    def record(self, generation, value, prior):
+        order.append(("index", generation.rsplit(".g", 1)[-1], value))
+        advance(self, generation, value, prior)
+
+    def write(self, key, data, *more, **options):
+        if key.endswith(".state.json"):
+            order.append(("state", key.rsplit(".g", 1)[-1][:10], None))
+        return put(self, key, data, *more, **options)
+
+    monkeypatch.setattr(ingestnode.IndexProgress, "advance", record)
+    monkeypatch.setattr(LocalStore, "put", write)
+    _ingest_batches(tmp_path, 1, settings)
+    assert order[0] == ("index", "0000000001", ingestnode.NOTHING)
+    assert order[1][:2] == ("state", "0000000001")
+    # That was the first checkpoint of the part, written before its first request
+    # (`_PartState.begin`). The one of the request follows, and then its record.
+    assert order[2][:2] == ("state", "0000000001")
+    assert order[3][0] == "index" and order[3][2].startswith(b"pending/")
+    del order[:]
+    assert _holder(settings, clock)["events"] == BATCH
+    kind, generation, value = order[0]
+    assert (kind, generation) == ("index", "0000000002")
+    assert value != ingestnode.NOTHING and not value.startswith(b"pending/"), \
+        "it says what the part was found to have published"
+    assert order[1][:2] == ("state", "0000000002")
+    del order[:]
+    # Nothing is left: a holder that writes nothing down leaves no record either.
+    assert _holder(settings, clock)["events"] == 0
+    assert order == []
+
+
+def test_index_records_stay_ahead_after_a_copy_without_leases(tmp_path, monkeypatch):
+    """A holder can stop between its own index record and its first checkpoint.
+    Its record then has a generation no checkpoint has. A copy of the stores that
+    leaves the leases out starts their numbers again: the next holder must not
+    write below that record, or the old one would be read as the newest for ever."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    clock = Clock()
+    _ingest_batches(tmp_path, 1, settings)
+    advance = ingestnode.IndexProgress.advance
+
+    def die_after(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        raise Killed("between the index record and the checkpoint")
+
+    for _ in range(2):
+        claimer = Claimer(settings, threading.Event(), clock=clock)
+        claimer.open()
+        clock.now += 70
+        try:
+            with monkeypatch.context() as cut:
+                cut.setattr(ingestnode.IndexProgress, "advance", die_after)
+                with pytest.raises(Killed):
+                    claimer._pass(ingestnode._new_report())
+        finally:
+            claimer.engine.close()
+    chunks = tmp_path / "chunks"
+    marker, = chunks.rglob("ingested.*")
+    assert marker.name.endswith(".g0000000003")
+    state, = chunks.rglob("*.state.json")
+    assert ".g0000000001." in state.name
+    for lease in list(chunks.rglob("*.lease.*")):
+        lease.unlink()
+    report = _holder(settings, clock)
+    assert report["ok"] and report["events"] == len(wanted) - BATCH, report
+    marker, = chunks.rglob("ingested.*")
+    assert marker.name.endswith(".g0000000004")
+    witness, = chunks.rglob("*.checkpoint.*")
+    assert ".g0000000004." in witness.name
+    for _ in range(2):
+        report = _holder(settings, clock)
+        assert report["ok"] and report["events"] == 0, report
+    assert sequences(tmp_path) == wanted
+
+
+# ------------------------------------------- a part that the release before wrote
+
+
+def _states(tmp_path):
+    """What every state object of the job says, in the order of their names."""
+    parts = tmp_path / "chunks" / "_ingest" / JOB / "parts"
+    return [json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(parts.glob("*.state.json"))]
+
+
+@pytest.mark.parametrize("damage", ["whole_job_store", "parts", "job"])
+def test_a_part_of_the_release_before_is_bound_to_its_index_at_the_first_run(tmp_path, damage):
+    """Never: a job that the release before ingested stored twice, because its
+    progress was lost after this release had seen it.
+
+    The release before kept no record with the index, so nothing says of such a part
+    that the index holds its files. A run of this release that finds nothing left to
+    ingest must still write that down: afterwards a job folder that is gone is a
+    refusal, and not a new job that starts every file again."""
+    wanted = fill(tmp_path, objects=3, per_object=BATCH)
+    assert run(one_part(tmp_path))["events"] == len(wanted)
+    as_the_release_before(tmp_path)
+    chunks = tmp_path / "chunks"
+    assert records(tmp_path) == {} and not list(chunks.rglob("*.checkpoint.*"))
+
+    report = run(one_part(tmp_path))
+    assert report["ok"] is True and (report["events"], report["parts"]) == (0, 0), report
+    (name, value), = records(tmp_path).items()
+    epoch = json.loads((chunks / "_ingest" / JOB / "job.json").read_text())["epoch"]
+    assert value.startswith((epoch + "/legacy.g").encode()), value
+    state, = _states(tmp_path)
+    assert state["v"] == 3 and epoch + "/" + state["publication"] == value.decode()
+    assert len(state["files"]) == 3 and "pending" not in state
+    assert len(list(chunks.rglob("*.checkpoint.*"))) == 1
+    # Bound once: the next run takes no lease and writes nothing.
+    before = tree(chunks / "_ingest"), records(tmp_path)
+    assert run(one_part(tmp_path))["events"] == 0
+    assert (tree(chunks / "_ingest"), records(tmp_path)) == before
+
+    root = chunks / "_ingest"
+    if damage == "whole_job_store":
+        shutil.rmtree(root)
+    elif damage == "parts":
+        shutil.rmtree(root / JOB / "parts")
+    else:
+        (root / JOB / "job.json").unlink()
+    for _ in range(2):
+        refused(run(one_part(tmp_path)), "StaleJob", "checkpoint", "restore")
+        assert sequences(tmp_path) == wanted
+        if damage != "parts":
+            assert not (root / JOB / "job.json").exists(), "no new job over the old index"
+
+
+def test_a_part_of_the_release_before_is_bound_before_anything_more_is_ingested(tmp_path):
+    """A job of the release before that is half done goes on, every event once. Its
+    part gets a record with the index, and then a checkpoint that names it, before
+    the first request is sent: a node that stops after that request leaves a part
+    which is held to its index."""
+    wanted = fill(tmp_path, objects=1, per_object=4 * BATCH + 3)
+    _ingest_batches(tmp_path, 2)
+    as_the_release_before(tmp_path)
+    seen = []
+    engine = Counting(engine_of(tmp_path), before={
+        1: lambda: seen.append((records(tmp_path), _states(tmp_path)))})
+    try:
+        report = run(one_part(tmp_path), engine)
+    finally:
+        engine.close()
+    assert report["ok"] is True and report["events"] == len(wanted) - 2 * BATCH, report
+    (found, states), = seen
+    (name, value), = found.items()
+    state, = states
+    assert b"/legacy.g" in value and value.decode().endswith("/" + state["publication"])
+    assert name.endswith(".p0000.g0000000002"), name
+
+    (name, value), = records(tmp_path).items()
+    assert b"legacy" not in value, "the last segment it published, from then on"
+    assert run(one_part(tmp_path))["events"] == 0
+    assert sequences(tmp_path) == wanted, "every event once"
+    shutil.rmtree(tmp_path / "chunks" / "_ingest" / JOB / "parts")
+    refused(run(one_part(tmp_path)), "StaleJob", "does not match the index")
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_part_that_has_ingested_nothing_is_not_bound_to_its_index(tmp_path):
+    """Only what the index may hold is bound to it. A part of the release before
+    whose checkpoint counts no event has published nothing: a record that said
+    otherwise would turn the loss of that checkpoint, which loses nothing, into a
+    part no node can work on."""
+    whole = cloudtrail_file([sample_event(number) for number in range(50)])
+    LocalStore(str(tmp_path / "source")).put("trail/2026/12/00/broken.json.gz",
+                                             whole[:16])    # cut off before any event
+    report = run(one_part(tmp_path))
+    assert report["events"] == 0 and report["failed"] >= 1, report
+    as_the_release_before(tmp_path)
+    state, = _states(tmp_path)
+    assert [item[1:3] for item in state["files"].values()] == [[FAILED, 0]]
+
+    parts = tmp_path / "chunks" / "_ingest" / JOB / "parts"
+    before = tree(parts)
+    report = run(one_part(tmp_path))
+    assert report["ok"] is True and report["events"] == 0, report
+    assert records(tmp_path) == {}, "nothing was published: there is nothing to name"
+    assert tree(parts) == before
+    # And so the loss of the checkpoint is no refusal: the file is tried again.
+    shutil.rmtree(parts)
+    report = run(one_part(tmp_path))
+    assert not any("StaleJob" in text for text in report["errors"]), report
+    assert report["failed"] >= 1
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_holder_that_stops_while_it_binds_a_part_leaves_it_to_the_next(
+        tmp_path, monkeypatch, changed):
+    """The record is written first, so a holder can stop with the record written and
+    the checkpoint not. That is not a part to refuse: the next holder takes up the
+    same publication, when the checkpoint still says what the first one read. When
+    it says something else, the job folder was put back from an older copy than the
+    index, and that is refused as it always is."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    clock = Clock()
+    _ingest_batches(tmp_path, 2, settings)
+    as_the_release_before(tmp_path)
+    advance = ingestnode.IndexProgress.advance
+
+    def die_after(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        raise Killed("between the index record and the checkpoint")
+
+    claimer = Claimer(settings, threading.Event(), clock=clock)
+    claimer.open()
+    clock.now += 70
+    try:
+        with monkeypatch.context() as cut:
+            cut.setattr(ingestnode.IndexProgress, "advance", die_after)
+            with pytest.raises(Killed):
+                claimer._pass(ingestnode._new_report())
+    finally:
+        claimer.engine.close()
+    (name, value), = records(tmp_path).items()
+    assert b"/legacy.g" in value
+    state, = _states(tmp_path)
+    assert "publication" not in state and state["v"] == 2, "the checkpoint is as it was"
+    assert sequences(tmp_path) == wanted[:2 * BATCH]
+
+    if changed:
+        path, = (tmp_path / "chunks").rglob("*.state.json")
+        (key, item), = state["files"].items()
+        item[2] = BATCH     # as an older copy of the job has it: one request less
+        path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        for _ in range(2):
+            refused(_holder(settings, clock), "StaleJob", "does not match the index")
+            assert sequences(tmp_path) == wanted[:2 * BATCH]
+        return
+    seen = []
+    engine = Counting(engine_of(tmp_path), before={
+        1: lambda: seen.append((records(tmp_path), _states(tmp_path)))})
+    try:
+        report = _holder(settings, clock, engine=engine)
+    finally:
+        engine.close()
+    assert report["ok"] is True and report["events"] == BATCH, report
+    (found, states), = seen
+    (later, same), = found.items()
+    assert same == value and later > name, "the same publication, in its own record"
+    assert states[-1]["publication"] == value.decode().split("/", 1)[1]
+    assert _holder(settings, clock)["events"] == 0
+    assert sequences(tmp_path) == wanted
+
+
+def test_the_way_out_by_hand_when_the_release_before_wrote_to_a_job_of_this_one(tmp_path):
+    """A node of the release before that was running when this release first opened
+    the job is not held off by the version: it read `job.json` before. What it
+    leaves is a state object that names no publication, next to the witness and the
+    record of this release. This release refuses the part, and nothing was lost.
+
+    The way out the guides give, with every node stopped: remove the witnesses of the
+    part and its records with the index, both. Either alone is still refused. Then
+    the part is one of the release before again, and goes on, every event once."""
+    wanted = fill(tmp_path, objects=1, per_object=4 * BATCH + 3)
+    settings = one_part(tmp_path)
+    _ingest_batches(tmp_path, 2, settings)
+    chunks = tmp_path / "chunks"
+    kept = dict((path, path.read_bytes()) for path in
+                list(chunks.rglob("*.checkpoint.*")) + list(chunks.rglob("ingested.*")))
+    assert len(kept) == 2
+    # The release before: its request is in the index, and its state object says so.
+    _ingest_batches(tmp_path, 1, settings)
+    as_the_release_before(tmp_path)
+    job = chunks / "_ingest" / JOB / "job.json"
+    job.write_text(json.dumps(dict(json.loads(job.read_text(encoding="utf-8")), v=3),
+                              sort_keys=True), encoding="utf-8")
+    for path, body in kept.items():
+        path.write_bytes(body)
+    refused(run(settings), "StaleJob", "missing established ingest checkpoint")
+    saved = tmp_path / "saved"
+    shutil.copytree(chunks, saved)
+
+    def remove(*patterns):
+        shutil.rmtree(chunks)
+        shutil.copytree(saved, chunks)
+        for pattern in patterns:
+            for path in list(chunks.rglob(pattern)):
+                path.unlink()
+
+    remove("p0000.*.checkpoint.*")
+    refused(run(settings), "StaleJob", "does not match the index")
+    remove("ingested.*.p0000.g*")
+    refused(run(settings), "StaleJob", "missing established ingest checkpoint")
+    assert sequences(tmp_path) == wanted[:3 * BATCH]
+
+    remove("p0000.*.checkpoint.*", "ingested.*.p0000.g*")
+    report = run(settings)
+    assert report["ok"] is True and report["events"] == len(wanted) - 3 * BATCH, report
+    assert run(settings)["events"] == 0
+    assert sequences(tmp_path) == wanted, "every event once"
+    assert len(records(tmp_path)) == 1 and len(list(chunks.rglob("*.checkpoint.*"))) == 1
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_bad_advisory_checkpoint_needs_an_authoritative_leased_read(tmp_path, monkeypatch, held):
+    expected = fill(tmp_path, objects=2)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["ok"]
+    before = state_files(tmp_path)
+    claimer = Claimer(settings, threading.Event(), engine=engine)
+    claimer.open()
+    part = claimer._part(0)
+    owner = ingestnode.Lease(claimer.state_store, part, "other", seconds=60)
+    if held:
+        assert owner.take()
+    read = ingestnode.read_current
+    calls = []
+
+    def race(store, key):
+        if key.endswith(".state.json"):
+            calls.append(key)
+            if len(calls) == 1:
+                return b'{"files":'
+        return read(store, key)
+
+    monkeypatch.setattr(ingestnode, "read_current", race)
+    report = ingestnode._new_report()
+    try:
+        result = claimer._pass(report)
+        assert result == (ingestnode._BUSY if held else ingestnode._WORKED)
+        assert len(calls) == (1 if held else 2)
+        assert claimer.monitor.get("checkpoint_rechecks_total") == 1
+        assert not claimer._known
+        assert not report["errors"] and report["events"] == 0
+    finally:
+        if held:
+            owner.release()
+    assert state_files(tmp_path) == before
+    assert numbers(engine) == expected
+    assert run(settings, engine)["events"] == 0
+
+
+@pytest.mark.parametrize("damaged", [b"", b'{"files":', b'{"files":42}', b"\xff"])
+def test_unreadable_checkpoint_under_lease_still_stops_the_writer(tmp_path, damaged):
+    expected = fill(tmp_path, objects=1)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["ok"]
+    name, = state_files(tmp_path)
+    with open(os.path.join(job_folder(tmp_path), "parts", name), "wb") as f:
+        f.write(damaged)
+    claimer = Claimer(settings, threading.Event(), engine=engine)
+    claimer.open()
+    with pytest.raises(ValueError, match="state of an ingest job cannot be read"):
+        claimer._pass(ingestnode._new_report())
+    assert claimer.monitor.get("checkpoint_rechecks_total") == 1
+    assert claimer.monitor.get("checkpoint_failures_total") == 1
+    assert state_files(tmp_path) == {name: damaged}
+    assert numbers(engine) == expected
+
+
+def test_bad_checkpoint_diagnostics_never_include_provider_details_or_content(monkeypatch):
+    state = part_state(None, 1)
+
+    def failed(store, key):
+        raise ValueError("sensitive-provider-details")
+
+    monkeypatch.setattr(ingestnode, "read_current", failed)
+    with pytest.raises(ValueError, match="storage ValueError") as problem:
+        state._read("part")
+    assert "sensitive" not in str(problem.value)
+    monkeypatch.setattr(ingestnode, "read_current", lambda store, key: b"sensitive")
+    with pytest.raises(ValueError, match="JSONDecodeError, 9 bytes") as problem:
+        state._read("part")
+    assert "sensitive" not in str(problem.value)
+
+
+# ------------------------------------- the checkpoint and its record, rule by rule
+#
+# Each of these fails when one rule of `_PartState` or `IndexProgress` is taken out.
+# A review that changed the code one rule at a time found them unguarded.
+
+
+def test_a_holder_does_not_reuse_the_generation_of_a_state_object_that_is_there(tmp_path):
+    """A copy of the stores that leaves the leases out starts their numbers again, so
+    the next holder is given the number of the state object it reads. It writes the
+    next one. (With a chunk index its record says the same; this is the rule for a
+    job without one.)"""
+    wanted = fill(tmp_path, objects=1, per_object=2 * BATCH + 3)
+    settings = apart(tmp_path, partitions=1)
+    engine = FakeEngine()
+
+    def one_request():
+        stop = threading.Event()
+        report = Claimer(settings, stop, engine=Counting(engine, after={1: stop.set})).run()
+        assert report["ok"] and report["events"] == BATCH, report
+
+    one_request()
+    assert sorted(state_files(tmp_path)) == ["p0000.g0000000001.state.json"]
+    parts = os.path.join(job_folder(tmp_path), "parts")
+    lease, = [name for name in os.listdir(parts) if ".lease." in name]
+    os.unlink(os.path.join(parts, lease))
+    one_request()
+    assert sorted(state_files(tmp_path)) == ["p0000.g0000000002.state.json"]
+    assert run(settings, engine)["events"] == 3
+    assert numbers(engine) == wanted
+
+
+def test_only_the_newest_index_record_of_a_part_speaks_for_it(tmp_path, monkeypatch):
+    """A holder removes the records of the generations before it, and that can fail.
+    What is left over says what the part had published then, and is not read."""
+    wanted = fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    delete = LocalStore.delete
+
+    def keep_index_records(self, key):
+        if "/ingested." in key:
+            raise OSError("delete refused")
+        return delete(self, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalStore, "delete", keep_index_records)
+        _ingest_batches(tmp_path, 1)
+    first, second = records(tmp_path).values()
+    assert first != second and b"pending/" not in first + second
+    again = run(one_part(tmp_path))
+    assert again["ok"] and again["events"] == 0, again
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_checkpoint_that_publishes_without_its_pending_receipt_is_refused(
+        tmp_path, monkeypatch):
+    """Never: a checkpoint that names a segment on its way and has lost the receipt
+    that says which events it holds, read as one that has published nothing. The
+    files would be sent again, and the segment is in the index."""
+    wanted = fill(tmp_path, objects=1, per_object=BATCH)
+    settings = one_part(tmp_path)
+    advance = ingestnode.IndexProgress.advance
+
+    def settle_then_die(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        if value != ingestnode.NOTHING and not value.startswith(b"pending/"):
+            raise Killed("after the index record was settled")
+
+    clock = Clock()
+    worker = Claimer(settings, threading.Event(), clock=clock)
+    worker.open()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(ingestnode.IndexProgress, "advance", settle_then_die)
+            with pytest.raises(Killed):
+                worker._pass(ingestnode._new_report())
+    finally:
+        worker.engine.close()
+    assert sequences(tmp_path) == wanted
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    found = json.loads(state.read_bytes())
+    assert found["publishing"] and found.pop("pending")
+    state.write_bytes(json.dumps(found).encode())
+    refused(_holder(settings, clock), "StaleJob", "missing pending receipt")
+    assert sequences(tmp_path) == wanted
+
+
+@pytest.mark.parametrize("field, value", [
+    ("publication", 7), ("publication", ""), ("publication", ["s"]),
+    ("publishing", 7), ("publishing", ""), ("publishing", True)])
+def test_a_checkpoint_with_an_unreadable_publication_stops_the_writer(tmp_path, field, value):
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    found = json.loads(state.read_bytes())
+    assert found["publication"]
+    found[field] = value
+    damaged = json.dumps(found).encode()
+    state.write_bytes(damaged)
+    claimer = Claimer(one_part(tmp_path), threading.Event())
+    claimer.open()
+    try:
+        with pytest.raises(ValueError, match="cannot read ingest publication"):
+            claimer._pass(ingestnode._new_report())
+        assert claimer.monitor.get("checkpoint_failures_total") == 1
+    finally:
+        claimer.engine.close()
+    assert state.read_bytes() == damaged
+    assert sequences(tmp_path) == list(range(BATCH))
+
+
+def test_an_index_record_that_vanishes_while_it_is_read_is_not_a_match(tmp_path, monkeypatch):
+    """Another holder replaced the record between the listing and the read. That says
+    nothing of what the part has published: the node looks again with the lease."""
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    _ingest_batches(tmp_path, 1)
+
+    def vanished(self, keys):
+        raise FileNotFoundError("advanced by another holder")
+
+    monkeypatch.setattr(ingestnode.IndexProgress, "current", vanished)
+    refused(run(one_part(tmp_path)), "StaleJob", "does not match the index")
+    assert sequences(tmp_path) == list(range(BATCH))
+
+
+RECEIPT = {"request": {"kind": "receipt", "segment": "seg-1", "size": 10}, "end": 5}
+OWN_RECORD = "main/ingested.tag.6a6f62.p0000.g0000000001"
+
+
+def _file(pending=None, status=PARTIAL):
+    return FileRecord(rule_id="r1", key="a", etag="e1", status=status, events=0,
+                      pending=None if pending is None else dict(pending))
+
+
+def _reserving(tmp_path):
+    """The state of a holder as `Claimer._work` makes it (generation 1, with a
+    witness), and the records of an index that has none for the part yet."""
+    index = ingestnode.IndexProgress(LocalStore(str(tmp_path / "index")),
+                                     "main/ingested.tag.6a6f62.")
+    state = ingestnode._PartState(LocalStore(str(tmp_path / "state")),
+                                  "parts/p0000.state.json", "r1", generation=1,
+                                  protect=True).load()
+    assert state.matches(index) and index.keys() == []
+    return state, index
+
+
+def test_no_segment_is_reserved_once_the_lease_ended_during_the_checkpoint(tmp_path):
+    """The lease is looked at again between the checkpoint and the record that lets
+    the engine publish. A holder that lost it there leaves its own record, which
+    says that nothing was published, and no reservation."""
+    state, index = _reserving(tmp_path)
+    # Held at the start, at the flush and after the holder's own record; then not.
+    answers = [True, True, True]
+    state.writable = lambda: bool(answers and answers.pop(0))
+    with pytest.raises(ingestnode._Halted):
+        state.checkpoint([_file(RECEIPT)])
+    assert not answers
+    assert "parts/p0000.g0000000001.state.json" in [
+        info.key for info in state.store.list("parts/")]
+    assert index.keys() == [OWN_RECORD]
+    assert read_current(index.store, OWN_RECORD) == ingestnode.NOTHING
+
+
+def test_a_shared_receipt_is_not_settled_in_the_index_without_the_lease(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    assert index.current(index.keys()) == b"pending//seg-1"
+    state.writable = lambda: False
+    with pytest.raises(ingestnode._Halted):
+        state.checkpoint([_file(None, DONE)])
+    assert index.current(index.keys()) == b"pending//seg-1"
+
+
+def test_offsets_are_not_saved_once_the_lease_ended_while_the_index_was_settled(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    saved = read_current(state.store, state.own)
+    state.put(_file(None, DONE))            # the receipt was resolved after a takeover
+    answers = [True]
+    state.writable = lambda: bool(answers and answers.pop(0))
+    with pytest.raises(ingestnode._Halted):
+        state.flush()
+    assert read_current(state.store, state.own) == saved
+
+
+def test_a_flush_does_not_settle_the_index_while_the_receipt_is_pending(tmp_path):
+    state, index = _reserving(tmp_path)
+    state.checkpoint([_file(RECEIPT)])
+    state.progress([("b", "e2", 3)])
+    assert index.current(index.keys()) == b"pending//seg-1"

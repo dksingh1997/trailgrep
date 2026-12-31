@@ -155,14 +155,17 @@ def test_an_aggregation_that_reads_event_by_event_is_not_compiled(spec):
     assert weighted.compile_aggs(spec) is None
 
 
-def test_whole_numbers_beyond_a_float_fail_as_the_reference_does():
+def test_a_whole_number_beyond_a_float_is_left_out_as_the_reference_leaves_it_out():
+    # One stored event with such a number must not fail every aggregate over its field:
+    # the reference leaves the value out, as it leaves text out, and the counts hand a
+    # field that holds one to the reference.
     things = [ThinDoc({"n": [10 ** 400]}, T0, None), ThinDoc({"n": [1]}, T0, None)]
+    plain = [ThinDoc({"n": ["text"]}, T0, None), ThinDoc({"n": [1]}, T0, None)]
     for what in ("sum", "min", "stats"):
         spec = {"it": {what: {"field": "n"}}}
-        with pytest.raises(OverflowError):
-            _reference(spec, things, [0, 1, 1])
-        with pytest.raises(OverflowError):
-            _counted(spec, things, [0, 1, 1])
+        expected = _reference(spec, things, [0, 1, 1])
+        assert expected == _reference(spec, plain, [0, 1, 1])
+        assert _counted(spec, things, [0, 1, 1]) in (None, expected)
 
 
 def test_the_limit_on_buckets_is_the_reference_s(monkeypatch):

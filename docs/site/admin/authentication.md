@@ -90,11 +90,24 @@ install.
 "On the machine" means that the request comes from a loopback address (`127.0.0.1` or
 `::1`), or that the server listens on a loopback address only, which is the default.
 
+The request must also be sent to a name of this server: `localhost`, a loopback
+address, the host the server listens on when that is one host, or the host of
+`public_url`. Open the page as `http://localhost:8280` or `http://127.0.0.1:8280`. A
+web page of another site can point a name of its own at `127.0.0.1`, and a browser on
+the server's machine then sends that page's requests from a loopback address; they
+carry the other site's name as `Host`, and setup refuses them.
+
 > **Warning** A reverse proxy on the same machine makes every request look local. Set
 > `TRAILGREP_ADMIN_API_KEY` before you put a new install behind a proxy or bind it to another
 > address, and leave `TRAILGREP_SETUP_FROM_ANYWHERE` unset unless the network is yours alone.
 > With `trust_proxy` on, Trailgrep takes the caller's address from the proxy and refuses a
 > remote caller; see [Configuration](../operations/configuration.md).
+
+Setup stays closed while the workspace has an administrator. If nobody can sign in and
+a service account with the `admin` role still has an API key that works, and the server
+runs without `TRAILGREP_ADMIN_API_KEY`, the setup page is not shown: use that key to
+create a user with a password. See
+[The last administrator](roles-and-permissions.md#the-last-administrator).
 
 ### Create the first administrator
 
@@ -130,7 +143,7 @@ The server answered 201, set the session cookie, and returned the same body as
 |---|---|---|
 | 403 | `bootstrap_key_required` | The install has an admin API key and the request sent none |
 | 403 | `bootstrap_key_invalid` | The key sent is not the one the server was started with |
-| 403 | `setup_not_local` | The install has no admin API key and the request came from another machine |
+| 403 | `setup_not_local` | The install has no admin API key and the request came from another machine, or was sent to a host name that is not this server's |
 | 403 | `csrf_failed` | A browser sent the request from another site |
 | 409 | `username_taken` | The name belongs to a service account |
 | 409 | `setup_done` | Somebody can already sign in |
@@ -197,6 +210,15 @@ policy".
 
 Setting a new password ends the user's other sessions.
 
+A sign-in that was still being checked against the old password at that moment gets no
+session and no half-finished sign-in either. The server reads the account again at the
+moment it starts the session. If the password was replaced in between, it checks what
+was typed against the new one: the old password is a wrong password by then, is
+answered `invalid user name or password`, and counts as a failed sign-in. The same holds
+for a password change that was started with the old password, and for an account that
+was disabled or deleted while its sign-in was checked. Raising the round count is not a
+new password: two sign-ins of one user at once both succeed while the hash is upgraded.
+
 A password can be backed by a second step: a code from an authenticator app. A user
 turns it on for their own account, and the setting `require_mfa` makes it mandatory for
 everyone who signs in with a password. See [Two-step sign-in](mfa.md).
@@ -235,6 +257,14 @@ even the right password is refused, with status 429 and a `Retry-After` header:
 
 A successful sign-in resets the count. An administrator can unlock an account at once
 with `auth.unlock_user(user_id)`.
+
+Sign-ins that are sent at the same time are answered in turn. Once the count reaches the
+threshold, every sign-in that follows is answered 429: also the ones that reached the
+server before the account locked, and also the one with the right password. Sending
+many guesses at once gives no more guesses than sending them one after the other. A
+late wrong password neither starts a new count nor makes the lockout longer. The second
+step, and the current password asked for when changing a password or setting up the
+second step, follow the same rule.
 
 The count is kept in the metadata database and not in the memory of the server process.
 Restarting the server does not give anyone a fresh set of guesses, and several server

@@ -11,7 +11,7 @@ export function authCard(title, lead, ...children) {
   return h(
     "div",
     { class: "auth-card" },
-    h("div", { class: "auth-brand" }, logoMark(28), h("span", null, "Trailgrep")),
+    h("div", { class: "auth-brand" }, logoMark(36), h("span", null, "Trailgrep")),
     h("h1", { class: "auth-title" }, title),
     lead ? h("p", { class: "auth-lead" }, lead) : null,
     children,

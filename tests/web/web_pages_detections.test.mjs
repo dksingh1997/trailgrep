@@ -55,6 +55,13 @@ test("the rule list shows status, severity, health and volume for each rule", as
   await tick(5);
   assert.deepEqual(ctx.calls[0].args[0], { limit: 100 });
   const rows = rowsOf(el);
+  const wrap = el.querySelector(".table-wrap");
+  assert.equal(wrap.style.getPropertyValue("--table-row-h"), "56px");
+  for (const room of [895, 986]) {
+    assert.ok(wrap.fit(room) <= room);
+    assert.ok(wrap.querySelector(".detections-health"));
+  }
+  wrap.fit(0);
   assert.equal(rows.length, 3);
   assert.match(textOf(rows[0]), /Paused.*Critical.*Correlation.*Paused/);
   assert.match(textOf(rows[2]), /IAM access key created for another user.*Active.*High.*Event.*Running.*6/);

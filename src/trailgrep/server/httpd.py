@@ -27,15 +27,17 @@ import contextlib
 import gzip
 import http
 import http.server
+import select
 import signal
 import socket
 import ssl
+import struct
 import threading
 import time
 import urllib.parse
 import zlib
 from email.utils import formatdate
-from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.api import ApiError, Request, Response
 
@@ -356,6 +358,51 @@ def access_fields(ip: Optional[str], method: Optional[str], path: Optional[str],
 # --------------------------------------------------------------------------- gateway
 
 
+def _disconnected(sock: socket.socket) -> bool:
+    """Poll without consuming the next pipelined request or changing socket timeouts."""
+    try:
+        if sock.fileno() < 0:
+            return True
+        tls = isinstance(sock, ssl.SSLSocket)
+        if hasattr(select, "poll"):
+            # poll also handles descriptors above FD_SETSIZE. A TLS socket cannot
+            # be peeked, so only check its transport for hangup and errors.
+            poll = select.poll()
+            errors = select.POLLHUP | select.POLLERR | getattr(select, "POLLRDHUP", 0)
+            poll.register(sock, errors if tls else errors | select.POLLIN)
+            events = poll.poll(0)
+            if not events:
+                return False
+            if events[0][1] & (errors | select.POLLNVAL):
+                return True
+        elif tls or not select.select([sock], [], [], 0)[0]:
+            return False
+        return not sock.recv(1, socket.MSG_PEEK)
+    except (BlockingIOError, InterruptedError):
+        return False
+    except ValueError:
+        # select() may have a smaller descriptor table than the process.
+        return sock.fileno() < 0
+    except OSError:
+        return True
+
+
+def _watch_disconnect(sock: socket.socket) -> Callable[[], bool]:
+    """Bound socket polls on hot loops. The execution deadline is checked separately."""
+    next_poll = 0.0
+    gone = False
+
+    def check() -> bool:
+        nonlocal next_poll, gone
+        now = time.monotonic()
+        if not gone and now >= next_poll:
+            next_poll = now + 0.05
+            gone = _disconnected(sock)
+        return gone
+
+    return check
+
+
 class Gateway(object):
     """Everything between the socket and the app, with no socket in it."""
 
@@ -392,7 +439,8 @@ class Gateway(object):
         return response
 
     def respond(self, method: str, target: str, headers: Mapping[str, str],
-                rfile: Optional[BinaryIO] = None, peer: Optional[str] = None) -> Response:
+                rfile: Optional[BinaryIO] = None, peer: Optional[str] = None,
+                cancelled: Optional[Callable[[], bool]] = None) -> Response:
         """The response for one request. Never raises."""
         lowered = {str(key).lower(): value for key, value in headers.items()}
         try:
@@ -421,6 +469,7 @@ class Gateway(object):
                 return self._refuse(err)
             request = Request(method, path, query, lowered, body,
                               client_ip(peer, lowered, self.trust_proxy))
+            request.cancelled = cancelled
             response = self.app.handle(request)
             principal = request.principal
             response.log_user = getattr(principal, "username", None)  # type: ignore[attr-defined]
@@ -445,6 +494,53 @@ def _collect_headers(message: Any) -> Dict[str, str]:
         values = message.get_all(name) or []
         found[name] = ("; " if name == "cookie" else ", ").join(values)
     return found
+
+
+def _reset(connection: Any) -> None:
+    """Close a connection so that the other side sees a failure, not an orderly end.
+
+    A streamed body that fails part way must not look whole. On HTTP/1.1 it is sent in
+    chunks, and one that lacks its last chunk is a failed transfer to every client. On
+    HTTP/1.0 there are no chunks: the body ends where the connection ends, so an orderly
+    close after half a file reads as the whole file. A proxy that speaks HTTP/1.0 to the
+    server (nginx does unless `proxy_http_version 1.1` is set) would then finish its own
+    response properly. With a linger time of zero the close sends a reset instead: the
+    client, or the proxy, sees an error.
+    """
+    try:
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()  # the reset goes out when the handler lets go of the socket
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+class _BodyFailed(Exception):
+    """The body of a response raised while its next piece was made. `cause` is what it
+    raised."""
+
+    def __init__(self, cause: BaseException) -> None:
+        Exception.__init__(self, str(cause))
+        self.cause = cause
+
+
+def _pieces(body: Iterable[bytes]) -> Iterator[bytes]:
+    """The pieces of a body, with an error of the body told apart from an error of the
+    connection.
+
+    A body that reads its next page can fail with an `OSError` (too many open files, an
+    input/output error, a refused connection to a bucket or a search node), and so can
+    the write to a caller that went away. Only the place tells them apart: what is
+    raised while the next piece is made is the body's, and comes out as `_BodyFailed`.
+    """
+    source = iter(body)
+    while True:
+        try:
+            piece = next(source)
+        except StopIteration:
+            return
+        except Exception as err:  # noqa: BLE001 - whatever the body raised
+            raise _BodyFailed(err)
+        yield piece
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -475,7 +571,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         response = None
         try:
             response = gateway.respond(self.command, self.path, _collect_headers(self.headers),
-                                       self.rfile, peer)
+                                       self.rfile, peer, _watch_disconnect(self.connection))
             status = response.status
             if (self.headers.get("Connection") or "").strip().lower() == "close":
                 response.headers.append(("Connection", "close"))  # the caller asked for it
@@ -484,20 +580,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if close:
                 self.close_connection = True
             self.wfile.write(head)
-            for piece in body:
+            for piece in _pieces(body):
                 self.wfile.write(piece)
                 sent += len(piece)
                 if response.streamed:
                     self.wfile.flush()
             self.wfile.flush()
+        except _BodyFailed as failed:  # a streamed body failed part way
+            self._failed_while_sending(peer, failed.cause)
         except (socket.timeout, ConnectionError, BrokenPipeError, OSError) as err:
             self.close_connection = True  # the caller went away or was too slow
             status = status or 499
             gateway.app.log("connection from %s ended early: %s" % (peer, type(err).__name__))
-        except Exception as err:  # noqa: BLE001 - a streamed body failed part way
-            self.close_connection = True
-            gateway.app.log("response to %s failed while sending: %s: %s"
-                            % (peer, type(err).__name__, err))
+        except Exception as err:  # noqa: BLE001 - the answer could not be made or framed
+            self._failed_while_sending(peer, err)
         if gateway.access_log:
             took = time.time() - began
             gateway.app.log(
@@ -505,6 +601,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             getattr(response, "log_user", None),
                             getattr(response, "log_id", None)),
                 **access_fields(peer, self.command, self.path, status, sent, took, response))
+
+    def _failed_while_sending(self, peer: Optional[str], err: BaseException) -> None:
+        """The answer failed after its headers may have gone out: the transfer must not
+        end as a whole one. See `_reset`."""
+        self.close_connection = True
+        if self.request_version == "HTTP/1.0":
+            _reset(self.connection)  # no chunks to leave unfinished: see `_reset`
+        self.gateway.app.log("response to %s failed while sending: %s: %s"
+                             % (peer, type(err).__name__, err))
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _serve
 

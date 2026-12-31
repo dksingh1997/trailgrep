@@ -4,6 +4,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatNumber, plural } from "../../lib/format.js";
+import { REFRESH_MS } from "../../lib/limits.js";
 import { apiRange } from "../../lib/time.js";
 import { button, checkbox, chip, emptyState, input, select, segmented, severityPill, table } from "../../components/index.js";
 import { alertStatus, areaNav, entityHref, loadFailure, moreButton, noAccess, pageHead, patchedQuery, stateSlot, timeAgo, words } from "./kit.js";
@@ -24,6 +25,10 @@ export function alertsNav(ctx, current) {
   );
 }
 
+// A queue left open goes stale while other people work it and the rules raise more. It
+// is read again every REFRESH_MS (lib/limits.js) while its tab is looked at, and when the
+// tab is shown again.
+
 export function render(context) {
   let ctx = context;
   const head = pageHead({ title: "Alerts", subtitle: "What the detection rules raised. Work the queue from the top." });
@@ -42,6 +47,10 @@ export function render(context) {
   let key = JSON.stringify(filters);
   let rows = [];
   let tableEl = null;
+  let pages = 0; // pages of the queue on the page; none until a first one arrived
+  let busy = 0; // loads the user started that are still out
+  let refreshSeq = 0;
+  let destroyed = false;
 
   // Filters
   const statusPick = segmented({
@@ -117,10 +126,12 @@ export function render(context) {
   const toolbar = h("div", { class: "alerts-toolbar" }, canSelect ? selectAll : null, summary, h("p", { class: "alerts-keys muted" }, "Keys: Up and Down or k and j move, Enter opens, ", canSelect ? "x selects." : "Home and End jump."));
   const slot = stateSlot({ class: "alerts-list" });
   const more = moreButton({ load: (cursor) => load(cursor) });
+  const refreshNote = h("p", { class: "alerts-refresh-note muted", role: "status" }, "Could not refresh; showing the last result.");
+  refreshNote.hidden = true;
   // How the team answers alerts, above the queue; it loads and fails by itself.
   const metrics = typeof ctx.api.getAlertMetrics === "function" ? metricsStrip(ctx) : null;
   if (metrics) el.append(metrics);
-  el.append(filterBar, chips, bulk, toolbar, slot, h("div", { class: "alerts-more" }, more));
+  el.append(filterBar, chips, bulk, toolbar, refreshNote, slot, h("div", { class: "alerts-more" }, more));
 
   function ids() {
     return Array.from(selected);
@@ -169,32 +180,36 @@ export function render(context) {
           },
         }
       : null,
-    { key: "severity", label: "Severity", width: 100, render: (row) => severityPill(row.severity) },
-    { key: "title", label: "Alert", primary: true, minWidth: 200, render: (row) => h("a", { class: "alerts-title truncate", href: ctx.href("/alerts/" + encodeURIComponent(row.id)), title: row.title }, row.title || row.rule_name || row.id) },
+    { key: "severity", label: "Severity", width: 106, render: (row) => severityPill(row.severity) },
+    { key: "title", label: "Alert", primary: true, minWidth: 244, render: (row) => h("a", { class: "alerts-title table-two-lines", href: ctx.href("/alerts/" + encodeURIComponent(row.id)), title: row.title }, row.title || row.rule_name || row.id) },
     { key: "rule_name", label: "Rule", width: 140, optional: 1, render: (row) => h("a", { class: "truncate", href: ctx.href("/alerts", patchedQuery(ctx.query, { rule: row.rule_id })), title: "Show only alerts of " + (row.rule_name || row.rule_id) }, row.rule_name || row.rule_id) },
     {
       key: "entity",
       label: "Entity",
-      width: 130,
+      width: 150,
       render: (row) => {
         const entity = (row.entities || [])[0];
         // A group value the caller's role masks is withheld by the server: say so.
         if (!entity && (row.redacted || []).includes("group")) return h("span", { class: "muted", title: row.redacted_note || "Hidden because your role hides fields the rule uses." }, "Hidden by your role");
         if (!entity) return h("span", { class: "dim" }, row.group_value || "\u2013");
         const href = entityHref(ctx, entity.kind, entity.value);
-        return href ? h("a", { class: "truncate mono", href, title: entity.value }, entity.value) : h("span", { class: "truncate mono", title: String(entity.value) }, String(entity.value));
+        const value = String(entity.value);
+        const at = value.indexOf("@");
+        const label = at > 0 ? [value.slice(0, at), h("wbr"), value.slice(at)] : value;
+        return h(href ? "a" : "span", { class: "table-two-lines mono", href, title: value }, label);
       },
     },
-    { key: "status", label: "Status", width: 104, render: (row) => h("span", { class: "alerts-status" }, alertStatus(row.status), row.resolution ? h("span", { class: "muted" }, " " + words(row.resolution)) : null) },
+    { key: "status", label: "Status", width: 122, render: (row) => h("span", { class: "alerts-status" }, alertStatus(row.status), row.resolution ? h("span", { class: "muted" }, " " + words(row.resolution)) : null) },
     // Late or due: what the server says about the alert's response target. Nothing for a
     // severity without a target, or an alert that was answered in time.
-    { key: "sla", label: "Response", width: 112, optional: 2, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
-    { key: "assignee", label: "Assignee", width: 104, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
-    { key: "count", label: "Events", width: 64, align: "right", render: (row) => formatNumber(row.count || 0) },
-    { key: "created_at", label: "Raised", width: 96, render: (row) => timeAgo(row.created_at) },
+    { key: "sla", label: "Response", width: 132, optional: 3, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
+    { key: "assignee", label: "Assignee", width: 110, optional: 2, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
+    // An alert that was raised from a part of its window counted a lower bound, shown with the sign for "at least".
+    { key: "count", label: "Events", width: 64, align: "right", render: (row) => (row.partial ? h("span", { title: "At least this many. The alert was raised from a part of its window." }, "\u2265\u00a0" + formatNumber(row.count || 0)) : formatNumber(row.count || 0)) },
+    { key: "created_at", label: "Raised", width: 120, render: (row) => timeAgo(row.created_at) },
   ].filter(Boolean);
 
-  function draw() {
+  function draw(quiet) {
     drawSelection();
     summary.textContent = rows.length ? plural(rows.length, "alert", "alerts") + " shown" + (more.hidden ? "" : ", more to load") : "";
     toolbar.hidden = rows.length === 0;
@@ -213,12 +228,13 @@ export function render(context) {
       return;
     }
     if (!tableEl) {
-      tableEl = table({ columns, rows, rowKey: "id", label: "Alerts", onRowClick: (row) => ctx.navigate("/alerts/" + encodeURIComponent(row.id)) });
+      tableEl = table({ columns, rows, rowHeight: 56, rowKey: "id", label: "Alerts", onRowClick: (row) => ctx.navigate("/alerts/" + encodeURIComponent(row.id)) });
       tableEl.addEventListener("keydown", onKey);
       slot.show(tableEl);
     } else {
       tableEl.setRows(rows);
-      slot.show(tableEl);
+      // Shown again, the table would lose its place; a refresh leaves it where it is.
+      if (!quiet) slot.show(tableEl);
     }
   }
 
@@ -252,11 +268,17 @@ export function render(context) {
   }
 
   async function load(cursor) {
+    // What the user asked for goes first: a refresh that is out gives way to it.
+    busy += 1;
+    refreshSeq += 1;
+    ctx.api.cancel("alerts-refresh");
     if (!cursor) slot.loading();
     try {
       const page = await ctx.api.listAlerts(apiParams(filters, me, cursor), { cancelKey: "alerts" });
       const items = (page && page.items) || [];
       rows = cursor ? rows.concat(items) : items;
+      pages = cursor ? pages + 1 : 1;
+      refreshNote.hidden = true;
       more.setNext(page && page.next);
       draw();
       return page;
@@ -264,13 +286,63 @@ export function render(context) {
       if (err.cancelled) return null;
       if (cursor) throw err;
       rows = [];
+      pages = 0;
       tableEl = null;
       toolbar.hidden = true;
       more.setNext(null);
       drawSelection();
       slot.fail(loadFailure(ctx, { error: err, what: "Could not load alerts", forbidden: "see alerts", needs: "alerts:read", onRetry: () => load(null) }));
       return null;
+    } finally {
+      busy -= 1;
     }
+  }
+
+  // Reads again as many pages as are shown, with the filters as they are, and touches
+  // the page only when the answer differs. The selection is kept by id, and the table
+  // keeps its place and its row, which new rows would otherwise put back to the top.
+  async function refresh() {
+    const doc = globalThis.document;
+    if (destroyed || busy || !pages) return;
+    if (doc && doc.visibilityState === "hidden") return;
+    refreshSeq += 1;
+    const mine = refreshSeq;
+    try {
+      let items = [];
+      let next = null;
+      let read = 0;
+      do {
+        const page = await ctx.api.listAlerts(apiParams(filters, me, next), { cancelKey: "alerts-refresh" });
+        if (mine !== refreshSeq || destroyed) return;
+        items = items.concat((page && page.items) || []);
+        next = (page && page.next) || null;
+        read += 1;
+      } while (next && read < pages);
+      refreshNote.hidden = true;
+      const same = JSON.stringify(items) === JSON.stringify(rows) && !next === more.hidden;
+      pages = read;
+      more.setNext(next);
+      if (same) return;
+      const top = tableEl ? tableEl.scrollTop : 0;
+      const focused = tableEl && doc && doc.activeElement && doc.activeElement.closest ? doc.activeElement.closest("tr[data-index]") : null;
+      const at = focused && tableEl.contains(focused) ? Number(focused.dataset.index) : -1;
+      const atId = at >= 0 && rows[at] ? rows[at].id : null;
+      rows = items;
+      draw(true);
+      if (!tableEl) return;
+      if (at >= 0) {
+        const index = rows.findIndex((r) => r.id === atId);
+        tableEl.setActive(index >= 0 ? index : at);
+      }
+      tableEl.scrollTop = top;
+    } catch (err) {
+      if ((err && err.cancelled) || mine !== refreshSeq || destroyed) return;
+      refreshNote.hidden = false;
+    }
+  }
+
+  function onVisibility() {
+    if (globalThis.document.visibilityState !== "hidden") refresh();
   }
 
   function sync(query) {
@@ -299,6 +371,8 @@ export function render(context) {
 
   drawFilters();
   load(null);
+  const timer = setInterval(refresh, REFRESH_MS);
+  if (globalThis.document && globalThis.document.addEventListener) globalThis.document.addEventListener("visibilitychange", onVisibility);
 
   return {
     el,
@@ -307,8 +381,12 @@ export function render(context) {
       sync(ctx.query);
     },
     destroy() {
+      destroyed = true;
+      clearInterval(timer);
+      if (globalThis.document && globalThis.document.removeEventListener) globalThis.document.removeEventListener("visibilitychange", onVisibility);
       unsubscribe();
       ctx.api.cancel("alerts");
+      ctx.api.cancel("alerts-refresh");
       ctx.api.cancel("alert-metrics");
     },
   };

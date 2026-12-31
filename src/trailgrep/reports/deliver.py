@@ -22,6 +22,12 @@ so tests inject a fake and nothing leaves the machine.
 
 One attempt is made. A failure is recorded on the run with its reason, with secrets
 masked, and the output stays on the server for download.
+
+A run that is sent can hold less than its report asks for: parts that kept their limit
+of rows (`cut` on the run) and parts that were left out (`skipped`). Every message says
+so where it is read first. An email says it in its subject and names the parts in its
+text. A summary says it above its sections, in a fact of its own (`Not complete`), and
+a machine gets it as data (`run` in a webhook's payload).
 """
 
 import hashlib
@@ -45,6 +51,8 @@ __all__ = ["deliver", "find_sink", "check_sink", "sink_reference", "DeliveryProb
 
 #: Larger output is not mailed; most mail servers refuse it anyway.
 MAX_EMAIL_BYTES = 20 * 1024 * 1024
+#: The most characters of an email's subject.
+_SUBJECT_CHARS = 250
 _TYPES = {"email": "email", "objstore": "objstore"}
 #: The sink types that carry the files themselves; the others get a summary.
 _CARRIES = {"email": "attached", "objstore": "stored"}
@@ -94,6 +102,49 @@ def _address(value: str) -> str:
     return parseaddr(value)[1]
 
 
+def _subject_note(run: Mapping[str, Any]) -> str:
+    """What the subject of an email says after the report's name when the run holds
+    less than the report asks for, else ""."""
+    cut, skipped = bool(run.get("cut")), bool(run.get("skipped"))
+    if cut and skipped:
+        return ", rows and parts left out"
+    return ", rows left out" if cut else ", parts left out" if skipped else ""
+
+
+def _left_out(run: Mapping[str, Any]) -> List[str]:
+    """The lines of a message that say which parts of a run do not hold every row their
+    query returned, which were left out, and which did not read every matching event:
+    nothing when the run is complete. Read from the run record, so the message and the
+    record agree."""
+    lines = []  # type: List[str]
+    cut = [entry for entry in run.get("cut") or [] if isinstance(entry, Mapping)]
+    if cut:
+        lines.append("Not every row is in this report. These parts keep the rows up to "
+                     "their limit:")
+        lines += ["- %s: %s" % (" ".join(str(entry.get("title") or entry.get("id")).split()),
+                                summary.rows_said(entry.get("kept"), entry.get("of"),
+                                                  entry.get("at_least")))
+                  for entry in cut]
+        lines.append("")
+    skipped = [entry for entry in run.get("skipped") or [] if isinstance(entry, Mapping)]
+    if skipped:
+        lines.append("Not every part is in this report. These parts were left out of this "
+                     "run:")
+        lines += ["- %s: %s" % (" ".join(str(entry.get("title") or entry.get("id")).split()),
+                                " ".join(str(entry.get("note") or "no reason given").split()))
+                  for entry in skipped]
+        lines.append("")
+    partial = [entry for entry in run.get("incomplete") or [] if isinstance(entry, Mapping)]
+    if partial:
+        lines.append("This report is incomplete. These parts do not cover every matching "
+                     "event:")
+        lines += ["- %s: %s" % (" ".join(str(entry.get("title") or entry.get("id")).split()),
+                                " ".join(str(entry.get("message") or "").split()))
+                  for entry in partial]
+        lines.append("")
+    return lines
+
+
 def _email(config: Mapping[str, Any], body: Mapping[str, Any], run: Mapping[str, Any],
            files: Sequence[Mapping[str, Any]], subject: Optional[str], now: float) -> Request:
     total = sum(len(item["data"]) for item in files)
@@ -105,11 +156,14 @@ def _email(config: Mapping[str, Any], body: Mapping[str, Any], run: Mapping[str,
     title = subject or body.get("name") or "Report"
     prefix = config.get("subject_prefix", "[Trailgrep]")
     line = " ".join(("%s %s (%s)" % (prefix, title, str(period.get("end") or "")[:10])).split())
+    # A long subject is shortened before the words that say rows or parts were left out.
+    note = _subject_note(run)
+    line = line[:_SUBJECT_CHARS - len(note)] + note
     sender = _address(config["from"])
     recipients = [_address(value) for value in config["to"]]
     copies = [_address(value) for value in config.get("cc") or []]
     message = EmailMessage(policy=SMTP_POLICY)
-    message["Subject"] = line[:250]
+    message["Subject"] = line
     message["From"] = config["from"]
     message["To"] = ", ".join(recipients)
     if copies:
@@ -125,6 +179,7 @@ def _email(config: Mapping[str, Any], body: Mapping[str, Any], run: Mapping[str,
             "Run as: %s" % (run.get("ran_as") or "system"), ""]
     if body.get("description"):
         text[1:1] = [str(body["description"])]
+    text.extend(_left_out(run))
     text.append("Attached: %s" % ", ".join(item["name"] for item in files))
     message.set_content("\n".join(text) + "\n")
     for item in files:
@@ -173,6 +228,8 @@ def _summary(app: Any, sink: Mapping[str, Any], sink_id: str, body: Mapping[str,
                                                                 period.get("end"))},
               {"label": "Run as", "value": run.get("ran_as") or "system"},
               {"label": "Run", "value": run.get("id") or ""}]
+    if summary.not_complete(run):
+        fields.append({"label": "Not complete", "value": summary.not_complete(run)})
     detection = {
         "_time": moment, "detection_id": "report_%s" % run.get("id"),
         "rule_id": "trailgrep.report", "rule_name": name, "severity": "info",
@@ -182,6 +239,15 @@ def _summary(app: Any, sink: Mapping[str, Any], sink_id: str, body: Mapping[str,
         "title": "Report: %s" % name, "fields": fields, "samples": [],
         # The summary is carried as data, so a sink escapes it for its own markup.
         "report_message": summary.message(body, run, document, files, where),
+        # What a machine reads to tell a run that holds everything from one that does
+        # not: the same lists as on the run record.
+        "report_run": {
+            "id": run.get("id"), "report_id": run.get("report_id"),
+            "complete": run.get("complete"),
+            "cut": [dict(entry) for entry in run.get("cut") or []
+                    if isinstance(entry, Mapping)],
+            "skipped": [dict(entry) for entry in run.get("skipped") or []
+                        if isinstance(entry, Mapping)]},
     }
     if where.get("page"):
         detection["url"] = where["page"]

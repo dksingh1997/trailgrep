@@ -24,9 +24,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from ..core.flatten import ALL_FIELD, iter_leaves, leaf_to_str, searchable_leaves, stored_date
 from ..core.timeutil import TimeError, parse_rfc3339
-from ..core.tokenize import token_patterns, tokenize
+from ..core.tokenize import MAX_TOKEN_BYTES, token_patterns, tokenize
 from . import ast
 from .errors import QueryError
+from .lexer import _LARGEST, _MOST_DIGITS
 
 __all__ = ["compile_predicate"]
 
@@ -35,7 +36,10 @@ LeafTest = Callable[[Any], bool]
 
 _COMPARE = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le}
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
-_INTEGER = re.compile(r"[+-]?[0-9]+\Z")
+#: A whole number of up to 300 digits: inside the range of a number whatever its digits
+#: are, so it is read without a look at its size. `_LONG_INTEGER` is one of any length.
+_INTEGER = re.compile(r"[+-]?[0-9]{1,300}\Z")
+_LONG_INTEGER = re.compile(r"[+-]?[0-9]+\Z")
 #: Fields the engine stores as datetimes; comparisons on them are by instant, not by text.
 TIME_FIELDS = frozenset(("_time", "_ingest_time"))
 #: The virtual field that names the index of an event; see docs/spec/event-model.md.
@@ -49,15 +53,38 @@ AS_WRITTEN_FIELDS = frozenset(("_type", "_id", "_file", ALL_FIELD, INDEX_FIELD))
 
 
 def parse_number(text: Any) -> Union[int, float, None]:
-    """`"42"` -> 42, `"1.5e3"` -> 1500.0, anything else (or a non-finite result) -> None."""
+    """`"42"` -> 42, `"1.5e3"` -> 1500.0, anything else (or a non-finite result) -> None.
+
+    A number in an event has the limit of a number a query writes (`lexer._LARGEST`): the
+    largest a float holds. A whole number beyond it is not a number: no average, deviation
+    or percentile can be taken of it, and it is text like any other run of characters."""
     if not isinstance(text, str) or not _NUMBER.match(text):
         return None
     if _INTEGER.match(text):
         return int(text)
+    if len(text) > 300 and _LONG_INTEGER.match(text):
+        return _long_whole_number(text)
     number = float(text)
     if number != number or number in (float("inf"), float("-inf")):
         return None
     return number
+
+
+def _long_whole_number(text: str) -> Optional[int]:
+    """The value of a whole number of more than 300 digits, or None when it is beyond
+    the largest number.
+
+    The digits are counted before they are read, as the lexer counts those of a literal:
+    reading them takes time that grows with the square of their count (a million digits
+    are seconds, in one call that nothing interrupts), and Python 3.9.14 and later refuse
+    to read more than 4,300 of them, with a ValueError."""
+    digits = text.lstrip("+-0")
+    if len(digits) > _MOST_DIGITS:
+        return None
+    value = int(digits or "0")
+    if value > _LARGEST:
+        return None
+    return -value if text[0] == "-" else value
 
 
 def ipv4_int(text: str) -> Optional[int]:
@@ -486,7 +513,8 @@ def field_leaves(field: str) -> Callable[[Dict[str, Any]], List[Any]]:
 
 # --------------------------------------------------------------------------- leaf tests
 
-_ASCII_LONG_TOKEN = re.compile(r"[a-z0-9]{256}")
+#: A run of ASCII letters and digits that `tokenize` drops for its length.
+_ASCII_LONG_TOKEN = re.compile(r"[a-z0-9]{%d}" % MAX_TOKEN_BYTES)
 
 
 def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
@@ -551,8 +579,8 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
             low = text.lower()
             if anchor not in low:
                 return False
-            # A token over 255 bytes is dropped by the tokenizer; leave that to it.
-            if len(low) <= 255 or _ASCII_LONG_TOKEN.search(low) is None:
+            # A token of 255 bytes or more is dropped by the tokenizer; leave that to it.
+            if len(low) < MAX_TOKEN_BYTES or _ASCII_LONG_TOKEN.search(low) is None:
                 return search(low) is not None
         return tokens_match(tokenize(text))
 

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from ..core.timeutil import TimeError, parse_duration, parse_rfc3339
 from ..core.tokenize import token_patterns
@@ -1042,8 +1042,34 @@ class _Parser(object):
         aggs = self._agg_list()
         by: Tuple[str, ...] = ()
         if self._accept_word("by"):
+            by_pos = self._skip()
             by = self._field_list("a field name after `by`")
+            self._columns_apart(by, [agg.alias for agg in aggs], by_pos)
         return ast.Stats(aggs, by)
+
+    def _columns_apart(self, groups: Sequence[str], made: Sequence[str], pos: int,
+                       stage: Optional[str] = None) -> None:
+        """Refuse a stage that would make two columns of one name which hold different
+        things: an aggregate named like a field it is grouped by. A row has one value
+        for a name, so the aggregate would be written over the group's value and the
+        answer would show the aggregate twice, with the values of the field gone.
+
+        `stage` is given for a stage that names its columns itself (`top`, `rare`,
+        `groupbycount`): there is no `as` to change, so the message says what to write
+        instead."""
+        for name in made:
+            if name not in groups:
+                continue
+            if stage is not None:
+                raise QueryError(
+                    "`%s` names a column of its own `%s`, so the values of the field `%s` "
+                    "would be lost. Use `stats count() as events by %s | sort %sevents` "
+                    "instead" % (stage, name, name, ", ".join(groups),
+                                 "" if stage == "rare" else "-"), pos)
+            raise QueryError(
+                "the column name `%s` is used twice: an aggregate is named `%s` and so is a "
+                "field after `by`. Give the aggregate another name with `as`, for example "
+                "`count() as events`" % (name, name), pos)
 
     def _agg_list(self) -> Tuple[ast.Agg, ...]:
         aggs: List[ast.Agg] = []
@@ -1186,11 +1212,15 @@ class _Parser(object):
             alias = _default_alias(label, field, extra, False, ())
         by: Tuple[str, ...] = ()
         if self._accept_word("by"):
+            by_pos = self._skip()
             by = self._field_list("a field name after `by`")
+            self._columns_apart(by, [alias], by_pos)
         return [ast.Stats((ast.Agg(func, field, percent, alias, extra),), by)]
 
     def _stage_groupbycount(self, name: str, call: bool) -> List[ast.Stage]:
+        by_pos = self._skip()
         by = self._field_list("a field name after `groupbycount`")
+        self._columns_apart(by, ["count"], by_pos, name)
         count = ast.Agg("count", None, None, "count")
         return [ast.Stats((count,), by), ast.Sort((ast.SortKey("count", True),))]
 
@@ -1225,6 +1255,15 @@ class _Parser(object):
                 raise QueryError("`timechart` takes one `by` field, found %d" % len(fields),
                                  by_pos)
             by = fields[0]
+            if by == "_time":
+                raise QueryError(
+                    "`timechart` already has a column `_time`, the start of each span; "
+                    "`by _time` would make a second one", by_pos)
+            self._columns_apart(fields, [agg.alias for agg in aggs], by_pos)
+        if any(agg.alias == "_time" for agg in aggs):
+            raise QueryError(
+                "the column name `_time` is used twice: `timechart` keeps the start of each "
+                "span in `_time`. Give the aggregate another name with `as`", start)
         return [ast.Timechart(int(seconds), aggs, by)]
 
     def _stage_top(self, name: str, call: bool) -> List[ast.Stage]:
@@ -1232,7 +1271,9 @@ class _Parser(object):
         if self._peek(True).kind == lx.NUM:
             count = self._whole_number(name, 1)
             self._accept(",")
+        fields_pos = self._skip()
         fields = self._field_list("a field name after `%s`" % name)
+        self._columns_apart(fields, ["count", "percent"], fields_pos, name)
         return [ast.Top(count, fields, name == "rare")]
 
     def _stage_sort(self, name: str, call: bool) -> List[ast.Stage]:

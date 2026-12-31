@@ -61,6 +61,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
+from trailgrep.core import digits, jsondepth
 
 from . import door
 from . import protobuf as pb
@@ -73,6 +74,13 @@ _JSON_TYPES = (JSON,)
 
 #: How deep an AnyValue may nest (arrays and key-value lists inside each other).
 MAX_DEPTH = 32
+# How deep the JSON of a request may nest before the whole request is refused. It is
+# not the limit on an event: an OTLP value takes up to four levels of JSON for one of
+# its own (`kvlistValue`, `values`, the entry, its `value`), and a value past
+# `MAX_DEPTH` is refused with its record below, as the protobuf form of the same
+# request is, while the records beside it are kept. So the request may nest as deep as
+# `TRAILGREP_JSON_MAX_DEPTH` can be set at most, which every JSON decoder reads.
+JSON_BODY_DEPTH = jsondepth.MOST_MAX_DEPTH
 #: How many reasons a partial success spells out.
 MAX_NOTES = 3
 MAX_ID_BYTES = 64
@@ -396,7 +404,9 @@ def _json_int(value: Any, what: str, bits: int = 64, signed: bool = False) -> in
             number = int(value)
     elif isinstance(value, str):
         try:
-            number = int(value.strip(), 10)
+            # `whole`: text of more digits than a number has is refused unread. A
+            # request has room for a million, and reading them takes seconds.
+            number = digits.whole(value)
         except ValueError:
             number = None
     low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
@@ -468,7 +478,11 @@ def _json_double(value: Any) -> Any:
     if isinstance(value, bool):
         raise _Rejected("doubleValue is not a number")
     if isinstance(value, (int, float)):
-        return _number(float(value))
+        try:
+            return _number(float(value))
+        except OverflowError:
+            # A whole number beyond the largest double: infinite, as `1e999` is.
+            return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, str):
         if value in ("NaN", "Infinity", "-Infinity"):
             return value
@@ -571,7 +585,7 @@ def decode_json(data: bytes, max_events: int = MAX_EVENTS,
         raise OtlpError("The body is not valid UTF-8. Send OTLP/JSON encoded as UTF-8, "
                         "or protobuf with Content-Type application/x-protobuf.")
     try:
-        document = json.loads(text) if text.strip() else {}
+        document = jsondepth.loads(text, JSON_BODY_DEPTH) if text.strip() else {}
     except RecursionError:
         raise OtlpError("The JSON body is nested too deeply to read.")
     except ValueError as err:
@@ -684,7 +698,10 @@ def receive(app: Any, headers: Mapping[str, str], body: bytes,
         data = door.body(headers, body, MAX_BODY_BYTES)
         batch = decode_protobuf(data) if kind == PROTOBUF else decode_json(data)
         if batch.events:
-            door.keep(svc, connection, collect, batch.events, len(data))
+            unwritable: List[int] = []
+            door.keep(svc, connection, collect, batch.events, len(data), "otlp", unwritable)
+            for _ in unwritable:
+                batch.reject("a log record holds %s" % (door.NOT_WRITABLE,))
     except OtlpError as err:
         return _refuse(reply_kind, err.status, err.message)
     except DoorRejected as err:

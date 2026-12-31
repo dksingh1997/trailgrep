@@ -192,7 +192,12 @@ A number that does not cover everything is never shown as the total. `partial` i
 | `events`, `sources`, `activity`, `events_7d` | The engine could not aggregate and the read behind the count stopped at the scan limit, or the engine listed only its largest groups |
 | `first_seen_at` | The time was read from activity counts that stopped at the scan limit |
 | `alerts`, `cases` | More than 500 alerts or cases exist and only the newest 500 were looked through |
-| `risk` | The last 7 days hold more than 2,000 alerts and the score was made from the newest 2,000 |
+| `risk` | The last 7 days hold more than 2,000 alerts (`TRAILGREP_ENTITIES_RISK_ALERTS`) and the score was made from the newest 2,000 |
+
+The page in the app prints each sentence where its number is: under the summary, the
+activity chart, the sources, the related alerts and the related cases, and beside the
+first seen time and the risk score. A count that is a lower bound reads "At least", and
+a list of alerts or cases that was only looked through in part is not called empty.
 
 A first or last seen time comes with a `..._precision`. `exact` is the time of an event.
 `hour` and `day` are the start of the UTC hour or day the event fell in; they appear
@@ -419,9 +424,10 @@ entity again with one exact query, for up to 25 entities of a page.
 | `values` | The field holds more distinct values in the range than the 1,000 most frequent ones the engine lists. Rarer entities are missing, `total` is a lower bound, and a listed entity may lack the events it has in that field. Type a search text or shorten the range: the search text is applied by the engine, so it finds rare values too |
 | `field` | The engine could not answer for this field. Entities seen only there are missing |
 | `events` | More than 25 entities of the page had to be counted again. For the rest `events_exact` is `false` and `events` is an upper bound |
-| `alerts_7d` | The week holds more than 2,000 alerts; only the newest 2,000 were counted |
-| `risk` | The risk window holds more than 2,000 alerts; the scores were made from the newest 2,000 and may be too low |
+| `alerts_7d` | The week holds more than 2,000 alerts (`TRAILGREP_ENTITIES_RISK_ALERTS`, from 100 to 1,000,000); only the newest 2,000 were counted |
+| `risk` | The risk window holds more alerts than that number; the scores were made from the newest ones and may be too low |
 | `min_risk` | More than 1,000 entities pass `min_risk` in an order other than `risk`; the 1,000 with the highest scores are listed |
+| `stored` | More than 20,000 entities have a note, a tag or the watch flag (`TRAILGREP_ENTITIES_STORED_SCAN`, from 1,000 to 1,000,000). The newest 20,000 of those records were read, and every watched one. An entity whose record is older is listed without its tags and notes, or not at all when it has no event in the range; its page shows them. The watch flag and the risk scores are complete |
 | `sample` | See the warning below |
 
 > **Warning** A role that masks fields gets the list another way. What such a role may
@@ -430,6 +436,12 @@ entity again with one exact query, for up to 25 entities of a page.
 > how many were read. When the range holds more, `partial` is `true` and the figures
 > cover the events read only. A field the role masks is not read at all, and a kind
 > whose fields are all masked is not in the list.
+
+`alerts_7d` and the risk scores are made from one pass over the newest alerts, at most
+2,000 of them. `TRAILGREP_ENTITIES_RISK_ALERTS` changes that number, from 100 to
+1,000,000. The list, the watchlist and the page make one such pass for each call, so a
+larger number makes each of them slower in proportion when the week holds that many
+alerts.
 
 ## Risk score
 
@@ -449,7 +461,7 @@ watchlist:
 | `reasons` | The lines of the sum. Each has `what` (`rule`, `tactics`, `watchlist` or `cap`), `points` (a whole number) and `text` (the line in words). The `points` add up to `score` exactly |
 | `alerts` | How many alerts the score was made from |
 | `window` | The time the score covers: `start`, `end` and `days` |
-| `partial` | `true` when the window holds more than 2,000 alerts and only the newest 2,000 were read; the score may then be too low |
+| `partial` | `true` when the window holds more than 2,000 alerts (`TRAILGREP_ENTITIES_RISK_ALERTS`) and only the newest 2,000 were read; the score may then be too low |
 
 `risk` is `null` when your role may not read alerts.
 
@@ -653,6 +665,14 @@ The next person who opens the page sees the notes and tags, whichever alert brou
 them there.
 
 The watchlist is a list for people: the entities your team wants to keep an eye on.
+`GET /v1/entities?watched=true` answers all of it in one answer, every watched entity,
+however many other entities have notes or tags.
+
+The `alerts_7d` and the risk score of its rows are made from the same pass over the
+alerts as those of the list. When the week holds more alerts than that pass reads, the
+watchlist says so as the list does: `partial` is `true`, `capped` names `alerts_7d` or
+`risk`, and `notes` holds the sentences, which the app prints above the rows. A
+watchlist that is whole carries none of the three.
 
 ## Limits
 
@@ -685,7 +705,8 @@ The watchlist is a list for people: the entities your team wants to keep an eye 
 - **Risk score.** The score is a sum over alerts and nothing else. It does not look at
   events that raised no alert, it does not learn what is normal for an entity, and an
   alert of six days ago counts as much as one of today. It is made from at most the
-  newest 2,000 alerts of the window; `partial` says when there were more. It has no
+  newest 2,000 alerts of the window, or the number set with
+  `TRAILGREP_ENTITIES_RISK_ALERTS`; `partial` says when there were more. It has no
   history: yesterday's score is not kept. An alert names an entity by exact value, so
   two spellings of one user are two entities with two scores.
 - A value is at most 1,024 characters. An entity keeps at most 500 notes of 20,000

@@ -193,7 +193,7 @@ curl \
 
 ## GET /v1/rules/health
 
-One row per rule that is evaluated: when it last ran and failed, how noisy it is (alerts per day and the share judged or closed as false positives, over 7 days), whether it is muted, and what its last catch-up did. Rules with problems come first, then noisy ones. `?noisy=true` keeps the noisy rules only.
+One row per rule that is evaluated: when it last ran and failed, how noisy it is (alerts per day and the share judged or closed as false positives, over 7 days), whether it is muted, and what its last catch-up did. Rules with problems come first, then noisy ones. `?noisy=true` keeps the noisy rules only. The alerts counted are the ones the caller may see.
 
 - Permission: `rules:read`.
 
@@ -329,7 +329,7 @@ curl \
 
 ## GET /v1/rules/backtest
 
-The checks of past data that are kept, newest first: each with its progress, its request and, once it is over, its `summary` (the lines of the rules are in `GET /v1/rules/backtest/{id}`). A caller sees the checks whose result they may read: all of them when their role is not limited, else the ones made under the very data scope they have.
+The checks of past data that are kept, newest first: each with its progress, its request and, once it is over, its `summary` (the lines of the rules are in `GET /v1/rules/backtest/{id}`). A caller sees the checks whose result they may read: the ones made under the very data scope they have, and, when their role is not limited, the ones made by an account that could read no built-in index (`_audit`, `_usage`, `_detections`) that they do not read themselves.
 
 - Permission: `rules:write`.
 
@@ -622,7 +622,7 @@ curl \
 
 ## GET /v1/alerts/sla
 
-The response targets in force, per severity, and the defaults.
+The response targets in force, per severity, and the defaults. `version` is the version of the stored setting (0: nothing is stored), for the `PUT` that follows.
 
 - Permission: `alerts:read`.
 
@@ -634,7 +634,7 @@ curl \
 
 ## PUT /v1/alerts/sla
 
-Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`. What is not named keeps its default; `null` for a severity or a target means none. The value is checked before it is stored (the setting `alert_sla`).
+Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`. What is not named keeps its default; `null` for a severity or a target means none. The value is checked before it is stored (the setting `alert_sla`). With `version` (the one `GET` gave) the targets are stored only while the setting is still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored. Without `version` they replace whatever is there.
 
 - Permission: `settings:write`.
 - Audit action: `alert_sla.update`.
@@ -642,6 +642,7 @@ Set the response targets: `{"value": {"critical": {"acknowledge": "10m"}, ...}}`
 | Parameter | In | Type | Notes |
 |---|---|---|---|
 | `value` | body | JSON | Read by the handler |
+| `version` | body | JSON | Read by the handler |
 
 ```bash
 curl \
@@ -663,6 +664,7 @@ The same change on several alerts. Alerts that cannot be changed are listed in `
 |---|---|---|---|
 | `ids` | body | JSON | Read by the handler |
 | `action` | body | JSON | Read by the handler |
+| `case_id` | body | JSON | Read by the handler |
 
 ```bash
 curl \
@@ -700,6 +702,7 @@ Change one alert: status, assignee, note, verdict or case.
 |---|---|---|---|
 | `id` | path | text | Required. For example `alr_01jf3q8z6m4k2v9x7c5b1n0d8a` |
 | `action` | body | JSON | Read by the handler |
+| `case_id` | body | JSON | Read by the handler |
 
 ```bash
 curl \

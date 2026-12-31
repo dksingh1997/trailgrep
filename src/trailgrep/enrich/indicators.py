@@ -17,9 +17,10 @@ parser cannot use is skipped; a parser never raises on the content of a feed.
 from __future__ import annotations
 
 import csv
-import json
 import re
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+
+from trailgrep.core import jsondepth, jsonnumber
 
 from .cidr import format_ip, format_network, parse_ip, parse_network
 from .timestamps import parse_timestamp
@@ -247,7 +248,7 @@ def parse_feodo(data: Any) -> Iterator[Indicator]:
     text = _text(data)
     if text.lstrip()[:1] == "[":
         try:
-            entries = json.loads(text)
+            entries = jsondepth.loads(text, None, jsonnumber.loads)
         except (ValueError, RecursionError):
             return
         for entry in entries if isinstance(entries, list) else []:
@@ -334,7 +335,7 @@ def parse_cisa_kev(data: Any) -> Iterator[Indicator]:
     vulnerability scanner or endpoint tool writes into its findings.
     """
     try:
-        catalog = json.loads(_text(data))
+        catalog = jsondepth.loads(_text(data), None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return
     entries = catalog.get("vulnerabilities") if isinstance(catalog, dict) else None
@@ -413,7 +414,7 @@ def parse_misp_event(data: Any, only_ids: bool = True) -> Iterator[Indicator]:
     Confidence comes from the event's threat level: high 90, medium 60, low 30.
     """
     try:
-        document = json.loads(_text(data)) if not isinstance(data, dict) else data
+        document = jsondepth.loads(_text(data), None, jsonnumber.loads) if not isinstance(data, dict) else data
     except (ValueError, RecursionError):
         return
     event = document.get("Event") if isinstance(document, dict) else None
@@ -438,7 +439,7 @@ def misp_manifest_events(data: Any, limit: int = 50) -> List[str]:
     The manifest maps each event's UUID to a summary with a `timestamp`.
     """
     try:
-        manifest = json.loads(_text(data))
+        manifest = jsondepth.loads(_text(data), None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return []
     if not isinstance(manifest, dict):

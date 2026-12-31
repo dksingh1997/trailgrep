@@ -1,0 +1,152 @@
+groups:
+  - name: trailgrep
+    rules:
+      - alert: TrailgrepMissingNode
+        expr: up{job=~"trailgrep-.+"} == 0
+        for: 45s
+        labels: {severity: critical}
+        annotations:
+          summary: "No successful scrape from {{ $labels.instance }}. Check VM, route and token."
+      # Every target of a scraped role is down. A role with no scrape job is not part of
+      # this fleet: one that runs no ingest nodes has no writer job. Every fleet has a
+      # planner, so a planner job with no target at all pages too.
+      - alert: TrailgrepRoleUnavailable
+        expr: |
+          sum by (job) (up{job=~"trailgrep-(planner|reader|writer)"}) == 0
+          or absent(up{job="trailgrep-planner"})
+        for: 45s
+        labels: {severity: critical}
+        annotations:
+          summary: "No reachable target for {{ $labels.job }}. Check inventory and scrape health."
+      # Match the intended inventory in prometheus.yml, including removed targets.
+      - alert: TrailgrepInventoryMissing
+        expr: |
+          (count(up{job="trailgrep-planner"}) or vector(0)) < 1
+          or (count(up{job="trailgrep-reader"}) or vector(0)) < 3
+          or (count(up{job="trailgrep-writer"}) or vector(0)) < 3
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Fewer scrape targets than the expected 1 planner, 3 readers and 3 writers."
+      - alert: TrailgrepRepeatedRestarts
+        expr: |
+          increase(trailgrep_node_worker_restarts_total[10m]) >= 2
+          or resets(trailgrep_node_uptime_seconds[10m]) >= 2
+          or resets(trailgrep_uptime_seconds[10m]) >= 2
+          or changes(up{job=~"trailgrep-(planner|reader|writer)"}[10m]) >= 4
+        labels: {severity: warning}
+        annotations:
+          summary: "Repeated restarts or scrape interruptions on {{ $labels.instance }}."
+      - alert: TrailgrepNodeNotReady
+        expr: trailgrep_node_ready == 0 or trailgrep_engine_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Node {{ $labels.instance }} is alive but cannot accept new work."
+      - alert: TrailgrepIncompleteSearch
+        expr: increase(trailgrep_search_outcomes_total{outcome="integrity"}[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Inspect index integrity and pending receipts on {{ $labels.instance }}."
+      - alert: TrailgrepWorkerStalled
+        expr: trailgrep_writer_workers_stalled > 0 or increase(trailgrep_writer_worker_stalls_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Stalled writer on {{ $labels.instance }}. Check storage and lease progress."
+      - alert: TrailgrepCheckpointFailures
+        expr: increase(trailgrep_writer_checkpoint_failures_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "A durable writer checkpoint failed on {{ $labels.instance }}."
+      - alert: TrailgrepPublicationStalled
+        # The second half is for a node with several workers: its commit time is the
+        # newest of any of them, so one worker that commits would hide another whose
+        # publication no try can settle. The age is taken for each worker by itself.
+        expr: |
+          (
+            (trailgrep_writer_pending_receipts > 0)
+            and (changes(trailgrep_writer_last_commit_timestamp_seconds[5m]) == 0)
+          )
+          or (trailgrep_writer_unsettled_publication_seconds > 300)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Unresolved publication on {{ $labels.instance }}, and the worker that holds it commits nothing."
+      - alert: TrailgrepOverloadedReader
+        expr: |
+          trailgrep_search_pool_oldest_queued_seconds > 0.5
+          or trailgrep_search_pool_oldest_active_seconds > 120
+          or increase(trailgrep_search_pool_rejected_total[5m]) >= 5
+          or increase(trailgrep_search_rejected_total{job="trailgrep-planner"}[5m]) >= 5
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Search work is stalled, queued or repeatedly rejected on {{ $labels.instance }}."
+      # Chunks that no reader took: every reader was down, at capacity or refused the
+      # planner. A reader that requires the signed body digest refuses a planner from
+      # a release before it, so this also shows a planner that was upgraded too late.
+      - alert: TrailgrepPlannerReadsChunks
+        expr: increase(trailgrep_search_local_fallback_chunks_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The planner on {{ $labels.instance }} read chunks itself. Check that readers are up, have capacity, share the cluster key and were upgraded after the planner."
+      - alert: TrailgrepHighCPU
+        expr: rate(trailgrep_node_cpu_usage_seconds_total[2m]) / trailgrep_node_cpu_limit_cores > 0.9
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Sustained CPU above 90% on {{ $labels.instance }}. Check throughput before reducing work."
+      - alert: TrailgrepMemoryPressure
+        expr: trailgrep_node_memory_working_set_bytes / (trailgrep_node_memory_limit_bytes > 0) > 0.9
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Working set exceeds 90% of the available memory budget on {{ $labels.instance }}."
+      - alert: TrailgrepOOM
+        expr: increase(trailgrep_node_memory_oom_kills_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Container OOM kill on {{ $labels.instance }}. Check for lost workers."
+      - alert: TrailgrepDiskSpace
+        expr: |
+          trailgrep_node_disk_available_bytes / trailgrep_node_disk_total_bytes < 0.1
+          or trailgrep_node_disk_available_bytes < 134217728
+          or ((trailgrep_node_disk_free_inodes < 100) and (trailgrep_node_disk_total_inodes > 0))
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Check free space and inodes for {{ $labels.volume }} on {{ $labels.instance }}."
+      - alert: TrailgrepFileDescriptors
+        expr: trailgrep_node_max_process_fds / trailgrep_node_fd_limit > 0.8
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "A process exceeds 80% of its descriptor budget on {{ $labels.instance }}."
+      - alert: TrailgrepStorageRetries
+        expr: sum by (job, instance) (rate(trailgrep_storage_retries_total[5m])) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Persistent storage retries on {{ $labels.instance }}. Check storage latency."
+      - alert: TrailgrepScrapeIncomplete
+        expr: |
+          increase(trailgrep_metrics_collector_errors_total[5m]) > 0
+          or (trailgrep_metrics_collector_errors_total > 0 unless trailgrep_metrics_collector_errors_total offset 5m)
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: "A collector failed on {{ $labels.instance }}. Treat missing readings as unknown."
+      - alert: TrailgrepIndexIntegrity
+        expr: trailgrep_index_integrity_ok == 0 or trailgrep_index_unverified > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "One or more indexes failed verification on {{ $labels.instance }}. Preserve the objects and check receipts before repair."
+      - alert: TrailgrepIntegritySurveyStale
+        expr: |
+          (up{job="trailgrep-planner",integrity_survey="enabled"} == 1)
+          unless on(job, instance) (time() - trailgrep_index_last_check_timestamp_seconds <= 300)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Integrity survey missing or stale on {{ $labels.instance }}. Check the planner health scheduler."

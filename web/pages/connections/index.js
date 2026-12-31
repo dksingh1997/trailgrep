@@ -5,6 +5,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatAge, formatBytes, formatNumber } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, emptyState, kvList, skeleton, table, tabs } from "../../components/index.js";
 import { catalog } from "./catalog.js";
 import { connectionStatus, formatSeconds, storageInfo } from "./model.js";
@@ -47,6 +48,7 @@ function connectedTable(items, ctx) {
   const rows = items.slice().sort((a, b) => (order[connectionStatus(a)] ?? 9) - (order[connectionStatus(b)] ?? 9) || String(a.name).localeCompare(String(b.name)));
   return table({
     label: "Connections",
+    rowHeight: 56,
     rows,
     rowKey: (row) => row.id,
     virtual: false,
@@ -62,17 +64,17 @@ function connectedTable(items, ctx) {
       {
         key: "status",
         label: "Status",
-        width: 150,
+        width: 132,
         render: (row) => h("div", { class: "conn-name" }, statusOf(row), ATTENTION.includes(connectionStatus(row)) && row.reason ? h("span", { class: "muted xsmall truncate", title: row.reason }, row.reason) : null),
         value: (row) => connectionStatus(row),
       },
-      { key: "last", label: "Last event", width: 90, render: (row) => (row.last_event_at ? formatAge(row.last_event_at) : backfilledOnly(row) ? h("span", { title: "Events were loaded by a backfill. No new event has arrived since." }, "Backfill only") : "Never") },
+      { key: "last", label: "Last event", width: 122, render: (row) => (row.last_event_at ? formatAge(row.last_event_at) : backfilledOnly(row) ? h("span", { title: "Events were loaded by a backfill. No new event has arrived since." }, "Backfill only") : "Never") },
       { key: "events", label: "Events, 24 h", align: "right", width: 80, render: (row) => formatNumber(row.events_24h || 0) },
       { key: "gb", label: "Volume, 24 h", align: "right", width: 80, render: (row) => formatBytes(row.health && typeof row.health.bytes_24h === "number" ? row.health.bytes_24h : Math.round((row.gb_24h || 0) * 1e9)) },
       { key: "delay", label: "Delay", align: "right", width: 70, render: delayCell },
       { key: "skipped", label: "Skipped", align: "right", width: 70, render: (row) => skippedLink(ctx, row) || "0" },
-      { key: "rules", label: "Rules", width: 110, render: (row) => rulesCell(row, ctx) },
-      { key: "index", label: "Index", width: 110, optional: 1, mono: true, render: (row) => row.index || "\u2013" },
+      { key: "rules", label: "Rules", width: 104, render: (row) => rulesCell(row, ctx) },
+      { key: "index", label: "Index", width: 128, optional: 1, mono: true, render: (row) => row.index || "\u2013" },
     ],
   });
 }
@@ -82,9 +84,12 @@ function connectedTab(ctx) {
     what: "Could not load connections",
     noun: "connections",
     skeleton: () => skeleton({ kind: "table", rows: 5 }),
-    load: () => ctx.api.listConnections({ limit: 500 }),
+    rows: ["connection", "connections"],
+    load: (from) => everyPage((query) => ctx.api.listConnections(query), { limit: 500, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
+      // Of a list that was not read to its end nothing is said of all connections.
+      const whole = !data || data.complete !== false;
       if (!items.length) {
         return emptyState({
           icon: "plug",
@@ -98,7 +103,7 @@ function connectedTab(ctx) {
       return h(
         "div",
         { class: "stack" },
-        h("p", { class: "muted small", role: "status" }, items.length + " connected" + (bad ? ", " + bad + " need attention" : ", all delivering or paused")),
+        h("p", { class: "muted small", role: "status" }, (whole ? items.length + " connected" : "Of the " + formatNumber(items.length) + " shown") + (bad ? ", " + bad + " need attention" : ", all delivering or paused")),
         connectedTable(items, ctx),
       );
     },
@@ -152,7 +157,9 @@ function storageTab(ctx) {
   return loader({
     what: "Could not load storage accounts",
     noun: "storage accounts",
-    load: () => ctx.api.listStorageAccounts(),
+    rows: ["storage account", "storage accounts"],
+    // The server gives 50 a page unless asked for more: the list is read to its end.
+    load: (from) => everyPage((...query) => ctx.api.listStorageAccounts(...query), { limit: null, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {
@@ -184,7 +191,8 @@ function backfillsTab(ctx) {
   return loader({
     what: "Could not load backfills",
     noun: "backfills",
-    load: () => ctx.api.listBackfills({ limit: 200 }),
+    rows: ["backfill", "backfills"],
+    load: (from) => everyPage((query) => ctx.api.listBackfills(query), { limit: 200, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {

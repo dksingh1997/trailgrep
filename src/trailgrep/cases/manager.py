@@ -15,7 +15,12 @@ Rules:
 - An alert belongs to at most one case. Linking sets the alert's `case_id` through the
   detect service (`set_alert_case(alert_id, case_id, actor=)`) when that service offers
   it, and on the alert record otherwise. Linking an alert that is in another case is
-  refused; merge the cases instead.
+  refused; merge the cases instead. So is linking one to a case that was merged away.
+- The alert's `case_id` and the case's list of alerts are one fact, written in one
+  store transaction whichever side a request names: the case (`link_alerts`,
+  `unlink_alert`, `merge`, `delete`) or the alert (`move_alert`, which the detect
+  service calls for a change of `case_id` on an alert). What an earlier release left
+  otherwise is put right by the check in `links.py`, which `tick` runs.
 - Resolving a case needs a `resolution` in words. Reopening keeps the old resolution in
   the activity list and clears it on the case.
 - A note keeps every earlier text in its `history`.
@@ -24,6 +29,7 @@ Rules:
 
 import copy
 import json
+import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from trailgrep.core.timeutil import TimeError, parse_rfc3339
@@ -37,6 +43,7 @@ from trailgrep.store.records import new_id, timestamp
 from trailgrep.store.validators import CASE_STATUSES, SEVERITIES
 
 from .evidence import event_sha256
+from .links import LinkCheck
 from .pins import HIDDEN_NOTE, hidden_pin
 from .timeline import build_timeline
 
@@ -55,6 +62,25 @@ PIN_KINDS = ("event", "query", "saved_query")
 #: The fields that give away the kind of a pin that does not name it.
 _PIN_HINTS = (("event", ("event", "event_id")), ("query", ("query",)),
               ("saved_query", ("saved_query_id",)))
+#: The most alerts one call for suggestions looks through, of those that fired around the
+#: case: `TRAILGREP_CASES_SUGGEST_SCAN`, from 100 to 1,000,000. When the time around a
+#: case holds more, the answer says so (`partial` and `note`).
+SUGGEST_SCAN_VARIABLE = "TRAILGREP_CASES_SUGGEST_SCAN"
+DEFAULT_SUGGEST_SCAN = 10000
+
+
+def _suggest_scan() -> int:
+    """`TRAILGREP_CASES_SUGGEST_SCAN`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(SUGGEST_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_SUGGEST_SCAN
+    except ValueError:
+        found = DEFAULT_SUGGEST_SCAN
+    return max(100, min(found, 1000000))
+
+
+SUGGEST_SCAN = _suggest_scan()
 _EDITABLE = ("title", "description", "severity", "owner", "status", "resolution", "tags")
 _CREATE = _EDITABLE + ("alerts",)
 _TRACKED = ("title", "severity", "owner")
@@ -206,13 +232,25 @@ def one_owner(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class CaseManager(object):
-    """Creates and changes cases. Takes a store, a clock and the service registry."""
+    """Creates and changes cases. Takes a store, a clock and the service registry;
+    `log` is where the check of the alerts in cases says what it put right."""
 
     def __init__(self, store: Any, now: Callable[[], float],
-                 services: Optional[Dict[str, Any]] = None):
+                 services: Optional[Dict[str, Any]] = None,
+                 log: Optional[Callable[[str], Any]] = None):
         self.store = store
         self.now = now
         self.services = services if services is not None else {}
+        #: The walk through the cases and the alerts that name one (`links.py`).
+        self.links = LinkCheck(self, log)
+
+    def tick(self, now: Optional[float] = None) -> Dict[str, Any]:
+        """What the scheduler calls every `service.TICK_SECONDS`: a few pages of the
+        check that every alert is in the case it names and in no other. Once the check
+        has been through the cases and the alerts, a while after the start, this does
+        nothing. Returns how far the check is (`LinkCheck.status`)."""
+        self.links.work()
+        return self.links.status()
 
     # -- small helpers ----------------------------------------------------------------
 
@@ -375,11 +413,61 @@ class CaseManager(object):
 
     # -- alerts -------------------------------------------------------------------------
 
+    def _case_of(self, alert: Any) -> Optional[str]:
+        """The id of the case that holds this alert (a store record), or None.
+
+        The alert names its case, and that case lists the alert. A name that is not
+        borne out, a case that is gone or does not list the alert, is left from the
+        time when `case_id` could be set on the alert alone: then the cases are asked
+        which of them lists it."""
+        named = alert.body.get("case_id")
+        if not named:
+            return None
+        found = self.store.find("cases", named) if isinstance(named, str) else None
+        if found is not None and alert.id in (found.body.get("alerts") or []):
+            return found.id
+        listing = self.store.list("cases", {"alerts": {"contains": alert.id}}, 1).items
+        return listing[0].id if listing else None
+
+    def move_alert(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
+        """Put an alert in the case `case_id`, or with None in no case: what a change of
+        `case_id` on an alert means. One transaction: the alert names the case, the case
+        lists the alert, and with None the case that held it no longer lists it.
+
+        A case that does not exist is refused (`ValidationError`, field `case_id`), and
+        so is an alert that is in another case (`CaseConflict`): unlink it first, or
+        merge the two cases."""
+        with self.store.transaction():
+            alert = self.store.find("alerts", alert_id) if isinstance(alert_id, str) else None
+            if alert is None:
+                raise NotFoundError("no alert with id %r" % (alert_id,), kind="alerts",
+                                    id=str(alert_id))
+            if case_id is not None:
+                if not isinstance(case_id, str) or not self.store.exists("cases", case_id):
+                    raise ValidationError("there is no case with id %s" % (case_id,),
+                                          field="case_id")
+                self.link_alerts(case_id, [alert_id], actor=actor)
+                return
+            holder = self._case_of(alert)
+            if holder is not None:
+                self.unlink_alert(holder, alert_id, actor=actor)
+            elif alert.body.get("case_id"):         # it named a case that does not hold it
+                self._set_alert_case(alert_id, None, actor)
+
     def link_alerts(self, case_id: str, alert_ids: Any, actor: Any = None) -> Any:
-        """Link alerts to the case. Alerts already linked here are left as they are."""
+        """Link alerts to the case. Alerts already linked here are left as they are.
+
+        A case that was merged into another takes no alert (`CaseConflict`, which names
+        the case it was merged into): its alerts went there with the merge, and one
+        linked to it afterwards would be where nobody works."""
         ids = _ids(alert_ids, "alerts")
         with self.store.transaction():
             record = self.store.get("cases", case_id)
+            if record.body.get("merged_into"):
+                raise CaseConflict(
+                    "case %s was merged into %s; link the alert there"
+                    % (case_id, record.body["merged_into"]),
+                    case_id=record.body["merged_into"])
             body = copy.deepcopy(record.body)
             linked = list(body.get("alerts") or [])
             added = []
@@ -389,9 +477,11 @@ class CaseManager(object):
                     raise ValidationError("there is no alert with id %s" % alert_id,
                                           field="alerts")
                 if alert_id in linked:
+                    if alert.body.get("case_id") != case_id:    # the alert says so as well
+                        self._set_alert_case(alert_id, case_id, actor)
                     continue
-                other = alert.body.get("case_id")
-                if other and other != case_id and self.store.exists("cases", other):
+                other = self._case_of(alert)
+                if other and other != case_id:
                     raise CaseConflict(
                         "alert %s is already in case %s; merge the two cases, or unlink "
                         "the alert there first" % (alert_id, other),
@@ -571,8 +661,8 @@ class CaseManager(object):
     # -- pins ---------------------------------------------------------------------------
 
     def add_pin(self, case_id: str, pin: Any, actor: Any = None,
-                saved_query: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None
-                ) -> Dict[str, Any]:
+                saved_query: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+                stored: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Pin evidence to the case.
 
         `{"kind": "event", "event": {...}, "origin": {"index", "query", "start", "end"}}`
@@ -589,6 +679,11 @@ class CaseManager(object):
         the saved query as the one who pins may see it (`name`, `query`), or None when
         there is none they may see (`pins.saved_query_for`). Without it no saved query
         can be pinned.
+
+        `stored` says that the event is a stored one that the server read from an index
+        itself, and under which scope (`Visibility.read_from`): `{"index", "whole",
+        "scope"}`. It is kept on the pin and is what lets a reader with a limited data
+        scope see the case. It is never taken from `pin`, which is what a client sent.
         """
         kind = pin_kind(pin)
         item = {"id": new_id("pin", self.now()), "kind": kind, "pinned_at": self._stamp(),
@@ -618,6 +713,10 @@ class CaseManager(object):
             for name, source in (("event_id", "_id"), ("file", "_file")):
                 if name not in kept and isinstance(event.get(source), str):
                     kept[name] = event[source]
+            if isinstance(stored, dict) and isinstance(stored.get("index"), str):
+                item["stored"] = {"index": stored["index"], "whole": stored.get("whole") is True,
+                                  "scope": str(stored.get("scope") or "")}
+                kept["index"] = stored["index"]     # where it was read, whatever was said
             item["origin"] = kept
         elif kind == "query":
             item["query"] = _text(pin.get("query"), "query", 20000)
@@ -727,7 +826,8 @@ class CaseManager(object):
             gone["status"] = "resolved"
             gone["resolution"] = "Merged into %s (%s)" % (into.get("title"), target_id)
             self._act(gone, "merged_into", actor, {"into_case": target_id,
-                                                   "title": into.get("title")})
+                                                   "title": into.get("title"),
+                                                   "from": source.body.get("status", "open")})
             self.store.update("cases", source_id, gone, actor=actor)
             return self.store.update("cases", target_id, into, actor=actor)
 
@@ -739,7 +839,10 @@ class CaseManager(object):
         """(filters the store applies, a test for what it cannot filter or None)."""
         filters = {}  # type: Dict[str, Any]
         if status:
-            filters["status"] = [_choice(item, "status", CASE_STATUSES) for item in status]
+            wanted = [_choice(item, "status", CASE_STATUSES) for item in status]
+            # A case that was stored without a status is shown as an open one (`brief`,
+            # the figures), so the open cases hold it: None asks the store for those.
+            filters["status"] = wanted + [None] if "open" in wanted else wanted
         if severity:
             filters["severity"] = [_choice(item, "severity", SEVERITIES) for item in severity]
         if owner:
@@ -769,27 +872,59 @@ class CaseManager(object):
             return self.store.count("cases", filters)
         return sum(1 for record in self.store.list_all("cases", filters) if keep(record))
 
+    def count_seen(self, only: Callable[[Any], bool], scan: int,
+                   status: Sequence[str] = (), severity: Sequence[str] = (),
+                   owner: Optional[str] = None, tag: Optional[str] = None,
+                   q: Optional[str] = None, alert_id: Optional[str] = None
+                   ) -> Tuple[int, bool]:
+        """`(count, whole)`: how many of the matching cases pass `only`, a test the
+        store cannot make (what a caller's data scope lets them see), read newest first.
+        At most `scan` matching cases are read; `whole` is False when there are more,
+        and the count is then of the ones read and no more than that."""
+        filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
+        count, cursor, read = 0, None, 0
+        while True:
+            page = self.store.list("cases", filters, max(1, min(1000, scan - read)), cursor,
+                                   order="desc")
+            count += sum(1 for record in page.items
+                         if (keep is None or keep(record)) and only(record))
+            read += len(page.items)
+            cursor = page.next_cursor
+            if cursor is None or read >= scan:
+                return count, cursor is None
+
     def list(self, status: Sequence[str] = (), severity: Sequence[str] = (),
              owner: Optional[str] = None, tag: Optional[str] = None,
              q: Optional[str] = None, alert_id: Optional[str] = None, limit: int = 50,
-             cursor: Optional[str] = None) -> Tuple[List[Any], Optional[str]]:
+             cursor: Optional[str] = None, only: Optional[Callable[[Any], bool]] = None,
+             scan: Optional[int] = None) -> Tuple[List[Any], Optional[str]]:
         """Case records, newest first, and the cursor of the next page (or None).
 
         status, severity: any of these values. owner: exactly this owner. tag: has this
         tag. q: the title or description contains this text. alert_id: holds this alert.
+
+        only: a further test, case by case, that the store cannot make (what a caller's
+        data scope lets them see). scan: the most records one call reads to fill its
+        page. When that is not enough the page is short, or empty, and its cursor goes
+        on from the last record read: only a cursor of None says that the list was read
+        to its end. The cursor is a position in the order of the store, so a case that
+        is deleted or leaves the filter between two pages moves no other.
         """
         filters, keep = self._criteria(status, severity, owner, tag, q, alert_id)
-        if keep is None:
+        if keep is None and only is None:
             page = self.store.list("cases", filters, limit, cursor, order="desc")
             return page.items, page.next_cursor
         # The store cannot test these in SQL, so pages are read and filtered here. The
         # cursor handed back must point just after the last record returned.
         found = []  # type: List[Any]
         step = min(max(limit * 2, 100), 1000)
+        read = 0
         while True:
-            page = self.store.list("cases", filters, step, cursor, order="desc")
+            size = step if scan is None else max(1, min(step, scan - read))
+            page = self.store.list("cases", filters, size, cursor, order="desc")
             for position, record in enumerate(page.items):
-                if not keep(record):
+                if (keep is not None and not keep(record)) \
+                        or (only is not None and not only(record)):
                     continue
                 found.append(record)
                 if len(found) == limit:
@@ -798,9 +933,10 @@ class CaseManager(object):
                     exact = self.store.list("cases", filters, position + 1, cursor,
                                             order="desc")
                     return found, exact.next_cursor
+            read += len(page.items)
             cursor = page.next_cursor
-            if cursor is None:
-                return found, None
+            if cursor is None or (scan is not None and read >= scan):
+                return found, cursor
 
     def _alerts(self, body: Dict[str, Any]) -> Dict[str, Any]:
         found = {}
@@ -893,11 +1029,25 @@ class CaseManager(object):
         return found
 
     def suggest_alerts(self, case_id: str, window_seconds: float = 86400.0,
-                       limit: int = 20, scan: int = 1000) -> Dict[str, Any]:
+                       limit: int = 20, scan: Optional[int] = None,
+                       only: Optional[Callable[[Any], bool]] = None) -> Dict[str, Any]:
         """Alerts that probably belong to this case: they name an entity the case is
         about and fired within `window_seconds` of the case's own alerts and pinned
         events. Best first: most shared entities, then newest.
+
+        The store picks the alerts by their time, so the alerts opened since, however
+        many, do not push the ones around the case out of sight. `scan` (default
+        `SUGGEST_SCAN`) is the most alerts of the window one call looks through, newest
+        first; alerts outside the window do not count against it. When the window holds
+        more, the answer has `partial: true` and a `note`, and the suggestions are
+        those found among the ones read. `total` is how many were found; `items` holds
+        the best `limit` of them.
+
+        only: a further test of an alert record (whether the caller may see it). It is
+        applied before `limit`, so an alert the caller may not see takes no place of
+        one they may.
         """
+        scan = SUGGEST_SCAN if scan is None else max(1, int(scan))
         record = self.store.get("cases", case_id)
         body = record.body
         alerts = self._alerts(body)
@@ -911,23 +1061,77 @@ class CaseManager(object):
             moments = [opened if opened is not None else self.now()]
         low, high = min(moments) - window_seconds, max(moments) + window_seconds
         found = []
+        read, cut = 0, False
         if wanted:
             linked = set(body.get("alerts") or [])
-            for alert in self.store.list("alerts", limit=scan, order="desc").items:
-                if alert.id in linked:
-                    continue
-                shared = wanted & alert_entities(alert.body)
-                moment = _epoch(alert_time(alert))
-                if not shared or moment is None or not low <= moment <= high:
-                    continue
-                found.append((len(shared), moment, alert, shared))
+            # The store picks the alerts by the text of `time`. First the texts of the
+            # window as Trailgrep writes a time (UTC, with a "T"): these are what
+            # `scan` bounds. A time can be written another way, with an offset or with
+            # a blank or a "t" after the date, and then carries the text of up to a day
+            # earlier or later. The store lists the distinct texts of those two days,
+            # only the ones that are an instant of the window are read, and so the
+            # alerts of the days around the window do not count against `scan`. An
+            # alert whose `time` is no such text (absent, empty, a number, a list)
+            # keeps its time under another name: those are read as well, when the
+            # store counts any. The instant of every alert read is checked below.
+            first, last = timestamp(low)[:19], timestamp(high)[:19] + "~"
+            reads = [{"time": {"gte": first, "lte": last}}]
+            odd = []  # type: List[str]
+            for around in ({"gte": _day(low - 86400), "lt": first},
+                           {"gt": last, "lte": _day(high + 86400) + "~"}):
+                for text in self.store.count_by("alerts", "time", {"time": around}):
+                    if not isinstance(text, str) or (text[10:11] == "T" and text[-1:] == "Z"):
+                        continue    # UTC with a "T" and outside `first`..`last`: not ours
+                    moment = _epoch(text)
+                    if moment is not None and low <= moment <= high:
+                        odd.append(text)
+            reads += [{"time": odd[at:at + 500]} for at in range(0, len(odd), 500)]
+            reads += [filters for filters in ({"time": None}, {"time": {"lt": "0"}},
+                                              {"time": {"gte": ":"}})
+                      if self.store.count("alerts", filters)]
+            for filters in reads:
+                cursor = None
+                while not cut:
+                    page = self.store.list("alerts", filters,
+                                           limit=max(1, min(1000, scan - read)),
+                                           cursor=cursor, order="desc")
+                    for alert in page.items:
+                        if alert.id in linked:
+                            continue
+                        shared = wanted & alert_entities(alert.body)
+                        moment = _epoch(alert_time(alert))
+                        if not shared or moment is None or not low <= moment <= high:
+                            continue
+                        if only is not None and not only(alert):
+                            continue
+                        found.append((len(shared), moment, alert, shared))
+                    read += len(page.items)
+                    cursor = page.next_cursor
+                    if cursor is None:
+                        break
+                    cut = read >= scan
             found.sort(key=lambda item: (-item[0], -item[1], item[2].id))
-        return {
+        out = {
             "items": [{"alert": alert_summary(alert), "shared": sorted_entities(shared),
                        "score": score} for score, _, alert, shared in found[:limit]],
             "entities": sorted_entities(wanted),
             "window": {"start": timestamp(low)[:19] + "Z", "end": timestamp(high)[:19] + "Z"},
-        }
+            "total": len(found),
+            "partial": cut,
+            "note": ("More than %s alerts fired around this case; the newest %s of them "
+                     "were looked through, so an older alert that belongs here may be "
+                     "missing. Ask for a shorter window."
+                     % (format(scan, ","), format(read, ","))) if cut else None,
+        }  # type: Dict[str, Any]
+        return out
+
+
+def _day(epoch: float) -> str:
+    """The date of an instant in UTC: the ten characters a time begins with."""
+    try:
+        return timestamp(epoch)[:10]
+    except (OverflowError, OSError, ValueError):
+        return "0000-00-00" if epoch < 0 else "9999-99-99"
 
 
 def _epoch(text: Any) -> Optional[float]:

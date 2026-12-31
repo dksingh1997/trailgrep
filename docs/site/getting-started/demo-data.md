@@ -341,6 +341,42 @@ The demo's own four indexes are deleted as whole indexes, which removes their ev
 once. Deleting selected events would not: the engine hides them at once and removes
 them only when their splits are mature. See [Data lifecycle](../admin/data-lifecycle.md).
 
+### When a demo index is under legal hold
+
+An index under legal hold is never deleted, and the demo's own indexes are no
+exception. While one of them is held, removing the demo is refused with 409
+`legal_hold`, and nothing of the demo is removed: not the other indexes, not a rule, not
+a file.
+
+```json
+{
+  "error": {
+    "code": "legal_hold",
+    "message": "The index demo-identity is under legal hold since 2026-12-24T12:00:00Z, so the demo data cannot be removed. Release the hold first (DELETE /v1/indexes/demo-identity/legal-hold) if it no longer applies.",
+    "index": "demo-identity",
+    "legal_hold": {
+      "on": true,
+      "reason": "Litigation notice received 24 December",
+      "reference": "MATTER-2026-17",
+      "by": "morgan",
+      "at": "2026-12-24T12:00:00Z",
+      "until": null
+    }
+  }
+}
+```
+
+`trailgrep demo --remove` says the same and removes nothing. Release the hold, then
+remove the demo again. Loading the demo again after a load that was cut short is
+refused in the same way, because it removes what that load left first. A hold on an
+index that existed before the demo does not stand in the way: the removal leaves that
+index alone.
+
+A hold that is asked for while the removal runs waits for it and answers 404, because
+the index is gone by then. If one of the demo's indexes is busy for longer than 30
+seconds, for example while a change of its retention is applied, the removal answers
+503 `index_busy` and has removed nothing. Run it again.
+
 ## Check the state
 
 `GET /v1/demo` needs only `health:read`, which every role has.
@@ -417,6 +453,15 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   rules are evaluated four times per rule window, not at every scheduled run, so a few
   alerts that two live weeks would raise more than once appear once. Nothing is sent to
   sinks.
+- The same holds for the work on the alerts. The demo acknowledges and closes its alerts
+  the way a request does, as of the time each change would have been made, but it sends
+  no [resolve notification](../detections/sinks.md). Sinks of your own that are switched
+  on hear nothing while the demo is loaded. After the load a demo alert is an alert like
+  any other: when you close one yourself, a sink of yours that supports resolve
+  notifications is told, although it was never sent that alert.
+- The two cases send no case message either, to any sink you have. They were opened and
+  resolved days ago. What you do to them after the load is told to your sinks like any
+  other change of a case.
 - Five rules that compare with a list they build in a subsearch, or with a
   threat-intelligence list, are not replayed: `okta.admin-console-first-access`,
   `google-workspace.oauth-app-first-seen`, `network.dns.newly-seen-domain`,
@@ -425,6 +470,10 @@ the files cover 14 days. `--seed N` changes the random choices. The same `--seed
   `not_replayed`, and they show no run until the live service evaluates them. Rules that
   fire when a source goes silent are not replayed either. First-seen rules are
   replayed.
+- The replay goes through the two weeks once. A rule of which one evaluation failed, or
+  one detection could not be stored, is listed in the summary under `rule_errors` with
+  how many of its evaluations failed, the windows and the error. What its other windows
+  raised is kept, and the rule shows no run until the live service evaluates it.
 - Two dashboard panels that need a country stay empty: "Where calls come from" on AWS
   activity and "Where flows come from" on Network flows. CloudTrail and flow records
   carry no country. Only GeoIP enrichment adds one, a fresh install has no GeoIP

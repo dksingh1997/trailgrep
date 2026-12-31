@@ -113,12 +113,30 @@ def sample_copy(event: Dict[str, Any], index: Optional[str] = None) -> Dict[str,
     return kept
 
 
+def join_indexes(left: Optional[Tuple[str, ...]], right: Optional[Tuple[str, ...]]
+                 ) -> Optional[Tuple[str, ...]]:
+    """The indexes of two parts of a group together: every name of either. None, not
+    known, when one of the parts does not know all of its own."""
+    if left is None or right is None:
+        return None
+    if not right or left == right:
+        return left
+    if not left:
+        return right
+    return left + tuple(name for name in right if name not in left)
+
+
 class Bucket(object):
     """What one rule holds for one group over one node: the matches, the partial
     aggregates, the newest samples as `(microseconds, event)` and, for a rule with
-    `stats`, the display values of the group as its newest event spelled them."""
+    `stats`, the display values of the group as its newest event spelled them.
 
-    __slots__ = ("n", "samples", "partials", "shown", "shown_micros")
+    `indexes` names the index of every event that was counted, not of the samples
+    alone: an alert made from the bucket is shown only to a reader of all of them.
+    None when that is not known for one of the events (it was counted without an
+    index, or the bucket was stored before the indexes were kept)."""
+
+    __slots__ = ("n", "samples", "partials", "shown", "shown_micros", "indexes")
 
     def __init__(self, partials: Optional[List[Any]] = None) -> None:
         self.n = 0
@@ -126,6 +144,7 @@ class Bucket(object):
         self.partials = partials
         self.shown: Tuple[Any, ...] = ()
         self.shown_micros = -1
+        self.indexes: Optional[Tuple[str, ...]] = ()
 
     def add_sample(self, micros: int, event: Dict[str, Any],
                    index: Optional[str] = None) -> None:
@@ -145,9 +164,11 @@ class Bucket(object):
 
 
 class WindowGroup(object):
-    """What the buckets of one group hold inside a window, merged."""
+    """What the buckets of one group hold inside a window, merged. `indexes`: the
+    index of every event of the group in the window, None when that is not known for
+    one of them (see `Bucket`)."""
 
-    __slots__ = ("key", "n", "samples", "partials", "shown")
+    __slots__ = ("key", "n", "samples", "partials", "shown", "indexes")
 
     def __init__(self, key: Any) -> None:
         self.key = key
@@ -155,6 +176,7 @@ class WindowGroup(object):
         self.samples: List[Dict[str, Any]] = []
         self.partials: Optional[List[Any]] = None
         self.shown: Tuple[Any, ...] = ()
+        self.indexes: Optional[Tuple[str, ...]] = ()
 
 
 def cover(first: int, last: int) -> List[Tuple[int, int]]:
@@ -208,6 +230,7 @@ def merge_buckets(stats: Optional[StatsPlan], buckets: Sequence[Bucket]) -> Buck
     pool: List[Tuple[int, Dict[str, Any]]] = []
     for bucket in buckets:
         node.n += bucket.n
+        node.indexes = join_indexes(node.indexes, bucket.indexes)
         if stats is not None:
             stats.merge(node.partials, bucket.partials)
             if bucket.shown_micros >= node.shown_micros:
@@ -235,6 +258,7 @@ def _fold(stats: Optional[StatsPlan], node: Dict[Any, Bucket],
             if stats is not None:
                 group.partials = stats.new()
         group.n += bucket.n
+        group.indexes = join_indexes(group.indexes, bucket.indexes)
         if stats is not None:
             stats.merge(group.partials, bucket.partials)
             if bucket.shown_micros >= newest.get(key, -1):
@@ -486,7 +510,7 @@ class RuleTree(object):
         return [(key, bucket.n, bucket.shown, bucket.shown_micros,
                  None if bucket.partials is None
                  else [partial.dump() for partial in bucket.partials],
-                 list(bucket.samples))
+                 list(bucket.samples), bucket.indexes)
                 for key, bucket in buckets.items()]
 
 
@@ -500,18 +524,32 @@ def _unpack(body: Any) -> Any:
 
 
 def encode_minute(rows: List[Tuple[Any, ...]]) -> bytes:
-    """What `RuleTree.snapshot` returned, as the bytes that are stored."""
+    """What `RuleTree.snapshot` returned, as the bytes that are stored. The last
+    value of a bucket is the names of its indexes, or null when they are not known."""
     return _pack([[list(key), n, list(shown), shown_micros, partials,
-                   [[micros, event] for micros, event in samples]]
-                  for key, n, shown, shown_micros, partials, samples in rows])
+                   [[micros, event] for micros, event in samples],
+                   None if indexes is None else list(indexes)]
+                  for key, n, shown, shown_micros, partials, samples, indexes in rows])
+
+
+def _stored_indexes(row: List[Any]) -> Optional[Tuple[str, ...]]:
+    """The indexes of a stored bucket. One that was written before the indexes were
+    kept has six values and none of them says it: not known, so that an alert made
+    from it names every index of its rule, never the indexes of its samples alone."""
+    said = row[6] if len(row) > 6 else None
+    if not isinstance(said, list) or not all(isinstance(name, str) and name for name in said):
+        return None
+    return tuple(said)
 
 
 def decode_minute(stats: Optional[StatsPlan], body: Any) -> Dict[Any, Bucket]:
     """The buckets of one minute from stored bytes. Raises when the bytes are not what
     `encode_minute` wrote for a rule with this `stats`."""
     out: Dict[Any, Bucket] = {}
-    for key, n, shown, shown_micros, partials, samples in _unpack(body):
+    for row in _unpack(body):
+        key, n, shown, shown_micros, partials, samples = row[:6]
         bucket = Bucket(stats.new() if stats is not None else None)
+        bucket.indexes = _stored_indexes(row)
         if (bucket.partials is None) != (partials is None):
             raise ValueError("stored partial aggregates do not fit the rule")
         if bucket.partials is not None:

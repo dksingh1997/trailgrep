@@ -89,6 +89,10 @@ note: Only the first 3 events are shown; narrow the time range, add a filter or 
 Event tables get wide. Pick the columns you want with the `table` stage, or use
 `--format json`.
 
+In `--format csv`, a heading or a value that a spreadsheet would run as a formula (it
+starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front, as in the
+server's export. Use `--format json` when a program needs the values as they are.
+
 `--format csv` prints a header line and one line per row, and nothing else, so it is
 safe to redirect:
 
@@ -219,7 +223,13 @@ _time,sourceIPAddress,userIdentity.userName
 | `--limit N` | The most rows to write. Default: the export cap of the server |
 
 The file is written whole or not at all: a failed export leaves no half-written file
-behind. A folder that does not exist is refused with status 2 before the query runs:
+behind. That holds for an export the server breaks off part way, because it could not
+read every matching event: the command ends with status 1 and nothing is written. When
+the server says before the first row that the file is cut, at the row cap for one, the
+file is written and a note on standard error says so. See
+[Export a result](../query/saved-and-jobs.md#export-a-result).
+
+A folder that does not exist is refused with status 2 before the query runs:
 
 ```text
 trailgrep: --out: the folder nodir does not exist.

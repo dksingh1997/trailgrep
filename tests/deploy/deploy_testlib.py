@@ -86,6 +86,10 @@ def server_variables() -> Set[str]:
 #: and the nodes of a deployment on several machines read them themselves. Each is
 #: listed with the module that reads it (`tests/deploy/test_deploy_hygiene.py` checks).
 ENGINE_VARIABLES = {
+    "TRAILGREP_CLUSTER_TLS_CERT": "trailgrep/cluster/transport.py",
+    "TRAILGREP_CLUSTER_TLS_KEY": "trailgrep/cluster/transport.py",
+    "TRAILGREP_CLUSTER_REQUIRE_TLS": "trailgrep/cluster/transport.py",
+    "TRAILGREP_NODE_METRICS_LISTEN": "trailgrep/cluster/telemetry.py",
     "TRAILGREP_CLUSTER_KEY": "trailgrep/cluster/__init__.py",
     "TRAILGREP_CHUNK_SEARCH_NODES": "trailgrep/cluster/__init__.py",
     "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": "trailgrep/cluster/remotefan.py",

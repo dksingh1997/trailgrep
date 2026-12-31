@@ -1,6 +1,8 @@
 """What crosses between a search node and the process that plans: the wire format and
 the signatures."""
 
+import hashlib
+import hmac
 import json
 import zlib
 
@@ -111,11 +113,18 @@ def test_a_request_is_signed_for_what_it_is():
     for change in ({"key": b"another-key-for-the-tests"}, {"method": "GET"},
                    {"path": "/v1/page"}, {"body": b"bodY"}, {"stamp": "1001"},
                    {"signature": signature[:-1] + "0" if signature[-1] != "0" else "1"},
-                   {"signature": None}, {"stamp": None}, {"stamp": "soon"},
+                   {"signature": None}, {"signature": "ø"}, {"stamp": None}, {"stamp": "soon"},
                    {"now": 1000 + signing.WINDOW_SECONDS + 1},
                    {"now": 1000 - signing.WINDOW_SECONDS - 1}):
         assert not signing.verify(**dict(good, **change)), change
     assert signing.verify(**dict(good, now=1000 + signing.WINDOW_SECONDS))
+
+
+def test_signature_time_is_bounded_even_when_the_signature_itself_is_correct():
+    stamp = 10**16
+    headers = signing.sign(KEY, "POST", "/v1/scan", b"body", moment=stamp)
+    assert not signing.verify(KEY, "POST", "/v1/scan", b"body", headers[signing.TIME_HEADER],
+                              headers[signing.SIGNATURE_HEADER], now=stamp)
 
 
 def test_an_answer_is_signed_for_its_request():
@@ -127,6 +136,7 @@ def test_an_answer_is_signed_for_its_request():
     assert not signing.verify_reply(b"another-key-for-the-tests", "request-signature", 200,
                                     b"answer", signature)
     assert not signing.verify_reply(KEY, "request-signature", 200, b"answer", None)
+    assert not signing.verify_reply(KEY, "request-signature", 200, b"answer", "ø")
 
 
 def test_the_key_of_the_environment():
@@ -136,3 +146,19 @@ def test_the_key_of_the_environment():
         b"0123456789abcdef"
     with pytest.raises(ValueError):
         signing.cluster_key({signing.KEY_VARIABLE: "too-short"})
+
+
+@pytest.mark.parametrize("digest", ["", "ab", "0" * 63, "0" * 65, "A" * 64, "g" * 64,
+                                    "0" * 63 + " "])
+def test_only_a_sha256_in_lowercase_hex_is_authenticated_as_a_digest(digest):
+    """The signature covers whatever text the caller says the digest of the body is.
+    A node compares that text with the digest it computes, so a text of another form
+    must not be authenticated at all, however well it is signed."""
+    def signed(value):
+        text = "\n".join(("v1", "POST", "/v1/scan", "1000", value))
+        return hmac.new(KEY, text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    good = hashlib.sha256(b"body").hexdigest()
+    assert signing.verify_digest(KEY, "POST", "/v1/scan", good, "1000", signed(good), now=1000)
+    assert not signing.verify_digest(KEY, "POST", "/v1/scan", digest, "1000", signed(digest),
+                                     now=1000)

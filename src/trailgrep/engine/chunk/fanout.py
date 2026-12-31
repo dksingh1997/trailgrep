@@ -24,8 +24,12 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from functools import partial
+from multiprocessing.pool import Pool
 from typing import Any, Dict, List, Optional, Tuple
 
+from ... import searchguard
+from ... import measurements
 from .. import EngineError
 
 __all__ = ["Fan", "default_workers", "scan", "page", "WORKERS_VARIABLE",
@@ -81,6 +85,79 @@ def default_workers() -> int:
     return max(0, min(MAX_WORKERS, (os.cpu_count() or 1) - 1))
 
 
+def _while_reader_lives(target: Any, *args: Any, **kwargs: Any) -> None:
+    """Do not leave a read-only scan running when its parent is killed."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        raise RuntimeError("a scan worker must have a parent")
+
+    def watch() -> None:
+        # The spawn sentinel identifies this parent even if its PID is reused.
+        # Waiting on it also works during a long scan or a blocked queue read.
+        parent.join()
+        os._exit(1)  # No caller, no writes to flush, and shared locks may be orphaned.
+
+    threading.Thread(target=watch, name="trailgrep-reader-parent", daemon=True).start()
+    try:
+        target(*args, **kwargs)
+    except BrokenPipeError:
+        # The queue can lose its reader just before the sentinel is signalled.
+        # Preserve the exception if the reader is still there. Task exceptions
+        # themselves are handled by multiprocessing and returned to the caller.
+        parent.join(0.25)
+        if parent.is_alive():
+            raise
+        raise SystemExit(1) from None
+
+
+class _ScanPool(Pool):
+    @staticmethod
+    def Process(ctx: Any, *args: Any, **kwargs: Any) -> Any:  # noqa: N802
+        # Wrap the pool worker, including the send of its result. A task-level
+        # check alone misses a crash between finishing a scan and delivery.
+        kwargs["target"] = partial(_while_reader_lives, kwargs["target"])
+        return ctx.Process(*args, **kwargs)
+
+
+# The parent is the only writer. A new generation can reuse a slot immediately:
+# queued work from the old generation will see a mismatch and skip its batch.
+_TICKETS = None
+_ACTIVITY = None
+
+
+def _attach(slots: Any, tickets: Any, active: Any) -> None:
+    global _TICKETS, _ACTIVITY
+    row = measurements.attach_worker(slots)
+    _ACTIVITY = None if row is None else (active, row)
+    _TICKETS = tickets
+
+
+def _worker_time() -> float:
+    # Before Python 3.10 on macOS, time.monotonic() starts near zero in
+    # each spawned interpreter. A deadline needs a shared clock origin.
+    if hasattr(time, "CLOCK_MONOTONIC"):
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
+def _guarded(args: Tuple[Any, ...]) -> Any:
+    index, generation, deadline, function, task = args
+    if _TICKETS[index] != generation:
+        return []  # the parent has already abandoned this generation
+    left = deadline - _worker_time()
+    if left <= 0:
+        raise searchguard.SearchTimeout("scan worker deadline exceeded", status=504)
+    with searchguard.budget(left, lambda: _TICKETS[index] != generation):
+        if _ACTIVITY is None:
+            return function(task)
+        active, row = _ACTIVITY
+        active[row] = generation
+        try:
+            return function(task)
+        finally:
+            active[row] = 0
+
+
 class Fan(object):
     """A pool of worker processes for the searches of one engine object."""
 
@@ -98,9 +175,17 @@ class Fan(object):
         self._members: Any = None
         self._lock = threading.Lock()
         self._jobs = 0
+        self._generation = 0
+        self._running: Dict[Any, int] = {}
+        self._draining: Dict[Any, list] = {}
         #: How often the pool was replaced because a worker process ended: under a
         #: search, or between two.
         self.replaced = 0
+
+    def alive(self) -> int:
+        """Actual workers. A lazy pool starts with no children."""
+        pool = self._pool
+        return sum(process.is_alive() for process in list(getattr(pool, "_pool", ())))
 
     def worth(self, chunks: int, rows: int) -> bool:
         """Whether a search that reads this much is handed to the workers."""
@@ -145,7 +230,14 @@ class Fan(object):
                 self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
-                    self._pool = multiprocessing.get_context("spawn").Pool(self.workers)
+                    ctx = multiprocessing.get_context("spawn")
+                    tickets = ctx.RawArray("Q", 1024)
+                    active = ctx.RawArray("Q", self.workers)
+                    self._pool = _ScanPool(
+                        self.workers, context=ctx, initializer=_attach,
+                        initargs=(measurements.worker_slots(self.workers), tickets, active))
+                    self._pool.active_generations = active
+                    self._pool.tickets = tickets
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
@@ -157,20 +249,55 @@ class Fan(object):
         return pool, job
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
+        result = self._map_once(pool, function, tasks)
+        if result is None and getattr(pool, "stranded", False):
+            # Replay the whole read-only job once, never merge a partial result
+            # or renew the caller's deadline. Other failures use serial fallback.
+            searchguard.check()
+            replacement, _ = self._begin()
+            if replacement is not None:
+                return self._map_once(replacement, function, tasks)
+        return result
+
+    def _map_once(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
+        searchguard.check()
+        generation = 0
+        remaining = searchguard.remaining()
+        ticket = None
+        waited = None
+        with self._lock:
+            if self._pool is not pool:
+                return None
+            if remaining is not None and hasattr(pool, "tickets"):
+                ticket = next((i for i, value in enumerate(pool.tickets) if not value), None)
+                if ticket is None:
+                    raise EngineError("too many concurrent worker jobs", status=429)
+                self._generation += 1
+                pool.tickets[ticket] = generation = self._generation
+            self._running[pool] = self._running.get(pool, 0) + 1
         try:
+            if ticket is not None:
+                deadline = _worker_time() + remaining
+                tasks = [(ticket, generation, deadline, function, task) for task in tasks]
+                function = _guarded
             with self._lock:
                 # What the pool was started with, not what it has now: one whose
                 # worker ended after `_begin` looked is then seen at the first look.
-                started_with = self._members if self._pool is pool else None
+                if self._pool is not pool:
+                    return None
+                started_with = self._members
             if started_with is None:
                 started_with = _workers_of(pool)
             waited = pool.map_async(function, tasks, 1)
             until = time.monotonic() + PATIENCE_SECONDS
             while True:
                 try:
-                    parts = waited.get(max(0.0, min(WATCH_SECONDS, until - time.monotonic())))
+                    delay = max(0.0, min(WATCH_SECONDS, until - time.monotonic()))
+                    parts = waited.get(searchguard.wait_time(delay))
+                    searchguard.check()
                     break
                 except multiprocessing.TimeoutError:
+                    searchguard.check()
                     if self._pool is not pool or _workers_of(pool) != started_with:
                         # A worker process ended while this call waited: it was killed,
                         # or the machine was out of memory. A pool starts another in
@@ -183,13 +310,72 @@ class Fan(object):
                         return None
                     if time.monotonic() >= until:
                         raise
+        except (searchguard.SearchTimeout, searchguard.SearchCancelled):
+            # Invalidate only this generation. Running peers remain eligible.
+            if waited is not None and not waited.ready():
+                self._abandon(pool, waited, len(tasks), generation)
+            raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
         except Exception:  # noqa: BLE001 - a pool that broke: read the chunks here instead
-            self.close()
-            self.workers = 0
+            # A concurrent cancellation can retire this pool between _begin
+            # and map_async. Never disable workers belonging to its successor.
+            with self._lock:
+                if self._pool is not pool:
+                    return None
+                self._pool = None
+                self.workers = 0
+            _end(pool)
             return None
+        finally:
+            with self._lock:
+                if ticket is not None:
+                    pool.tickets[ticket] = 0
+                self._running[pool] -= 1
+                if not self._running[pool]:
+                    del self._running[pool]
         return [result for part in parts for result in part]
+
+    def _abandon(self, pool: Any, result: Any, count: int, generation: int) -> None:
+        with self._lock:
+            if pool is not self._pool:
+                return
+            jobs = self._draining.setdefault(pool, [])
+            jobs.append((result, count, time.monotonic(), generation))
+            if len(jobs) > 1:
+                return
+        threading.Thread(target=self._drain, args=(pool,), daemon=True,
+                         name="trailgrep-scan-drain").start()
+
+    def _drain(self, pool: Any) -> None:
+        # At most one monitor per pool. A healthy peer must never be forced
+        # onto serial fallback by a different request's deadline or hang-up.
+        while True:
+            time.sleep(0.1)
+            with self._lock:
+                jobs = self._draining[pool]
+                jobs[:] = [j for j in jobs if not j[0].ready()]
+                if self._pool is not pool or not jobs:
+                    del self._draining[pool]
+                    return
+                now = time.monotonic()
+                if pool in self._running:
+                    # A large abandoned batch may occupy only one worker. Never
+                    # infer saturation from its size when peers are waiting.
+                    overdue = {g for _, _, t, g in jobs if g and now - t >= 1.0}
+                    active = getattr(pool, "active_generations", ())
+                    if len(active) != self.workers or not all(g in overdue for g in active):
+                        continue
+                    pool.stranded = True
+                elif (sum(n for _, n, t, _ in jobs if now - t >= 1.0) < self.workers
+                      and all(now - t < 30.0 for _, _, t, _ in jobs)):
+                    # Give one stranded worker a longer grace period at idle.
+                    continue
+                del self._draining[pool]
+                self._pool = None
+                self.replaced += 1
+                break
+        _end(pool)
 
     def _replace(self, pool: Any) -> None:
         """Leave `pool`, unless another call already did: the next call starts a new
@@ -281,6 +467,7 @@ def scan(task: Tuple[Any, ...]) -> List[Any]:
     job, formats = _JOB[1]
     out = []
     for path, ordinal, index, inside, within, paged in items:
+        searchguard.check()
         segment = _segment(path, formats)
         out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged,
                                      weigh))
@@ -299,6 +486,7 @@ def page(task: Tuple[bool, List[PageItem]]) -> List[Any]:
         formats = _FORMATS[reference] = Formats(True if reference else None)
     out = []
     for path, ordinal, index, rows in items:
+        searchguard.check()
         segment = _segment(path, formats)
         out.append(search.page_rows(segment, ordinal, index, rows, formats.decode))
     return out

@@ -2,9 +2,11 @@
 title: Product tour
 description: A tour of Trailgrep in four parts. Search logs in object storage, run detections as data arrives, collect from buckets and vendor APIs, and give AI agents safe access.
 path: /product/
+main_class: page-product
 ---
 <section class="page-hero">
-<div class="wrap">
+<div class="wrap illustrated-intro">
+<img class="intro-cover" src="@/assets/ice.jpg" width="1024" height="576" alt="">
 <p class="eyebrow">Product tour</p>
 <h1>Search, detect, collect, and work with AI agents</h1>
 <p class="lead">Trailgrep is one platform with four parts. Each part below shows what it does and a real example in the query language, a rule file or the command line.</p>
@@ -22,7 +24,7 @@ path: /product/
 
 <section class="band" id="search" aria-labelledby="search-title">
 <div class="wrap">
-<div class="split">
+<div class="split" data-reveal>
 <div>
 <p class="eyebrow">Search</p>
 <h2 id="search-title">Start with a value. Find it everywhere.</h2>
@@ -38,7 +40,8 @@ path: /product/
 <div>
 {{ code query "Everything one address did, by source" }}
 198.51.100.23
-| stats count() as events, earliest() as first_seen, latest() as last_seen by _type
+| stats count() as events, earliest() as first_seen,
+    latest() as last_seen by _type
 | sort -events
 {{ endcode }}
 {{ code query "Command-line calls from one network, hour by hour" }}
@@ -48,7 +51,7 @@ sourceIPAddress:198.51.100.0/24 userAgent:aws-cli*
 </div>
 </div>
 
-<div class="split split-reverse">
+<div class="split split-reverse" data-reveal>
 <div>
 <h3>Pipelines that go past counting</h3>
 <p>After the filter, stages turn events into a table. <code>stats</code>, <code>eval</code> and <code>where</code> are there, and so are <code>sort</code>, <code>timechart</code>, <code>top</code>, <code>rare</code> and <code>dedup</code>. A query can bind a subquery or a lookup table with <code>let</code> and filter or join against it.</p>
@@ -57,12 +60,18 @@ sourceIPAddress:198.51.100.0/24 userAgent:aws-cli*
 </div>
 <div>
 {{ code query "Privileged users signing in from addresses on a watch list" }}
-let admins = {{ earliest=@start-30d latest=@start _type=okta eventType=user.account.privilege.grant
-                | stats count() by actor.alternateId | fields actor.alternateId }};
+let admins = {{
+  earliest=@start-30d latest=@start
+  _type=okta eventType=user.account.privilege.grant
+  | stats count() by actor.alternateId
+  | fields actor.alternateId
+}};
 let watched = lookuptable("watch_list", "ip");
 
-_type=okta eventType=user.session.start actor.alternateId in $admins client.ipAddress in $watched
-| stats count() as sign_ins, values(client.ipAddress) as addresses by actor.alternateId
+_type=okta eventType=user.session.start
+  actor.alternateId in $admins client.ipAddress in $watched
+| stats count() as sign_ins, values(client.ipAddress) as addresses
+    by actor.alternateId
 | sort -sign_ins
 {{ endcode }}
 </div>
@@ -72,7 +81,7 @@ _type=okta eventType=user.session.start actor.alternateId in $admins client.ipAd
 
 <section class="band band-sunken" id="detections" aria-labelledby="detections-title">
 <div class="wrap">
-<div class="split">
+<div class="split" data-reveal>
 <div>
 <p class="eyebrow">Detections</p>
 <h2 id="detections-title">Rules run where the data arrives</h2>
@@ -103,14 +112,20 @@ dedup: 1h
 tags: [attack.persistence, attack.t1098.001]
 sinks: [secops-slack]
 alert:
-  title: "Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+  title: >-
+    Access key created for {{ requestParameters.userName }}
+    by {{ userIdentity.arn }}
 tests:
   - name: quiet when a user rotates their own key
     now: "2026-12-20T10:05:00Z"
     events:
-      - {_time: "2026-12-20T10:01:00Z", _type: "aws:cloudtrail", eventName: CreateAccessKey,
-         userIdentity: {arn: "arn:aws:iam::111122223333:user/alice", userName: alice},
-         requestParameters: {userName: alice}}
+      - _time: "2026-12-20T10:01:00Z"
+        _type: "aws:cloudtrail"
+        eventName: CreateAccessKey
+        userIdentity:
+          arn: "arn:aws:iam::111122223333:user/alice"
+          userName: alice
+        requestParameters: {userName: alice}
     expect: {alerts: 0}
 {{ endcode }}
 {{ code bash "Check and test rules without a server" }}
@@ -124,7 +139,7 @@ trailgrep rules test rules/
 
 <section class="band" id="collect" aria-labelledby="collect-title">
 <div class="wrap">
-<div class="split">
+<div class="split" data-reveal>
 <div>
 <p class="eyebrow">Collect</p>
 <h2 id="collect-title">Index the logs you already have</h2>
@@ -144,14 +159,16 @@ trailgrep rules test rules/
 </div>
 <div>
 {{ code bash "Index a CloudTrail prefix and keep watching it" }}
-trailgrep ingest s3://example-logs/AWSLogs/111122223333/CloudTrail/ \
+trailgrep ingest \
+  s3://example-logs/AWSLogs/111122223333/CloudTrail/ \
   --source aws:cloudtrail --index cloudtrail --watch
 {{ endcode }}
 {{ code bash "See which fields arrived" }}
 trailgrep fields cloudtrail --start -1h
 {{ endcode }}
 {{ code bash "Index older files for an existing rule" }}
-trailgrep backfill start --rule cloudtrail-main --from -30d --to now
+trailgrep backfill start --rule cloudtrail-main \
+  --from -30d --to now
 trailgrep backfill status
 {{ endcode }}
 </div>
@@ -161,7 +178,7 @@ trailgrep backfill status
 
 <section class="band band-sunken" id="agents" aria-labelledby="agents-title">
 <div class="wrap">
-<div class="split">
+<div class="split" data-reveal>
 <div>
 <p class="eyebrow">AI agents</p>
 <h2 id="agents-title">Give an agent the logs, not the keys to the building</h2>

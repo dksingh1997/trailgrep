@@ -9,6 +9,7 @@ keys of the AWS documentation.
 import json
 import os
 import threading
+import time
 import urllib.request
 
 import pytest
@@ -20,15 +21,14 @@ from trailgrep.engine.fake import FakeEngine
 from trailgrep.objstore import ObjectStoreError, list_folded, open_store, read_range
 
 
-@pytest.fixture()
-def standin(tmp_path, monkeypatch):
-    """A stand-in that listens, and the environment a client of it needs."""
+def listening(tmp_path, monkeypatch, **options):
+    """A stand-in that listens, its address, and the environment a client of it needs."""
     for name in list(os.environ):
         if name.startswith(("AWS_", "TRAILGREP_S3_", "TRAILGREP_CHUNK_")):
             monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(tmp_path))
     try:
-        server = s3_standin.serve(str(tmp_path / "standin"), 0)
+        server = s3_standin.serve(str(tmp_path / "standin"), 0, **options)
     except PermissionError as err:
         pytest.skip("a port on 127.0.0.1 cannot be bound here (%s); run this file outside "
                     "the sandbox" % (err,))
@@ -40,11 +40,54 @@ def standin(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("TRAILGREP_S3_ENDPOINT", endpoint)
     monkeypatch.setenv("TRAILGREP_CHUNK_CACHE_DIR", str(tmp_path / "cache"))
+    return server, endpoint
+
+
+@pytest.fixture()
+def standin(tmp_path, monkeypatch):
+    """A stand-in that listens, and the environment a client of it needs."""
+    server, endpoint = listening(tmp_path, monkeypatch)
     try:
         yield server, endpoint
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture()
+def weathered(tmp_path, monkeypatch):
+    """A stand-in with a control file that is not there yet: the server, its address,
+    and the path of the file."""
+    (tmp_path / "control").mkdir()
+    control = tmp_path / "control" / "store.json"
+    server, endpoint = listening(tmp_path, monkeypatch, control=str(control))
+    try:
+        yield server, endpoint, control
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def say(control, value):
+    """Put a control file in place the way it has to be done: under another name, then
+    renamed. None takes it away."""
+    if value is None:
+        control.unlink()
+        return
+    other = control.with_name(control.name + ".new")
+    other.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
+    os.replace(str(other), str(control))
+
+
+def until(endpoint, wanted, seconds=10.0):
+    """What the stand-in says of itself once `wanted` holds of it."""
+    end = time.monotonic() + seconds
+    while True:
+        said = s3_standin.weather(endpoint)
+        if wanted(said):
+            return said
+        assert time.monotonic() < end, said
+        time.sleep(0.05)
 
 
 def stats(endpoint, reset=False):
@@ -339,3 +382,231 @@ def test_listing_and_publishing_share_a_snapshot_lock(standin, monkeypatch):
     assert [info.key for info in store.list()] == ["index.json"]
     assert observed == [True]
     assert sorted(os.listdir(server.root)) == ["standin"]
+
+
+def test_client_disconnects_are_counted_and_server_faults_still_reported(monkeypatch):
+    server = object.__new__(s3_standin.Standin)
+    server.lock = threading.Lock()
+    server.counts = dict.fromkeys(s3_standin._COUNTS, 0)
+    failures = []
+    monkeypatch.setattr(s3_standin.ThreadingHTTPServer, "handle_error",
+                        lambda *a: failures.append(1))
+    for exc in (ConnectionResetError(), BrokenPipeError(), OSError("disk")):
+        try:
+            raise exc
+        except OSError:
+            server.handle_error(None, None)
+    assert failures == [1]
+    assert server.counts["disconnects"] == 2
+
+
+# --------------------------------------------------------------------------- the control file
+
+
+def test_a_stand_in_without_a_control_file_says_what_it_was_started_with(standin):
+    server, endpoint = standin
+    assert server.control is None and server.weather() == (0.0, 0.0, False)
+    assert s3_standin.weather(endpoint) == {
+        "control": "none", "latency_ms": 0.0, "mb_per_second": 0.0, "full": False,
+        "changes": 0, "damaged": 0, "slowed": 0, "slowed_seconds": 0.0, "full_refused": 0}
+    # The count of requests is what it was: the weather is no request to the store,
+    # and what it answers is not among the bytes the store served.
+    assert stats(endpoint) == dict.fromkeys(s3_standin._COUNTS, 0)
+    status, _, said = s3_standin.ask(endpoint, "PUT", "/standin/plain/k", b"0123456789")
+    assert (status, said) == (200, b"")
+    status, _, said = s3_standin.ask(endpoint, "GET", "/standin/plain/k")
+    assert (status, said) == (200, b"0123456789")
+    assert s3_standin.ask(endpoint, "HEAD", "/standin/plain/k")[0] == 200
+    assert s3_standin.ask(endpoint, "DELETE", "/standin/plain/k")[0] == 204
+    assert s3_standin.ask(endpoint, "GET", "/standin/plain/k")[0] == 404
+    assert server.seen["slowed"] == 0
+
+
+@pytest.mark.parametrize("text, found", [
+    (b'{"latency_ms": 250, "mb_per_second": 1, "full": true}', (0.25, float(1 << 20), True)),
+    (b'{"full": true}', (0.02, 5.0, True)),
+    (b'{"latency_ms": 0}', (0.0, 5.0, False)),
+    (b'{"mb_per_second": 0.5}', (0.02, float(1 << 19), False)),
+    (b"{}", (0.02, 5.0, False)),
+    (b"", None), (b"not json", None), (b"[1]", None), (b"null", None), (b"\xff\xfe", None),
+    (b'{"mb_per_second": "fast"}', None), (b'{"latency_ms": -1}', None),
+    (b'{"latency_ms": true}', None), (b'{"latency_ms": NaN}', None),
+    (b'{"mb_per_second": Infinity}', None), (b'{"full": "yes"}', None),
+    (b'{"full": 1}', None), (b'{"speed": 3}', None),
+    (b'{"latency_ms": 250, "pace": 1}', None),
+])
+def test_a_control_file_is_taken_whole_or_not_at_all(text, found):
+    assert s3_standin.control_of(text, 0.02, 5.0) == found
+
+
+def test_a_control_file_slows_the_store_while_it_is_there(weathered):
+    server, endpoint, control = weathered
+    assert until(endpoint, lambda said: True)["control"] == "absent"
+    assert s3_standin.ask(endpoint, "PUT", "/standin/pace/before", b"x" * 1000)[0] == 200
+    assert server.seen["slowed"] == 0 and server.seen["changes"] == 0
+    # Every answer comes later.
+    say(control, {"latency_ms": 300})
+    said = until(endpoint, lambda said: said["control"] == "applied")
+    assert (said["latency_ms"], said["mb_per_second"], said["full"]) == (300.0, 0.0, False)
+    assert said["changes"] == 1
+    status, seconds, _ = s3_standin.ask(endpoint, "GET", "/standin/pace/before")
+    assert status == 200 and seconds >= 0.29
+    assert server.seen["slowed"] == 1 and 0.29 <= server.seen["slowed_seconds"] < 5
+    # Bytes pass more slowly: half a megabyte at a megabyte a second.
+    say(control, {"mb_per_second": 1})
+    said = until(endpoint, lambda said: said["mb_per_second"] == 1.0)
+    assert said["latency_ms"] == 0.0 and said["changes"] == 2
+    status, seconds, _ = s3_standin.ask(endpoint, "PUT", "/standin/pace/half", b"x" * (1 << 19))
+    assert status == 200 and seconds >= 0.48
+    assert server.seen["slowed"] == 2
+    # A request that waits before its answer and again for its bytes is one request.
+    say(control, {"mb_per_second": 1, "latency_ms": 100})
+    until(endpoint, lambda said: said["latency_ms"] == 100.0)
+    waited = server.seen["slowed_seconds"]
+    status, seconds, _ = s3_standin.ask(endpoint, "PUT", "/standin/pace/both", b"x" * (1 << 18))
+    assert status == 200 and seconds >= 0.34
+    assert server.seen["slowed"] == 3 and server.seen["slowed_seconds"] - waited >= 0.34
+    say(control, {"mb_per_second": 1})
+    until(endpoint, lambda said: said["latency_ms"] == 0.0)
+    # Taken away, the store is what it was started as, and no request waits.
+    say(control, None)
+    said = until(endpoint, lambda said: said["control"] == "absent")
+    assert (said["latency_ms"], said["mb_per_second"], said["changes"]) == (0.0, 0.0, 5)
+    assert s3_standin.ask(endpoint, "PUT", "/standin/pace/after", b"x" * (1 << 19))[0] == 200
+    assert s3_standin.ask(endpoint, "GET", "/standin/pace/half")[0] == 200
+    assert server.seen["slowed"] == 3 and said["slowed"] == 3
+    assert server.weather() == (0.0, 0.0, False)
+
+
+def test_a_pace_that_is_taken_away_lets_go_of_the_request_it_held(weathered):
+    server, endpoint, control = weathered
+    # A hundred kilobytes at a kilobyte a second would take a hundred seconds.
+    say(control, {"mb_per_second": 1.0 / 1024})
+    until(endpoint, lambda said: said["control"] == "applied")
+    done = []
+    thread = threading.Thread(target=lambda: done.append(s3_standin.ask(
+        endpoint, "PUT", "/standin/held/k", b"x" * 100000)))
+    thread.start()
+    time.sleep(0.6)
+    assert not done
+    say(control, None)
+    thread.join(20)
+    assert done and done[0][0] == 200 and 0.5 <= done[0][1] < 20
+    assert server.seen["slowed"] == 1 and server.seen["slowed_seconds"] >= 0.5
+
+
+def test_a_full_store_refuses_writes_and_still_answers_everything_else(weathered):
+    from trailgrep.aws.s3 import S3Error
+
+    server, endpoint, control = weathered
+    store = open_store("s3://standin/full")
+    store.put("kept", b"0123456789")
+    store.put("other", b"abc")
+    stats(endpoint, reset=True)
+    say(control, {"full": True})
+    said = until(endpoint, lambda said: said["full"] is True)
+    assert (said["control"], said["latency_ms"], said["mb_per_second"]) == ("applied", 0.0, 0.0)
+    status, _, body = s3_standin.ask(endpoint, "PUT", "/standin/full/new", b"x" * 100)
+    assert status == 507 == s3_standin.FULL_STATUS
+    assert b"<Code>XMinioStorageFull</Code>" in body and b"<RequestId>standin</RequestId>" in body
+    # A client is told the same, whatever the write was to replace or to leave alone.
+    for write in (lambda: store.put("new", b"x"), lambda: store.put("kept", b"replaced"),
+                  lambda: __import__("trailgrep.objstore").objstore.put_if_absent(
+                      store, "lease", b"mine")):
+        with pytest.raises(S3Error) as caught:
+            write()
+        assert caught.value.status == 507 and caught.value.code == "XMinioStorageFull"
+    # Nothing was written, and nothing is left behind.
+    assert sorted(os.listdir(os.path.join(server.root, "standin", "full"))) == ["kept", "other"]
+    assert sorted(os.listdir(server.root)) == ["standin"]
+    # What is there is read, listed, asked for and deleted as before.
+    assert read_range(store, "kept", 2, 3) == b"234"
+    with store.open("kept") as stream:
+        assert stream.read() == b"0123456789"
+    assert store.exists("kept") and not store.exists("new")
+    assert [info.key for info in store.list()] == ["kept", "other"]
+    store.delete("other")
+    assert [info.key for info in store.list()] == ["kept"]
+    counted = stats(endpoint)
+    assert counted["put"] == 0 and counted["bytes_in"] == 0
+    assert counted["refused"] == server.seen["full_refused"] >= 4
+    assert counted["delete"] == 1 and counted["list"] == 2 and counted["get"] >= 2
+    # With room again a write is a write.
+    refused = server.seen["full_refused"]
+    say(control, None)
+    until(endpoint, lambda said: said["full"] is False and said["control"] == "absent")
+    store.put("new", b"now")
+    assert [info.key for info in store.list()] == ["kept", "new"]
+    assert server.seen["full_refused"] == refused and stats(endpoint)["put"] == 1
+
+
+@pytest.mark.parametrize("text", [b"not json", b'{"mb_per_second": "fast"}', b'{"full": 1}',
+                                  b'{"latency_ms": 300, "speed": 9}',
+                                  b'{"latency_ms": 300}' + b" " * (1 << 16)])
+def test_a_damaged_control_file_changes_nothing(weathered, text):
+    server, endpoint, control = weathered
+    say(control, text)
+    said = until(endpoint, lambda said: said["control"] == "damaged")
+    assert (said["latency_ms"], said["mb_per_second"], said["full"]) == (0.0, 0.0, False)
+    assert (said["damaged"], said["changes"]) == (1, 0)
+    assert server.weather() == (0.0, 0.0, False)
+    status, _, _ = s3_standin.ask(endpoint, "PUT", "/standin/damaged/k", b"data")
+    assert status == 200 and server.seen["slowed"] == 0 and server.seen["full_refused"] == 0
+    # It is counted once and not at every look, and a good file after it is taken.
+    time.sleep(3 * s3_standin.CONTROL_SECONDS)
+    assert s3_standin.weather(endpoint)["damaged"] == 1
+    say(control, {"full": True})
+    assert until(endpoint, lambda said: said["full"] is True)["control"] == "applied"
+    assert s3_standin.ask(endpoint, "PUT", "/standin/damaged/k", b"data")[0] == 507
+    # A damaged file after a good one takes what the good one said away again.
+    say(control, b"{")
+    said = until(endpoint, lambda said: said["control"] == "damaged")
+    assert said["full"] is False and said["damaged"] == 2
+    assert s3_standin.ask(endpoint, "PUT", "/standin/damaged/k", b"data")[0] == 200
+
+
+def test_a_control_file_keeps_what_it_does_not_name(tmp_path, monkeypatch):
+    (tmp_path / "control").mkdir()
+    control = tmp_path / "control" / "store.json"
+    server, endpoint = listening(tmp_path, monkeypatch, latency_ms=40, mb_per_second=2,
+                                 control=str(control))
+    try:
+        said = until(endpoint, lambda said: True)
+        assert (said["control"], said["latency_ms"], said["mb_per_second"]) == ("absent", 40.0, 2.0)
+        say(control, {"full": True})
+        said = until(endpoint, lambda said: said["full"] is True)
+        assert (said["latency_ms"], said["mb_per_second"]) == (40.0, 2.0)
+        say(control, {"mb_per_second": 0.5})
+        said = until(endpoint, lambda said: said["mb_per_second"] == 0.5)
+        assert (said["latency_ms"], said["full"]) == (40.0, False)
+        # What it was started with is no drill: only a wait the file asked for is counted.
+        say(control, None)
+        until(endpoint, lambda said: said["control"] == "absent")
+        waited = server.seen["slowed"]
+        status, seconds, _ = s3_standin.ask(endpoint, "PUT", "/standin/own/k", b"x")
+        assert status == 200 and seconds >= 0.039 and server.seen["slowed"] == waited
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_command_line_of_the_stand_in_takes_a_control_file(tmp_path, monkeypatch):
+    seen = {}
+
+    class Listening(object):
+        server_address = ("127.0.0.1", 9444)
+        root = "/r"
+
+        def serve_forever(self):
+            raise KeyboardInterrupt()
+
+    def serve(root, port, latency_ms, mb_per_second, **more):
+        seen.update(root=root, port=port, latency_ms=latency_ms, mb_per_second=mb_per_second,
+                    **more)
+        return Listening()
+
+    monkeypatch.setattr(s3_standin, "serve", serve)
+    assert s3_standin.main(["--root", "/r", "--control", "/c/store.json"]) == 0
+    assert seen == {"root": "/r", "port": 9444, "latency_ms": 0.0, "mb_per_second": 0.0,
+                    "control": "/c/store.json"}
+    assert s3_standin.main(["--root", "/r"]) == 0 and seen["control"] is None

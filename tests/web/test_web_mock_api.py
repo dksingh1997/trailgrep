@@ -235,6 +235,22 @@ def test_items_resolve_to_their_own_detail(api):
     assert call(api, "GET", "/v1/connections/nope/health").status == 404
 
 
+def test_each_compliance_pack_opens_with_its_own_control_list(api):
+    path = "/v1/compliance/packs"
+    entries = call(api, "GET", path).json()["items"]
+    assert len(entries) > 1
+    for entry in entries:
+        pack = call(api, "GET", path + "/" + entry["id"]).json()
+        assert pack["id"] == entry["id"] and pack["framework"] == entry["framework"]
+        assert isinstance(pack["controls"], list)
+        assert len(pack["controls"]) == pack["control_count"] == entry["controls"]
+        assert all(control["id"] and control["title"] for control in pack["controls"])
+    assert call(api, "GET", path + "/missing").status == 404
+    missing = entries[0]["id"]
+    del api.details[path + "/{id}"][missing]
+    assert call(api, "GET", path + "/" + missing).status == 404
+
+
 def test_writes_change_memory_only(api):
     created = call(api, "POST", "/v1/rules", body={"name": "My rule", "severity": "low"})
     assert created.status == 201

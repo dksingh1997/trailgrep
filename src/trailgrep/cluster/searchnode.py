@@ -17,33 +17,41 @@ A node keeps nothing but its cache. It can be started and stopped at any time; t
 planner reads the chunks of a node that does not answer somewhere else.
 
     GET  /healthz      {"ok": true, "role": "search", "workers": 8}   not signed
+    GET  /readyz       available to take new work, not signed
+    GET  /metrics      Prometheus text, read-only bearer token
     POST /v1/scan      the answers of `search.scan_chunk` for some chunks; with them the
                        planner names the object that holds the footers of the segments
     POST /v1/page      rows of some chunks, for the page of a search
     GET  /v1/stats     what the node has done since it started
 
-Everything but `/healthz` has to be signed with the cluster key (`signing.py`).
+The /v1 endpoints require the cluster signature (`signing.py`).
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import itertools
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from .. import searchguard
 from ..engine import EngineError
 from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
-from . import signing, wire
+from . import signing, telemetry, wire
+from .readerpool import Busy, ReaderPool
+from .transport import REUSE, NodeServer
 
 __all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
            "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES", "REPLY_CACHE_VARIABLE"]
@@ -74,6 +82,28 @@ _REPLY_ENTRIES = 512
 _REPLY_ITEM_BYTES = 512 << 10
 
 
+@contextmanager
+def _serial() -> Iterator[None]:
+    """Allow waiting readers to notice their deadline or a lost planner."""
+    while True:
+        delay = searchguard.wait_time(None)
+        if _SERIAL.acquire(timeout=-1 if delay is None else delay):
+            break
+    try:
+        searchguard.check()
+        yield
+    finally:
+        _SERIAL.release()
+
+
+def _shared(future: Future) -> Any:
+    if not future.done():
+        while not future.done():
+            wait([future], timeout=searchguard.wait_time(None))
+        searchguard.check()
+    return future.result()
+
+
 class _Replies:
     """Encoded answers for exact batches of immutable chunks on one node.
 
@@ -88,7 +118,7 @@ class _Replies:
         self.limit = limit
         self.lock = threading.Lock()
         self.saved: OrderedDict[Tuple[str, bytes], Tuple[bytes, int]] = OrderedDict()
-        self.size = self.hits = self.misses = 0
+        self.size = self.hits = self.misses = self.evictions = 0
 
     def _most(self) -> int:
         return _REPLY_BYTES if self.limit is None else self.limit
@@ -115,11 +145,13 @@ class _Replies:
             self.size += len(data)
             while self.size > most or len(self.saved) > _REPLY_ENTRIES:
                 self.size -= len(self.saved.popitem(last=False)[1][0])
+                self.evictions += 1
 
     def stats(self) -> Dict[str, int]:
         with self.lock:
             return {"hits": self.hits, "misses": self.misses,
-                    "entries": len(self.saved), "bytes": self.size, "limit": self._most()}
+                    "entries": len(self.saved), "bytes": self.size, "limit": self._most(),
+                    "evictions": self.evictions}
 
 
 class _Scans:
@@ -135,7 +167,7 @@ class _Scans:
         self.lock = threading.Lock()
         self.saved: OrderedDict[bytes, bytes] = OrderedDict()
         self.pending: Dict[bytes, Tuple[Future, int]] = {}
-        self.size = self.hits = self.shared = self.misses = 0
+        self.size = self.hits = self.shared = self.misses = self.evictions = 0
 
     def read(self, payload: Any, items: List[Any], run: Any) -> List[Any]:
         # Hash each item with the complete packed body, preserving key order.
@@ -183,6 +215,7 @@ class _Scans:
                         self.size += len(raw)
                         while self.size > _SCAN_BYTES or len(self.saved) > _SCAN_ENTRIES:
                             self.size -= len(self.saved.popitem(last=False)[1])
+                            self.evictions += 1
                 flight.set_result(results)
             except BaseException as error:
                 flight.set_exception(error)
@@ -191,13 +224,29 @@ class _Scans:
                 with self.lock:
                     for key in owned:
                         del self.pending[key]
-        return [json.loads(answer) if isinstance(answer, bytes) else answer[0].result()[answer[1]]
-                for answer in answers]
+        retry = []
+        for at, answer in enumerate(answers):
+            try:
+                answers[at] = (json.loads(answer) if isinstance(answer, bytes)
+                               else _shared(answer[0])[answer[1]])
+            except (searchguard.SearchCancelled, searchguard.SearchTimeout):
+                # A shared scan's owner might have lost a hedge race. Only
+                # abandon our own client if our own budget has expired.
+                searchguard.check()
+                retry.append(at)
+        if retry:
+            recovered = run([items[at] for at in retry])
+            if len(recovered) != len(retry):
+                raise wire.WireError("incomplete retry of shared scan")
+            for at, answer in zip(retry, recovered):
+                answers[at] = answer
+        return answers
 
     def stats(self) -> Dict[str, int]:
         with self.lock:
             return {"hits": self.hits, "shared": self.shared, "misses": self.misses,
-                    "entries": len(self.saved), "bytes": self.size, "pending": len(self.pending)}
+                    "entries": len(self.saved), "bytes": self.size, "pending": len(self.pending),
+                    "limit": _SCAN_BYTES, "evictions": self.evictions}
 
 
 class SearchNode(object):
@@ -232,9 +281,11 @@ class SearchNode(object):
         #: `hung_up`: the asker closed the connection before its answer was written
         #: (a planner that gave up on this node, or asked another one as well).
         self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
-                        "hung_up": 0, "busy_seconds": 0.0}
+                        "hung_up": 0, "busy_seconds": 0.0, "last_progress_timestamp_seconds": 0.0}
         self._count_lock = threading.Lock()
         self.started = time.time()
+        self.admission = ReaderPool()
+        self.monitor = telemetry.NodeMetrics("reader", self.stats, self.ready)
 
     # -- the chunks a request names ----------------------------------------------------
 
@@ -252,6 +303,8 @@ class SearchNode(object):
         if self.workers < 2:
             return None
         with self._fan_lock:
+            if self.admission.closing.is_set():
+                raise searchguard.SearchCancelled("reader is stopping", status=499)
             if self._fan is None or self._fan.workers < 2:
                 # The first use, or a pool that broke and gave up: a new one.
                 self._fan = fanout.Fan(self.workers, self.reference, 0)
@@ -290,7 +343,7 @@ class SearchNode(object):
                 group, _, name = locator[2].rpartition("/")
                 if group in footers:
                     wanted.setdefault(group, {})[name[:-len(".tgs")]] = int(locator[3])
-        with _SERIAL:
+        with _serial():
             for group in sorted(wanted):
                 named = footers[group]
                 # The bucket object the readers of this process share.
@@ -305,6 +358,8 @@ class SearchNode(object):
     def _count(self, name: str, amount: Any = 1) -> None:
         with self._count_lock:
             self._counts[name] += amount
+            if name in ("scans", "pages"):
+                self._counts["last_progress_timestamp_seconds"] = time.time()
 
     # -- the requests --------------------------------------------------------------------
 
@@ -339,7 +394,7 @@ class SearchNode(object):
         if pool is not None:
             results = pool.scan(body, items, weigh)
         if results is None:
-            with _SERIAL:
+            with _serial():
                 results = fanout.scan(("node-%d-%d" % (os.getpid(), next(_JOBS)), body,
                                        self.reference, items, weigh))
         return wire.pack_scanned(results)
@@ -358,15 +413,21 @@ class SearchNode(object):
         if pool is not None:
             results = pool.page(items)
         if results is None:
-            with _SERIAL:
+            with _serial():
                 results = fanout.page((self.reference, items))
         self._count("pages")
         self._count("chunks", len(items))
         self._count("busy_seconds", time.monotonic() - started)
         return wire.pack(results)
 
+    def ready(self) -> bool:
+        return self.admission.ready()
+
     def health(self) -> Dict[str, Any]:
-        return {"ok": True, "role": "search", "workers": max(1, self.workers)}
+        result = {"ok": True, "role": "search", "workers": max(1, self.workers)}
+        if not self.ready():
+            result["ready"] = False
+        return result
 
     def stats(self) -> Dict[str, Any]:
         with self._count_lock:
@@ -375,6 +436,11 @@ class SearchNode(object):
         out["scan_cache"] = self._scans.stats()
         out["reply_cache"] = self._replies.stats()
         out["workers"] = max(1, self.workers)
+        out["pool"] = self.admission.stats()
+        fan = self._fan
+        out["worker_restarts_total"] = fan.replaced if fan is not None else 0
+        out["workers_alive"] = (1 if self.workers < 2 else
+                                fan.alive() if fan is not None else 0)
         out["uptime_seconds"] = round(time.time() - self.started, 1)
         bucket = self.engine.bucket
         if bucket is not None:
@@ -420,7 +486,10 @@ class SearchNode(object):
             raise wire.WireError("no such request: %s" % (path,))
         except Vanished as err:
             return {"error": {"kind": "vanished", "message": str(err)}}
+        except (searchguard.SearchCancelled, searchguard.SearchTimeout):
+            raise
         except EngineError as err:
+            self._count("failed")
             return {"error": {"kind": "engine", "message": str(err),
                               "status": getattr(err, "status", None)}}
         except wire.WireError as err:
@@ -434,6 +503,7 @@ class SearchNode(object):
             return {"error": {"kind": "node", "message": "%s: %s" % (type(err).__name__, err)}}
 
     def close(self) -> None:
+        self.admission.stop()
         with self._fan_lock:
             fan, self._fan = self._fan, None
         if fan is not None:
@@ -441,10 +511,65 @@ class SearchNode(object):
         self.engine.close()
 
 
+class _ReaderInput(io.RawIOBase):
+    """One deadline for the request line and all headers, even on a reused socket."""
+
+    def __init__(self, connection: socket.socket) -> None:
+        self.connection = connection
+        self.until = 0.0
+        self.left = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        if self.until:
+            remaining = self.until - time.monotonic()
+            if remaining <= 0 or self.left <= 0:
+                raise socket.timeout("reader header limit exceeded")
+            self.connection.settimeout(remaining)
+            size = self.connection.recv_into(buffer, min(self.left, len(buffer)))
+            self.left -= size
+            return size
+        return self.connection.recv_into(buffer)
+
+
+class _BodyMismatch(Exception):
+    """The signed digest did not match the bytes on the wire."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "trailgrep-node"
+    disable_nagle_algorithm = True
+    wbufsize = 16384
     sys_version = ""
+
+    def setup(self) -> None:
+        super().setup()
+        # Keep one buffered stream across headers and body so bytes arriving
+        # with the last header are not lost. Limit every underlying receive.
+        self.rfile.close()
+        self._input = _ReaderInput(self.connection)
+        self.rfile = io.BufferedReader(self._input)
+        self._first = True
+
+    def handle_one_request(self) -> None:
+        seconds = self.server.connection_timeout if self._first else 1.0
+        self._input.until = time.monotonic() + seconds
+        self._input.left = 32 << 10
+        super().handle_one_request()
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        if self._first and not self.server.headers_ready(self.connection):
+            self.close_connection = True
+            return False  # the incomplete connection was retired under pressure
+        self._first = False
+        self._input.until = 0.0
+        self.connection.settimeout(10.0)
+        return True
 
     def log_message(self, *args: Any) -> None:    # the node keeps counts, not a log
         return
@@ -452,19 +577,32 @@ class _Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, body: bytes, signature: Optional[str] = None,
               kind: str = "application/octet-stream") -> None:
         self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         if signature is not None:
             self.send_header(signing.SIGNATURE_HEADER, signature)
+        # Only negotiate short reuse for authenticated work. Refuse to hold
+        # a socket idle once it could displace active requests or probes.
+        reuse = status == 200 and signature is not None and self.headers.get(REUSE) == "1"
+        if reuse and self.server.keep(self.connection):
+            self.send_header(REUSE, "1")
+        else:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
+        self.wfile.flush()
+        if reuse and not self.close_connection:
+            self.connection.settimeout(1)
 
-    def _signed(self, method: str, body: bytes) -> Optional[str]:
+    def _signed(self, method: str, digest: str) -> Optional[str]:
         """The signature of the request when it is good, else None after a 401."""
         node: SearchNode = self.server.node     # type: ignore[attr-defined]
         signature = self.headers.get(signing.SIGNATURE_HEADER)
-        if not signing.verify(node.key, method, self.path, body,
-                              self.headers.get(signing.TIME_HEADER), signature):
+        if not signing.verify_digest(node.key, method, self.path, digest,
+                                     self.headers.get(signing.TIME_HEADER), signature,
+                                     budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
+                                     reuse=self.headers.get(REUSE, "")):
             node._count("refused")
             self._send(401, b"not signed with the cluster key\n")
             return None
@@ -485,8 +623,13 @@ class _Handler(BaseHTTPRequestHandler):
             body = json.dumps(node.health(), sort_keys=True).encode("utf-8") + b"\n"
             self._send(200, body, kind="application/json")
             return
+        if self.path in ("/metrics", "/readyz"):
+            auth = self.headers.get_all("Authorization", [])
+            status, kind, data = node.monitor.response(self.path, auth[0] if len(auth) == 1 else "")
+            self._send(status, data, kind=kind)
+            return
         if self.path == STATS_PATH:
-            signature = self._signed("GET", b"")
+            signature = self._signed("GET", hashlib.sha256(b"").hexdigest())
             if signature is not None:
                 self._reply(signature, {"results": node.stats()})
             return
@@ -498,26 +641,170 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
+        if ("Transfer-Encoding" in self.headers or
+                (hasattr(self.headers, "get_all") and any(
+                    len(self.headers.get_all(name, [])) > 1 for name in
+                    ("Content-Length", signing.SIGNATURE_HEADER, signing.TIME_HEADER,
+                     signing.BODY_HEADER, REUSE, "X-Trailgrep-Budget-Ms")))):
+            self.close_connection = True
+            self._send(400, b"ambiguous request headers\n")
+            return
         if length < 0 or length > MAX_REQUEST_BYTES:
             self.close_connection = True
             self._send(413, b"the request is too large\n")
             return
-        body = self.rfile.read(length)
-        signature = self._signed("POST", body)
+        digest = self.headers.get(signing.BODY_HEADER, "")
+        signature = self._signed("POST", digest)
         if signature is None:
+            self.close_connection = True
             return
-        data = node.encoded_answer(self.path, body)
-        self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
+        limit = float(node.admission.timeout)
+        text = self.headers.get("X-Trailgrep-Budget-Ms", "")
+        if text and len(text) <= 10 and text.isascii() and text.isdigit():
+            limit = min(limit, max(1, int(text)) / 1000)
+        until = time.monotonic() + limit
+        try:
+            from ..server.httpd import _disconnected
+            next_poll = time.monotonic() + 0.05
+
+            def disconnected() -> bool:
+                nonlocal next_poll
+                if node.admission.closing.is_set():
+                    return True
+                now = time.monotonic()
+                if now < next_poll:
+                    return False
+                next_poll = now + 0.05
+                return _disconnected(self.connection)
+
+            left = until - time.monotonic()
+            if left <= 0:
+                raise searchguard.SearchTimeout("reader deadline", status=504)
+            with searchguard.budget(left, cancelled=disconnected), node.admission.request(length):
+                searchguard.check()
+                # Charge the declared length before reading, even when the body
+                # is interrupted or turns out not to match the signed digest.
+                body = self._read_body(length, until)
+                if hashlib.sha256(body).hexdigest() != digest:
+                    raise _BodyMismatch
+                searchguard.check()
+                data = node.encoded_answer(self.path, body)
+                searchguard.check()
+                self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
+        except _BodyMismatch:
+            self.close_connection = True
+            node._count("refused")
+            self._send(401, b"body does not match the signed request\n")
+        except Busy:
+            self.close_connection = True
+            self._send(429, b"reader busy\n")
+        except (searchguard.SearchTimeout, socket.timeout):
+            self.close_connection = True
+            self._send(504, b"reader deadline exceeded\n")
+        except searchguard.SearchCancelled:
+            self.close_connection = True
+            node._count("hung_up")
+
+    def _read_body(self, length: int, until: float) -> bytes:
+        # read1 performs at most one underlying read. A trickle of data must
+        # never renew the deadline, including time spent in the reader queue.
+        data = bytearray()
+        while len(data) < length:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise searchguard.SearchTimeout("reader body deadline", status=504)
+            timeout = min(10.0, left)
+            if timeout != self.connection.gettimeout():
+                self.connection.settimeout(timeout)
+            try:
+                block = self.rfile.read1(min(length - len(data), 65536))
+            except socket.timeout as exc:
+                raise searchguard.SearchTimeout("reader body timeout", status=504) from exc
+            if not block:
+                raise searchguard.SearchCancelled("incomplete request")
+            data.extend(block)
+        return bytes(data)
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(NodeServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
 
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
-        ThreadingHTTPServer.__init__(self, address, _Handler)
         self.node = node
+        self.connection_timeout = min(3, node.admission.timeout)
+        # Leave room for probes and signed stats when the search queue is full.
+        limit = node.admission.capacity + node.admission.queue_capacity
+        self._pending: Dict[Any, str] = {}
+        self._peer_limit = max(4, min(64, limit))
+        self._keepers: set = set()
+        self._keep_limit = min(8, node.admission.capacity)
+        super().__init__(address, _Handler, max_connections=limit + 8 + self._keep_limit)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        # Bound unfinished TLS handshakes and first headers per source and in
+        # total. Retire the oldest incomplete peer to let a planner or probe
+        # behind the same NAT make progress. Never evict an admitted request.
+        peer = client_address[0]
+        evicted = None
+        with self._slot_lock:
+            if len(self._pending) >= self._peer_limit:
+                same = [conn for conn, ip in self._pending.items() if ip == peer]
+                if len(same) >= self._peer_limit:
+                    evicted = same[0]
+            # Signed work, keepalives and handshakes all consume the same
+            # transport slots. Leave room to accept probes while a retired
+            # handler exits, but only retire peers still waiting for headers.
+            if evicted is None and self._pending and len(self._claimed) >= self._max_connections - 4:
+                evicted = next(iter(self._pending))
+            if evicted is not None:
+                del self._pending[evicted]
+            self._pending[request] = peer
+        if evicted is not None:
+            self.node._count("refused")
+            try:
+                evicted.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        super().process_request(request, client_address)
+
+    def headers_ready(self, request: Any) -> bool:
+        with self._slot_lock:
+            return self._pending.pop(request, None) is not None
+
+    def keep(self, request: Any) -> bool:
+        with self._slot_lock:
+            if request in self._keepers:
+                return True
+            if len(self._keepers) >= self._keep_limit:
+                return False
+            self._keepers.add(request)
+            return True
+
+    def close_request(self, request: Any) -> None:
+        with self._slot_lock:
+            self._pending.pop(request, None)
+            self._keepers.discard(request)
+        super().close_request(request)
+
+    def server_close(self) -> None:
+        # Closing the listening socket alone leaves accepted connections open.
+        with self._slot_lock:
+            self._keep_limit = 0
+            sockets = list(self._keepers) + list(self._pending)
+            self._pending.clear()
+            self._keepers.clear()
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        super().server_close()
+
+    def refuse(self, request: Any) -> None:
+        self.node._count("refused")
+        super().refuse(request)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # A planner that waits no longer for this node hangs up, and the answer then
@@ -539,14 +826,15 @@ def serve(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
     """Answer requests until Ctrl-C or SIGTERM, then stop the worker processes."""
     from ..server.httpd import stop_on_terminate
 
-    server = make_server(node, host, port)
     with stop_on_terminate():
         try:
-            if ready is not None:
-                ready(server)
-            server.serve_forever(poll_interval=0.5)
+            with make_server(node, host, port) as server:
+                if ready is not None:
+                    ready(server)
+                server.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:
             pass
         finally:
-            server.server_close()
+            # Keep repeated SIGTERM from interrupting engine cleanup, including
+            # cleanup after a failed TLS setup or bind.
             node.close()

@@ -2,7 +2,7 @@
 
     store = IdempotencyStore(clock=app.now)
     found = store.begin("key:key_01", "order-7f3a", fingerprint(request))
-    found.state         # "new", "replay", "conflict" or "busy"
+    found.state         # "new", "replay", "conflict", "busy" or "changed"
     store.finish("key:key_01", "order-7f3a", response)     # after the handler ran
     store.abandon("key:key_01", "order-7f3a")              # the handler failed
 
@@ -10,6 +10,13 @@ A caller that is not sure whether its POST arrived sends it again with the same 
 gets the first response back; the handler does not run a second time. The same key with
 a different method, path or body is a mistake on the caller's side and is refused (409),
 so a key can never return the response of some other request.
+
+A stored response can hold what was read under the caller's data scope of that moment
+(the panels of a dashboard that was run). `begin` therefore takes the mark of the
+caller's data scope (`trailgrep.queryapi.held.mark_of`) and keeps it with the entry. A
+retry under another scope gets "changed": the response is not shown again and the
+handler does not run again. The key stays taken, so a retry can never create a second
+thing, and a caller whose scope is again the stored one gets the replay.
 
 What is kept: successful responses (2xx) only, for 24 hours, per caller and key, in
 memory. A failed request leaves nothing behind, so it can be sent again with the same
@@ -78,11 +85,14 @@ class Found(object):
 
 class _Entry(object):
     __slots__ = ("fingerprint", "created", "status", "body", "content_type", "headers",
-                 "done")
+                 "done", "mark")
 
-    def __init__(self, print_: str, created: float):
+    def __init__(self, print_: str, created: float, mark: Optional[str] = None):
         self.fingerprint = print_
         self.created = created
+        #: The caller's data scope when the request was made; None for a store that is
+        #: used without marks.
+        self.mark = mark
         self.status = 0
         self.body = b""
         self.content_type = None  # type: Optional[str]
@@ -133,8 +143,11 @@ class IdempotencyStore(object):
                 break
             self._drop(key)
 
-    def begin(self, caller: str, key: str, print_: str) -> Found:
-        """Claim a key for a request, or say what the key already holds."""
+    def begin(self, caller: str, key: str, print_: str, mark: Optional[str] = None
+              ) -> Found:
+        """Claim a key for a request, or say what the key already holds. `mark` is the
+        caller's data scope at this request; a stored response is replayed only to a
+        request with the mark it was made under, every other gets "changed"."""
         now = float(self.clock())
         ident = (caller, key)
         with self._lock:
@@ -144,7 +157,7 @@ class IdempotencyStore(object):
                 self._drop(ident)
                 entry = None
             if entry is None:
-                self._entries[ident] = _Entry(print_, now)
+                self._entries[ident] = _Entry(print_, now, mark)
                 while len(self._entries) > self.max_entries:
                     self._drop(next(iter(self._entries)))
                 return Found("new")
@@ -152,6 +165,8 @@ class IdempotencyStore(object):
                 return Found("conflict")
             if not entry.done:
                 return Found("busy", retry_after=1)
+            if entry.mark != mark:
+                return Found("changed")
             response = Response(entry.status, entry.body, entry.content_type,
                                 list(entry.headers) + [(REPLAY_HEADER, "true")])
             return Found("replay", response)

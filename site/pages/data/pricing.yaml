@@ -34,31 +34,15 @@ calculator:
   retention_days: 365
   retention_choices: [30, 90, 365, 730, 1095, 1825, 2555]
 
-# Spec section 5. One index, 365 days a year in 12 equal months, list price, the base fee
-# included. Our amounts are computed; the competitor's are the examples on their public
-# pricing page on the date below, and their price also leaves the index in the
-# customer's bucket. The plan each example belongs to is recorded in
-# bench/results/costmodel.json.
+# One index at the proposed rate, including the base fee, over 12 equal months.
 examples:
   rows:
     - gb_per_day: 250
-      competitor_usd: 50000
-      competitor_plan: multi-tenant plan
     - gb_per_day: 500
-      competitor_usd: 95000
-      competitor_plan: multi-tenant plan
     - gb_per_day: 2000
-      competitor_usd: 275000
-      competitor_plan: single-tenant plan
   kept_retention_days: 365
   small: [1, 10, 50]             # GB a day: the volumes of a small team
   month: {gb_per_day: 250}
-
-competitor:
-  name: Scanner
-  source_label: scanner.dev/pricing
-  source_url: https://scanner.dev/pricing
-  checked: "2026-12-24"
 
 # Spec section 6: what a GB costs us, and what the list price leaves. Every figure is
 # copied from bench/results/costmodel.json (`builtin_engine` and `base_fee`), which

@@ -17,10 +17,11 @@ and 5): discovery, API root, collections, and objects with `added_after`, `limit
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote, urlencode
+
+from trailgrep.core import jsondepth, jsonnumber
 
 from .indicators import Indicator, _text, make
 from .timestamps import parse_timestamp
@@ -110,7 +111,7 @@ def stix_indicators(objects: Any, now: Optional[str] = None) -> Iterator[Indicat
 def parse_stix(data: Any, now: Optional[str] = None) -> Iterator[Indicator]:
     """A STIX 2.1 bundle (`{"type": "bundle", "objects": [...]}`) as bytes or text."""
     try:
-        document = json.loads(_text(data))
+        document = jsondepth.loads(_text(data), None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return
     for found in stix_indicators(document, now):
@@ -145,7 +146,7 @@ class TaxiiClient(object):
         if status != 200:
             raise TaxiiError("TAXII server answered %s for %s" % (status, url))
         try:
-            document = json.loads(_text(body) or "{}")
+            document = jsondepth.loads(_text(body) or "{}", None, jsonnumber.loads)
         except (ValueError, RecursionError) as err:
             raise TaxiiError("TAXII server sent invalid JSON for %s: %s" % (url, err))
         if not isinstance(document, dict):

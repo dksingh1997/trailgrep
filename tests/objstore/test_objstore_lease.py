@@ -297,3 +297,79 @@ def test_a_store_that_does_not_answer_loses_the_lease_only_after_its_time(store)
 def test_an_owner_is_a_name_of_its_own():
     one, two = new_owner(), new_owner()
     assert one != two and len(one) < 80
+
+
+def test_a_slow_take_does_not_extend_the_deadline(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock, atomic=True)
+    original = lease_module.put_if_absent
+
+    def delayed(*args):
+        answer = original(*args)
+        clock.now += 50
+        return answer
+
+    monkeypatch.setattr(lease_module, "put_if_absent", delayed)
+    assert lease.take()
+    kept = Renewer(lease)
+    clock.now += 11
+    assert not kept.held
+    assert not lease.renew() and not lease.generation
+
+
+def test_a_reply_after_takeover_cannot_reauthorize_the_first_holder(store, monkeypatch):
+    clock = Clock()
+    first, second = lease_of(store, "a", clock), lease_of(store, "b", clock)
+    assert first.take()
+    real_put = store.put
+
+    def delayed(key, value):
+        clock.now += 66
+        assert second.take()
+        real_put(key, value)  # late generation one is recreated after generation two
+
+    monkeypatch.setattr(store, "put", delayed)
+    assert not first.renew()
+    assert first.generation == 0
+    assert second.holder()["owner"] == "b"
+
+
+def test_a_take_that_returns_after_its_own_expiry_is_refused(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock, atomic=True)
+    original = lease_module.put_if_absent
+
+    def expired(*args):
+        answer = original(*args)
+        clock.now += 61
+        return answer
+
+    monkeypatch.setattr(lease_module, "put_if_absent", expired)
+    assert not lease.take()
+    assert lease.generation == 0
+
+
+def test_slow_renewal_uses_request_expiry_in_lease_and_renewer(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock)
+    assert lease.take()
+    kept = Renewer(lease)
+    clock.now += 5
+    expected = clock.now + lease.seconds
+    put = store.put
+    writes = []
+
+    def delayed(key, body):
+        writes.append(key)
+        put(key, body)
+        clock.now += 20
+        kept._done.set()
+
+    monkeypatch.setattr(store, "put", delayed)
+    monkeypatch.setattr(kept._done, "wait", lambda seconds: kept._done.is_set())
+    kept._run()  # Exactly one successful renewal, no wall-clock sleeps.
+    assert lease.valid_until == expected
+    clock.now = expected
+    assert not kept.held
+    assert not lease.renew()
+    assert len(writes) == 1, "renewing an expired lease must not write to storage"

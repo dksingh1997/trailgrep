@@ -76,7 +76,7 @@ def test_a_pack_window_mutes_every_rule_of_the_pack(env):
     assert made == {"id": made["id"], "scope": "pack", "target": "demo", "start": iso(T0),
                     "end": iso(T0 + 7200), "reason": "Trail migration.",
                     "author": "detection_engineer-user", "created_at": iso(T0),
-                    "state": "active"}
+                    "mutes_active": True, "state": "active"}
     assert [(item["target"], item["detail"]) for item in audited(env, "rule_pack.mute")] == [
         ({"kind": "rule_packs", "id": "demo"},
          {"window_id": made["id"], "start": iso(T0), "end": iso(T0 + 7200),

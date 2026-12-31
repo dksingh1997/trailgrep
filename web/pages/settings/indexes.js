@@ -5,6 +5,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatBytes, formatNumber } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, confirmByTyping, emptyState, form, input, modal, notice, select, table, toast } from "../../components/index.js";
 import { PROFILES, RETENTION_CHOICES, profileInfo, retentionLabel } from "../connections/model.js";
 import { holdBadge, showingHold } from "./hold.js";
@@ -73,7 +74,8 @@ export function render(ctx) {
     list = loader({
       what: "Could not load indexes",
       noun: "indexes",
-      load: () => ctx.api.listIndexes({ limit: 500 }),
+      rows: ["index", "indexes"],
+      load: (from) => everyPage((query) => ctx.api.listIndexes(query), { limit: 500, from }),
       draw: (data) => {
         const items = (data && data.items) || [];
         if (!items.length) return emptyState({ title: "No index yet", body: "An index is made when you connect a source. You can also make one here first.", action: { label: "Connect a source", href: ctx.href("/connections", { tab: "catalog" }) } });
@@ -89,7 +91,7 @@ export function render(ctx) {
         if (write) {
           columns.push({ key: "actions", label: "Actions", width: 144, render: (i) => (i.builtin ? "" : h("span", { class: "row" }, button({ label: "Change", ariaLabel: "Change " + i.name, size: "sm", onClick: () => retentionDialog(ctx, i, changed) }), holdOf(i).on ? null : button({ label: "Delete", ariaLabel: "Delete " + i.name, size: "sm", variant: "danger", onClick: () => remove(i) }))) });
         }
-        return h("div", { class: "stack" }, write ? null : notice("Your role can view indexes. Changing retention or deleting an index needs the permission settings:write.", { tone: "info" }), notes.length ? notice("Saved, and not in force yet. " + notes.join(" "), { tone: "warn" }) : null, table({ label: "Indexes", rows: items, columns, rowKey: (i) => i.name, virtual: false, rowHeight: 40 }), h("p", { class: "muted small" }, "Open an index to see whether its retention is applied, to place a legal hold or to delete matching events. Full indexes answer every search from the engine. Lean and compact are smaller and cheaper; searches for a word inside one field are checked row by row there."));
+        return h("div", { class: "stack" }, write ? null : notice("Your role can view indexes. Changing retention or deleting an index needs the permission settings:write.", { tone: "info" }), notes.length ? notice("Saved, and not in force yet. " + notes.join(" "), { tone: "warn" }) : null, table({ label: "Indexes", rows: items, columns, rowKey: (i) => i.name, virtual: false }), h("p", { class: "muted small" }, "Open an index to see whether its retention is applied, to place a legal hold or to delete matching events. Full indexes answer every search from the engine. Lean and compact are smaller and cheaper; searches for a word inside one field are checked row by row there."));
       },
     });
     return list;

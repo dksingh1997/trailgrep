@@ -9,14 +9,29 @@ needs a person with the permission `rules:promote`.
 
 from typing import Any, Dict, List, Tuple
 
+from trailgrep.core.promotion import Refused, settle
 from trailgrep.query import QueryError, parse
 
 from .common import END, START, bounded
 from .context import iso
 from .registry import ToolError, tool
 from .render import clip
+from .tools_partial import env_int
 
 STAGING = "staging"
+#: The environment variable for `RULE_SCAN`.
+RULE_SCAN_VARIABLE = "TRAILGREP_MCP_RULE_SCAN"
+
+
+def _rule_scan() -> int:
+    """`TRAILGREP_MCP_RULE_SCAN`, read once when the program starts: from 200 to
+    1,000,000 rules; 20,000 when it is not set or is no number."""
+    return env_int(RULE_SCAN_VARIABLE, 20000, 200, 1000000)
+
+
+#: The most matching rules one call of `list_rules` counts. A call that stops here says
+#: that `matching` is a lower bound.
+RULE_SCAN = _rule_scan()
 MAX_RULE_BYTES = 64 * 1024
 _STATUSES = ["active", "staging", "paused"]
 _REQUIRED = ("id", "name", "severity", "query")
@@ -64,7 +79,9 @@ def _has_tag(body: Dict[str, Any], wanted: str) -> bool:
     Filter by status (active, staging, paused) and by tag. Tags follow the ATT&CK
     convention: `attack.t1098` (a technique, which also matches its sub-techniques such
     as attack.t1098.001) or `attack.persistence` (a tactic); the `attack.` prefix may be
-    left out. Use it to see what is already detected before you write a rule or hunt.""",
+    left out. `matching` is the number of rules that match, unless the result says
+    `matching_exact: false`: then the count stopped early and it is a lower bound. Use
+    it to see what is already detected before you write a rule or hunt.""",
     permission="rules:read",
     input_schema={
         "properties": {
@@ -94,11 +111,18 @@ def list_rules(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             if len(found) < limit:
                 found.append(_rule_row(body, record.id))
         cursor = page.next_cursor
-        if cursor is None or total >= 20000:
+        if cursor is None or total >= RULE_SCAN:
             break
         ctx.check_cancelled()
     out = {"rules": found, "returned": len(found), "matching": total}  # type: Dict[str, Any]
-    if not found:
+    if cursor is not None:
+        # The count ended at its bound with rules unread: it is not the number that match.
+        out["matching_exact"] = False
+        out["partial"] = True
+        out["note"] = ("Not all rules were looked at: the count stopped at %d matching "
+                       "rules, the most one call counts, so `matching` is a lower bound. "
+                       "Filter by tag or status." % total)
+    elif not found:
         out["note"] = "No rule matches these filters."
     return out
 
@@ -169,8 +193,10 @@ def _load_rule(text: str) -> Tuple[Any, Dict[str, Any]]:
 
 def _plain_rule(text: str) -> Dict[str, Any]:
     import yaml
+
+    from trailgrep.core import yamlnumber
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlnumber.safe_load(text)
     except yaml.YAMLError as err:
         raise ToolError("The rule is not valid YAML: %s" % " ".join(str(err).split()),
                         code="invalid_rule", hint="Send one YAML mapping.")
@@ -284,21 +310,49 @@ def propose_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                  "again. explain_query shows how the query was read.")
     doc.setdefault("author", "AI agent through MCP (%s)"
                    % (getattr(ctx.principal, "username", None) or ctx.owner))
+    # What may be done to the rule is asked where every writer of a rule asks, as a
+    # caller who may not promote, whatever the caller's role: this tool writes staging
+    # rules only. The answer also holds what the rule keeps through the rewrite: when
+    # it was made active, and the mark of a rule that was active and went back.
+    try:
+        _, stamps = settle(existing.body if existing is not None else None, STAGING, False,
+                           getattr(ctx.principal, "username", None) or ctx.owner)
+    except Refused as err:
+        raise ToolError("A rule with the id %s already exists and is not in staging. An "
+                        "agent cannot change it. %s" % (rule_id, err.message),
+                        code="conflict", hint="Propose your version under a new id.")
+    doc.update((key, value) for key, value in stamps.items() if value is not None)
+    # The tests above took a while. The write names the version that was read before
+    # them, so the store refuses it when the rule was promoted, paused, changed or
+    # deleted meanwhile, and a create is refused when the id was taken meanwhile: the
+    # staging rule that was looked at is the only thing this tool ever writes over.
     try:
         if existing is None:
-            store.create("rules", doc, actor=ctx.principal)
+            saved = store.create("rules", doc, actor=ctx.principal)
         else:
-            store.update("rules", rule_id, doc, actor=ctx.principal)
+            saved = store.update("rules", rule_id, doc, version=existing.version,
+                                 actor=ctx.principal)
     except Exception as err:  # noqa: BLE001 - the store's validation and conflict errors
         if getattr(err, "status", 500) >= 500:
             raise
+        if getattr(err, "code", None) in ("version_conflict", "duplicate", "not_found"):
+            raise ToolError("The rule %s was created, changed or deleted by someone else "
+                            "while this proposal was being tested. Nothing was changed."
+                            % rule_id, code="conflict",
+                            hint="Read it with get_rule. If it is still in staging and you "
+                                 "still want to replace it, propose again; otherwise "
+                                 "propose your version under a new id.")
         raise ToolError("The store refused the rule: %s" % (err,), code="invalid_rule",
                         hint="Fix the named field and propose again.")
-    saved = store.find("rules", rule_id)
+    # What the write stored, as the store read it back inside that write. A promotion
+    # that lands right after it is somebody's decision and is left alone.
+    if getattr(saved, "body", None) is None:
+        saved = store.find("rules", rule_id)       # a store that does not answer its writes
     if saved is None or (saved.body or {}).get("status") != STAGING:
         # Never leave anything behind that is not in staging.
         if saved is not None and existing is None:
-            store.delete("rules", rule_id, actor=ctx.principal)
+            store.delete("rules", rule_id, version=getattr(saved, "version", None),
+                         actor=ctx.principal)
         raise ToolError("The rule could not be saved in staging.", code="not_saved",
                         hint="Tell a person; nothing was changed.")
     out = {"saved": True, "rule_id": rule_id, "status": STAGING,
@@ -324,13 +378,18 @@ def _group_text(group: Any) -> str:
 
 
 def _stored_exceptions(ctx: Any, rule_id: str) -> List[Dict[str, Any]]:
-    """The rule's stored exceptions, so the backtest counts what the live rule would."""
+    """Every stored exception of the rule, so the backtest counts what the live rule
+    would. The live evaluator reads them all (`trailgrep.detect.rulebook`), and so does
+    this: a backtest that applied only some of them would report alerts the rule never
+    raises. Only a store that has no such kind gives none; any other failure of the
+    read stops the backtest, because a result without the exceptions is not the rule's."""
+    from trailgrep.store.errors import UnknownKindError
     try:
-        page = _store(ctx).list("rule_exceptions", {"rule_id": rule_id}, limit=200)
-    except Exception:  # noqa: BLE001 - a store without that kind
+        records = _store(ctx).list_all("rule_exceptions", {"rule_id": rule_id})
+    except UnknownKindError:
         return []
     found = []
-    for record in page.items:
+    for record in records:
         body = dict(record.body or {})
         body.setdefault("id", record.id)
         found.append(body)
@@ -411,18 +470,29 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     start, end = ctx.times(args)
     assert start is not None and end is not None
     notes = []  # type: List[str]
+    # Searches that returned fewer events than match, and the ones that were read on.
+    cut, went_on = set(), set()  # type: Tuple[set, set]
 
-    def run(query: Any, low: Any, high: Any, limit: Any) -> Any:
+    def run(query: Any, low: Any, high: Any, limit: Any, after: Any = None) -> Any:
+        # `after`: the cursor of an earlier result of this search. With it a rule that is
+        # run through the engine reads a window on that holds more events than the
+        # server returns for one query, instead of evaluating it on the newest ones.
         text = query if isinstance(query, str) else format_query(query)
-        result = ctx.query(text, int(low), int(high), limit=int(limit))
+        result = ctx.query(text, int(low), int(high), limit=int(limit), after=after)
         meta = result.meta or {}
         if meta.get("partial") and _SCAN_NOTE not in notes:
             notes.append(_SCAN_NOTE)
         matched = meta.get("matched")
         shown = len(result.events or [])
-        if not getattr(result, "is_table", False) and isinstance(matched, int) \
-                and shown < int(limit) and matched > shown and _ROWS_NOTE not in notes:
-            notes.append(_ROWS_NOTE)
+        # Fewer events than were asked for, and more match: the server says so (`more`),
+        # or its count does. The count alone is not enough: under a filter that is
+        # checked event by event it is the number read, which is never above `shown`.
+        behind = bool(meta.get("more")) or (isinstance(matched, int) and matched > shown)
+        if after is not None:
+            went_on.add((text, int(low), int(high)))
+        elif not getattr(result, "is_table", False) and shown < int(limit) and behind \
+                and not meta.get("partial"):
+            cut.add((text, int(low), int(high)))
         return result
 
     try:
@@ -432,6 +502,10 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     except BacktestError as err:
         raise ToolError(str(err), code="invalid_request",
                         hint="Shorten the range with start and end.")
+    # A search that returned fewer events than match and was not read on left events
+    # unseen. One that was read on is a window: the report says when it is not whole.
+    if cut - went_on:
+        notes.append(_ROWS_NOTE)
     days = max((end - start) / 86400.0, 1.0 / 24)
     fired = [[item["day"], item["alerts"], item["suppressed"]] for item in report["days"]
              if item["alerts"] or item["suppressed"]]
@@ -458,13 +532,27 @@ def backtest_rule(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         "note": "Nothing was written. `days` and `top_groups` list [name, alerts, "
                 "suppressed]; days without a detection are left out.",
     }  # type: Dict[str, Any]
+    if len(fired) > len(out["days"]):
+        # The days listed are the last ones that fired, not every day of the range.
+        out["days_not_listed"] = len(fired) - len(out["days"])
+        out["note"] += (" `days` lists the last %d days with a detection; "
+                        "`days_not_listed` earlier ones are left out, and `alerts` and "
+                        "`suppressed` count them too." % len(out["days"]))
     if report.get("events_read") is not None:
         out["events_read"] = report["events_read"]
     warnings = list(report.get("warnings") or []) + notes
     if warnings:
         out["warnings"] = warnings
-    if report.get("approximate") or notes:
+    if report.get("approximate") or report.get("partial") or notes:
         out["approximate"] = True
+    # The report's own marks of a result made from part of the range, beside the
+    # warnings that explain them: the counts are then lower bounds.
+    if report.get("partial") or notes:
+        out["partial"] = True
+    if report.get("lower_bound") or notes:
+        out["lower_bound"] = True
+    if report.get("complete_from"):
+        out["complete_from"] = report["complete_from"]
     return out
 
 

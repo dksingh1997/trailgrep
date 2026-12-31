@@ -258,6 +258,62 @@ def test_json_values_that_are_not_json_become_null_or_stay_text():
     assert json.loads(json.dumps(records, allow_nan=False)) == records
 
 
+@pytest.mark.parametrize("fmt, wrap", [
+    ("jsonl", lambda rows: b"\n".join(rows) + b"\n"),
+    ("json_concat", lambda rows: b"\n".join(rows) + b"\n"),
+    ("json_array", lambda rows: b"[\n" + b",\n".join(rows) + b"\n]"),
+    ("cloudtrail", lambda rows: b'{"Records": [\n' + b",\n".join(rows) + b"\n]}"),
+], ids=["jsonl", "json_concat", "json_array", "cloudtrail"])
+def test_a_number_too_large_for_a_float_becomes_null(fmt, wrap):
+    # `1e999` is a JSON number by its grammar and reads as infinity. Kept, it would come
+    # back in a search answer as the word Infinity, which no browser reads as JSON, and
+    # it would turn the sum and the average of its field into NaN.
+    rows = [b'{"n": 1, "size": 1e999, "low": -1e999, "list": [2E400, {"deep": -2e400}]}',
+            b'{"n": 2, "size": 1e308, "low": -0.0, "whole": 123456789012345678901234567890}']
+    records, bad, _ = read(wrap(rows), fmt)
+    assert bad == 0
+    assert records == [
+        {"n": 1, "size": None, "low": None, "list": [None, {"deep": None}]},
+        {"n": 2, "size": 1e308, "low": -0.0, "whole": 123456789012345678901234567890}]
+    assert json.loads(json.dumps(records, allow_nan=False)) == records
+
+
+# Nested deeper than the JSON decoder goes: it takes a hostile sender to write one.
+DEEP = b'{"deep": ' + b"[" * 3000 + b"]" * 3000 + b"}"
+
+
+@pytest.mark.parametrize("fmt", ["jsonl", "json_concat"])
+@pytest.mark.parametrize("depth", [3000, 100000])
+def test_a_record_nested_too_deep_is_one_bad_record_and_the_rest_is_read(fmt, depth):
+    deep = b'{"deep": ' + b"[" * depth + b"]" * depth + b"}"
+    data = b'{"a": 1}\n' + deep + b'\n{"b": 2}\n'
+    assert read(data, fmt)[:2] == ([{"a": 1}, {"b": 2}], 1)
+    assert read(data)[:2] == ([{"a": 1}, {"b": 2}], 1)             # the format is guessed
+
+
+def test_a_too_deep_first_line_does_not_stop_the_format_being_guessed():
+    data = DEEP + b'\n{"a": 1}\n{"b": 2}\n'
+    assert detect_format(data) == "json_concat"
+    assert read(data)[:2] == ([{"a": 1}, {"b": 2}], 1)
+
+
+@pytest.mark.parametrize("fmt, data", [
+    ("json_array", b'[\n{"a": 1},\n' + DEEP + b',\n{"b": 2}\n]'),
+    ("cloudtrail", b'{"Records": [\n{"a": 1},\n' + DEEP + b',\n{"b": 2}\n]}'),
+], ids=["json_array", "cloudtrail"])
+def test_a_too_deep_element_is_skipped_and_reading_resumes_on_the_next_line(fmt, data):
+    assert read(data, fmt)[:2] == ([{"a": 1}, {"b": 2}], 1)
+
+
+def test_a_too_deep_line_is_handed_to_the_reject_hook_with_its_line_number():
+    stats = ParseStats()
+    told = []
+    stats.on_reject = lambda code, text, line, offset, cut: told.append((code, line, text[:12]))
+    data = b'{"a": 1}\n' + DEEP + b'\n{"b": 2}\n'
+    assert list(read_records(io.BytesIO(data), "jsonl", stats=stats)) == [{"a": 1}, {"b": 2}]
+    assert told == [("invalid_json", 2, '{"deep": [[[')]
+
+
 @pytest.mark.parametrize("chunk", CHUNKS)
 @pytest.mark.parametrize("indent", [None, 2])
 def test_json_array(chunk, indent):

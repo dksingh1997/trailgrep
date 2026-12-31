@@ -13,11 +13,21 @@ Requests are sized before they are sent. A request never asks for more than
 `MAX_BUCKETS` buckets, nor, as far as the distinct count of groups per bucket can tell,
 for more than `MAX_CELLS` (bucket, group) cells: the engine refuses very large bucket
 lists, and a refused aggregation would be answered by reading events instead.
+
+A range that holds more is asked for in pieces, and every piece ends where a bucket
+ends (`_pieces`, `_sized`). The first and the last second a backtest reads lie anywhere;
+a cut that fell inside a bucket would bring that bucket back from both pieces, each
+time with the events of its part. No bucket of a group comes back twice, then; should
+one all the same, its rows are added, never one put in the place of the other
+(`Buckets.add`), and what was added is a bound from above: enough for the coarse
+passes, and left to the rule's own query by the fine pass. So a group is never counted
+with a part of its events, which is how one that fires would be left out.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import os
 from functools import reduce
 from math import gcd
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -28,9 +38,30 @@ from . import screen
 from .screen import COUNT, GROUPS, Buckets, Shape
 
 __all__ = ["Plan", "build", "split_of", "reads_events", "MAX_BUCKETS", "MAX_CELLS", "MAX_REQUESTS",
-           "MAX_GROUPS"]
+           "MAX_GROUPS", "SCREEN_BUCKETS_VARIABLE", "DEFAULT_SCREEN_BUCKETS",
+           "MOST_SCREEN_BUCKETS"]
 
-MAX_BUCKETS = 20000         # buckets asked for in one request
+#: Buckets asked for in one request of the screen: `TRAILGREP_DETECT_SCREEN_BUCKETS`,
+#: from 1 to 60,000 (the engine refuses a request for more than 65,000 buckets). A
+#: range that holds more is asked for in pieces of that many, cut where a bucket ends.
+#: A smaller number makes more and smaller requests and changes no result.
+SCREEN_BUCKETS_VARIABLE = "TRAILGREP_DETECT_SCREEN_BUCKETS"
+DEFAULT_SCREEN_BUCKETS = 20000
+MOST_SCREEN_BUCKETS = 60000
+
+
+def _screen_buckets() -> int:
+    """`TRAILGREP_DETECT_SCREEN_BUCKETS`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 1 to 60,000."""
+    text = os.environ.get(SCREEN_BUCKETS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_SCREEN_BUCKETS
+    except ValueError:
+        found = DEFAULT_SCREEN_BUCKETS
+    return max(1, min(found, MOST_SCREEN_BUCKETS))
+
+
+MAX_BUCKETS = _screen_buckets()
 MAX_CELLS = 30000           # (bucket, group) cells expected in one request
 MAX_REQUESTS = 16           # requests one pass may make
 MAX_GROUPS = 2000           # groups one request is narrowed to
@@ -78,21 +109,21 @@ def _chart(run: Callable[..., Any], parsed: Any, span: int, aggs: Sequence[Any],
            by: Optional[str], ranges: Sequence[Tuple[int, int]], indexes: Set[str]
            ) -> Optional[Buckets]:
     """One `timechart` over each of `ranges`, as one set of buckets. None when a
-    result cannot be relied on."""
-    out = Buckets(span)
+    result cannot be relied on.
+
+    The ranges do not overlap and are cut where a bucket ends, so every bucket of a
+    group comes back in one row. Whatever comes back in two is added
+    (`Buckets.add`)."""
+    out = Buckets(span, aggs)
     stage = ast.Timechart(int(span), tuple(aggs), by)
     query = dataclasses.replace(parsed, stages=(stage,))
     for low, high in ranges:
         if high <= low:
             continue
         result = run(query, int(low), int(high), 1)
-        found = screen.read_buckets(result, span, by)
-        if found is None:
+        if screen.read_buckets(result, span, by, out) is None:
             return None
         _indexes(result, indexes)
-        for start, cells in found.cells.items():
-            out.cells.setdefault(start, {}).update(cells)
-        out.raw.update(found.raw)
     return out
 
 
@@ -110,12 +141,17 @@ def _pieces(low: int, high: int, span: int, most: int) -> List[Tuple[int, int]]:
 
 def _sized(ranges: Sequence[Tuple[int, int]], span: int, cells_of: Callable[[int], float],
            most_cells: int, most_buckets: int) -> List[Tuple[int, int]]:
-    """`ranges` cut so that no piece is expected to return more than `most_cells`
-    cells. `cells_of(start)` estimates the cells of the bucket that starts there."""
+    """`ranges` cut so that no piece holds more than `most_buckets` buckets nor is
+    expected to return more than `most_cells` cells. `cells_of(start)` estimates the
+    cells of the bucket that starts there.
+
+    A piece ends where a bucket ends: on a multiple of `span`. A range may begin and end
+    inside a bucket (the first and the last second a backtest reads lie anywhere); a cut
+    never lies inside one."""
     out: List[Tuple[int, int]] = []
     for low, high in ranges:
         start, cells, buckets = low, 0.0, 0
-        moment = low
+        moment = (low // span) * span           # where the bucket begins that holds `low`
         while moment < high:
             here = cells_of(moment)
             if moment > start and (cells + here > most_cells or buckets >= most_buckets):
@@ -225,12 +261,15 @@ def build(run: Callable[..., Any], rule: Any, shape: Shape, low: int, high: int,
                                      low, high, read)
     else:
         plan.fine = True
+        # A group whose buckets are a bound and not a count (`Buckets.loose`) is not
+        # settled here, either way: the rule's own query says whether it fires.
+        loose = exact.loose | known.loose
         for slot, wanted in found.items():
             for group in wanted:
                 count, values = screen.fine_values(shape, exact, slot, window, group)
                 if count <= 0:
                     continue                    # no event of the group in this window
-                answer = shape.condition(values)
+                answer = None if group in loose else shape.condition(values)
                 if answer is True:
                     plan.sure.setdefault(slot, {})[group] = _row(
                         shape, exact.raw.get(group, group), count, values)

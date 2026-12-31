@@ -194,12 +194,21 @@ The JSON answer:
 | `generated_at` | When the evidence was collected |
 | `collected_by` | The account whose access was used |
 | `statement` | What the report is and is not. Keep it with the evidence wherever you store it |
-| `summary` | Counts: `controls`, `items`, `collected`, `empty`, `not_collected`, `error`, and `no_source`: how many of the empty items read only sources that are not connected |
+| `summary` | Counts: `controls`, `items`, `collected`, `empty`, `partial`, `not_collected`, `error`, and `no_source`: how many of the empty items read only sources that are not connected |
 | `controls` | Each control with its own `summary` and its `items` |
 
 Each item carries `id`, `title`, `type`, `why`, the `query` or `source` it came from, a
-`status`, a `note`, `columns`, `rows` and `truncated`. For a query item, `meta` says
-whether the result was `partial` or `approximate`.
+`status`, a `note`, `columns`, `rows`, `truncated` and `total_rows`: how many rows there
+were before the item's limit cut them, or null for an item that did not run. For a
+query item, `meta` holds what the query said about its result: `partial`, `approximate`,
+`exact`, `more`, `matched`, `scanned` and `notes`. An item whose query did not read
+every matching event has the `status` `partial`, whatever rows it has; see "Evidence
+made from part of the events" in [Compliance evidence](index.md).
+
+`truncated` says one thing: the item's limit cut the table, and `total_rows` says how
+many rows there were. A table that lacks rows for another reason is `partial`: for the
+tables of rule changes and of access changes, some changes still wait to be indexed, or
+the search of the audit index stopped early. The `note` says which.
 
 A query item also says whether the logs it reads are there at all. See "No events or
 no logs" in [Compliance evidence](index.md) for what the values mean:

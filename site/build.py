@@ -9,6 +9,14 @@ library plus PyYAML; there is no other build step.
 
 The build fails, listing every bad link, when a page links to a page, file or heading that
 does not exist. `--allow-broken-links` turns that into a warning.
+
+A site that is published needs `--site-url https://<its host>`. Without it the pages carry no
+canonical link and no `og:url`, `sitemap.xml` lists paths, which a search engine does not
+accept, and `robots.txt` names no sitemap. It also needs `--repo-url https://<the public
+repository>`: the Open source page links to it, and says nothing of a repository without
+it. Build what is published with `--release`, which refuses to build without the two:
+
+    python3 site/build.py --release --site-url https://<its host> --repo-url https://<repository>
 """
 
 import argparse
@@ -28,7 +36,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help="URL prefix the site is served under, for example / or /preview/; "
                              "a full URL such as https://example.com/ also sets the sitemap host")
     parser.add_argument("--site-url", default="",
-                        help="scheme and host for sitemap.xml and canonical links")
+                        help="scheme and host of the published site, for sitemap.xml, robots.txt, "
+                             "canonical links and og:url; leave it out only for a local preview")
     parser.add_argument("--relative", action="store_true",
                         help="write relative links with explicit index.html so the output can "
                              "be opened straight from disk without a server")
@@ -36,8 +45,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--pages", default=None, help="marketing pages folder (default: site/pages)")
     parser.add_argument("--bench-results", default=None,
                         help="folder of benchmark result JSON files (default: bench/results)")
+    parser.add_argument("--app-url", default="",
+                        help="link Sign in to your Trailgrep workspace (HTTPS or local loopback)")
     parser.add_argument("--repo-url", default="",
-                        help="repository URL; makes the edit-this-page path a link")
+                        help="HTTPS address of the public repository; the Open source page "
+                             "links to it and the edit-this-page path becomes a link")
+    parser.add_argument("--release", action="store_true",
+                        help="the build that is published: refuse to build without --site-url "
+                             "and --repo-url, with --relative or with --allow-broken-links")
     parser.add_argument("--allow-broken-links", action="store_true",
                         help="report broken internal links but still write the site")
     parser.add_argument("--serve", action="store_true",
@@ -52,8 +67,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     config = builder.Config(out=args.out, base_url=args.base_url, relative=args.relative,
                             docs_dir=args.docs, pages_dir=args.pages, bench_dir=args.bench_results,
-                            site_url=args.site_url, repo_url=args.repo_url,
-                            allow_broken_links=args.allow_broken_links)
+                            site_url=args.site_url, repo_url=args.repo_url, app_url=args.app_url,
+                            allow_broken_links=args.allow_broken_links, release=args.release)
     try:
         result = builder.build(config)
     except builder.BuildError as error:

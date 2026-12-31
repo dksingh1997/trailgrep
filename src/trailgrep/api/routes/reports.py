@@ -23,7 +23,10 @@ report; anyone else with `dashboards:write` takes ownership first.
 
 The output of a kept run holds what one account's data scope let through. A caller whose
 own data scope is limited may download it only when their scope is the same one; every
-run says so in `readable`. Running a report also needs `query:run`.
+run says so in `readable`. A caller who may not read the output is told that the run
+exists, when it ran and how it ended, and nothing that was made from its data: no count,
+no title of a section or a panel, no reason of a failure, no file name (`withheld` lists
+the fields left out). Running a report also needs `query:run`.
 
 A report holds a dashboard only when its owner may see that dashboard: saving one that
 names a dashboard the caller may not see is a 400, a run leaves out a dashboard that the
@@ -33,6 +36,14 @@ and a run that holds a dashboard is `readable` only for callers who may see it.
 `run` waits for the report and answers with the finished run. Its `status` is
 `succeeded` (kept for download), `delivered` (also sent) or `failed`, with `error`
 saying why.
+
+A status is not the whole answer. A run that is `succeeded` or `delivered` can hold
+less than its report asks for: parts that kept their limit of rows (`cut`) and parts
+that were left out (`skipped`). Every answer that carries a status carries `complete`
+beside it: a run, the list of runs, and a report (`last_complete`, with `last_cut`,
+`last_incomplete` and `last_skipped`). A download says it in its headers, because the
+file may be all a caller keeps. A caller who may not read the output of a report's last
+run gets a report without these four: they are made from that run's data.
 
 Nothing a caller sends is dropped without a word: a query parameter or a body field a
 route does not read is a 400 that names it and lists what the route accepts.
@@ -111,20 +122,20 @@ def list_reports(app: Any, request: Any) -> Any:
     service = app.service("reports")
     records, total = service.list(q=request.str_query("q", ""), enabled=enabled,
                                   limit=limit, offset=offset)
-    return _listing([service.brief(record) for record in records], total, offset)
+    return _listing([service.brief(record, request) for record in records], total, offset)
 
 
 def create_report(app: Any, request: Any) -> Any:
     _only_query(request)
     service = app.service("reports")
     record = service.create(request.json_object(), actor=request.principal)
-    return Response.created(service.view(record), "/v1/reports/%s" % record.id)
+    return Response.created(service.view(record, request), "/v1/reports/%s" % record.id)
 
 
 def get_report(app: Any, request: Any) -> Any:
     _only_query(request)
     service = app.service("reports")
-    return service.view(service.get(request.params["id"]))
+    return service.view(service.get(request.params["id"]), request)
 
 
 def _update(app: Any, request: Any, partial: bool) -> Any:
@@ -133,7 +144,7 @@ def _update(app: Any, request: Any, partial: bool) -> Any:
     service = app.service("reports")
     record = service.update(request.params["id"], body, actor=request.principal,
                             version=_version(body), partial=partial)
-    return service.view(record)
+    return service.view(record, request)
 
 
 def replace_report(app: Any, request: Any) -> Any:
@@ -156,8 +167,15 @@ def take_ownership(app: Any, request: Any) -> Any:
     _only_query(request)
     _only_body(request)
     service = app.service("reports")
-    return service.view(service.take_ownership(request.params["id"], request.principal))
+    return service.view(service.take_ownership(request.params["id"], request.principal),
+                        request)
 
+
+#: On a download: the status of the run the file is of, whether that run holds all of
+#: what its report asks for (`true`, `false`, or `unknown` for a run recorded before
+#: runs said so), and `true` when a part of it was made from part of the events.
+STATUS_HEADER, COMPLETE_HEADER = "X-Trailgrep-Run-Status", "X-Trailgrep-Complete"
+PARTIAL_HEADER = "X-Trailgrep-Partial"
 
 NOT_READABLE = ("This run was made with %s's access to data, which is not the same as "
                 "yours, so its output is not shown to you. Run the report yourself "
@@ -173,21 +191,51 @@ def _why_not(run: Dict[str, Any], rule: str) -> str:
     return NOT_READABLE % (run.get("ran_as") or "another account", run["report_id"])
 
 
+#: What every caller with `dashboards:read` is told of a run: that it exists, what started
+#: it, when, as which account and how it ended. None of it is made from the data the run
+#: read. Everything else on a run record is: counts of rows and events, the titles of
+#: sections and panels, the notes of queries, the names and sizes of files.
+_WITHOUT_OUTPUT = ("id", "report_id", "report_name", "trigger", "scheduled_for",
+                   "started_at", "finished_at", "status", "ran_as", "format", "period",
+                   "range")
+#: Kept for the server's own decisions and sent to nobody.
+_NEVER_SENT = ("scope", "dashboards", "slot")
+
+
 def _run_view(app: Any, request: Any, run: Dict[str, Any]) -> Dict[str, Any]:
-    """A run as the caller sees it. `readable` says whether they may download its output:
-    see `ReportService.not_readable`. The name of the scope it was made with and how its
-    dashboards were shared are not sent."""
-    out = dict(run)
-    out.pop("scope", None)
-    out.pop("dashboards", None)
-    out["skipped"] = list(run.get("skipped") or [])
-    out["run_id"] = run["id"]
+    """A run as the caller sees it. This is the one place a run record is made ready to
+    be sent, and `ReportService.not_readable` is the one place that decides whether the
+    caller may read the run's output.
+
+    A caller who may gets the record and `download`. A caller who may not gets what
+    `_WITHOUT_OUTPUT` lists, `readable: false`, the reason, and under `withheld` the
+    names of the fields that were left out: how many rows a part kept of how many, which
+    part failed and why, what was skipped and the files are all made from data that was
+    read with another account's access, or from a dashboard that is not shared with
+    them. The name of the scope a run was made with and how its dashboards were shared
+    are sent to nobody."""
     rule = app.service("reports").not_readable(request, run)
-    out["readable"] = rule is None
-    out["download"] = "/v1/reports/%s/runs/%s/download" % (run["report_id"], run["id"]) \
-        if run.get("files") and rule is None else None
     if rule is not None:
-        out["not_readable_reason"] = _why_not(run, rule)
+        out = {key: run.get(key) for key in _WITHOUT_OUTPUT}
+        out.update({"run_id": run["id"], "readable": False, "download": None,
+                    "not_readable_reason": _why_not(run, rule),
+                    "withheld": sorted(key for key in run if key not in _WITHOUT_OUTPUT
+                                       and key not in _NEVER_SENT)})
+        return out
+    out = {key: value for key, value in run.items() if key not in _NEVER_SENT}
+    out["skipped"] = list(run.get("skipped") or [])
+    # A run recorded before runs said this has none of the three: whether it is
+    # complete is then not known, which is not the same as true.
+    out["complete"] = run["complete"] if isinstance(run.get("complete"), bool) else None
+    out["cut"] = list(run.get("cut") or [])
+    out["incomplete"] = list(run.get("incomplete") or [])
+    # When a scheduled run that failed is made again; a run recorded before runs said
+    # this has no such time.
+    out.setdefault("next_try", None)
+    out["run_id"] = run["id"]
+    out["readable"] = True
+    out["download"] = "/v1/reports/%s/runs/%s/download" % (run["report_id"], run["id"]) \
+        if run.get("files") else None
     return out
 
 
@@ -261,8 +309,16 @@ def download_run(app: Any, request: Any) -> Any:
         request.params["id"], request.params["run_id"], request.str_query("file"))
     safe = "".join(ch for ch in name if ch.isalnum() or ch in "._-") or "report"
     # Sent as a file, never as a page of this site: a report holds text from logs.
-    return Response(200, data, content_type, [
+    headers = [
         ("Content-Disposition", 'attachment; filename="%s"' % safe),
         ("X-Content-Type-Options", "nosniff"),
         ("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'"),
-        ("Cache-Control", "private, no-store")])
+        ("Cache-Control", "private, no-store"),
+        # The file may be all that a caller keeps of the run, so what the run says of
+        # itself travels with it.
+        (STATUS_HEADER, str(run.get("status") or "unknown")),
+        (COMPLETE_HEADER, {True: "true", False: "false"}.get(run.get("complete"), "unknown"))]
+    if run.get("incomplete"):
+        # Made from part of the events that match, as on an export of a search.
+        headers.append((PARTIAL_HEADER, "true"))
+    return Response(200, data, content_type, headers)

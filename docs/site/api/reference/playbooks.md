@@ -20,7 +20,7 @@ What these endpoints are for is explained in [Response playbooks](../../respond/
 | `POST` | `/v1/playbooks` | `settings:write` | Create a playbook. |
 | `GET` | `/v1/playbooks/actions` | `settings:read` or `alerts:write` | The actions a step can name, with their risk,. |
 | `GET` | `/v1/playbooks/templates` | `settings:read` or `alerts:write` | The playbooks that ship as starting points, such as "Contain a compromised host". |
-| `GET` | `/v1/playbooks/settings` | `settings:read` or `alerts:write` | The off switch and the approval expiry. |
+| `GET` | `/v1/playbooks/settings` | `settings:read` or `alerts:write` | The off switch and the approval expiry, with the `version` of these settings to send back with a change: 0 while nothing was ever changed. |
 | `PUT` | `/v1/playbooks/settings` | `settings:write` | Switch all response actions off or on (`enabled`, with an optional `reason`), or change how long a run may wait for approval (`approval_expiry_hours`, 1 to 720). |
 | `GET` | `/v1/playbooks/{id}` | `settings:read` or `alerts:write` | One playbook; secrets are shown as markers. |
 | `PUT` | `/v1/playbooks/{id}` | `settings:write` | Replace a playbook. |
@@ -100,7 +100,7 @@ curl \
 
 ## GET /v1/playbooks/settings
 
-The off switch and the approval expiry.
+The off switch and the approval expiry, with the `version` of these settings to send back with a change: 0 while nothing was ever changed.
 
 - Permission: `settings:read` or `alerts:write`.
 
@@ -112,7 +112,7 @@ curl \
 
 ## PUT /v1/playbooks/settings
 
-Switch all response actions off or on (`enabled`, with an optional `reason`), or change how long a run may wait for approval (`approval_expiry_hours`, 1 to 720).
+Switch all response actions off or on (`enabled`, with an optional `reason`), or change how long a run may wait for approval (`approval_expiry_hours`, 1 to 720). A key that is not sent keeps the value that is stored when the change is written, so two changes of different keys at the same moment both hold. With `version` (the one `GET` gave, 0 while nothing was ever changed) the change is made only while the settings are still at that version; otherwise the answer is 409 `version_conflict` and nothing is stored.
 
 - Permission: `settings:write`.
 - Audit action: `PUT /v1/playbooks/settings` (the default for a write).

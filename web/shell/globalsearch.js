@@ -23,7 +23,29 @@ export function globalSearch(opts) {
     spellcheck: "false",
   });
   const list = h("ul", { class: "suggest-list", id: listId, role: "listbox", "aria-label": "Search options", hidden: true });
-  const el = h("div", { class: "topbar-search", role: "search" }, icon("search"), input, h("kbd", { "aria-hidden": "true" }, "/"), list);
+  const run = h("button", {
+    type: "button", class: "composer-go", "aria-label": "Run event search", title: "Run event search",
+    onClick: () => {
+      const first = quickTargets(input.value, [], store.get("timeRange"), { search: can("query:run"), entity: false })[0];
+      if (first) go(first);
+      else input.focus();
+    },
+  }, icon("arrow-up"));
+  // Examples fill the input. A broad scan always requires an explicit submit.
+  const examples = h("div", { class: "composer-examples", hidden: true },
+    [["Events by source", "* | stats count() as events by _type", "chart"],
+      ["Errors", "error", "warning"],
+      ["Recent events", "* | head 20", "clock"]].map(([label, value, name]) =>
+      h("button", { type: "button", class: "composer-example", title: value, onClick: () => {
+        input.value = value;
+        active = 0;
+        input.focus();
+        render();
+      } }, icon(name), label)),
+  );
+  const tools = h("div", { class: "composer-tools", hidden: true }, run);
+  const bar = h("div", { class: "search-entry" }, icon("search"), input, h("kbd", { "aria-hidden": "true" }, "/"), tools, list);
+  const el = h("div", { class: "topbar-search", role: "search" }, bar, examples);
 
   let targets = [];
   let active = 0;
@@ -107,6 +129,15 @@ export function globalSearch(opts) {
   return {
     el,
     input,
+    setHome(home, picker) {
+      tools.hidden = !home;
+      if (home) tools.insertBefore(picker, run);
+      run.hidden = !home;
+      examples.hidden = !home;
+      active = 0;
+      targets = [];
+      close();
+    },
     focus() {
       input.focus();
       input.select();

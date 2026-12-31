@@ -356,11 +356,11 @@ count
 | An event time, such as `2026-12-20` | `_time`, `_ingest_time`, `_id` and `_file` are left out of `_all` | Use the time range, or a filter on the field: `_id=...`, `_file=...` |
 | Words from two different fields as one phrase | A phrase must be inside one value | Write two terms: `bob 203.0.113.50` |
 | Text that is only punctuation, such as `"*"` or `--` | It has no token. The query is refused | Use `=` on a field: `requestParameters.bucketPolicy.Statement.Principal="*"` |
-| A token longer than 255 bytes with `field:` | The engine does not index it | Search for its start without a field name, or use `field=`. See the note below |
+| A token of 255 bytes or more with `field:` | The engine does not index it | Search for its start without a field name, or use `field=`. See the note below |
 | A letter without its accent, such as `cafe` for `café` | Text is lowercased, also outside ASCII, and nothing else is changed. Accents are kept | Search for the exact letters |
 
 > **Note** Very long tokens, such as a base64 blob with no punctuation, are a special
-> case. A token over 255 bytes is not indexed, and a search term that long is refused.
+> case. A token of 255 bytes or more is not indexed, and a search term that long is refused.
 > For search without a field name, Trailgrep also stores every token over 200 bytes as
 > consecutive 200-byte pieces, so searching for the first 200 characters of the token, or
 > for a shorter start followed by `*`, finds the event. `field:` cannot find such a token,

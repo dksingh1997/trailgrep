@@ -32,7 +32,7 @@ An optional `minio` profile adds S3-compatible storage for a laptop.
 |---|---|
 | `Dockerfile` | Trailgrep image: `python:3.12-slim-bookworm`, non-root user `10001`, health check on `/healthz` |
 | `Dockerfile.dockerignore` | Keeps the build context to `pyproject.toml`, `README.md`, `src/` and the health check |
-| `healthcheck.py` | The health check: `GET /healthz` on the address in `TRAILGREP_LISTEN`, no curl needed |
+| `healthcheck.py` | The health check: `GET /healthz` on the node's own address, no curl needed. It reads the role and the `--listen` address from the container's command, or takes `planner`, `reader` or `writer` as its argument |
 | `docker-compose.yml` | Services `quickwit` and `trailgrep`, optional `minio` |
 | `docker-compose.tls.yml` | Optional override: the Trailgrep server speaks HTTPS itself |
 | `quickwit.yaml` | Quickwit node config, mounted read-only |
@@ -334,3 +334,102 @@ on the next service discovery refresh. Scaling uses a fixed host capacity.
   `/opt/trailgrep/app/web/index.html` exists in the container.
 - The project's tests ran on Python 3.9.6 only. The image uses Python 3.12; change it with
   `--build-arg PYTHON_VERSION=3.9` if you hit a difference.
+
+## Cluster HTTPS, limits and probes
+
+Keep the reader port (8291) private. Allow only the planner and trusted probes
+and scrapers to connect. TLS and request authentication complement this network
+restriction. For the signed body digest, upgrade the planner first and the readers
+after it. To go back, take the readers back first.
+
+The following override was checked locally on 29 December 2026. It has not been
+deployed to a cloud. Keep the files outside the checkout and set `CLUSTER_TLS_DIR`
+to an absolute directory. Install the CA chain and public roots in `ca-bundle.pem`,
+and the two service chains and keys as `reader.crt`, `reader.key`, `writer.crt` and
+`writer.key`. The reader certificate must cover the DNS name `search`. Include the
+private DNS names used by your scraper on the respective certificates. Grant UID
+10001 read access to its mounted files. Keep each key private. Use separate keys
+and certificates per machine for a multi-host installation.
+
+```sh
+export CLUSTER_TLS_DIR=/etc/trailgrep/node-tls
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml --profile ingest config --quiet
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml --profile ingest up -d --build
+```
+
+HTTPS discovery treats each certificate name as one reader. The default
+`https://search:8291` reaches the service as a single target. For several
+independently monitored readers, give each replica a stable private DNS name
+covered by its certificate. Set `TLS_READERS` to a comma-separated list of those
+HTTPS URLs. `cluster.env.example` offers both `CLUSTER_TLS_DIR` and `TLS_READERS`.
+
+Check that the planner discovers every expected reader. This command asks every
+named address now and prints one line for each reader among its other lines:
+
+```sh
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml exec trailgrep trailgrep engine show
+```
+
+```text
+search nodes  2 of 2 answer
+search node   https://search-1.internal.example.com:8291 (search-1.internal.example.com:8291): 4 workers
+search node   https://search-2.internal.example.com:8291 (search-2.internal.example.com:8291): 4 workers
+```
+
+A reader that `does not answer` is down, unreachable or shows a certificate the
+planner does not trust. The planner's metrics page holds the same count for a
+monitor. `trailgrep_search_reader_addresses` is the number of named addresses.
+`trailgrep_search_readers_known{state="ready"}` is the number of readers that took
+work at the planner's last look, and `state="busy"` the number that answered at
+capacity. A search makes the looks, so run one query before reading the gauge.
+`trailgrep_search_readers_look_age_seconds` is the age of that look. Without the
+TLS file the same command prints one line for each address behind `search`.
+
+Use these same two files on every subsequent Compose invocation. Upgrade the
+planner before the readers so their signed request headers agree, and take the
+readers back first when you go back. A reader of this release refuses a planner
+of an earlier one. That planner reads every chunk itself: answers stay complete,
+searches are slower and `TrailgrepPlannerReadsChunks` warns. This protects
+private node traffic. Protect the public API separately with a TLS proxy.
+Each container starts with a 4 GiB memory limit. Adjust `SERVER_MEMORY`,
+`SEARCH_MEMORY` and `INGEST_MEMORY` for the actual worker counts and available RAM.
+
+All three health checks use `/healthz` for liveness. For HTTPS the local check
+uses loopback without a hostname check and sends no credentials. External
+scrapers must verify the CA and hostname. Check `/readyz` for worker readiness.
+
+The image's own health check passes no role. It reads the role from the command
+the container runs: `trailgrep node search` is a reader and `trailgrep node ingest`
+is a writer. Any other command is the planner, or a writer when
+`TRAILGREP_NODE_METRICS_LISTEN` is set. A reader started from the image
+with the node certificate and key is therefore probed over HTTPS.
+`docker-compose.cluster.yml` names the role itself. Do the same when a wrapper
+script hides that command:
+
+```yaml
+healthcheck:
+  test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "reader"]
+```
+
+The roles are `planner`, `reader` and `writer`. A writer is probed on
+`TRAILGREP_NODE_METRICS_LISTEN` and is unhealthy without it.
+
+The check asks the address the process took. For a reader that is `--listen` of
+its command, and `127.0.0.1:8291` without one: a search node does not read
+`TRAILGREP_LISTEN`, which the image sets to the planner's `0.0.0.0:8280`. So a
+reader started from the image alone is probed on its own port:
+
+```bash
+docker run -d -p 8291:8291 -e TRAILGREP_ENGINE=chunk -e TRAILGREP_ENGINE_URL -e TRAILGREP_CLUSTER_KEY trailgrep:local node search --listen 0.0.0.0:8291
+```
+
+A planner is probed on `--listen` of `trailgrep serve` when it has one, else on
+`TRAILGREP_LISTEN`. When the command does not show the address of a reader (a
+wrapper script starts it, or a shell fills the address in), the check asks
+`TRAILGREP_LISTEN`: set it to the reader's address, as `docker-compose.cluster.yml`
+does.
+
+Docker restarts an exited process with `unless-stopped`. A failing health check
+alone only marks it unhealthy. Alert on a sustained failure and use an orchestrator
+with a liveness restart policy or inspect logs before restarting the affected
+container. Never restart a writer solely because it is applying backpressure.

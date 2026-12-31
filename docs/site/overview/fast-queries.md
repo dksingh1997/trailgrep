@@ -399,7 +399,7 @@ _type=aws:cloudtrail eventSource=s3.amazonaws.com
   query over last month's data.
 - **Deep paging.** Event queries return the newest events first and page with a cursor.
   The engine returns at most 10,000 hits per page.
-- **Long values.** The engine drops a token longer than 255 bytes. Trailgrep also writes
+- **Long values.** The engine drops a token of 255 bytes or more. Trailgrep also writes
   such tokens into `_all` in 200-byte pieces, so a bare-term search for the start of the
   value finds the event. A search inside a named field does not. A whole value of 255
   bytes or more is in no value column either. Trailgrep records which fields of an event

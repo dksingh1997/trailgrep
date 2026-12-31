@@ -42,7 +42,7 @@ is a write with no capture recipe; treat those as a sketch, not as the contract.
 | File | Purpose |
 |---|---|
 | `_events.json` | 435 events (CloudTrail, Okta, GitHub) from the generator in `web/mockgen/events.py`, newest first. The mock's query endpoints search these. They are not the demo data the captured fixtures describe: the mock is a sketch, the demo server is the real thing |
-| `_details.json` | Path template -> id -> object, so each row of a written list opens to its own detail in the mock |
+| `_details.json` | Details by route and ID for mock list entries and captured compliance packs |
 | `_first_run.json` | A server with no administrator yet, in its three states (`local`, `key`, `remote`): `GET /v1/auth/status` and the refusals of `POST /v1/auth/setup` by error code, as the server answers them |
 | `_second_step.json` | What the server answers when signing in takes a second step: the 403 of `POST /v1/auth/login` that asks for a code (`verify`) or for the set-up (`enroll`), and the 401 of `POST /v1/auth/mfa/verify` for a wrong code and for a step that is over |
 | `_entity_risk.json` | Entities by risk, from the server: `list` (`GET /v1/entities?sort=risk`), `at_least` (the same with `min_risk`), `page` (the page of the first of them, with the reasons of its score), `watched_page` and `watchlist` (after it was put on the watchlist, which adds a line to the score) |
@@ -115,7 +115,7 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `POST /v1/query/export` | `POST_v1_query_export.json` | server | Object: content_type, filename, body |
 | `POST /v1/query/translate` | `POST_v1_query_translate.json` | server | Object: source, detected, query, rule, notes, warnings, unsupported, complete |
 | `GET /v1/query/context` | `GET_v1_query_context.json` | server | Object: anchor_id, index, fields, before, after, events, event, values, position, ... |
-| `GET /v1/query/history` | `GET_v1_query_history.json` | server | List of 3. Item: id, query, start, end, ran_at, runs, matched, total_ms, ... |
+| `GET /v1/query/history` | `GET_v1_query_history.json` | server | List of 3. Item: id, query, start, end, ran_at, runs, matched, more, ... |
 | `POST /v1/query/tail` | `POST_v1_query_tail.json` | server | List of 5. Item: eventVersion, userIdentity, eventTime, eventSource, eventName, awsRegion, sourceIPAddress, userAgent, ... |
 | `GET /v1/query/jobs` | `GET_v1_query_jobs.json` | server | List of 2. Item: job_id, status, progress, query, start, end, max_rows, total_rows, ... |
 | `POST /v1/query/jobs` | `POST_v1_query_jobs.json` | server | Object: job_id, status, progress, query, start, end, max_rows, total_rows, more, ... |
@@ -203,7 +203,7 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `POST /v1/rule-packs/{id}/install` | `POST_v1_rule-packs_ID_install.json` | server | Object: id, name, version, previous_version, forced, created, updated, unchanged, changed, ... |
 | `GET /v1/alerts` | `GET_v1_alerts.json` | server | List of 25. Item: id, detection_id, rule_id, rule_name, severity, status, resolution, verdict, ... |
 | `GET /v1/alerts/metrics` | `GET_v1_alerts_metrics.json` | server | Object: start, end, now, group_by, totals, groups, age_buckets, sla_targets, problems |
-| `GET /v1/alerts/sla` | `GET_v1_alerts_sla.json` | server | Object: targets, defaults, at_risk_share, problems |
+| `GET /v1/alerts/sla` | `GET_v1_alerts_sla.json` | server | Object: targets, defaults, at_risk_share, problems, version |
 | `GET /v1/alerts/{id}` | `GET_v1_alerts_ID.json` | server | Object: id, detection_id, rule_id, rule_name, severity, status, resolution, verdict, title, ... |
 | `PATCH /v1/alerts/{id}` | `PATCH_v1_alerts_ID.json` | written | Object: id, rule_id, rule_name, severity, status, resolution, title, group_field, group_value, ... |
 | `GET /v1/sinks` | `GET_v1_sinks.json` | server | List of 1. Item: name, type, enabled, min_severity, description, config, id, kind, ... |
@@ -245,15 +245,15 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `DELETE /v1/dashboards/{id}` | `DELETE_v1_dashboards_ID.json` | written | Object: deleted, id |
 | `GET /v1/reports` | `GET_v1_reports.json` | server | List of 2. Item: id, name, description, schedule, timezone, schedule_text, format, delivery, ... |
 | `POST /v1/reports` | `POST_v1_reports.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
-| `POST /v1/reports/preview` | `POST_v1_reports_preview.json` | server | Object: format, period, ran_as, errors, error, files |
+| `POST /v1/reports/preview` | `POST_v1_reports_preview.json` | server | Object: format, period, ran_as, errors, incomplete, cut, skipped, complete, error, ... |
 | `GET /v1/reports/{id}` | `GET_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `PUT /v1/reports/{id}` | `PUT_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `PATCH /v1/reports/{id}` | `PATCH_v1_reports_ID.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
 | `DELETE /v1/reports/{id}` | `DELETE_v1_reports_ID.json` | server | Object: deleted, id |
 | `POST /v1/reports/{id}/run` | `POST_v1_reports_ID_run.json` | server | Object: id, report_id, report_name, trigger, scheduled_for, started_at, finished_at, status, error, ... |
 | `POST /v1/reports/{id}/take-ownership` | `POST_v1_reports_ID_take-ownership.json` | server | Object: id, name, description, schedule, timezone, schedule_text, format, delivery, section_count, ... |
-| `GET /v1/reports/{id}/runs` | `GET_v1_reports_ID_runs.json` | server | List of 1. Item: bytes, delivery, error, errors, files, finished_at, format, id, ... |
-| `GET /v1/reports/{id}/runs/{run_id}` | `GET_v1_reports_ID_runs_RUN_ID.json` | server | Object: bytes, delivery, error, errors, files, finished_at, format, id, period, ... |
+| `GET /v1/reports/{id}/runs` | `GET_v1_reports_ID_runs.json` | server | List of 1. Item: bytes, complete, cut, delivery, error, errors, files, finished_at, ... |
+| `GET /v1/reports/{id}/runs/{run_id}` | `GET_v1_reports_ID_runs_RUN_ID.json` | server | Object: bytes, complete, cut, delivery, error, errors, files, finished_at, format, ... |
 | `GET /v1/reports/{id}/runs/{run_id}/download` | `GET_v1_reports_ID_runs_RUN_ID_download.json` | server | Object: content_type, filename, body |
 | `GET /v1/compliance/packs` | `GET_v1_compliance_packs.json` | server | List of 8. Item: id, status, reason, file, title, framework, version, summary, ... |
 | `GET /v1/compliance/packs/{id}` | `GET_v1_compliance_packs_ID.json` | server | Object: id, status, reason, file, title, framework, version, summary, evidence_items, ... |
@@ -264,8 +264,8 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `POST /v1/playbooks` | `POST_v1_playbooks.json` | server | Object: name, description, trigger, steps, enabled, max_runs_per_hour, approvals_required, requires_approval, updated_by, ... |
 | `GET /v1/playbooks/actions` | `GET_v1_playbooks_actions.json` | server | List of 28. Item: name, label, risk, requires_approval, idempotent, about, needs_alert, undo, ... |
 | `GET /v1/playbooks/templates` | `GET_v1_playbooks_templates.json` | server | List of 2. Item: id, name, description, for_alerts, fill_in, undo, playbook, requires_approval |
-| `GET /v1/playbooks/settings` | `GET_v1_playbooks_settings.json` | server | Object: enabled, reason, changed_by, changed_at, approval_expiry_hours, waiting_for_approval |
-| `PUT /v1/playbooks/settings` | `PUT_v1_playbooks_settings.json` | server | Object: enabled, reason, changed_by, changed_at, approval_expiry_hours, waiting_for_approval |
+| `GET /v1/playbooks/settings` | `GET_v1_playbooks_settings.json` | server | Object: enabled, reason, changed_by, changed_at, version, approval_expiry_hours, waiting_for_approval |
+| `PUT /v1/playbooks/settings` | `PUT_v1_playbooks_settings.json` | server | Object: enabled, reason, changed_by, changed_at, version, approval_expiry_hours, waiting_for_approval |
 | `GET /v1/playbooks/{id}` | `GET_v1_playbooks_ID.json` | server | Object: name, description, trigger, steps, enabled, max_runs_per_hour, approvals_required, requires_approval, updated_by, ... |
 | `PUT /v1/playbooks/{id}` | `PUT_v1_playbooks_ID.json` | server | Object: name, description, trigger, steps, enabled, max_runs_per_hour, approvals_required, requires_approval, updated_by, ... |
 | `PATCH /v1/playbooks/{id}` | `PATCH_v1_playbooks_ID.json` | server | Object: name, description, trigger, steps, enabled, max_runs_per_hour, approvals_required, requires_approval, updated_by, ... |
@@ -303,7 +303,7 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `GET /v1/rule-packs/{id}/maintenance-windows` | `GET_v1_rule-packs_ID_maintenance-windows.json` | server | List of 0. Item:  |
 | `POST /v1/rules/{id}/revert` | `POST_v1_rules_ID_revert.json` | server | Object: alert, author, baseline, data_sources, dedup, description, every, false_positives, fields, ... |
 | `PUT /v1/rules/{id}/overrides` | `PUT_v1_rules_ID_overrides.json` | server | Object: rule_id, overrides, effective_severity |
-| `POST /v1/rules/{id}/maintenance-windows` | `POST_v1_rules_ID_maintenance-windows.json` | server | Object: id, scope, target, start, end, reason, author, created_at, state |
+| `POST /v1/rules/{id}/maintenance-windows` | `POST_v1_rules_ID_maintenance-windows.json` | server | Object: id, scope, target, start, end, reason, author, created_at, mutes_active, ... |
 | `DELETE /v1/rules/{id}/maintenance-windows/{wid}` | `DELETE_v1_rules_ID_maintenance-windows_WID.json` | server | Object: deleted, ended, id, end |
 | `PATCH /v1/entities/{kind}/{value}` | `PATCH_v1_entities_KIND_VALUE.json` | written | Object: kind, notes, tags, updated_at, value, watched |
 | `POST /v1/entities/{kind}/{value}/notes` | `POST_v1_entities_KIND_VALUE_notes.json` | written | Object: at, author, id, text |
@@ -353,8 +353,8 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `GET /v1/usage/estimate` | `GET_v1_usage_estimate.json` | server | Object: currency, bytes_per_gb, lines, bytes_ingested, gb_ingested, free_bytes, free_bytes_used, base_per_month, base_months, ... |
 | `GET /v1/usage/quote` | `GET_v1_usage_quote.json` | server | Object: gb_per_day, profile, retention_days, retention_tier, hosted_index, currency, basis, priced, rate_per_gb, ... |
 | `GET /v1/usage/summary` | `GET_v1_usage_summary.json` | server | List of 15. Item: day, bytes_collected, events_collected, bytes_ingested, events_ingested, bytes_indexed, queries_run, bytes_scanned, ... |
-| `GET /v1/usage/budget` | `GET_v1_usage_budget.json` | server | Object: budget, month, month_to_date_gb, projected_gb, used_fraction, state, thresholds, paused_connections, pause_unavailable, ... |
-| `PUT /v1/usage/budget` | `PUT_v1_usage_budget.json` | server | Object: budget, month, month_to_date_gb, projected_gb, used_fraction, state, thresholds, paused_connections, pause_unavailable, ... |
+| `GET /v1/usage/budget` | `GET_v1_usage_budget.json` | server | Object: budget, version, month, month_to_date_gb, projected_gb, used_fraction, state, thresholds, paused_connections, ... |
+| `PUT /v1/usage/budget` | `PUT_v1_usage_budget.json` | server | Object: budget, version, month, month_to_date_gb, projected_gb, used_fraction, state, thresholds, paused_connections, ... |
 | `GET /v1/audit` | `GET_v1_audit.json` | server | List of 25. Item: id, at, actor, actor_id, actor_kind, action, target_kind, target, ... |
 | `GET /v1/demo` | `GET_v1_demo.json` | server | Object: present, state, summary, progress, error |
 | `POST /v1/demo/seed` | `POST_v1_demo_seed.json` | server | Object: present, state, summary, progress, error |
@@ -377,7 +377,7 @@ a cookie. `GET /v1/me` answers 401 when signed out, and the app then reads
 | `GET /v1/settings/{name}` | `GET_v1_settings_NAME.json` | server | Object: name, value, version, updated_at |
 | `PUT /v1/settings/{name}` | `PUT_v1_settings_NAME.json` | written | Object: name, updated_at, value, version |
 | `DELETE /v1/settings/{name}` | `DELETE_v1_settings_NAME.json` | server | Object: deleted, id |
-| `PUT /v1/alerts/sla` | `PUT_v1_alerts_sla.json` | server | Object: targets, defaults, at_risk_share, problems |
+| `PUT /v1/alerts/sla` | `PUT_v1_alerts_sla.json` | server | Object: targets, defaults, at_risk_share, problems, version |
 | `GET /v1/admin/secrets` | `GET_v1_admin_secrets.json` | server | List of 0. Item:  |
 | `POST /v1/admin/secrets/rotate` | `POST_v1_admin_secrets_rotate.json` | server | Object: rotated, key_id, old_key_ids, old_keys_still_needed, status |
 | `GET /v1/sso-connections` | `GET_v1_sso-connections.json` | written | List of 1. Item: allowed_domains, client_id, client_secret, created_at, default_roles, enabled, group_role_map, groups_claim, ... |

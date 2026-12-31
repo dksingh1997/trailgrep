@@ -26,7 +26,7 @@ The parts that matter, from a real answer of the server code:
 {
   "status": "ok",
   "version": "0.1.0",
-  "store": {"schema_version": 5, "audit_backlog": 25, "secret_key_set": true},
+  "store": {"schema_version": 7, "audit_backlog": 25, "secret_key_set": true},
   "services": {"running": ["agent", "cases", "connections", "dashboards", "detect", "entities", "health", "lookups", "mcp", "queryapi", "reports", "sysindex"], "missing": ["respond"]},
   "routes": {"skipped": []}
 }
@@ -67,19 +67,47 @@ changes for it. Setting `TRAILGREP_DATA_DIR` to an absolute folder avoids the qu
 see [Server configuration](configuration.md).
 
 **It migrates the database.** `trailgrep.db` records which migrations ran. The server
-applies every newer one, each in its own transaction together with its version row. A
+applies every newer one in one transaction, each together with its version row. A
 migration that fails leaves the database exactly as it was, and the server does not
 start.
+
+A migration takes no time you would notice, with two exceptions. Version 6 builds an
+index over the audit events that still wait to be indexed. With a million of them
+waiting, that start took two seconds longer.
+
+Version 7 gives a `time` to every alert that was stored without one: the `created_at`
+the alert itself says, or else the moment its record was written. A list of alerts for
+a period reads that field, so such an alert was in no period before. Nothing else in
+the alert changes. With 100,000 alerts to repair, that start took two to three seconds
+longer; with none, a tenth of a second.
+
+The server takes the write lock of the database for this step. When another process
+is in the middle of a change at that moment, the server waits for it, for up to 10
+seconds. If that process is still writing then, the server does not start and has
+changed nothing. This is what a server printed when a second process kept the lock:
+
+```text
+Trailgrep cannot start: The metadata database is locked: another process was writing to it for the 10 seconds this one waits (the busy timeout of the store) and was not done. The schema was not checked and nothing was changed. Start again once that process has finished its change.
+```
 
 **It refuses a database from the future.** An older build does not open a database
 that a newer build has migrated. This was tried on a scratch database with a version
 row one higher than the build knows:
 
 ```text
-MigrationError database schema is version 6 but this build of Trailgrep only knows version 5; upgrade Trailgrep instead of opening this database with an older build
+MigrationError database schema is version 8 but this build of Trailgrep only knows version 7; upgrade Trailgrep instead of opening this database with an older build
 ```
 
 That is why going back needs the backup.
+
+The version also stands for what a build keeps in the database without a migration.
+Some tables are made when they are first used: the alerts that wait to be sent, and
+the events for the built-in indexes that a server could not write when it stopped. A
+build that knows nothing of them would open the database and leave them where they
+are. Version 6 came with them, so the code from before it does not open a database
+that the current code has started on. This was tried with that older code on a data
+directory where the current code had kept three usage events at its stop: it ended
+with the message above, naming version 6 and version 5, and wrote nothing.
 
 **It starts the services.** A service that fails to start is listed under
 `services.missing` in `GET /v1/status` and the reason is in the server log. The rest
@@ -98,7 +126,7 @@ Trailgrep is one process, so an upgrade is a short outage. What that means for e
 | Running query jobs | Lost | Listed as lost. Run them again |
 | Stream rules | Not evaluated | Their per-minute buckets are stored in `detect.db` and read back, so a rule goes on from what it counted when the server starts within 30 minutes of the stop. After a longer outage the stored buckets are not used: the rule starts empty, and until its buckets cover its window again it is evaluated by a query against the index. Evaluations that were missed are not run again |
 | Scheduled and correlation rules | Not evaluated | Evaluate the windows they missed, oldest first, as far back as `detect_catch_up_seconds` (one day by default), then go on as usual |
-| Alert deliveries not yet sent | The queue is in memory. A clean stop gives the worker a few seconds to finish | A delivery still queued when the process ends is not sent. The alert itself is stored and visible. See [Alert destinations](../detections/sinks.md) |
+| Alert deliveries not yet sent | Wait in the metadata store, where each alert is written when it is accepted for delivery. A clean stop gives the worker 5 seconds to send what is queued and every open digest | The server that starts next sends what still waited: the queued alerts, the open digests with the window they had, and the summaries of a rate limit. After a kill, a message that a destination had accepted just before can arrive a second time, with the same idempotency key. See "After a restart" in [Alert destinations](../detections/sinks.md) |
 | Health history | Lost | Starts again |
 
 > **Warning** After the restart a stream rule is evaluated for the current time only.
@@ -141,6 +169,15 @@ installed:
 - **Built-in dashboards.** An installed copy stays as it is. Install again with
   `{"replace": true}` to take the shipped version, which overwrites your changes to
   that copy. See [Dashboards](../dashboards/index.md).
+
+- **Threat feeds with a placeholder.** A `${NAME}` in a feed now reads only the
+  variables that a secret reference may read: by default the names that start with
+  `TRAILGREP_SECRET_`. A saved feed that names another variable, such as `${FEED_KEY}`,
+  stops being fetched after the upgrade: its `status` is `failed`, `last_error` names
+  the placeholder, and its lookup table stays as the last fetch left it. Add the name
+  to the allowed names of secret references ([Secrets](../admin/secrets.md)) and
+  restart, or rename the variable and change the feed. See
+  [Threat feeds](../ingestion/threat-feeds.md).
 
 ## Go back
 

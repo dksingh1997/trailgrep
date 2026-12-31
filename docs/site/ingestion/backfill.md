@@ -271,8 +271,12 @@ or the number of CPUs when that is smaller.
 | `inline` | One worker, in the server process | `backfill_workers` is 1, or there is one piece of work |
 
 Only the server process writes the record of finished files, as each worker reports
-back, so exactly-once per file holds for any number of workers. Skipped records are
-counted across all of them.
+back, so exactly-once per file holds for any number of workers. With the built-in
+engine a worker also hands the server, just before the engine makes a request part of
+the index, the position each file goes on from, and the engine publishes only when
+the server has written that down. This is so for worker processes, for threads, for
+one worker, and for every byte range of a large file; "A server that stops" below
+says what it buys. Skipped records are counted across all of them.
 
 One large file is shared between workers too, when its lines stand on their own: a
 plain (not compressed) file in the `jsonl` format, or in `text` for a source without a
@@ -322,7 +326,7 @@ one file per day.
 |---|---|
 | `pending` | Saved. The server starts it within one scheduler tick |
 | `scanning` | Listing the prefix to count the work |
-| `running` | Reading objects. `progress` updates as each group of objects reports back |
+| `running` | Reading objects. `progress` updates as each group of objects reports back, and with the built-in engine after each request of a group that is still being read |
 | `done` | Every object that matched was read or had been read before, and the engine has committed |
 | `cancelled` | Stopped on request. Objects already read stay indexed |
 | `failed` | Stopped by an error. `progress.error` says what happened and `progress.fix` what to do |
@@ -339,6 +343,10 @@ and the id of the active one.
 `DELETE /v1/backfills/{id}` cancels. A backfill that has not started is cancelled at
 once. A running one stops after the objects its workers are reading.
 
+Deleting a connection or an index rule deletes its backfills with it. One that is
+running then stops in the same way, and nothing of its progress is kept. The server log
+has one line for it: `the backfill bf_... was deleted while it ran`.
+
 A backfill fails as a whole when the search engine refuses events or the bucket cannot be
 listed. Fix the cause, then start a new backfill of the same rule. Files that are done
 are skipped, and a file that was partly indexed resumes after the last event the engine
@@ -346,7 +354,72 @@ accepted. See [Replay and exactly-once](replay.md).
 
 A single object that cannot be read does not fail the backfill. It is counted in
 `progress.objects_failed` and tried again by the next backfill, up to three attempts in
-total.
+total. A read that failed because the store did not hand the object out (an I/O error,
+a 5xx answer, access denied, bytes that stop coming) is none of the three: the object
+is tried again by every backfill until the store answers.
+
+### A server that stops
+
+A server that stops while a backfill runs (a restart, a crash, a container that is
+killed) picks the backfill up when it starts again. Files that are done are skipped.
+
+With the built-in engine the record of finished files holds more than the files that
+are done. For every request that was on its way it holds the receipt of the segment
+the engine stored, and where each file goes on when that segment is part of the
+index and when it is not. The backfill asks the engine about the receipt before it
+reads the file, so events that are in the index are not sent a second time and
+events that are not are sent once. Where the server stopped makes no difference:
+
+| The server, or a worker process, stopped | What the next backfill does |
+|---|---|
+| Before the engine wrote the request | Sends the request. Nothing of it was stored |
+| After the engine stored the segment, before the position was written down | Sends the request. The segment was never made part of the index |
+| After the position was written down, before the segment was part of the index | Asks about the receipt, which cancels it, and sends the request |
+| After the segment was part of the index, before the engine answered | Asks about the receipt and goes on behind those events |
+| After the engine answered, before the file was recorded as done | The same |
+
+A file that is read in byte ranges is continued range by range, behind the last
+request of each range that is stored. A range that was half read is not sent again
+from its first line. A worker process whose server is gone publishes nothing that
+the server did not write down and takes no further files: it ends after the ones it
+is reading.
+
+When the engine cannot say what became of a request, because its store did not
+answer, the backfill fails and sends nothing again. So does the next one, for as
+long as the engine cannot tell. Start a backfill when the store answers again: it
+asks once more and ends as `done` only when every request is accounted for.
+
+What is counted follows the same record. A worker does not wait until its group of
+objects is read to say what it stored: each time the position of a request is
+written down, the requests before it are counted, and `progress.events` and
+`progress.bytes` move. The request that was on its way when the server stopped was
+counted by nobody. Its receipt says what it holds, and the next backfill counts it
+when the engine says that the segment is part of the index, and not when it says
+that it is not. So the ingest volume of the connection ends as what the index
+holds, each event once. `progress` starts at zero when a backfill is picked up: it
+then counts what that process counted, which is the events the stopped server had
+stored and not counted and the events that were still to send. What the stopped
+server had counted is in the ingest volume of the connection and in its usage, not
+in that `progress`.
+
+This was tried against the server code with the built-in engine and a local folder
+as the bucket. The server process, a worker process, or both were ended at each of
+these steps, for small files and for a file read in ranges, with one worker, with
+threads and with worker processes. Every following backfill ended with each event
+of the source in the index once, under the `_id` an uninterrupted backfill gives it.
+It was not tried with the index in a bucket.
+
+The counts were tried the same way: with one worker at each of these steps, for
+small files and for one large file, and with threads and worker processes when the
+segment was part of the index and when the engine had answered. Each time the
+ingest volume of the connection ended as the number and the bytes of the events in
+the index.
+
+An engine that gives no receipt cannot be asked. Quickwit is one, and so is an index
+of the built-in engine that was created before segments had receipts. There a
+request that the engine had accepted when the server stopped, and that was not yet
+recorded, is sent again by the next backfill, as [Replay and
+exactly-once](replay.md) describes for a killed server process.
 
 ## Skipped records
 
@@ -391,9 +464,19 @@ backfill belongs to.
 - With worker processes, the detection hook sees only the events of the last hour, after
   they are indexed; with threads or one worker it sees every event before it is indexed.
   Older events are not matched by the rules either way.
-- A group of objects a worker process was reading when it died is read again by the
-  next backfill, so the events of the files it had finished in that group can be indexed
-  twice.
+- With an engine that gives no receipt, a group of objects a worker process was reading
+  when it died is read again by the next backfill, so the events of the files it had
+  finished in that group can be indexed twice. With the built-in engine they are not;
+  see "A server that stops".
+- A server that is killed in the moment between writing down that it counts a
+  request and counting it leaves those events out of `progress.events`,
+  `progress.bytes` and the ingest volume of the connection: the requests one worker
+  finished since it last wrote a position down, which is one request of 2,000 events
+  as a rule. They are in the index, and in the `events` of the file's row in the
+  record of finished files.
+- With an engine that gives no receipt, a worker says what it stored only when its
+  group of objects is read, and what a group stored before the server stopped is
+  counted when the next backfill sends it again.
 - A file that is replaced while a backfill reads it in ranges is not finished. The
   ranges that were read before it was replaced stay ingested, and the new file is read
   in full under its own ETag. Lines that the new file repeats, as in a file that was

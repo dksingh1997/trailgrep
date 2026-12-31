@@ -1,4 +1,4 @@
-"""Content rules for the marketing pages: sourced comparisons, targets labelled as
+"""Content rules for the marketing pages: benchmarks, targets labelled as
 targets, measurements labelled as measured, use-case cards from docs front matter, and
 real queries. The price has its own file, test_site_pricing.py."""
 
@@ -32,61 +32,63 @@ def data(name):
 
 # -- comparison --------------------------------------------------------------------------
 
-ALLOWED_SOURCES = ("https://scanner.dev/pricing", "https://docs.scanner.dev/")
-
-
-def test_every_comparison_row_is_sourced_to_public_docs_or_the_pricing_page():
-    compare = data("compare")
-    sources = compare["sources"]
-    for key, source in sources.items():
-        assert source["url"].startswith(ALLOWED_SOURCES), key
-    used = set()
-    rows = 0
-    for group in compare["groups"]:
-        for row in group["rows"]:
-            rows += 1
-            assert row["area"] and row["theirs"].strip() and row["ours"].strip()
-            assert row.get("sources"), "%s has no source" % row["area"]
-            for key in row["sources"]:
-                assert key in sources, key
-                used.add(key)
-            assert row.get("status", "Target") in ("Target", "Planned", "Later", "Measured"), row["area"]
-            if row.get("status") == "Measured":
-                assert "{{ measured " in row["ours"] and "one laptop" in row["ours"], row["area"]
-    assert rows >= 12
-    assert used == set(sources), "every listed source is cited"
-
-
-def test_comparison_page_shows_sources_date_and_neutral_wording(result):
+def test_comparison_runs_one_case_across_three_approaches(result):
     main = main_of(result, "compare/")
-    assert brand.COMPARISON_DATE == "24 December 2026"
-    assert main.text.count("24 December 2026") >= 2
-    tables = main.find_all("table", class_="compare-table")
-    assert len(tables) == len(data("compare")["groups"])
-    for table in tables:
-        heads = [th.text for th in table.find("thead").find_all("th")]
-        assert heads == ["Area", "What Scanner documents", "What Trailgrep does"]
-        for row in table.find("tbody").find_all("tr"):
-            theirs = row.find_all("td")[0]
-            links = [a.attrs["href"] for a in theirs.find_all("a")]
-            assert links and all(link.startswith(ALLOWED_SOURCES) for link in links), row.text[:60]
-            assert theirs.attrs["data-label"] == "What Scanner documents"
-    loaded = re.compile(r"\b(best|worst|slow|expensive|cheap|inferior|superior|outdated|legacy|"
-                        r"lacks|fails|unlike|only we|leader|leading|revolutionary|blazing)\b", re.IGNORECASE)
-    assert not loaded.search(main.text), loaded.search(main.text)
-    assert "no access to Scanner" in main.text, "the page says there is no head-to-head test"
+    table = main.find("table", class_="compare-table")
+    rows = table.find("tbody").find_all("tr")
+    assert [row.find("th").text for row in rows] == [
+        "An existing SIEM", "SQL on a data lake", "Self-hosted Trailgrep"]
+    labels = [th.text for th in table.find("thead").find_all("th")][1:]
+    for row in rows:
+        # On a phone the column headings become labels on the cells.
+        assert [cell.attrs["data-label"] for cell in row.find_all("td")] == labels
+    assert "duplicates" in main.text and "partial answers" in main.text
+    assert "/benchmarks/" in [a.attrs["href"] for a in main.find_all("a")]
+    assert "/compare/" in [a.attrs["href"] for a in main_of(result, "").find_all("a")]
 
 
-def test_competitor_is_only_named_on_pages_that_cite_sources(result):
-    for path in MARKETING:
-        main = main_of(result, path)
-        if "Scanner" not in main.text:
+def test_vendor_comparison_is_confined_to_benchmarks(real_site):
+    built, trees = real_site
+    for path, tree in trees.items():
+        markup = built.pages[path]
+        if path != "benchmarks/":
+            # Include metadata, navigation and the shared footer in this check.
+            assert "Scanner" not in markup and "scanner.dev" not in markup, path
             continue
+        main = tree.root.find("main")
+        assert brand.COMPARISON_DATE in main.text and "no head-to-head test" in main.text
         links = [a.attrs["href"] for a in main.find_all("a")]
-        assert any(link.startswith(ALLOWED_SOURCES) for link in links) or path == "", path
-        assert "24 December 2026" in main.text or path == "", path
-    home_links = [a.attrs["href"] for a in main_of(result, "").find_all("a")]
-    assert "/compare/" in home_links
+        assert any(link.startswith("https://docs.scanner.dev/") for link in links)
+        assert "Scanner" not in tree.root.find("footer").text
+
+
+def test_guides_use_plain_punctuation(real_site):
+    _built, trees = real_site
+    for path, tree in trees.items():
+        if path.startswith("docs/"):
+            assert not set(map(chr, (0x2013, 0x2014))).intersection(tree.root.find("main").text), path
+
+
+def test_guide_metadata_describes_the_article_and_uses_the_deployed_path(tmp_path):
+    docs = tmp_path / "docs"
+    lib.write(docs / "siem" / "index.md", "# SIEM guides\n")
+    lib.write(docs / "siem" / "recover.md",
+              "---\ntitle: Recover a SIEM\ndescription: Restore the logs and check the last alert.\n"
+              "---\n# Recover a SIEM\n\nStart with a copy of the files.\n")
+    result = lib.build(tmp_path / "out", docs, write=False, base_url="/preview/",
+                       site_url="https://example.org")
+    markup = result.pages["docs/siem/recover/"]
+    head = lib.parse(markup).root.find("head")
+    assert head.find("meta", property="og:type").attrs["content"] == "article"
+    article = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', markup)[1])
+    assert article["@type"] == "Article"
+    assert article["headline"] == "Recover a SIEM"
+    assert article["description"] == head.find("meta", name="description").attrs["content"]
+    assert article["mainEntityOfPage"] == "https://example.org/preview/docs/siem/recover/"
+    assert "application/ld+json" not in result.pages["docs/siem/"]
+    assert "Edit this page" not in markup
+    offline = lib.build(tmp_path / "offline", docs, write=False, relative=True)
+    assert "application/ld+json" not in offline.pages["docs/siem/recover/"]
 
 
 # -- no invented proof -------------------------------------------------------------------
@@ -98,8 +100,32 @@ def test_no_logos_testimonials_awards_or_invented_statistics(result):
     for path in MARKETING + ["404.html"]:
         main = main_of(result, path)
         assert not banned.search(main.text), "%s: %s" % (path, banned.search(main.text))
-        assert main.find("img") is None, "%s has an image" % path
+        # Only the decorative, bundled covers are allowed. No customer logos, tracking
+        # pixels, remote assets or promotional text in alternative labels. The use-case
+        # page draws its figure in the page (an inline SVG), so it has no image.
+        covers = {"": "lake.jpg", "product/": "ice.jpg"}
+        images = main.find_all("img")
+        assert len(images) == int(path in covers), path
+        for image in images:
+            asset = "assets/" + covers[path]
+            assert image.attrs.get("src") == "/" + asset
+            assert image.attrs.get("alt") == "" and "srcset" not in image.attrs
+            assert result.files[asset].startswith(b"\xff\xd8")
+            assert len(result.files[asset]) < 240000
         assert main.find("blockquote") is None, "%s has a quotation" % path
+
+
+def test_homepage_index_bars_are_as_wide_as_the_measured_sizes(result):
+    values = data("benchmarks")["measured"]["values"]
+    rows = main_of(result, "").find("dl", class_="ratio").find_all("div", class_="ratio-row")
+    assert [row.find("dt").text for row in rows] == [
+        "Raw logs in your bucket", "Index, full profile", "Index, lean profile",
+        "Index, compact profile"]
+    sizes = ["100%", values["index_full"], values["index_lean"], values["index_compact"]]
+    for row, size in zip(rows, sizes):
+        assert row.find("span", class_="num").text == size
+        assert row.find("rect").attrs["width"] == size.rstrip("%")
+    assert main_of(result, "").find("span", class_="tag-measured") is None
 
 
 def test_performance_figures_are_labelled_as_targets(result):
@@ -111,18 +137,8 @@ def test_performance_figures_are_labelled_as_targets(result):
         assert card.find("span", class_="tag-target") is not None, card.text
     for path in MARKETING:
         main = main_of(result, path)
-        if path not in ("benchmarks/", "compare/"):
-            assert main.find("span", class_="tag-measured") is None, "%s shows a measured tag" % path
-    compare = main_of(result, "compare/")
-    measured = 0
-    for row in compare.find_all("tr"):
-        cells = row.find_all("td")
-        if len(cells) == 2 and re.search(r"\b\d+ seconds\b", cells[1].text):
-            assert cells[1].find("span", class_="tag-target") is not None, cells[1].text
-        if len(cells) == 2 and cells[1].find("span", class_="tag-measured") is not None:
-            measured += 1
-            assert "Measured on one laptop" in cells[1].text, cells[1].text
-    assert measured == 1, "only the index size is a measured row"
+        if path != "benchmarks/":
+            assert main.find("span", class_="tag-measured") is None, path
 
 
 # -- benchmarks --------------------------------------------------------------------------
@@ -170,7 +186,7 @@ def test_first_measurements_are_the_given_figures_with_the_caveat(result):
     assert "the public flaws.cloud CloudTrail dataset, 1,939,207 events, 2.39 GB of raw JSON" in text
     assert "Measured on a laptop, not a head-to-head" in text
     assert "not measured on cloud hardware" in text and "no other product was run" in text
-    assert "there is no head-to-head run" in text
+    assert "no head-to-head test" in text
     figures = set()
     for cells in rows.values():
         figures |= set(re.findall(r"\d[\d.,]*\s?(?:%|MB/s|ms\b)", cells[0].text))
@@ -319,6 +335,43 @@ def test_every_query_shown_on_the_site_parses():
     assert rule["id"] and rule["severity"] in ("info", "low", "medium", "high", "critical")
 
 
+def test_homepage_invites_the_reader_to_a_reproducible_investigation(result):
+    query = pytest.importorskip("trailgrep.query")
+    from trailgrep.engine.fake import FakeEngine
+
+    home = main_of(result, "")
+    assert home.find("h1").text.strip() == "A data lake for security events."
+    assert home.find("p", class_="intro-summary").text == (
+        "Trace API calls and flag suspicious access in the audit logs you already store.")
+    assert "#investigate" in [a.attrs["href"] for a in home.find_all("a")]
+    assert home.find("section", class_="case-study").attrs["id"] == "investigate"
+    rows = home.find("div", class_="case-panel").find_all("details")
+    assert [row.attrs["id"] for row in rows] == ["identity", "list-secrets", "secret-read"]
+    calls = ("GetCallerIdentity", "ListSecrets", "GetSecretValue", "GetSecretValue")
+    events = []
+    for i, call in enumerate(calls):
+        suffix = "other" if i == 3 else "build-agent"
+        event = {
+            "_id": str(i), "_type": "aws:cloudtrail",
+            "_time": "2026-01-01T09:41:%02dZ" % (2, 4, 5, 6)[i],
+            "userIdentity.arn": "arn:aws:sts::111122223333:assumed-role/ci/" + suffix,
+            "eventName": call,
+        }
+        if i == 2:
+            event["errorCode"] = "AccessDenied"
+        events.append(event)
+    engine = FakeEngine()
+    engine.create_index("sample")
+    engine.ingest("sample", list(reversed(events)))
+    text, = (text for name, text in page_code_blocks("query") if name == "index.html")
+    found = query.execute(query.parse(text), engine, None, None)
+    assert len(found.rows) == len(rows)
+    for (when, call, error), row in zip(found.rows, rows):
+        summary = row.find("summary")
+        assert summary.find("time").text == when[11:19]
+        assert [item.text for item in summary.find_all("span")] == [call, error or "Success"]
+
+
 def test_commands_shown_on_the_site_are_in_the_cli_spec():
     with open(os.path.join(lib.REPO, "docs", "spec", "cli.md"), encoding="utf-8") as handle:
         spec = handle.read()
@@ -368,17 +421,57 @@ def test_unknown_component_and_escaped_code_directive(tmp_path):
 
 # -- the real docs tree ------------------------------------------------------------------
 
-def test_real_docs_tree_builds_into_valid_pages(tmp_path):
+@pytest.fixture(scope="module")
+def real_site(tmp_path_factory):
+    """The site built from the real `docs/site`, with each page parsed once."""
     real = os.path.join(lib.REPO, "docs", "site")
     if not os.path.isdir(real):
         pytest.skip("docs/site has not been written yet")
-    built = lib.build(tmp_path, real, write=False, allow_broken_links=True)
+    built = lib.build(tmp_path_factory.mktemp("real"), real, write=False,
+                      allow_broken_links=True)
+    return built, {path: lib.parse(markup) for path, markup in built.pages.items()}
+
+
+def test_real_docs_tree_builds_into_valid_pages(real_site):
+    built, trees = real_site
     assert built.docs_pages >= 1
-    for path, markup in built.pages.items():
-        tree = lib.parse(markup)
+    for path, tree in trees.items():
         assert tree.problems == [], "%s: %s" % (path, tree.problems[:3])
         assert len(tree.root.find_all("h1")) == 1, path
         assert tree.root.find("title").text.strip(), path
         article = tree.root.find("article")
         if article is not None:
             assert article.find("script") is None and article.find("iframe") is None, path
+
+
+def test_the_real_site_links_to_its_guide_collection_from_the_header_of_every_page(real_site):
+    """The collection of SIEM guides was two clicks from the home page, through the docs:
+    the header of every page now names it."""
+    _built, trees = real_site
+    assert "docs/siem/" in trees
+    for path, tree in trees.items():
+        nav = tree.root.find("nav", id="site-nav")
+        guides = [link for link in nav.find_all("a") if link.text == "Guides"]
+        assert len(guides) == 1, path
+    home = trees[""].root.find("nav", id="site-nav")
+    (link,) = [link for link in home.find_all("a") if link.text == "Guides"]
+    assert link.attrs["href"] in ("docs/siem/", "/docs/siem/")
+
+
+def test_no_two_indexed_pages_share_a_title_or_a_description(real_site):
+    """A search result shows a page's title and description. Two pages with the same one
+    compete for one result, and the reader cannot tell which of them is which."""
+    _built, trees = real_site
+    titles, descriptions = {}, {}
+    for path, tree in trees.items():
+        head = tree.root.find("head")
+        robots = head.find("meta", name="robots")
+        if robots is not None and "noindex" in robots.attrs.get("content", ""):
+            continue
+        titles.setdefault(head.find("title").text.strip(), []).append(path)
+        description = head.find("meta", name="description")
+        assert description is not None and description.attrs["content"].strip(), path
+        descriptions.setdefault(description.attrs["content"].strip(), []).append(path)
+    assert len(titles) > 100
+    assert {title: paths for title, paths in titles.items() if len(paths) > 1} == {}
+    assert {text: paths for text, paths in descriptions.items() if len(paths) > 1} == {}

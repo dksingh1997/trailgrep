@@ -37,7 +37,10 @@ ALLOWED: Dict[str, Set[str]] = {
     # Alert destinations.
     "sinks": set(),
     # Kafka and Kinesis readers, and the request signing they share with object storage.
-    "streams": set(),
+    # From `core` they take one shared rule, how deep the JSON of a record may nest
+    # (`core.jsondepth`): a record is JSON from outside and is decoded here. `core`
+    # imports nothing, so the readers still know nothing of what is built on them.
+    "streams": {"core"},
     "aws": {"streams"},
     "objstore": {"aws"},
     # The client library must work on a machine that has nothing but itself.
@@ -47,7 +50,11 @@ ALLOWED: Dict[str, Set[str]] = {
     "enrich": {"collect", "core"},
     # Decode, parse, normalise, enrich. It is handed an engine; it does not import one.
     "ingest": {"core", "enrich", "objstore", "sources"},
-    "rulepacks": {"core", "query"},
+    # A pack is installed through a rule book that is handed in. When a rule was changed
+    # or removed while the pack was being installed, the book raises the store's errors
+    # (`store.errors`), and the installer has to tell them apart to report the rule as
+    # kept and not as failed. It takes the error classes and nothing else.
+    "rulepacks": {"core", "query", "store"},
     "translate": {"core", "query"},
     "health": {"core", "store"},
 }
@@ -58,12 +65,24 @@ ALLOWED_LAZY: Dict[str, Set[str]] = {
     "store": {"auth", "sinks"},
     "sources": {"core", "query"},
     "sinks": {"objstore", "query"},
-    "streams": {"aws"},
+    # `streams.connection` is the run of a connection that reads a stream. The
+    # connections worker calls it, and it takes the worker's buffer and the ids of the
+    # events already in files from there, at the moment of the run.
+    # A stream writes a line of a buffer object the way the buffer does
+    # (`ingest.push.encode_event`) and reads the state names of a file from
+    # `ingest.state`, so that there is one form of a line and one set of names.
+    "streams": {"aws", "connections", "ingest"},
     "sdk": {"api", "auth"},
-    "enrich": {"query"},
+    # A threat feed reads the variable a `${NAME}` names the way a secret reference
+    # `env:NAME` is read, by the store's own rule (`store.secrets.SecretPolicy`), so
+    # that there is one rule and not a second one in the feed code.
+    "enrich": {"query", "store"},
     "translate": {"detect", "sources"},
     # The health page says the engine's name as people write it (`provider_title`).
-    "health": {"engine"},
+    # It also asks the caller's data scope (`server.visibility.Visibility`) before it
+    # shows a figure counted from alerts or names an index: one rule for what a caller
+    # sees, kept where the other routes ask it.
+    "health": {"engine", "server"},
     # The chunk engine keeps its indexes in a folder or in a bucket; it opens the object
     # store when its address names a bucket, and not before. And it hands the chunks of a
     # search to the search nodes of `cluster` when it is given their addresses.

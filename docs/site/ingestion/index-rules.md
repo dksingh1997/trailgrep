@@ -144,6 +144,12 @@ summary and the warning for the file above:
 Each event in `events` carries the raw record, the parsed fields, the normalized fields
 and how its time was chosen, as shown in [Connections](connections.md).
 
+The answer also has `scanned`, with `list_calls` and `truncated`. `truncated` is `true`
+when Trailgrep did not see everything under the prefix while it looked for the newest
+objects. A warning then says that newer objects than the ones shown may exist, or, when
+none is shown, that objects that match may exist where it did not look.
+[Connections](connections.md) says when that happens.
+
 To test steps without a bucket, send `samples`: a list of JSON objects, or of text lines
 as strings. The preview then ignores the prefix, the key pattern and the compression.
 

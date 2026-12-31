@@ -37,7 +37,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from trailgrep.core import UTC, TimeError, all_values, parse_time, to_rfc3339
 from trailgrep.store.audit import scrub
@@ -61,6 +61,7 @@ _QUERY_FACTS = (
     ("indexes", ("indexes",)), ("rows", ("rows", "rows_returned", "row_count")),
     ("bytes_scanned", ("bytes_scanned",)), ("duration_ms", ("duration_ms", "total_ms")),
 )
+_EPOCH = datetime.fromtimestamp(0, UTC)
 _USAGE_KEYS = ("metric", "amount", "index", "source_type", "connection_id", "connection",
                "actor", "source", "_time", "time", "when", "event_id", "_type", "_id",
                "_all", "_ingest_time", "detail")
@@ -68,7 +69,9 @@ _USAGE_KEYS = ("metric", "amount", "index", "source_type", "connection_id", "con
 
 def stable_id(kind: str, key: str) -> str:
     """16 hex characters that are the same every time for the same kind and key."""
-    return hashlib.sha1(("%s#%s" % (kind, key)).encode("utf-8")).hexdigest()[:16]
+    # surrogatepass: a key that holds half of a surrogate pair still gets its id.
+    return hashlib.sha1(("%s#%s" % (kind, key)).encode("utf-8", "surrogatepass")
+                        ).hexdigest()[:16]
 
 
 def event_time(value: Any, now: float) -> str:
@@ -82,6 +85,33 @@ def event_time(value: Any, now: float) -> str:
     if moment is None:
         moment = datetime.fromtimestamp(now, UTC)
     return to_rfc3339(moment)
+
+
+def own_time(raw: Mapping, now: float) -> bool:
+    """Whether an event carries a time of its own, so that its `_time` is the same
+    whenever it is put into shape and by whichever server. An event without one (no
+    time, a time that cannot be read, or one that is told from now, such as `-5m`)
+    gets the moment at which it is shaped."""
+    value = raw.get("_time") or raw.get("time")
+    return value is not None and event_time(value, now) == event_time(value, now - 86400.0)
+
+
+def time_span(times: Iterable[Any]) -> Optional[Tuple[int, int]]:
+    """Whole seconds `(start, end)` since 1970 such that every one of these `_time`
+    texts is in `[start, end)`, with a second to spare before and after: the time
+    range of a search that looks for the events again. None when there is no time,
+    or one that cannot be read or is before 1970: such a search takes no range."""
+    low = high = None   # type: Optional[float]
+    for value in times:
+        try:
+            moment = parse_time(value, _EPOCH).timestamp()
+        except (TimeError, ValueError, TypeError, OverflowError):
+            return None
+        low = moment if low is None else min(low, moment)
+        high = moment if high is None else max(high, moment)
+    if low is None or high is None or low < 1:
+        return None
+    return int(low) - 1, int(high) + 2
 
 
 def _text(value: Any, limit: int = 2000) -> Optional[str]:
@@ -364,10 +394,32 @@ def fit(event: Dict[str, Any], max_bytes: int = MAX_EVENT_BYTES) -> Dict[str, An
     return event
 
 
+def encodable(value: Any) -> Any:
+    """`value` with every text of it in a form that can be encoded as UTF-8. A JSON
+    string may carry half of a surrogate pair (`"\\ud83d"`: a text cut in the middle
+    of an emoji); no index can take it. Such a half becomes U+FFFD, and two halves
+    that belong together become their character. Names of fields are treated alike."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:
+            return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, Mapping):
+        return {encodable(key): encodable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [encodable(item) for item in value]
+    return value
+
+
 def finish(event: Dict[str, Any], now: float) -> Dict[str, Any]:
     """Add `_ingest_time` and the `_all` search field. Call once, when the event is
-    accepted; the result is what every retry sends."""
-    event = fit(event)
+    accepted; the result is what every retry sends. A text that cannot be encoded is
+    made encodable (`encodable`), so that the event is written and not refused."""
+    try:
+        event = fit(event)
+    except UnicodeEncodeError:
+        event = fit(encodable(event))
     event["_ingest_time"] = to_rfc3339(datetime.fromtimestamp(now, UTC))
     event.pop("_all", None)
     event["_all"] = all_values(event)

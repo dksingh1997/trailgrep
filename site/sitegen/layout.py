@@ -1,7 +1,7 @@
 """HTML shell shared by every page: head, header, footer and the search dialog."""
 
 import html
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from . import brand
 from .docs import DOCS_PREFIX, DocsTree
@@ -21,10 +21,11 @@ def esc(text: object) -> str:
 class Context(object):
     """What templates need: URL rules, the docs tree and build options."""
 
-    def __init__(self, urls: Urls, docs: DocsTree, repo_url: str = "") -> None:
+    def __init__(self, urls: Urls, docs: DocsTree, repo_url: str = "", app_url: str = "") -> None:
         self.urls = urls
         self.docs = docs
         self.repo_url = repo_url.rstrip("/")
+        self.app_url = app_url
 
     def target(self, target: str) -> str:
         """Turn a navigation target into a site path. `doc:<file.md>` names a docs page
@@ -50,12 +51,29 @@ def _is_current(target: str, current: str) -> bool:
     return current == target or (target.endswith("/") and current.startswith(target))
 
 
+def main_links(ctx: Context) -> List[Tuple[str, str]]:
+    """The entries of the header as (label, site path). An entry that names a docs page
+    which has not been written is left out: in the header it would be a second link to
+    the docs home."""
+    links = []  # type: List[Tuple[str, str]]
+    for label, target in brand.MAIN_NAV:
+        if target.startswith("doc:") and not ctx.has_doc(target[4:].partition("#")[0]):
+            continue
+        links.append((label, ctx.target(target)))
+    return links
+
+
 def header(ctx: Context, current: str) -> str:
     items = []  # type: List[str]
-    for label, target in brand.MAIN_NAV:
-        mark = ' aria-current="page"' if _is_current(target, current) else ""
+    links = main_links(ctx)
+    # One entry is the current one, the most specific: a guide is under Guides and not
+    # under Docs as well.
+    under = [path for _label, path in links if _is_current(path, current)]
+    here = max(under, key=len) if under else None
+    for label, path in links:
+        mark = ' aria-current="page"' if path == here else ""
         items.append('<li><a href="%s"%s>%s</a></li>' % (
-            esc(ctx.href(target, current)), mark, esc(label)))
+            esc(ctx.urls.href(path, current)), mark, esc(label)))
     return (
         '<a class="skip-link" href="#main">Skip to content</a>\n'
         '<header class="site-header">\n<div class="wrap header-row">\n'
@@ -67,18 +85,20 @@ def header(ctx: Context, current: str) -> str:
         '<nav id="site-nav" class="site-nav" aria-label="Main">\n<ul>%(items)s</ul>\n</nav>\n'
         '<div class="header-tools">\n'
         '<button class="search-open" type="button" aria-haspopup="dialog" '
-        'aria-keyshortcuts="/"><span class="search-open-label">Search</span>'
+        'aria-label="Search documentation" aria-keyshortcuts="/"><span class="search-open-label">Search</span>'
         '<kbd aria-hidden="true">/</kbd></button>\n'
         '<button class="theme-toggle" type="button" aria-label="Switch between light and '
         'dark theme"><span class="theme-icon" aria-hidden="true"></span></button>\n'
-        '<a class="btn btn-primary btn-small header-cta" href="%(start)s">Get started</a>\n'
+        '<a class="btn btn-primary btn-small %(cta_class)s" href="%(start)s">%(cta_label)s</a>\n'
         '</div>\n</div>\n</header>\n'
     ) % {
         "home": esc(ctx.href("", current)),
         "name": esc(brand.PRODUCT),
         "logo": brand.LOGO_MARK,
         "items": "".join(items),
-        "start": esc(ctx.href("doc:getting-started/index.md", current)),
+        "start": esc(ctx.app_url or ctx.href("doc:getting-started/index.md", current)),
+        "cta_class": "header-login" if ctx.app_url else "header-cta",
+        "cta_label": "Sign in" if ctx.app_url else "Get started",
     }
 
 
@@ -97,9 +117,6 @@ def footer(ctx: Context, current: str) -> str:
         '<div class="footer-legal">\n'
         '<p>%(name)s is open source under the Apache-2.0 license. It is a pre-release build '
         'and is not yet production-hardened.</p>\n'
-        '<p>Scanner is the name of another company\'s product. Statements about it on this '
-        'site come from its public documentation and pricing page, checked on %(date)s, and '
-        'link to their source.</p>\n'
         '</div>\n</div>\n</footer>\n'
     ) % {
         "home": esc(ctx.href("", current)),
@@ -107,7 +124,6 @@ def footer(ctx: Context, current: str) -> str:
         "logo": brand.LOGO_MARK,
         "tagline": esc(brand.TAGLINE),
         "columns": "\n".join(columns),
-        "date": esc(brand.COMPARISON_DATE),
     }
 
 
@@ -129,7 +145,7 @@ SEARCH_DIALOG = (
 
 def page(ctx: Context, current: str, title: str, description: str, main: str,
          body_class: str = "", scripts: Optional[List[str]] = None, full_title: bool = False,
-         main_class: str = "", noindex: bool = False) -> str:
+         main_class: str = "", noindex: bool = False, article_title: str = "") -> str:
     """A complete HTML document. `main` is the markup inside `<main>`."""
     urls = ctx.urls
     head_title = title if full_title else "%s · %s" % (title, brand.PRODUCT)
@@ -146,9 +162,21 @@ def page(ctx: Context, current: str, title: str, description: str, main: str,
     head.append('<meta property="og:title" content="%s">' % esc(head_title))
     if description:
         head.append('<meta property="og:description" content="%s">' % esc(description))
-    head.append('<meta property="og:type" content="website">')
+    head.append('<meta property="og:type" content="%s">' % ("article" if article_title else "website"))
+    head.append('<meta name="twitter:card" content="summary">')
     if urls.origin and not urls.relative:
+        # A link preview wants the page's full address, which only a known host gives.
         head.append('<link rel="canonical" href="%s">' % esc(urls.absolute(current)))
+        head.append('<meta property="og:url" content="%s">' % esc(urls.absolute(current)))
+        if article_title and not noindex:
+            import json
+            # Use the visible headline, without the section or site suffix. A literal
+            # '<' could end the script element even when it is inside a JSON string.
+            article = {"@context": "https://schema.org", "@type": "Article",
+                       "headline": article_title, "description": description,
+                       "mainEntityOfPage": urls.absolute(current), "inLanguage": "en"}
+            encoded = json.dumps(article, ensure_ascii=False).replace("<", r"\u003c")
+            head.append('<script type="application/ld+json">%s</script>' % encoded)
     head.append('<link rel="icon" href="%s" type="image/svg+xml">'
                 % esc(urls.href("assets/favicon.svg", current)))
     head.append('<link rel="stylesheet" href="%s">' % esc(urls.href("assets/site.css", current)))

@@ -283,6 +283,9 @@ def test_search_includes_stored_entities_and_marks_watched():
     assert "mallory" not in {item["value"] for item in
                              service.search(run_for(app), kind="user", q="", with_stored=False)["items"]}
     assert [item["value"] for item in service.watchlist()] == ["mallory"]
+    # The watchlist reads no event: it does not know how many there are, and says so.
+    # It gave 0, and the list showed "0 events" for an entity that has a hundred.
+    assert [(item["events"], item["events_7d"]) for item in service.watchlist()] == [(None, None)]
 
 
 def test_search_counts_the_alerts_of_the_week_per_entity():

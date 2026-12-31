@@ -119,6 +119,24 @@ class EngineError(RuntimeError):
         self.pending = None
 
 
+def exact_total(found: Any) -> int:
+    """Reject missing or incomplete counts before making a data or detection decision."""
+    hits = found.get("hits") if isinstance(found, dict) else None
+    total = hits.get("total") if isinstance(hits, dict) else None
+    relation = "eq"
+    if isinstance(total, dict):
+        total, relation = total.get("value"), total.get("relation", "eq")
+    if (isinstance(total, bool) or not isinstance(total, int) or total < 0
+            or relation != "eq"):
+        raise EngineError("the engine did not say exactly how many events match", status=503)
+    shards = found.get("_shards")
+    if (found.get("timed_out") or found.get("partial") or found.get("unacknowledged")
+            or found.get("approximate") or (isinstance(shards, dict) and shards.get("failed"))):
+        raise EngineError("the engine counted the matching events in a part of the index only",
+                          status=503)
+    return total
+
+
 def engine_index_id(name: str) -> str:
     """The id the index `name` has in the engine: the deployment's prefix, then the name.
     Raises EngineError for a name that is not lowercase letters, digits and hyphens."""
@@ -325,6 +343,42 @@ class Engine(Protocol):
         what was written down about the events of an index (how far an ingest job
         has got) is only true of the index with the text it was written down with."""
 
+    def index_origins(self, name: str) -> List[Dict[str, Any]]:
+        """The indexes this one is a copy of, nearest first:
+        `[{"uid": text, "at": epoch seconds}]`; empty for an index that was not
+        copied. `uid` is what `index_uid` answered for the index the events were
+        copied from, in its own engine, and `at` says how much of that index is
+        here: every event it held at that moment. The second entry is what the
+        first one was copied from, and so on. Raises EngineError with status 404
+        when the index does not exist. An index that was copied has another
+        `index_uid` than the one it was copied from; this is how an ingest job
+        knows that what it wrote down for that one, up to `at`, is true of the
+        copy as well, and does not send it the same objects again."""
+
+    def set_index_origins(self, name: str, origins: List[Dict[str, Any]]) -> None:
+        """Keep `origins` (see `checked_origins`) as what `index_origins` answers
+        from now on, in place of what it answered before. `engine.move` calls it
+        once it has compared the copy with the index the events came from, and
+        nothing else does: a copy that was not compared is not said to be one. The
+        events and the other settings of the index are left as they are. Raises
+        EngineError with status 404 when the index does not exist."""
+
+    def legal_hold(self, name: str) -> Optional[Dict[str, Any]]:
+        """The mark of a legal hold that is kept with the index itself, or None when
+        it carries none: `reason`, `reference`, `by`, `at`, `until` and
+        `retention_days`, as `set_legal_hold` was given them. The server keeps a hold
+        in its store; the mark is how a hold outlives that store, which can be
+        restored from a backup written before the hold. Raises EngineError with
+        status 404 when the index does not exist."""
+
+    def set_legal_hold(self, name: str, mark: Optional[Dict[str, Any]]
+                       ) -> Optional[Dict[str, Any]]:
+        """Keep `mark` with the index, where its events are, or remove the mark with
+        None; return what the index carries afterwards. While an index carries a
+        mark the provider removes nothing from it, for whoever asks: no event that
+        is older than the retention period, no matching event, and not the index.
+        The mark stays through every other change of the index's settings."""
+
     def create_index(self, name: str, commit_timeout_secs: int = 10,
                      retention_days: Optional[int] = None, exist_ok: bool = True,
                      profile: Optional[str] = None) -> None:
@@ -452,11 +506,45 @@ OPTIONAL_METHODS = {
     "apply_retention": "an engine that removes old events by itself, as Quickwit does, "
                        "has none; without it the lifecycle service leaves the removal to "
                        "the engine",
+    "legal_hold": "an engine that keeps no mark of a legal hold with the index has none; "
+                  "without it a hold is known to the server's store alone, and one that "
+                  "was placed after a backup is not known after a restore of that backup",
+    "set_legal_hold": "as for `legal_hold`: without it a hold is written to the store "
+                      "of the server only",
     "index_uid": "an engine that cannot tell an index from one that was created again "
                  "under its name has none, or answers None; without it an ingest job "
                  "trusts what it wrote down about an index for as long as an index of "
                  "that name exists",
+    "index_origins": "an engine with no place to keep where an index was copied from has "
+                     "none; without it `trailgrep engine move` keeps that in the data "
+                     "directory, and an ingest job that works with another data directory "
+                     "sends the copy every object again",
+    "set_index_origins": "the other half of `index_origins`: an engine has both or "
+                         "neither, and without it a move says in its report that the "
+                         "engine could not be told where the index came from",
 }  # type: Dict[str, str]
+
+#: The most indexes `index_origins` names: the nearest ones. An index that went back
+#: and forth between two engines more often than this forgets where it first was.
+MAX_ORIGINS = 16
+
+
+def checked_origins(origins: Any) -> List[Dict[str, Any]]:
+    """What `set_index_origins` keeps for `origins`: the first `MAX_ORIGINS` entries,
+    each as `{"uid": text, "at": epoch seconds}`. Raises EngineError when it is not a
+    list of such entries: a `uid` that is no text or empty, an `at` that is no number."""
+    if not isinstance(origins, (list, tuple)):
+        raise EngineError("the origins of an index are a list, not %r" % (origins,), status=400)
+    kept = []  # type: List[Dict[str, Any]]
+    for entry in origins:
+        uid = entry.get("uid") if isinstance(entry, dict) else None
+        at = entry.get("at") if isinstance(entry, dict) else None
+        if not isinstance(uid, str) or not uid or isinstance(at, bool) \
+                or not isinstance(at, (int, float)) or at != at:
+            raise EngineError("an origin of an index is {\"uid\": text, \"at\": epoch "
+                              "seconds}, not %r" % (entry,), status=400)
+        kept.append({"uid": uid, "at": float(at)})
+    return kept[:MAX_ORIGINS]
 
 
 # ------------------------------------------------------------------ helpers for providers

@@ -32,6 +32,17 @@ def make_events(count=30, step=60, tag="main", newest=NOW - 1):
     return events
 
 
+def lose_index(engine, name):
+    """The engine loses an index behind the server's back, as a storage does that was
+    emptied or replaced: the index goes with everything that is kept with it, the mark
+    of a legal hold too. (Asked to delete an index that carries that mark, the built-in
+    engine refuses.)"""
+    unmark = getattr(engine, "set_legal_hold", None)
+    if callable(unmark):
+        unmark(name, None)
+    engine.delete_index(name)
+
+
 class Clock(object):
     def __init__(self, now=NOW):
         self.now = float(now)

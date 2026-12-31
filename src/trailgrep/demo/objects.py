@@ -101,34 +101,44 @@ def spread(rng: Any, period: Period, total: int,
     return out
 
 
+def _stamp(moment: float) -> str:
+    # Numeric UTC fields need no locale lookup for each generated event.
+    return "%04d-%02d-%02dT%02d:%02d:%02d" % time.gmtime(moment)[:6]
+
+
 def iso(moment: float) -> str:
     """`2026-12-20T10:02:11Z`."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+    return _stamp(moment) + "Z"
 
 
 def iso_millis(moment: float) -> str:
     """`2026-12-20T10:02:11.314Z`."""
     whole = int(moment)
-    return "%s.%03dZ" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)),
+    return "%s.%03dZ" % (_stamp(whole),
                          int((moment - whole) * 1000))
 
 
 def iso_micros(moment: float) -> str:
     whole = int(moment)
-    return "%s.%06dZ" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)),
+    return "%s.%06dZ" % (_stamp(whole),
                          int((moment - whole) * 1000000))
 
 
 def iso_nanos(moment: float) -> str:
     whole = int(moment)
-    return "%s.%09dZ" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)),
+    return "%s.%09dZ" % (_stamp(whole),
                          int((moment - whole) * 1000000) * 1000)
 
 
 def folders(moment: float, hour: bool = False, minute: bool = False) -> str:
     """`2026/12/20`, with `/10` and `/05` when asked for."""
-    form = "%Y/%m/%d" + ("/%H" if hour or minute else "") + ("/%M" if minute else "")
-    return time.strftime(form, time.gmtime(moment))
+    utc = time.gmtime(moment)
+    path = "%04d/%02d/%02d" % utc[:3]
+    if hour or minute:
+        path += "/%02d" % utc.tm_hour
+    if minute:
+        path += "/%02d" % utc.tm_min
+    return path
 
 
 def gz(data: bytes) -> bytes:

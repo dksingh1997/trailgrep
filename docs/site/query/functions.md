@@ -39,6 +39,20 @@ bob                    svc-backup                  long-term
   column named `us` minus other columns.
 - **Column names with special characters** go in backticks: `` `interface-id` ``.
 - **Truth.** `null`, `false`, `0` and empty text are false. Everything else is true.
+- **The largest number.** A number is at most 1.7976931348623157e308, the largest a
+  decimal number holds, in a query and in an event. Arithmetic and functions give `null`
+  when the result is larger, so `x * x` repeated ends in `null` and not in a longer
+  number. Text of more digits than that, such as a key written with 400 digits, is text
+  and not a number: `tonumber` gives `null` for it, and it is compared and sorted as
+  text.
+- **The longest text.** A function gives `null` and not a text of more than 1,048,576
+  characters, so `concat(a, a)` repeated ends in `null` and not in a text of any size.
+  A text that an event holds may be longer, and a function that does not make it longer
+  gives it back: `lower(message)` answers for a message of two million characters, and
+  `concat(message, "!")` gives `null` for it. The setting `query_max_value_chars` changes
+  the limit. In a search, a text of more than 512 characters that `eval` or `rex` adds
+  to an event counts against the memory of the search, and so does what one event's
+  expression makes on the way to its value.
 
 Operators, from the one that binds first to the one that binds last:
 

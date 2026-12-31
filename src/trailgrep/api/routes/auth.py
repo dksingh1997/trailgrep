@@ -184,7 +184,8 @@ def _caller_place(app: Any, request: Request) -> Dict[str, Any]:
     the address the server binds, and whether addresses are taken from a proxy."""
     config = app.config
     return {"remote_ip": request.remote_ip, "listen": config.get("listen"),
-            "trust_proxy": bool(config.get("trust_proxy"))}
+            "trust_proxy": bool(config.get("trust_proxy")),
+            "host": request.header("host"), "public_url": config.get("public_url")}
 
 
 # --------------------------------------------------------------------------- handlers
@@ -258,11 +259,12 @@ def setup(app: Any, request: Request) -> Any:
             "The name %s belongs to a service account of this install. Choose another "
             "name, for example your email address." % username.strip(),
             "username_taken", field="username")
+    hashed = app.auth.password_hash(password)   # slow: before the write lock is taken
     with app.store.transaction():
         if not app.first_run:      # someone else finished setup in the meantime
             raise ApiError.conflict(_SETUP_DONE, "setup_done")
         user = app.auth.create_user(
-            username.strip(), password, roles=["admin"],
+            username.strip(), password, roles=["admin"], hashed=hashed,
             email=body.get("email") if isinstance(body.get("email"), str) else None,
             display_name=name if isinstance(name, str) and name.strip() else None,
             actor={"id": "setup", "type": "system", "ip": request.remote_ip})
@@ -411,7 +413,11 @@ def scim(app: Any, request: Request) -> Any:
     """SCIM 2.0. `trailgrep.auth.scim` checks the SCIM bearer token and records changes."""
     from trailgrep.auth.scim import Scim
     request.audited = True  # type: ignore[attr-defined]
-    body = request.json(required=False) if request.body.strip() else None
+
+    def body() -> Any:
+        # Read once the token was accepted, and not before: a caller without one gets
+        # 401 whatever the body holds, and nothing of it is decoded for them.
+        return request.json(required=False) if request.body.strip() else None
     status, payload = Scim(app.auth).handle_scim(
         request.method, "/" + request.params.get("rest", ""), request.query, body,
         request.header("authorization"))

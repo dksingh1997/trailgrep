@@ -8,6 +8,7 @@ the socket. The engine is the fake one and the syslog sockets are scripted.
 import gzip
 import io
 import json
+import time
 
 import pytest
 
@@ -397,8 +398,13 @@ def test_the_server_starts_and_stops_the_listeners_with_its_background_work(
     (running,) = server.services["intake"].listeners.running()
     running.datagram(b"<13>from a device\n", "192.0.2.9")
     assert server.services["intake"].tick(server.clock.now) == {"listeners": 1, "stored": 1}
-    # A started connections service works on threads; stopping waits for them.
+    # A started connections service works on threads. A stop ends a run at its next
+    # page and leaves the rest in the buffer for the next start, so the run is given
+    # the time to store the event before the stop.
     server.services["connections"].tick(server.clock.advance(10))
+    until = time.time() + 30
+    while not server.engine.events(index) and time.time() < until:
+        time.sleep(0.02)
 
     server.stop_background()
     assert sock.closed

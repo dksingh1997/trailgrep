@@ -6,6 +6,11 @@
 }
 
 .search-top {
+  background: var(--surface);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
   display: flex;
   align-items: flex-start;
   gap: var(--s-3);
@@ -17,6 +22,8 @@
 }
 
 .search-run {
+  flex-wrap: wrap;
+  max-width: 100%;
   display: flex;
   gap: var(--s-2);
   flex: none;
@@ -226,6 +233,7 @@
 
 .search-results-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
   min-height: var(--control-h);
@@ -350,13 +358,14 @@
 .search-detail-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.55;
   table-layout: fixed;
 }
 
 .search-detail-table th,
 .search-detail-table td {
-  padding: var(--s-1) var(--s-2);
+  padding: var(--s-3);
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
@@ -410,7 +419,16 @@
 
 @media (max-width: 48rem) {
   .search-top {
+  background: var(--surface);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
     flex-direction: column;
+  }
+
+  .search-run {
+    flex: 1 1 auto;
   }
 
   .search-editor {

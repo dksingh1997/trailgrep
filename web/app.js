@@ -10,6 +10,10 @@ import { ROUTES } from "./routes.js";
 import { createShell } from "./shell/shell.js";
 import { notFoundPage, forbiddenPage, crashedPage } from "./shell/syspages.js";
 import { errorPanel } from "./components/states.js";
+import { closeOverlays } from "./components/overlay.js";
+import { toast } from "./components/feedback.js";
+import { forgetHistory } from "./lib/searchhistory.js";
+import { REFRESH_MS } from "./lib/limits.js";
 
 const appRoot = document.getElementById("app");
 let shell = null;
@@ -83,6 +87,9 @@ function show(target, page, title, navId) {
 async function onRoute(match) {
   const route = match.route;
   const paramsKey = JSON.stringify(match.params);
+  // A dialog or a drawer belongs to the page it was opened on. A change of the query
+  // string alone is the same page (a drawer may write its own state there).
+  if (match.previous && match.previous.path !== match.path) closeOverlays();
   // A page may set its own query string while it renders (Search writes its defaults to
   // the URL). That is the page talking, not a navigation: keep the newest match and hand
   // it to the page once it is mounted, instead of rendering the page a second time.
@@ -170,8 +177,28 @@ async function loadMe() {
   return me;
 }
 
+// The health mark of the shell is read again once a minute. The timer belongs to this
+// page and to the session on it: it is started when someone is signed in, and stopped
+// when the session ends (a sign-out here, a request that was told the session is over,
+// whoever else clears `me`) and when the page is put away. A page that is gone, or one
+// that nobody is signed in on, has no timer and asks for nothing.
+let healthTimer = null;
+
+function startHealthTimer() {
+  if (healthTimer === null) healthTimer = setInterval(refreshHealth, REFRESH_MS);
+}
+
+function stopHealthTimer() {
+  if (healthTimer === null) return;
+  clearInterval(healthTimer);
+  healthTimer = null;
+}
+
 async function refreshHealth() {
-  if (!store.get("me")) return;
+  if (!store.get("me")) {
+    stopHealthTimer();
+    return;
+  }
   // GET /v1/health needs health:read; a role without it has no health mark to show.
   if (!can("health:read")) {
     store.set("health", null);
@@ -185,11 +212,25 @@ async function refreshHealth() {
 }
 
 async function signOut() {
+  // Whose queries this browser keeps, read before the server is asked. While its answer
+  // is on the way, another request of the page can be told that the session is over
+  // (onUnauthenticated in boot), and `me` names nobody by the time this goes on.
+  const user = ((store.get("me") || {}).user || {}).id;
   try {
-    await api.logout({});
+    await api.logout({}, { quiet401: true });
   } catch (err) {
-    // Signing out locally is still right when the server cannot be reached.
+    // A session is over when the server says so. After a sign-out that failed it is
+    // still good there, and the sign-in page would only look like signed out: whoever
+    // loads this browser next would be signed in as this user. A session the server no
+    // longer knows (401) is over all the same.
+    if (err.status !== 401) {
+      toast("Could not sign out, so you are still signed in. " + err.message + " Try again before you leave this browser.", { kind: "error" });
+      return;
+    }
   }
+  // The queries they ran are not the next person's. The user is named, so that the list
+  // goes also from a storage that cannot be listed.
+  forgetHistory(globalThis.localStorage || null, user);
   store.set("me", null);
   store.set("health", null);
   router.navigate("/login");
@@ -205,6 +246,7 @@ function switchMockRole(role) {
 async function signedIn(nextHash) {
   await loadMe();
   refreshHealth();
+  startHealthTimer();
   if (nextHash && nextHash.startsWith("#/")) window.location.hash = nextHash;
   else router.navigate("/");
 }
@@ -252,9 +294,21 @@ async function boot() {
       return;
     }
   }
+  // A session ends in several places; the timer goes with it wherever it ends.
+  store.subscribe("me", (me) => {
+    if (!me) stopHealthTimer();
+  });
+  // A page that is put away asks no more. One that the browser brings back from its
+  // back/forward cache reads the health at once and from then on.
+  window.addEventListener("pagehide", stopHealthTimer);
+  window.addEventListener("pageshow", (event) => {
+    if (!event || !event.persisted || !store.get("me")) return;
+    refreshHealth();
+    startHealthTimer();
+  });
   router.start();
   refreshHealth();
-  setInterval(refreshHealth, 60000);
+  if (store.get("me")) startHealthTimer();
 }
 
 boot();

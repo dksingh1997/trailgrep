@@ -26,6 +26,32 @@ One large object that is read line by line and stored plain is cut into byte ran
 (`pieces.py`), and each range is a chunk of its own, so a single 90 MB file is read by
 several workers too.
 
+What is written down before the engine publishes. An engine that goes by receipts
+(the chunk engine) tells the runner when a segment is stored and not yet part of the
+index, and the runner then saves the position each object would go on from, with the
+receipt to ask about (`IngestRunner._checkpoint`). In a chunk those positions go to the
+backfill (`Crew.checkpoint`), which writes them to the record of finished files, and
+the engine publishes only when that returned: in every mode, and for a byte range
+under the range's own row. So whichever process is gone at whichever moment (a worker,
+or the backfill itself), the next backfill finds the receipt, asks the engine what
+became of it and goes on behind the events that are stored. When the engine cannot
+tell, the chunk stops and nothing is sent again. Kept in memory instead, as these
+positions were with threads, with one worker and for every byte range, they were gone
+with the process, and the next backfill stored the same events a second time.
+
+What is counted before a chunk is done. A chunk can be many requests: a large object,
+or a byte range of one, is read as a stream of them. Each time the positions of a
+request are written down, the chunk hands over with them what it has finished since
+the time before (`Crew.so_far`): the outcome of every object that settled and what
+the engine has of every request it answered. The backfill counts that and writes it
+down then, and not when the chunk reports. A chunk whose process is gone has then
+left uncounted only what it stored after its last positions were saved, which is the
+request the receipt in those positions names: the meter gave it a name, the
+backfill wrote down under that name what it is billed, and whoever learns that it is
+stored counts it by taking the name out (`metering`). Kept until the chunk reported, as all of it was, what the
+requests before were billed was gone with the process, and the events of a large file
+that was read half way were in the index and in no count.
+
 Detections. With threads or inline the `on_event` hook (`runtime.event_hook`) is
 called in the worker, before the event is indexed, exactly as in live ingest. A worker
 process cannot reach the detection service, so it sends back the events that are young
@@ -56,7 +82,8 @@ CHUNK_BYTES = 64 * 1024 * 1024         # stored bytes a worker takes at once, ab
 ORDER_WINDOW = 20000                   # tasks put in order of size at a time
 RELAY_MAX_EVENTS = 20000               # young events one chunk may send back for detections
 WINDOW = 2                             # chunks handed out per worker and not yet reported
-PROCESS_POLL_SECONDS = 1.0             # how often a waiting backfill looks for a dead worker
+PROCESS_POLL_SECONDS = 1.0             # how often a waiting backfill looks for a dead worker,
+#                                        and a waiting worker for a backfill that is gone
 PROCESS_EXIT_SECONDS = 10.0            # how long a worker gets to exit before it is stopped
 
 Task = Tuple[Any, Optional[FileRecord]]   # (ObjectInfo, the record of an earlier attempt)
@@ -113,11 +140,28 @@ def mode_for(svc: Any, account: Mapping[str, Any], workers: int) -> str:
 
 class _Recording(MemoryFileState):
     """The file state of one chunk: knows the earlier attempts of its objects and keeps
-    every outcome in the order it was recorded."""
+    every outcome in the order it was recorded.
 
-    def __init__(self) -> None:
+    forward: where the positions go that the runner writes down before the engine
+    publishes a segment, and when it has asked what became of one (`checkpoint`): to
+    the backfill, which puts them in the record of finished files. A worker process
+    hands them over and waits for the answer; a thread, and the backfill itself when
+    it runs a chunk, writes them there directly. Without that they would exist in
+    the memory of one process alone, and a process that was gone after the engine
+    published would leave nothing to say that its events are stored: the next
+    backfill would send them again."""
+
+    def __init__(self, forward: Optional[Callable[[List[FileRecord]], Any]] = None) -> None:
         MemoryFileState.__init__(self)
         self.puts: List[FileRecord] = []
+        self._forward = forward
+
+    def checkpoint(self, records: List[FileRecord]) -> None:
+        """What `IngestRunner` calls with the positions of a request whose outcome is
+        not settled yet. Returns only when they are written down where they last."""
+        MemoryFileState.checkpoint(self, records)   # as before: not among the outcomes
+        if self._forward is not None:
+            self._forward(list(records))
 
     def seed(self, record: FileRecord) -> None:
         MemoryFileState.put(self, record)
@@ -129,7 +173,10 @@ class _Recording(MemoryFileState):
 
 def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
               on_event: Optional[Callable[[Dict[str, Any]], Any]] = None,
-              relay_since: Optional[str] = None, max_rejects: int = 0) -> Dict[str, Any]:
+              relay_since: Optional[str] = None, max_rejects: int = 0,
+              checkpoint: Optional[Callable[[List[FileRecord]], Any]] = None,
+              so_far: Optional[Callable[[Dict[str, Any]], Any]] = None
+              ) -> Dict[str, Any]:
     """Read the objects of one chunk and send their events to the engine.
 
     max_rejects: keep this many refused records of each object, with their masked
@@ -138,23 +185,65 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
 
     Returns `{"records", "batches", "relayed", "relay_dropped", "stopped", "span"}`:
     the `FileRecord` of each object that settled, in order; one `(index, events, bytes,
-    rejected, newest)` per accepted engine request; the events newer than
-    `relay_since` (only when there is no `on_event`); when the engine or the hook
-    refused, the reason as text; and the oldest and newest `_time` that was read. An object the engine took only part of is recorded
-    `partial` with the number of events it did take, so a retry sends the rest.
-    Raises what the object store raises for a failure that is not about one object.
+    rejected, newest, key, void)` for what the engine has of each request or of each
+    named part of one, as the meter reports it (`metering.Batch`; `key` is the name
+    a part is written down under and None for what has none, `void` says that the
+    engine does not have the named part); the events newer than `relay_since` (only
+    when there is no `on_event`); when the engine or the hook refused, the reason as
+    text; and the oldest and newest `_time` that was read. An object the engine took
+    only part of is recorded `partial` with the number of events it did take, so a
+    retry sends the rest. Raises what the object store raises for a failure that is
+    not about one object.
+
+    checkpoint: called with the file records the runner writes down before the engine
+    publishes (see `_Recording`); it returns when they are saved. Those of a piece of
+    a large object are handed over under the piece's own key, which is where the
+    record of finished files keeps a piece (`pieces.Splitter.settle`): the row of the
+    object itself says only that it is read in pieces.
+
+    so_far: called each time `checkpoint` is called, with what the chunk finished
+    since the time before: `{"records", "batches"}` as in what is returned, which then
+    holds only what `so_far` was not given. The named batches are handed over before
+    `checkpoint` and the rest after it. The positions that `checkpoint` saves replace
+    the receipts of the requests before, and a named part is counted by whoever
+    finds its name: handed over first, a backfill that is gone between the two leaves
+    a receipt that still says what to ask, and one that is gone after them has
+    counted. What has no name is counted after its files are written down, as it
+    was. `so_far` is given each thing once, also when it raises: the request whose
+    positions were being saved is then not published, and the chunk stops. A piece
+    gives its one outcome with its report.
     """
-    state = _Recording()
-    for _info, seed in tasks:
-        if seed is not None:
-            state.seed(seed)
     # A piece of a large object: read only its lines, and number its events from the
     # piece's first byte so that no two pieces of the object give the same `_id`.
     piece = pieces.result_piece(tasks)
-    numbered = [0]
+    handed = [0]        # how many of the outcomes `so_far` has
+
+    def forward(records: List[FileRecord]) -> Any:
+        if so_far is not None:
+            named = [batch for batch in batches if batch[5]]
+            if named:
+                batches[:] = [batch for batch in batches if not batch[5]]
+                so_far({"records": [], "batches": named})
+        answer = checkpoint([pieces.as_piece_row(piece, record) for record in records]
+                            if piece is not None else records)
+        if so_far is not None:
+            part = {"records": state.puts[handed[0]:] if piece is None else [],
+                    "batches": list(batches)}
+            if part["records"] or part["batches"]:
+                handed[0] += len(part["records"])
+                del batches[:]
+                so_far(part)
+        return answer
+    state = _Recording(forward if checkpoint is not None else None)
+    for _info, seed in tasks:
+        if seed is not None:
+            state.seed(seed)
+    #: The number of the piece's next event, counted from the piece's first one. None
+    #: until the first event that is not skipped: only then is it known how many the
+    #: engine has (see `seen`).
+    numbered: List[Optional[int]] = [None]
     if piece is not None:
         store = pieces.PieceStore(store, piece)
-        numbered[0] = int(tasks[0][1].events or 0) if tasks[0][1] is not None else 0
     batches: List[Tuple[Any, ...]] = []
     relayed: List[Dict[str, Any]] = []
     dropped = [0]
@@ -174,6 +263,13 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
 
     def seen(event: Dict[str, Any]) -> None:
         if piece is not None:
+            if numbered[0] is None:
+                # The events the engine already has are skipped and never come here.
+                # How many they are is in the piece's row as the runner left it when
+                # it decided where to go on: after it asked the engine about a receipt
+                # that was pending, which the row of the earlier attempt cannot say.
+                row = state.get(plan.rule.id, piece.key, piece.etag)
+                numbered[0] = int(row.events or 0) if row is not None else 0
             event["_id"] = event_id(piece.key, piece.start + numbered[0])
             numbered[0] += 1
         when = event.get("_time")
@@ -184,10 +280,15 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
                 span[1] = when
         if hook is not None:
             hook(event)
+    # No `intend`: the meter names the parts, and the backfill writes the names down
+    # when it saves the receipts that hold them (`checkpoint`).
     metered = MeteredEngine(engine, lambda batch: batches.append(
-        (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest)))
+        (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest,
+         batch.key, batch.void)))
+    # A read the store failed says nothing about the object and is none of its
+    # attempts, as for the connection's own reader: the next backfill reads it.
     runner = IngestRunner(store, metered, [plan], state, on_event=seen,
-                          max_rejects=max_rejects)
+                          max_rejects=max_rejects, retry_store_failures=True)
     refused: List[Any] = []
     if max_rejects:
         # A piece is kept under its own name: its line numbers count from its start.
@@ -213,7 +314,8 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
     except RunAborted as err:
         cause = err.__cause__ or err
         stopped = "%s: %s" % (type(cause).__name__, cause)
-    return {"records": state.puts, "batches": batches, "relayed": relayed,
+    return {"records": state.puts[handed[0]:], "batches": list(batches),
+            "relayed": relayed,
             "relay_dropped": dropped[0], "stopped": stopped, "span": (span[0], span[1]),
             "piece": pieces.as_tuple(piece) if piece is not None else None,
             "refused": refused}
@@ -222,6 +324,7 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
 # -- worker processes ------------------------------------------------------------------
 
 _WORKER: Dict[str, Any] = {}
+_NOTHING = object()                    # no chunk was handed out while the worker waited
 
 
 def _start_worker(config: Dict[str, Any], environ: Optional[Dict[str, str]],
@@ -242,12 +345,19 @@ def _start_worker(config: Dict[str, Any], environ: Optional[Dict[str, str]],
 
 
 def _work(tasks: List[Task], relay_since: Optional[str],
-          max_rejects: int = 0) -> Dict[str, Any]:
+          max_rejects: int = 0, parts: bool = False,
+          checkpoint: Optional[Callable[[List[FileRecord]], Any]] = None,
+          so_far: Optional[Callable[[Dict[str, Any]], Any]] = None) -> Dict[str, Any]:
     """One chunk in a worker process. A failure is sent back as plain values: many
-    exception classes cannot be rebuilt in another process."""
+    exception classes cannot be rebuilt in another process.
+
+    parts: the backfill takes what the chunk finished on the way (`run_chunk`'s
+    `so_far`). It says so with the chunk: a worker hands nothing over that nobody
+    takes."""
     try:
         return run_chunk(_WORKER["store"], _WORKER["engine"], _WORKER["plan"], tasks,
-                         None, relay_since, max_rejects)
+                         None, relay_since, max_rejects, checkpoint,
+                         so_far if parts else None)
     except Exception as err:  # noqa: BLE001 - reported to the backfill, which explains it
         return {"records": [], "batches": [], "relayed": [], "relay_dropped": 0,
                 "stopped": None, "span": (None, None),
@@ -283,7 +393,8 @@ class _Done(object):
         return self._result
 
 
-def _process_main(inbox: Any, outbox: Any, setup: Tuple[Any, ...]) -> None:
+def _process_main(inbox: Any, outbox: Any, setup: Tuple[Any, ...], number: int = 0,
+                  saved: Any = None) -> None:
     """A worker process: build the store once, then run chunks until told to stop."""
     problem: Optional[Dict[str, Any]] = None
     try:
@@ -292,48 +403,142 @@ def _process_main(inbox: Any, outbox: Any, setup: Tuple[Any, ...]) -> None:
         problem = {"type": type(err).__name__, "text": str(err),
                    "code": str(getattr(err, "code", "") or ""),
                    "region": getattr(err, "region", None)}
+    _serve(inbox, outbox, number, saved, problem)
+
+
+def _serve(inbox: Any, outbox: Any, number: int = 0, saved: Any = None,
+           problem: Optional[Dict[str, Any]] = None) -> None:
+    """Run chunks until told to stop.
+
+    saved: this worker's end of a pipe the backfill answers on. Before the engine
+    publishes, the worker sends the positions it would resume from and waits there
+    for the word that they are saved. The backfill owns the record of finished
+    files, so nothing is published that it has not written down first; a pipe that
+    closes (the backfill stopped, or is gone) is a refusal, and nothing is published.
+    What the chunk finished since the time before goes the same way, right after
+    (`run_chunk`'s `so_far`), and the worker waits for that as well.
+    """
+    def handed(message: Dict[str, Any]) -> None:
+        outbox.put(dict(message, worker=number))
+        try:
+            saved.recv_bytes()
+        except (EOFError, OSError) as err:
+            outbox.cancel_join_thread()   # nobody reads this queue any more
+            raise RuntimeError("the backfill stopped before the checkpoint was saved") from err
+
+    def checkpoint(records: List[FileRecord]) -> None:
+        handed({"checkpoint": records})
+
+    def so_far(part: Dict[str, Any]) -> None:
+        handed({"so_far": part})
+
+    # The process that runs the backfill. When it is gone nobody takes a result or
+    # writes a position down, so the worker takes no further chunk and ends: it would
+    # otherwise wait here for ever, and send the chunks that were already handed out
+    # to an engine whose answers nobody records.
+    backfill = multiprocessing.parent_process()
     while True:
-        job = inbox.get()
+        try:
+            job = inbox.get(timeout=PROCESS_POLL_SECONDS)
+        except queue.Empty:
+            job = _NOTHING
+        if backfill is not None and not backfill.is_alive():
+            outbox.cancel_join_thread()
+            return
+        if job is _NOTHING:
+            continue
         if job is None:
             return
         if problem is not None:
             outbox.put({"records": [], "batches": [], "relayed": [], "relay_dropped": 0,
                         "stopped": None, "span": (None, None), "raised": problem})
         else:
-            outbox.put(_work(*job))
+            outbox.put(_work(*job, checkpoint=checkpoint if saved is not None else None,
+                             so_far=so_far if saved is not None else None))
 
 
 class _Processes(object):
     """A fixed set of worker processes fed from one queue. Started with `spawn`, so a
     worker shares nothing with this process but what it is handed."""
 
-    def __init__(self, count: int, setup: Tuple[Any, ...]):
+    def __init__(self, count: int, setup: Tuple[Any, ...], main: Any = None):
         context = multiprocessing.get_context("spawn")
         self.inbox = context.Queue()
         self.outbox = context.Queue()
-        self.members = [context.Process(target=_process_main,
-                                        args=(self.inbox, self.outbox, setup),
+        # One pipe to each worker: the answer to the checkpoint it sent (`_serve`).
+        self.saved = [context.Pipe(duplex=False) for _ in range(count)]
+        self.members = [context.Process(target=main or _process_main,
+                                        args=(self.inbox, self.outbox, setup, number,
+                                              self.saved[number][0]),
                                         name="trailgrep-backfill-worker-%d" % number,
                                         daemon=True)
                         for number in range(count)]
-        for member in self.members:
+        #: How many times `get` could not write a worker's positions down. Each time
+        #: it raised without a chunk having come back (`Crew.take`).
+        self.unsaved = 0
+        for member, (receiver, _sender) in zip(self.members, self.saved):
             member.start()
+            receiver.close()    # the worker is the only reader
 
     def put(self, job: Any) -> None:
         self.inbox.put(job)
 
-    def get(self) -> Dict[str, Any]:
-        """The next finished chunk. Raises `BrokenExecutor` when a worker died."""
+    def get(self, save: Optional[Callable[[List[FileRecord]], Any]] = None,
+            take: Optional[Callable[[Dict[str, Any]], Any]] = None) -> Dict[str, Any]:
+        """The next finished chunk. Raises `BrokenExecutor` when a worker died.
+
+        save: called with the file records a worker wants written down before its
+        engine publishes. The worker is answered after `save` returned; when `save`
+        raises, the worker is not answered and publishes nothing.
+        take: called with what a worker finished since it last asked (`run_chunk`'s
+        `so_far`), and answered in the same way."""
         while True:
             try:
-                return self.outbox.get(timeout=PROCESS_POLL_SECONDS)
+                item = self.outbox.get(timeout=PROCESS_POLL_SECONDS)
             except queue.Empty:
                 dead = [member for member in self.members if not member.is_alive()]
                 if dead:
                     raise BrokenExecutor("worker %s exited with code %s"
                                          % (dead[0].name, dead[0].exitcode))
+                continue
+            if "checkpoint" not in item and "so_far" not in item:
+                return item
+            try:
+                if "checkpoint" in item:
+                    if save is not None:
+                        save(item["checkpoint"])
+                elif take is not None:
+                    take(item["so_far"])
+                else:
+                    raise RuntimeError("a backfill worker handed over what it had "
+                                       "finished, and this backfill takes none of it")
+            except BaseException:
+                # Not written down. The worker gets its refusal now and reports
+                # the chunk as stopped: left waiting for an answer, it would hold
+                # the chunk for as long as the backfill waits for that chunk.
+                self._refuse(item["worker"])
+                self.unsaved += 1
+                raise
+            try:
+                self.saved[item["worker"]][1].send_bytes(b"")
+            except OSError:
+                pass    # the worker is gone: the dead-worker check above says so
+
+    def _refuse(self, number: int) -> None:
+        """Close the pipe a worker is answered on: what it waits for, and everything
+        it asks from now on, is refused, and it publishes nothing more."""
+        try:
+            self.saved[number][1].close()
+        except OSError:
+            pass
 
     def close(self) -> None:
+        # A worker that waits for the answer to a checkpoint gets a refusal.
+        for _receiver, sender in self.saved:
+            try:
+                sender.close()
+            except OSError:
+                pass
         for _member in self.members:
             try:
                 self.inbox.put(None)
@@ -361,8 +566,21 @@ class Crew(object):
 
     def __init__(self, svc: Any, rule: Any, plan: Any, store: Any,
                  account: Mapping[str, Any], hook: Any, workers: int,
-                 relay_since: Optional[float] = None, max_rejects: int = 0):
+                 relay_since: Optional[float] = None, max_rejects: int = 0,
+                 checkpoint: Optional[Callable[[List[FileRecord]], Any]] = None,
+                 so_far: Optional[Callable[[Dict[str, Any]], Any]] = None):
         self.svc = svc
+        #: Takes what a chunk finished on the way: its outcomes and what the engine
+        #: has of its requests, as `run_chunk` hands them over each time `checkpoint`
+        #: has returned. Called where `checkpoint` is called, so from several threads
+        #: at once as well. None: a chunk gives everything with its report.
+        self.so_far = so_far
+        #: Saves the file records a worker hands over before its engine publishes,
+        #: and returns when they are in the record of finished files. For a worker
+        #: process it runs in the thread that calls `take` (`_Processes.get`); a
+        #: thread, and a chunk that runs in the caller (`here`), calls it itself, so
+        #: it has to be safe to call from several threads at once.
+        self.checkpoint = checkpoint
         self.plan = plan
         self.store = store
         self.hook = hook
@@ -409,16 +627,18 @@ class Crew(object):
         return 1 if self.mode == "inline" else self.workers * WINDOW
 
     def here(self, tasks: List[Task], engine: Any = None) -> Dict[str, Any]:
-        """Run a chunk in this thread, with the real hook."""
+        """Run a chunk in this thread, with the real hook. What the runner writes down
+        before the engine publishes goes to `checkpoint`, as from a worker process."""
         return run_chunk(self.store, engine or self.svc.app.engine, self.plan, tasks,
-                         self.hook, max_rejects=self.max_rejects)
+                         self.hook, max_rejects=self.max_rejects,
+                         checkpoint=self.checkpoint, so_far=self.so_far)
 
     def submit(self, tasks: List[Task]) -> None:
         """Hand a chunk to a worker."""
         self.outstanding += 1
         if self.mode == "processes":
             self._pool.put((tasks, self.relay_since if self.hook else None,
-                            self.max_rejects))
+                            self.max_rejects, self.so_far is not None))
         elif self.mode == "threads":
             self._ready.append(self._pool.submit(self.here, tasks))
         else:
@@ -431,10 +651,20 @@ class Crew(object):
             raise RuntimeError("no chunk is out")
         self.outstanding -= 1
         if self.mode == "processes":
+            unsaved = getattr(self._pool, "unsaved", 0)
             try:
-                return self._pool.get()
+                if self.so_far is None:
+                    return self._pool.get(self.checkpoint)
+                return self._pool.get(self.checkpoint, self.so_far)
             except BrokenExecutor:
                 self.outstanding = 0   # nothing more will come back
+                raise
+            except BaseException:
+                if getattr(self._pool, "unsaved", 0) != unsaved:
+                    # A position could not be written down. No chunk came back: the
+                    # one it belongs to is still out, its worker was refused and
+                    # reports it as stopped.
+                    self.outstanding += 1
                 raise
         if self.mode == "threads":
             wait(self._ready, return_when=FIRST_COMPLETED)

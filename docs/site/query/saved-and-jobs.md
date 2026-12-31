@@ -486,6 +486,8 @@ HTTP/1.1 200 OK
       "ran_at": "2026-12-21T00:00:00Z",
       "runs": 1,
       "matched": 1,
+      "more": false,
+      "at_least": null,
       "total_ms": "...",
       "source": "api",
       "how": "query"
@@ -498,6 +500,8 @@ HTTP/1.1 200 OK
       "ran_at": "2026-12-21T00:00:00Z",
       "runs": 1,
       "matched": 6,
+      "more": false,
+      "at_least": null,
       "total_ms": "...",
       "source": "api",
       "how": "query"
@@ -512,8 +516,10 @@ HTTP/1.1 200 OK
 |---|---|
 | `query`, `start`, `end` | What you sent, with the range as you wrote it. A query sent with `index` is kept as the formatter writes it, with `_index=` in front: `eventName=ConsoleLogin \| count` becomes `_index=cloudtrail eventName=ConsoleLogin \| stats count()` |
 | `ran_at` | When it last ran |
-| `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one |
-| `matched`, `total_ms` | Events matched and milliseconds taken. `null` for exports and jobs |
+| `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one. Runs at the same moment, from two tabs or through two servers, are each counted |
+| `matched` | How many events matched. `null` for exports and jobs, and for a run that stopped before it had counted them all |
+| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. A query that ends in `head N` and returned its N events under a `limit` of N or more is whole: `more` is `false`. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept. In the app, the History list of Search says "at least 200 events" for such a run |
+| `total_ms` | Milliseconds taken. `null` for exports and jobs |
 | `source` | `api`, `app` (the web app) or `mcp` (an AI agent) |
 | `how` | `query`, `export` or `job` |
 
@@ -576,6 +582,7 @@ The headers say whether the file is cut, before the first byte is sent:
 | `X-Trailgrep-More` | `false` when the file holds every row that matches. `true` when rows are missing: the row cap, the most events one query returns, or the scan limit was reached. `unknown` when the server cannot tell before it has read every page |
 | `X-Trailgrep-Note` | A sentence that says what was cut and what to do. Absent when `X-Trailgrep-More` is `false` |
 | `X-Trailgrep-Row-Cap` | The most rows any export holds |
+| `X-Trailgrep-Partial` | `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. Absent otherwise. The SDK raises `incomplete_result` for such a file, and the app says after the download that the file is made from a part of the events that match |
 
 What to know before you rely on an export:
 
@@ -583,11 +590,34 @@ What to know before you rely on an export:
   `X-Trailgrep-More: unknown`, the file is complete exactly when it holds fewer rows than
   the cap. An administrator can change the cap.
 - **Events are read in pages.** A query that is only a filter is read newest first, a
-  page at a time, so it can export more events than one query may return. A query with
-  stages, `let` or a subquery runs once and is bound by the limits of one query.
+  page at a time, so it can export more events than one query may return. Events that
+  share one second are all read, however many there are. Each page is one query, so
+  `max_scan` is the scan limit of each page and not of the file. A query with stages,
+  `let` or a subquery runs once and is bound by the limits of one query.
+- **A download that breaks off is not the file.** The headers are sent before the first
+  row and cannot be taken back. When a later page cannot be read in full and the
+  headers did not say that the query stopped early, the server ends the transfer
+  without finishing it. Your HTTP client then reports an error and does not take half a
+  file for a whole one: `curl` exits with an error (status 18), and `trailgrep export`
+  and the SDK keep nothing. The server's log says why. An error of the operating
+  system while a later page is read (too many open files, a disk or network error)
+  ends the transfer the same way, on HTTP/1.0 and on HTTP/1.1. Two things in the query
+  do that:
+    - A page stopped at the scan limit. Send a larger `max_scan`, narrow the time range
+      or add a filter.
+    - More matching events share one second than one query returns, and the server
+      answers the query from several reads. It does when your roles restrict or mask
+      the indexes it reads in different ways, when a role hides fields from you and the
+      query has a free-text term or names an `ecs.` field, and while events of those
+      indexes wait to be deleted. Add a filter so that fewer events of that second
+      match. Naming one index (`_index=name`) is enough when only your roles differ
+      between the indexes.
 - **Spreadsheet formulas.** In CSV, text that a spreadsheet would run as a formula (it
-  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. Set
-  `raw_cells` to `true` when a program reads the file and not a spreadsheet.
+  starts with `=`, `+`, `-` or `@` and is not a number) gets a `'` in front. The
+  heading row is treated the same way as every other row: a field name is whatever the
+  sender of an event wrote, so a heading can hold a formula as a value can. Set
+  `raw_cells` to `true` when a program reads the file and not a spreadsheet; then
+  headings and values are written as they are.
 - **Several values in one cell.** In CSV, a field with several values is written as a
   JSON list.
 - **Errors come first.** The first page is read before the download starts, so a query
@@ -690,6 +720,12 @@ HTTP/1.1 200 OK
 | `expires_at` | When the job and its rows are removed: one hour after it ended |
 | `offset`, `limit` | The page of rows in `result`. `limit` is 100 by default, at most 10,000 |
 
+`result.meta.matched` and `result.meta.exact` mean what they mean for `POST /v1/query`:
+when `exact` is `true`, `matched` is the number of events that match in the whole time
+range. That is also so for a job that kept only its newest `max_rows` events, or the
+events its memory had room for: it counts what it did not read, once, without reading
+it. When that count is not exact, `exact` is `false` and `matched` is what was counted.
+
 Read the next page with `offset`:
 
 ```http
@@ -718,17 +754,72 @@ How a job runs depends on the query:
 
 | Query | How it runs | Progress | Cancel |
 |---|---|---|---|
-| Only a filter | Over up to 16 slices of the time range, newest first | The share of the range read so far. You can read the rows found so far while it runs | Stops at the next slice |
-| With stages, `let` or a subquery | As one query | 0 until it returns, then 1 | The result is discarded when the query returns |
+| Only a filter | Over up to 16 slices of the time range, newest first | The share of the range read so far. You can read the rows found so far while it runs | The search of the slice in hand stops, and no further slice is read |
+| With stages, `let` or a subquery | As one query | 0 until it returns, then 1 | The search stops and what it had found is discarded |
+
+A cancel reaches the search that is running. A search checks between the pieces of work
+it does (the built-in engine between the chunks it reads, and every engine between two
+pages of events) whether it should go on, and a search of a cancelled job stops at its
+next check. The same happens when the job is removed and when the server stops. The job
+is then listed as `cancelled`, not as `failed`.
 
 What to know before you rely on jobs:
 
 - **A job is yours.** It belongs to the user or API key that created it. Anyone else
   gets 404, whatever their role.
+- **Rows follow your access.** A job reads its rows with the access you have while it
+  runs: the indexes your roles open, their filters and their hidden fields. The rows
+  are shown only while your access is still the same. After any change of it (a role
+  was edited, a role was taken from you or given to you) the job shows the status
+  `failed` with the code `access_changed`, in the list too, and its rows are dropped.
+  A job that is running ends in the same way. Run the query again: it reads what you
+  may read now. A job that has not started is not ended. It runs with the access you
+  have when it starts.
 - **Ten at a time.** You may have ten jobs queued or running. The eleventh is refused
-  with the code `too_many_jobs`.
+  with status 429 and the code `too_many_jobs`, also when many requests arrive at the
+  same moment. A job that ended or that you cancelled no longer counts. The server
+  setting `query_jobs_max_per_owner` changes the number.
+- **The server takes a hundred jobs.** That many may be queued or running for all
+  callers together. The next one is refused with status 429 and the code
+  `job_queue_full`, whoever sends it. Try again when some have finished. The server
+  setting `query_jobs_max_active` changes the number.
 - **Rows are kept in memory.** They are gone when the server restarts. A job that lost
   its rows shows the status `failed` with the code `job_lost`. Run it again.
+- **A job ends, also when something fails under it.** What a job is (queued, running,
+  done) is saved in the server's database. When the server cannot read or write it,
+  it tries again for two seconds. A job whose record still cannot be read shows the
+  status `failed` with the code `internal_error`, and the jobs after it run. A job
+  that ended while nothing could be saved is saved as it ended once the database
+  answers again, at the latest 15 seconds later. Until then a job that failed already
+  shows `failed`, and a job that is done shows `running` with all its rows to read.
+  A job whose worker stopped for a reason nobody foresaw ends as `failed` with
+  `internal_error` within 15 seconds, and the worker is replaced, so a queued job
+  always gets its turn. Run a job that failed in this way again. The
+  [metrics page](../operations/metrics.md) counts what went wrong. Three environment
+  variables set the times. `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS` is how long a
+  read or a write of a job's state is tried again before the failure is the job's: 2
+  seconds, from 0 (one try) to 60. `TRAILGREP_QUERY_JOB_BEAT_SECONDS` is how often the
+  server looks after its jobs and writes on each that it is alive: every 15 seconds,
+  from 1 to 3600. `TRAILGREP_QUERY_JOB_HOLDER_SILENT_SECONDS` bounds how long a job
+  stays `queued`, `running` or `done` after the server process that holds it has gone
+  silent, when several processes share one data directory: after 90 seconds without
+  that sign of life, another process ends the job as `failed` with the code
+  `job_lost`. It can be up to a week (604800 seconds) and is never less than three
+  times `TRAILGREP_QUERY_JOB_BEAT_SECONDS`, so one late beat does not cost a job. Give
+  the processes of one data directory the same values.
+- **That memory has a limit.** The rows of all jobs together may take 512 MiB, or what
+  the server setting `query_jobs_max_result_bytes` says. The server estimates it: six
+  bytes for each byte of a row written as JSON. When the rows a job has just read do
+  not fit, results of finished jobs are dropped until they do. The caller that holds
+  the most gives way first, and of its results the one that was read longest ago. A
+  job whose result was dropped shows the status `failed` with the code
+  `result_dropped`. Run it again. Read the rows of a finished job soon, and remove a
+  job when you have them.
+- **A caller that holds little is not pushed out by one that holds a lot.** When your
+  job is the one that reads and you already hold the most, with no finished result
+  left to drop, the job keeps the rows that fit. It ends as `done` with `more` set to
+  `true`, and a note in `result.meta.notes` names the setting. The rows of a job that
+  still runs are never dropped.
 - **Rows expire.** A job and its rows are removed one hour after it ends.
 - **A job is bound by the same scan limit as any query.** A job does not read more
   events for a query with stages than `POST /v1/query` does. It only saves you from
@@ -740,7 +831,7 @@ What to know before you rely on jobs:
 |---|---|
 | `POST /v1/query/histogram` | Counts over time for the filter of a query, for the bar chart above the results. `buckets` is the number of bars to aim for: 60 by default, at most 500. Without `start`, the range is the last 24 hours. With `"start": "all"`, the chart begins at the first matching event. `span_seconds` sets the size of a bucket outright. `more` is `true` when the scan limit stopped the query and the counts are too low |
 | `POST /v1/query/suggest` | Completions for the text before `cursor`: fields, values, stages, functions. 20 by default |
-| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields |
+| `GET /v1/query/context` | The events around one event. `event_id` is the `_id` of the event, `before` and `after` are durations (5 minutes by default, at most 7 days), and `fields` keeps only events with the same values in up to eight fields. The events shown after the event are the ones that follow it, also when the window after it holds more events than one query may read: `truncated` is then `true`, and the far end of the window is what is left out. When so many events follow within the first second that they cannot be read in order, none is shown after the event and `after_problem` says so in a sentence; choose a field to narrow them. In the app, the drawer of an event prints that sentence above the events it lists around it |
 | `GET /v1/indexes/{name}/fields` | The fields of an index with their type, how often they are present and their most common values, from a sample of the newest 1,000 events |
 
 The histogram of one address over the example day, in buckets of six hours:
@@ -797,7 +888,9 @@ HTTP/1.1 200 OK
 | Rows in one export | 100,000 | The workspace setting `query`, key `export_max_rows` |
 | Rows kept by one job | 10,000 by default, at most 100,000 | The workspace setting `query`, key `job_max_rows` |
 | Time a finished job is kept | One hour | The workspace setting `query`, key `job_ttl_seconds` |
-| Jobs queued or running for one owner | 10 | Nobody |
+| Jobs queued or running for one owner | 10 | The server setting `query_jobs_max_per_owner` |
+| Jobs queued or running for all callers | 100 | The server setting `query_jobs_max_active` |
+| Memory for the rows of all jobs | 512 MiB, estimated | The server setting `query_jobs_max_result_bytes` |
 | History entries for one person | 200 | The workspace setting `query`, key `history_per_user` |
 
 The errors these endpoints return are listed in [Limits and errors](errors.md). To follow

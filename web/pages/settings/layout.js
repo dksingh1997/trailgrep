@@ -4,7 +4,7 @@
 // loads, the no-permission panel and the reader of the server's flat error fields.
 
 import { h, replace } from "../../lib/dom.js";
-import { emptyState, errorPanel, skeleton } from "../../components/index.js";
+import { emptyState, errorPanel, listCut, skeleton } from "../../components/index.js";
 
 // `permissions` is any-of, the same list the section's route carries in routes.js.
 // In the order of the groups on the settings overview: access, data, alerting, system.
@@ -80,20 +80,29 @@ export function noAccess(what, needs, message) {
 
 // A block that fetches and draws: a skeleton first, the old content dimmed on reload,
 // and on failure what failed, why, the fix and Retry (or the no-permission panel).
+//
+// A block that shows a list names its rows: `rows: ["API key", "API keys"]`. Its `load`
+// reads the list with `everyPage` (lib/listing.js) and is handed what to go on from:
+//   load: (from) => everyPage((query) => api.listApiKeys(query), { limit: 500, from })
+// A list that was not read to its end then says so above what `draw` made, with Load
+// more, which loads again with `from` set. `read: ([first]) => first` picks the list
+// out of a load that answers more than the list.
 export function loader(opts) {
   const el = h("div", { class: "settings-loader", "aria-busy": "true" });
   let seq = 0;
   let drawn = false;
-  async function run() {
+  let last = null;
+  async function run(onward) {
     const mine = ++seq;
     el.setAttribute("aria-busy", "true");
     if (drawn) el.classList.add("is-stale");
     else replace(el, opts.skeleton ? opts.skeleton() : skeleton({ kind: "table", rows: 5 }));
     try {
-      const data = await opts.load();
+      const data = await opts.load(onward === true ? last : null);
       if (mine !== seq) return;
       drawn = true;
-      replace(el, opts.draw(data));
+      last = opts.rows ? (opts.read ? opts.read(data) : data) : null;
+      replace(el, opts.rows ? listCut(last, opts.rows[0], opts.rows[1], { onMore: () => run(true) }) : null, opts.draw(data));
     } catch (err) {
       if ((err && err.cancelled) || mine !== seq) return;
       drawn = false;

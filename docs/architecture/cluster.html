@@ -284,12 +284,19 @@ The address of a service with no engine named is refused. The shipped deploy fil
       <td><code>--lease-seconds</code> (60): how fast it is taken over · <code>--batch-events</code> (16000): the most that repeats</td></tr>
   <tr><td>A writer is killed while it merges</td><td>The others go on writing and do not merge until its merge lease ends
       (95 s). Then one of them merges what gathered. Nothing is lost.</td><td>fixed (90 s lease, renewed every 30 s)</td></tr>
-  <tr><td>The bucket cannot be reached by a writer</td><td>Tried again every 5 s; after 5 failures in a row the process ends and its part is free.</td><td>fixed</td></tr>
+  <tr><td>The bucket cannot be reached by a writer</td><td>Tried again every 5 s; after 5 failures in a row the process ends and its part is free.
+      A writer that watches asks again for as long as it takes, with waits of 5 s to a minute, also while a worker process starts.</td><td>fixed</td></tr>
+  <tr><td>A worker process of a writer ends on its own</td><td>Killed, crashed, or ended with a failure (status 75): another is started in its place, 5 s apart.
+      Refused by the job (status 0): none is started, and the writer says why. A writer that is short of a worker is not ready.</td>
+      <td><code>TRAILGREP_INGEST_WORKER_RESTARTS</code> (5) in <code>TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS</code> (3600)</td></tr>
   <tr><td>A damaged file</td><td>Tried 3 times, marked failed, left. <code>trailgrep node status</code> counts it.</td><td>fixed</td></tr>
+  <tr><td>A file the store fails on</td><td>It could not be opened, or its bytes stopped coming. No attempt is used up: a writer that watches reads it again after 5 s,
+      then after twice as long each time, 300 s at most, and goes on after the events that were sent. <code>trailgrep node status</code> counts it as failed, to retry and left.</td>
+      <td><code>TRAILGREP_INGEST_OBJECT_RETRY_SECONDS</code> (5) · <code>TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS</code> (300)</td></tr>
   <tr><td>The server dies</td><td>Searches and detections stop until it is back. Writers go on.</td><td>a standby server on the same data directory</td></tr>
 </table>
 <p class="note">Processes on each node: readers <code>--workers</code> (0 to 64), writers <code>--workers</code> (1 to 64),
-server <code>TRAILGREP_CHUNK_SCAN_WORKERS</code>. They are processes, not threads. A reader serves one request at a time.
+server <code>TRAILGREP_CHUNK_SCAN_WORKERS</code>. They are processes, not threads. A reader admits up to eight concurrent requests by default (<code>TRAILGREP_READER_MAX_INFLIGHT</code>).
 Without <code>--workers</code> a node starts one process for each processor of its machine, at most 64, unless
 <code>TRAILGREP_CHUNK_SCAN_WORKERS</code> (reader) or <code>TRAILGREP_INGEST_WORKERS</code> (writer) is set in its
 environment. The server's own default is the processors less one, at most 8.</p>

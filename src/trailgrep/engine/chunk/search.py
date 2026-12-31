@@ -59,6 +59,7 @@ from ..fake import (SearchPlan, _Doc, _I64, _INTERVAL, _INTERVAL_MS, _exact_nano
                     _nanos, _tokens, compile_query, page_of, respond)
 from .prune import (ANY, NONE, chunk_mask, first_of, need_of, needles_of, row_candidates,
                     strip_time, time_bounds, tokens_of)
+from ... import searchguard, searchlimits
 from .. import EngineError
 from ...core.flatten import (ALL_FIELD, LONG_FIELD, LONG_VALUE_BYTES, NOT_IN_ALL, RESERVED,
                              _ASCII_LONG_RUN, all_values, is_long_value)
@@ -172,6 +173,7 @@ def targets(sources: Sequence[Source], need: Any, low: Optional[int], high: Opti
                         found[place] = _chunk_mask(segment, part, found[place], token_hash)
     for position, (index, segments) in enumerate(sources):
         for segment, mask in zip(segments, masks[position]):
+            searchguard.check()
             for ordinal in _bits(mask):
                 out.append((index, segment, ordinal, position))
     return out
@@ -1392,6 +1394,8 @@ class _Thin(object):
         self.keys: List[Any] = []
         self.codes: List[int] = []
         self._known: Dict[Any, int] = {}
+        self._budgeted = searchlimits.active()
+        self._charged = 0
         #: With `weigh`, once `settle` ran: `codes` has every document once for each
         #: stretch of `marks`, in the order its first event came in, and `weights`
         #: has beside each the number of events of that stretch it stands for.
@@ -1430,6 +1434,15 @@ class _Thin(object):
                 return ordered
         return values
 
+    def _charge_arrays(self, codes: int = 0, marks: int = 0) -> None:
+        # Retained list slots, ordered copies and, for weighted runs, counts.
+        # Account for growth only, even when settle() runs several times.
+        size = (len(self.codes) + codes) * (48 if self.weigh else 24)
+        size += (len(self.marks) + marks) * 160
+        if size > self._charged:
+            searchlimits.charge(size - self._charged)
+            self._charged = size
+
     def settle(self) -> None:
         """With `weigh`: turn the events added since the last call into their distinct
         documents and the number of events of each. Called when a chunk was added, so
@@ -1437,6 +1450,8 @@ class _Thin(object):
         codes, marks = self.codes, self.marks
         start = self._settled
         if not self.weigh or start == len(codes):
+            if self._budgeted:
+                self._charge_arrays()
             return
         first = self._settled_marks
         edges = [mark[1] for mark in marks[first:]]
@@ -1459,6 +1474,8 @@ class _Thin(object):
         codes[start:] = fresh
         self._settled = len(codes)
         self._settled_marks = len(marks)
+        if self._budgeted:
+            self._charge_arrays()
 
     def aggregated(self, spec: Any) -> Optional[Dict[str, Any]]:
         """The aggregations of `spec` over the events that were added, worked out from
@@ -1489,6 +1506,17 @@ class _Thin(object):
     def _new(self, key: Any) -> int:
         """A document for a key not met before: `(time, ingest time, leaves per field,
         ...)`."""
+        if self._budgeted:
+            # The mapping, ThinDoc, tuple and its fields are materialized once
+            # per distinct document. A document is not necessarily an output
+            # bucket. The aggregation itself accounts for its bucket limit.
+            if len(self.keys) % 1024 == 0:
+                searchguard.check()
+            size = 512 + 128 * len(key[2])
+            for values in key[2]:
+                for value in values:
+                    size += 64 + (4 * len(value) if isinstance(value, str) else 0)
+            searchlimits.charge(size)
         leaves = dict([(name, list(values)) for name, values in zip(self.dynamic, key[2])
                        if values])
         code = self._known[key] = len(self.things)
@@ -1520,6 +1548,8 @@ class _Thin(object):
             code = known.get(key)
             local.append(self._new(key) if code is None else code)
         given = array("I")
+        if self._budgeted:
+            self._charge_arrays(len(codes) // given.itemsize, len(marks))
         given.frombytes(codes)
         base = len(self.codes)
         self.codes.extend([local[code] for code in given])
@@ -1873,6 +1903,7 @@ def _fanned(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan: An
     best: List[Tuple[int, int, int]] = []       # (milliseconds or seq, place, row)
     full = False
     for place, (count, collected, keys) in zip(places, results):
+        searchguard.check()
         total += count
         if collected is not None and thin is not None:
             thin.absorb(collected[0], collected[1], collected[2], found[place][3],
@@ -2028,6 +2059,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
     (`weighted.compile_aggs`) are collected that way, a few numbers for a chunk and
     not one for each of its events. When a value then turns up that the counts cannot
     answer for, the search is run once more with its events one by one."""
+    searchguard.check()
     started = time.time()
     spec = body.get("aggs", body.get("aggregations", {})) if plan.aggs else None
     weigh = spec is not None and compile_aggs(spec) is not None
@@ -2048,6 +2080,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
         answer = _run(plan, body, sources, decode, token_hash, fan, started, False, True)
     if answer is None:
         raise EngineError("a search that reads its events one by one gave no answer")
+    searchguard.check()
     return answer
 
 
@@ -2057,6 +2090,18 @@ def _run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
     """`run`. `weigh`: the aggregation documents are weighed; the answer is then None
     when the counts cannot give it. `declined`: the counts are known not to give it,
     and are not asked."""
+    if plan.size == 0 and not plan.aggs and plan.query == {"match_all": {}}:
+        # These are the live segments in this request's verified view. Each
+        # segment already summed the decoded footer counts when it was opened.
+        # Counting needs neither a sorted list of chunks nor a reader RPC.
+        total = 0
+        for _, segments in sources:
+            for segment in segments:
+                searchguard.check()
+                total += segment.rows
+        response = respond(plan, [], total=total, page=[])
+        response["took"] = max(1, int((time.time() - started) * 1000))
+        return response
     need = need_of(plan.query)
     low, high = time_bounds(plan.query)
     found = targets(sources, need, low, high, token_hash)
@@ -2132,6 +2177,7 @@ def _run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
                 heapq.heapreplace(edge, key)
 
     for place, (index, segment, ordinal, position) in enumerate(found):
+        searchguard.check()
         if place < passed:
             continue
         info = segment.chunks[ordinal]

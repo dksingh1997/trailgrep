@@ -85,7 +85,7 @@ curl -X PATCH http://127.0.0.1:8280/v1/alerts/alr_01ma9n5v4rp83aptrpvx1cxr51 \
 | `assignee` | A user name, or `null` to unassign |
 | `note` | Text added to the alert's notes, with you as the author. At most 10,000 characters |
 | `resolution` | How the alert was judged; see below. `verdict` is accepted as another name for it |
-| `case_id` | Link the alert to a [case](cases.md) |
+| `case_id` | Link the alert to a [case](cases.md), or `null` to take it out of the case it is in. Needs `cases:write` as well; see "Alerts and cases" below |
 
 In the server code the call above returned the alert with `"status": "acknowledged"`,
 `"assignee": "root2"`, an `acknowledged_at` time and `"notes_count": 1`.
@@ -112,6 +112,10 @@ rule's false-positive rate is computed from the alerts that carry one.
 
 A closed alert can be reopened with `{"status": "open"}`. It keeps its resolution until
 you set another.
+
+Closing an alert tells the sinks that have such a notion: a pager resolves its incident
+and a machine destination receives `alert.resolved`. See "Resolve notifications" in
+[Sinks](../detections/sinks.md).
 
 ### Several alerts at once
 
@@ -162,6 +166,33 @@ adding it to a case, or by setting `case_id` on the alert. Closing a case does n
 its alerts, and closing an alert does not change its case; they are separate records
 with separate permissions. See [Cases](cases.md).
 
+The alert's `case_id` and the case's list of alerts are one fact, and the three ways
+write both in one step. Setting `case_id` on an alert puts the alert on the page of
+that case, and `null` takes it off the page of the case it was in. Because that
+changes a case, it needs the permission `cases:write` as well as `alerts:write`; without
+it the answer is 403. The other answers when `case_id` is in a change of an alert:
+
+| Answer | When |
+|---|---|
+| 400 `invalid_alert_change`, `field` `case_id` | There is no case with that id, or none that you may see |
+| 409 `conflict`, `field` `case_id` | The alert is in another case. Take it out there first (`"case_id": null`), or merge the two cases. Or the case was merged into another: the message names that one, link the alert there |
+| 403 `forbidden` | Your role does not allow changing cases. With a limited data scope also: the alert is in a case that holds more than you may see, so you cannot take it out; or your role hides a part of the alert, so you cannot link it. A case is shown only to those who may see all of its alerts, so it would be gone for you. Somebody who sees all of the alert can link it |
+
+Nothing of the change is kept then: a status or a note sent in the same request is
+not written either. In `PATCH /v1/alerts`, an alert that is in another case is listed
+in `failed` and the others are linked; for a case that was merged into another, every
+alert is listed in `failed`.
+
+With a limited data scope (see "Alerts and data scope" below), a case that you may not
+see is answered as an id that names no case, in the same words. In `PATCH /v1/alerts`
+that 400 and the 403 answers refuse the whole request, and no alert is changed. An
+alert that you may not see is listed in `failed` as "No such alert.", whether or not
+it is in a case.
+
+An earlier release wrote `case_id` on the alert and left the case as it was. What it
+stored that way is put right after a start of the server; "Alerts and cases from an
+earlier release" in [Cases](cases.md) says how.
+
 ## What does not open an alert
 
 - A detection of a rule in `staging`. It is recorded and searchable, and alerts nobody.
@@ -177,8 +208,12 @@ An alert keeps copies of events, so a role that limits what you may search also 
 the alerts you see:
 
 - You see an alert only when you may read every index its events came from and every
-  sample event passes your role's filter. Any other alert answers 404 and is left out of
-  lists and counts.
+  event it was made from passes your role's filter: the sample events it keeps, and the
+  events it only counted. An alert with more events than it keeps shows that through
+  its rule's filter or its group values. Any other alert answers 404 and is left out of
+  lists and counts. The alert names every index its events came from, not only those
+  of the five sample events it keeps; where that is not known, it names every index
+  its rule names.
 - Masked fields are removed from the sample events. Text the rule built from a masked
   field (a title, a summary field, a group value, the runbook link) is withheld, and
   `redacted` on the alert lists what was withheld.

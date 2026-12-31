@@ -380,7 +380,7 @@ sections:
       - path: query/cheat-sheet.md
         title: "Query cheat sheet"
       - path: query/migrating.md
-        title: "Migrate from SPL and Scanner syntax"
+        title: "Migrate saved searches and detection rules"
 
   - folder: detections
     title: "Detections"
@@ -737,3 +737,213 @@ sections:
         title: "Splunk offload"
       - path: use-cases/ai-agent-investigations.md
         title: "AI agent investigations"
+
+  - folder: siem
+    title: "SIEM and AI security guides"
+    pages:
+      - path: siem/index.md
+        title: "SIEM and AI security guides"
+      - path: siem/what-is-siem.md
+        title: "What is SIEM? From a sign-in event to a security incident"
+      - path: siem/security-incident-response.md
+        title: "Security incident response for a suspected account takeover"
+      - path: siem/siem-logging.md
+        title: "SIEM logging guide for finding missing security events"
+      - path: siem/open-source-siem-lab.md
+        title: "Build an open-source SIEM lab and test recovery"
+      - path: siem/siem-detection-engineering.md
+        title: "SIEM detection engineering for failed AWS parameter reads"
+      - path: siem/cloud-siem-architecture.md
+        title: "Cloud SIEM architecture explained through a log recovery drill"
+      - path: siem/security-and-observability.md
+        title: "Which logs can a SIEM and an observability platform share?"
+      - path: siem/email-investigation.md
+        title: "How to investigate a phishing email in a SIEM"
+      - path: siem/network-siem-investigation.md
+        title: "Investigate suspicious outbound traffic with AWS VPC Flow Logs"
+      - path: siem/privileged-access-audit.md
+        title: "Privileged access audits for production changes"
+      - path: siem/aws-siem-cloudtrail.md
+        title: "How to investigate S3 downloads with AWS CloudTrail"
+      - path: siem/microsoft-sentinel-and-azure.md
+        title: "Why Entra sign-ins go missing in Microsoft Sentinel"
+      - path: siem/google-secops-audit.md
+        title: "Who created a service account key? Check Google SecOps"
+      - path: siem/agentic-soc.md
+        title: "What is an agentic SOC? Where AI fits in incident response"
+      - path: siem/ai-soc-triage.md
+        title: "How to verify AI SOC triage before closing an alert"
+      - path: siem/ai-soc-evaluation.md
+        title: "How to evaluate AI SOC triage against human review"
+      - path: siem/ai-agent-audit-logs.md
+        title: "AI agent audit logs that explain what a tool actually did"
+      - path: siem/ai-agent-identity.md
+        title: "How to trace a service account action to an AI agent"
+      - path: siem/mcp-security.md
+        title: "MCP security checks before an AI agent gets access to logs"
+      - path: siem/prompt-injection-detection.md
+        title: "Detecting indirect prompt injection in security logs"
+      - path: siem/ai-incident-response.md
+        title: "AI incident response when an agent takes the wrong action"
+      - path: siem/shadow-ai-detection.md
+        title: "Shadow AI detection with DNS, proxy and sign-in logs"
+      - path: siem/llm-data-leakage.md
+        title: "How to investigate LLM data leakage from an application"
+      - path: siem/rag-security.md
+        title: "How to test RAG security after a user loses document access"
+      - path: siem/choosing-a-siem.md
+        title: "How to choose a SIEM with a one-hour investigation trial"
+      - path: siem/managed-siem-and-soc.md
+        title: "Managed SIEM vs. managed SOC for after-hours response"
+      - path: siem/next-gen-siem.md
+        title: "How to test event correlation in a next-gen SIEM"
+      - path: siem/siem-magic-quadrant.md
+        title: "Using the Gartner Magic Quadrant to shortlist SIEM vendors"
+      - path: siem/siem-migration-reconciliation.md
+        title: "SIEM migration reconciliation before cutover"
+      - path: siem/splunk-search-migration.md
+        title: "How to migrate a Splunk SPL search and verify the results"
+      - path: siem/github-coding-agent-access.md
+        title: "Which GitHub repositories can a coding agent read?"
+      - path: siem/gitlab-agent-pipeline.md
+        title: "How to review a GitLab pipeline changed by a coding agent"
+      - path: siem/kubernetes-agent-permissions.md
+        title: "Did an AI agent open a Kubernetes exec session?"
+      - path: siem/lambda-agent-tools.md
+        title: "AWS Lambda timeouts and cold starts in AI agent tools"
+      - path: siem/windows-ai-agent-processes.md
+        title: "Tracing PowerShell launches by desktop AI agents with Sysmon"
+      - path: siem/slack-ai-app-access.md
+        title: "What can an AI app read in a private Slack channel?"
+      - path: siem/notion-ai-connector.md
+        title: "How a Notion page move can change an AI connector's access"
+      - path: siem/google-drive-ai-sharing.md
+        title: "Tracing external Google Drive links in AI meeting notes"
+      - path: siem/microsoft-365-agent-mail.md
+        title: "Did a Microsoft 365 agent draft an email or send it?"
+      - path: siem/snowflake-ai-query-audit.md
+        title: "Which Snowflake columns did an AI assistant actually read?"
+      - path: siem/okta-ai-oauth-grants.md
+        title: "How to verify an AI app's OAuth grants and revocations in Okta"
+      - path: siem/entra-agent-credentials.md
+        title: "Verifying an AI agent’s credential rotation in Microsoft Entra"
+      - path: siem/1password-agent-vault.md
+        title: "Auditing an AI agent’s access to 1Password vault items"
+      - path: siem/teleport-ai-sessions.md
+        title: "How to supervise an AI agent's SSH session in Teleport"
+      - path: siem/tailscale-agent-network.md
+        title: "How to isolate an AI agent host and test Tailscale access"
+      - path: siem/openai-agent-key-audit.md
+        title: "Who changed the OpenAI API key behind an AI agent?"
+      - path: siem/bedrock-agent-cloudtrail.md
+        title: "Why one Amazon Bedrock request can appear twice in CloudTrail"
+      - path: siem/vertex-ai-audit-logs.md
+        title: "Missing Vertex AI audit logs for a Gemini agent"
+      - path: siem/guardduty-agent-credentials.md
+        title: "GuardDuty flagged an AI worker's EC2 credentials. Now what?"
+      - path: siem/cloudflare-ai-agent-requests.md
+        title: "Did an AI agent's request get past Cloudflare?"
+      - path: siem/siem-vs-soar.md
+        title: "SIEM vs SOAR and when to automate incident response"
+      - path: siem/siem-vs-edr-xdr.md
+        title: "SIEM vs EDR vs XDR for a real incident"
+      - path: siem/siem-vs-log-management.md
+        title: "SIEM vs log management for teams that already collect logs"
+      - path: siem/siem-vs-security-data-lake.md
+        title: "SIEM vs security data lake for long-term investigations"
+      - path: siem/siem-vs-mdr.md
+        title: "SIEM vs MDR and what your security team still owns"
+      - path: siem/siem-use-cases.md
+        title: "Three SIEM use cases you can test with sample logs"
+      - path: siem/siem-for-small-business.md
+        title: "Does a small business need a SIEM?"
+      - path: siem/siem-implementation-plan.md
+        title: "A SIEM implementation plan with a go-live checklist"
+      - path: siem/siem-pricing.md
+        title: "SIEM pricing explained with two quotes for the same logs"
+      - path: siem/siem-roi.md
+        title: "How to calculate SIEM ROI without counting savings twice"
+      - path: siem/open-source-siem-comparison.md
+        title: "Open-source SIEM tools compared by the evidence you need"
+      - path: siem/ueba-in-siem.md
+        title: "What is UEBA in a SIEM? A worked example of user behavior"
+      - path: siem/threat-hunting-with-siem.md
+        title: "Threat hunting with a SIEM when you have no suspect account"
+      - path: siem/siem-correlation-rules.md
+        title: "How to write SIEM correlation rules that match the right events"
+      - path: siem/sigma-rules-siem.md
+        title: "How to test Sigma rules in your SIEM after conversion"
+      - path: siem/mitre-attack-coverage.md
+        title: "How to measure MITRE ATT&CK coverage beyond rule counts"
+      - path: siem/siem-false-positives.md
+        title: "How to reduce SIEM false positives without hiding real activity"
+      - path: siem/soc-alert-fatigue.md
+        title: "How to reduce SOC alert fatigue by measuring repeat work"
+      - path: siem/detection-as-code.md
+        title: "Detection as code from a failing test to a safe rollout"
+      - path: siem/threat-intelligence-integration.md
+        title: "How to integrate threat intelligence into a SIEM"
+      - path: siem/retroactive-threat-hunting.md
+        title: "Retroactive threat hunting with a newly reported IP address"
+      - path: siem/soc-metrics.md
+        title: "SOC metrics that explain why alerts wait"
+      - path: siem/soc-shift-handoff.md
+        title: "SOC shift handoff template for an open investigation"
+      - path: siem/siem-alert-triage.md
+        title: "SIEM alert triage when two alerts need attention at once"
+      - path: siem/incident-response-playbooks.md
+        title: "How to write incident response playbooks a team can rehearse"
+      - path: siem/impossible-travel-alerts.md
+        title: "How to investigate an impossible travel alert"
+      - path: siem/password-spraying-detection.md
+        title: "Password spraying detection in Microsoft Entra sign-in logs"
+      - path: siem/mfa-fatigue-detection.md
+        title: "MFA fatigue detection in Okta and Duo logs"
+      - path: siem/business-email-compromise.md
+        title: "Business email compromise and a change of bank details"
+      - path: siem/insider-threat-offboarding.md
+        title: "Insider threat checks during employee offboarding"
+      - path: siem/oauth-consent-investigation.md
+        title: "How to investigate a suspicious OAuth consent grant in Entra ID"
+      - path: siem/ransomware-early-warning.md
+        title: "Ransomware early warning signs on a shared file server"
+      - path: siem/dns-tunneling-detection.md
+        title: "DNS tunneling detection with Zeek logs"
+      - path: siem/data-exfiltration-detection.md
+        title: "Data exfiltration detection for uploads to cloud storage"
+      - path: siem/windows-event-4625.md
+        title: "Windows event 4625 explained with a lockout investigation"
+      - path: siem/linux-sudo-audit.md
+        title: "How to audit sudo commands on Linux with auditd"
+      - path: siem/cloudtrail-log-tampering.md
+        title: "CloudTrail log tampering or a delivery failure?"
+      - path: siem/s3-public-access-audit.md
+        title: "How to audit an S3 bucket for public access"
+      - path: siem/siem-log-sources.md
+        title: "Which SIEM log sources should you onboard first?"
+      - path: siem/siem-eps-sizing.md
+        title: "How to size a SIEM for peak events per second"
+      - path: siem/siem-storage-retention.md
+        title: "How much storage does your SIEM retention plan need?"
+      - path: siem/log-normalization.md
+        title: "Log normalization that keeps the caller and target straight"
+      - path: siem/syslog-to-siem.md
+        title: "How to send syslog to a SIEM and verify every hop"
+      - path: siem/ocsf-vs-ecs.md
+        title: "OCSF vs ECS for security logs and detection rules"
+      - path: siem/sensitive-log-redaction.md
+        title: "How to redact sensitive logs without losing the request trail"
+      - path: siem/log-integrity.md
+        title: "How to verify log integrity during an investigation"
+      - path: siem/siem-audit-evidence.md
+        title: "How to prepare SIEM audit evidence a reviewer can reproduce"
+      - path: siem/siem-high-availability.md
+        title: "How to test SIEM high availability during a failover"
+      - path: siem/siem-access-control.md
+        title: "How to test SIEM access control across roles and reports"
+      - path: siem/log-ingestion-latency.md
+        title: "How to measure log ingestion latency and find the slow step"
+      - path: siem/siem-missing-logs.md
+        title: "Why logs stopped arriving in your SIEM"
+      - path: siem/siem-disaster-recovery.md
+        title: "A SIEM disaster recovery test for a lost server"

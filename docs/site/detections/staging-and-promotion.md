@@ -70,10 +70,12 @@ These hold whoever makes the change: the web app, the API or a sync.
 | Action | With `rules:write` only | With `rules:promote` |
 |---|---|---|
 | Create a rule | Saved as `staging`, with a note | Saved with the status in the file |
-| Change the name, description, tags or tests of an active rule | Stays `active` | Stays `active` |
+| Change the name, description or tests of an active rule | Stays `active` | Stays `active` |
 | Change what an active rule detects or where it alerts | Goes back to `staging`, with a note | Keeps the status in the file |
+| Change only the `tags` or the `pack` of an active rule | Refused with 403 | Allowed, stays `active` |
 | Promote a rule | Refused with 403 | Allowed when the rule's inline tests pass |
 | Pause an active rule | Refused with 403 | Allowed |
+| Send an active or paused rule to `staging` without changing what it detects | Refused with 403 | Allowed |
 | Add an exception to an active rule | Refused with 403 | Allowed |
 | Add an exception to a rule in staging or paused | Allowed | Allowed |
 | Remove an exception | Allowed | Allowed |
@@ -81,8 +83,31 @@ These hold whoever makes the change: the web app, the API or a sync.
 | Delete a rule that is active or paused | Refused with 403 | Allowed |
 
 "What a rule detects or where it alerts" means these fields: `query`, `window`, `every`,
-`dedup`, `group_by`, `severity`, `sinks`, `alert`, and for a correlation rule `type`,
-`entity`, `within`, `sequence`, `all_of` and `any_of`.
+`dedup`, `group_by`, `severity`, `sinks`, `alert`, for a correlation rule `type`,
+`entity`, `within`, `sequence`, `all_of` and `any_of`, and for a first-seen rule
+`fields`, `scope`, `baseline` and `learning`. It is every field of a rule except `tags`
+and `pack`, and except the ones that only describe it: `name`, `description`,
+`references`, `author`, `license`, `tests`, `origin`, `false_positives`, `data_sources`,
+`investigation`, `response` and `version`. Nothing in Trailgrep decides by a describing
+field what happens to an alert.
+
+`tags` and `pack` do not say what a rule detects, and they are not a description
+either. A [sink](sinks.md) takes or refuses alerts by their tags (`include_tags`,
+`exclude_tags`), and a playbook can match on them. A
+[maintenance window](tuning-and-exceptions.md) on a pack mutes every rule whose `pack`
+names it. So a caller with `rules:write` only cannot change either on an active rule:
+the request is refused with 403 and the rule stays as it is. The same tags in another
+order are no change. A request that also changes what the rule detects is saved as a
+whole and sends the rule back to `staging`, as the table says. On a rule in staging or
+paused, `rules:write` is enough. An install of a rule pack follows the same rule: it
+does not write the pack's name into an active rule for such a caller, and names the
+rule under `errors`.
+
+A caller with `rules:write` only cannot send an active or a paused rule to `staging` by
+asking for that status: the request is refused with 403, as pausing is. Otherwise the
+rule would become one that the same caller may delete. An active rule goes to `staging`
+for such a caller only when the request changes what it detects, and the answer then
+carries the note.
 
 ### A change sends an active rule back
 
@@ -142,6 +167,39 @@ A caller without the permission gets 403 and a message that names it:
   }
 }
 ```
+
+### Two requests at the same moment
+
+The table holds for two requests that arrive together as well, on one server or on
+several servers that share a data directory. A change, a deletion and a new exception
+are decided on the rule as it is stored at the moment they are written, not on what the
+request read a moment earlier:
+
+- A reviewer promotes a rule while its author deletes it. If the promotion is first, the
+  deletion is refused with 403, because the rule is active by then. If the deletion is
+  first, the promotion answers 404.
+- A reviewer promotes or pauses a rule while its author renames it. The rename keeps the
+  status that the reviewer set. An author who sends `status: active` for a rule that a
+  reviewer has just paused gets `staging`, as for any rule that is not active.
+- A revert keeps the status the rule has when the revert is written.
+
+A promotion runs the tests first, which takes a moment. If the rule is changed in that
+moment, what would become active is not what was tested. The promotion is then refused
+with 409 and the rule is left as it is:
+
+```json
+{
+  "error": {
+    "code": "rule_changed",
+    "message": "The rule docs.okta.failed-sign-ins-by-address was changed by another request at the same moment. It was not promoted by this one. Read the rule again and repeat the request if it is still wanted.",
+    "rule": "docs.okta.failed-sign-ins-by-address"
+  }
+}
+```
+
+Read the rule again and promote it again if the change is what you want to alert on.
+Two promotions of the same rule at the same moment are both answered with the active
+rule.
 
 ## Version history and revert
 

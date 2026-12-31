@@ -68,7 +68,7 @@ asks for `snowflake` and `loader*`) and names it in `EngineFilter.dropped`; `exe
 uses it when a count shows that the candidates are few. The terms are asked of the field
 where the profile keeps tokens per field, and of `_all` (with `exists` on the field)
 where it does not; measured on Quickwit 0.9.3, `_all` answers a wildcard with a leading
-`*` or a `?` where the field itself is refused. A token over 255 bytes is in no index;
+`*` or a `?` where the field itself is refused. A token of 255 bytes or more is in no index;
 a value with one is a long value, so the events `_long` names for the field are let
 through. Runs of fewer than `MIN_WILDCARD_RUN` characters that are not whole tokens are
 not used. Without a usable run, on an index without `_long`, or when the glob could match
@@ -129,7 +129,7 @@ Known gaps (the engine cannot see these; they are data dependent and not detecta
    exact form when no event in range has one). What stays unseen: `f > 5` and the other
    comparisons with a number, which the predicate applies to a long string as text.
    Without `long_paths` every value-column form passes such leaves over.
-2. A token longer than 255 bytes is not indexed. The predicate drops it and treats its
+2. A token of 255 bytes or more is not indexed. The predicate drops it and treats its
    neighbours as adjacent; the engine keeps the position gap, so a phrase that spans a
    dropped token is not found. A query value that itself holds such a token is compiled
    to a shorter phrase (or to the token's first 200-byte chunk in `_all`) and is inexact.
@@ -278,8 +278,21 @@ def _match_none() -> Dict[str, Any]:
     return {"bool": {"must": [_match_all()], "must_not": [_match_all()]}}
 
 
+#: `İ` (U+0130) is the one letter whose lower case is not a run of letters: it is `i`
+#: and a combining dot above. A token is a run of letters and digits, so a lower-cased
+#: token holds that pair only where the text had this letter.
+_DOTTED_LOWER = "i\u0307"
+_DOTTED_CAPITAL = "\u0130"
+
+
 def _phrase(name: str, tokens: List[str]) -> Dict[str, Any]:
-    return {"match_phrase": {name: " ".join(tokens)}}
+    """The phrase of these lower-cased tokens. An engine splits the text of a phrase into
+    tokens before it lower cases them, as it does with a value, so each token has to be
+    written as text that is read as that one token. Lower case is, except for `İ`: its
+    dot would end the token, and the engine would look for `i` and the rest of the word,
+    which no value holds. It is written as the letter, and the engine lower cases it."""
+    return {"match_phrase": {name: " ".join(token.replace(_DOTTED_LOWER, _DOTTED_CAPITAL)
+                                            for token in tokens)}}
 
 
 def _range(name: str, bounds: Dict[str, Any]) -> Dict[str, Any]:
@@ -902,11 +915,11 @@ class _Compiler(object):
             raw = _TOKEN.findall(value.text)[0]
             chunk = chunk_long_tokens(raw)[0].lower()
             return self.inexact({"match_phrase": {ALL_FIELD: chunk}},
-                                "a token over 255 bytes is searched by its first 200 bytes")
+                                "a token of 255 bytes or more is searched by its first 200 bytes")
         if any(dropped):
             run = _longest_run(tokens, [not gone for gone in dropped])
             part = self.phrase(name, run, typed)
-            return self.inexact(part.query, "a token over 255 bytes is not searchable; the "
+            return self.inexact(part.query, "a token of 255 bytes or more is not searchable; the "
                                             "rest of the phrase is checked after the engine")
         return self.phrase(name, tokens, typed)
 
@@ -977,7 +990,7 @@ class _Compiler(object):
             if pattern.strip("*") == "":
                 return self.inexact(fallback, "`*` as a token pattern is checked after the engine")
             if _too_long(pattern):
-                return self.inexact(fallback, "a pattern over 255 bytes is not searchable")
+                return self.inexact(fallback, "a pattern of 255 bytes or more is not searchable")
             if typed and self.token_may_be_typed(name, pattern):
                 return self.inexact(fallback, "a wildcard that can match a number is checked "
                                               "after the engine")
@@ -1072,10 +1085,10 @@ class _Compiler(object):
         """A glob over the whole value, narrowed to the events that can hold such a value.
 
         A value the glob matches holds each literal run of the glob inside one of its
-        tokens (`_glob_tokens`), and every token of up to 255 bytes is in the index: in
+        tokens (`_glob_tokens`), and every token of up to 254 bytes is in the index: in
         the field where the profile keeps tokens per field, else in `_all`, where the
         field's leaves are entries like every other leaf. So the events that hold all of
-        those tokens are a superset of the matches. A token over 255 bytes is in no
+        those tokens are a superset of the matches. A token of 255 bytes or more is in no
         index, but a value with one is a long value, which `_long` names: those events
         are let through. The row check then decides, as before.
 

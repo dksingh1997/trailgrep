@@ -115,7 +115,8 @@
    "detail": {
     "note": "Picked up by demo-analyst. Ticket: SEC-1042"
    },
-   "error": null
+   "error": null,
+   "first_started_at": "2026-12-24T12:00:57.000000Z"
   },
   {
    "step": "handed-over",
@@ -134,7 +135,8 @@
    "detail": {
     "note": "Handed over to the on-call engineer (run run_0001)."
    },
-   "error": null
+   "error": null,
+   "first_started_at": "2026-12-24T12:00:58.000000Z"
   }
  ],
  "id": "run_0001",

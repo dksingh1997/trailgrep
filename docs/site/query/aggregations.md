@@ -50,6 +50,10 @@ requests  bytes  slowest
   counted. `sum` adds all of them and `dc` sees each of them.
 - **Numbers as text.** `sum`, `avg`, `min`, `max`, the percentiles, `stdev` and `var`
   read text that is a number, such as `"42"`, as that number. Other text is skipped.
+- **The largest number.** A number is at most 1.7976931348623157e308, the largest a
+  decimal number holds. Text of more digits than that is text, not a number. `sum`,
+  `avg`, `stdev`, `var` and a percentile that falls between two values are `null` when
+  the result, or a step on the way to it, is larger.
 - **Expressions.** The argument can be an expression instead of a field:
   `sum(bytes / 1024)`, `avg(len(userAgent))`, `count(status >= 500)`. The default column
   name is then the function and `_expr`: `sum_expr`, then `sum_expr2` for a second one.

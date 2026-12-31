@@ -3,10 +3,10 @@
 import hashlib
 import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .. import output
-from ..context import Context, engine_index_prefix, interactive
+from ..context import LIST_CAP, Context, engine_index_prefix, interactive
 from ..errors import CliError, UsageError
 from ..parser import group, leaf
 from ..times import TIME_HELP, epoch_of, resolve_time
@@ -50,6 +50,9 @@ def register(commands: Any, common: Any) -> None:
     ingest.add_argument("--all-files", action="store_true",
                         help="ingest every file under the path, also files whose names do "
                              "not look like this source type")
+    ingest.add_argument("--retry-failed", action="store_true",
+                        help="read again the files that were given up after they failed "
+                             "several times")
 
     backfill = group(commands, common, "backfill", "Index older objects for an index rule")
     start = leaf(backfill, common, "start", backfill_start,
@@ -246,15 +249,6 @@ def run_ingest(ctx: Context) -> None:
                          "see them all." % args.source)
     store, prefix, exact, where = _open_source(args.path)
     engine = ctx.open_engine()
-    try:
-        created = not engine.index_exists(args.index)
-        if created:
-            engine.create_index(args.index, profile=args.profile)
-    except EngineError as err:
-        if err.status is None:
-            raise CliError("The search engine at %s cannot be reached: %s. Start it, or "
-                           "pass --engine-url." % (ctx.engine_url, err))
-        raise CliError("The index %s could not be prepared: %s" % (args.index, err))
 
     identity = hashlib.sha1(("%s\n%s\n%s" % (where, args.index, args.source)).encode("utf-8"))
     rule = IndexRule(id="cli-" + identity.hexdigest()[:16], name="trailgrep ingest %s" % where,
@@ -266,21 +260,61 @@ def run_ingest(ctx: Context) -> None:
     except OSError as err:
         raise CliError("The data directory %s cannot be written: %s. Choose another with "
                        "--data-dir." % (ctx.data_dir, err.strerror or err))
-    runner = IngestRunner(store, engine, [rule], state)
+    # A file that could not be opened is tried again by every run, however often it
+    # failed: only what a file holds can use its attempts up.
+    runner = IngestRunner(store, engine, [rule], state, retry_store_failures=True)
+    # Two runs for the same files that overlap: a file is claimed before it is read,
+    # and the run that comes second leaves it to the first.
+    runner.claim_files = True
+    runner.retry_given_up = bool(args.retry_failed)
+    held = {}  # type: Dict[str, Any]       # file -> (who holds it, since when)
+    given = {}  # type: Dict[str, Any]      # file -> why it was given up
+    failed = set()  # type: Set[str]        # the files this round could not read
+    runner.on_held = held.__setitem__
+    runner.on_given_up = given.__setitem__
+    runner.on_object = lambda result: failed.add(result.key) \
+        if result.status == "failed" else None
     plan = runner.plans[0]
+    try:
+        created, replaced = _prepare_index(ctx, engine, runner, rule, args.profile)
+    except BaseException:
+        state.close()
+        raise
     summary = {"index": args.index, "index_created": created, "source": args.source,
                "path": where}  # type: Dict[str, Any]
+    if replaced:
+        summary["index_replaced"] = True
 
     def once() -> Dict[str, Any]:
+        held.clear()
+        given.clear()
+        failed.clear()
         if args.workers > 1:
             return _totals_view(runner.backfill(rule, workers=args.workers))
         return _totals_view(runner.run_once())
+
+    def same_index() -> None:
+        """With --watch, before each later round: the index is still there, and what
+        was ingested in the rounds before is in it."""
+        try:
+            uid = _index_uid(engine, args.index)
+        except EngineError as err:
+            if err.status != 404:
+                raise
+            raise CliError("The index %s was deleted while this command was running, so "
+                           "nothing more is ingested. Run the command again: it creates "
+                           "the index and ingests every file into it." % args.index)
+        if runner.bind(rule.id, uid, origins=_index_origins(engine, state, args.index, uid)):
+            summary["index_replaced"] = True
+            ctx.note("The index %s was deleted and created again while this command "
+                     "was running. Every file is ingested into it again." % args.index)
 
     try:
         try:
             _add(summary, once())
             while args.watch:
                 ctx.deps.sleep(args.interval)
+                same_index()
                 _add(summary, once())
         except KeyboardInterrupt:
             if not args.watch:
@@ -298,7 +332,13 @@ def run_ingest(ctx: Context) -> None:
     finally:
         state.close()
 
-    if not summary.get("objects") and not summary.get("failed"):
+    if held:
+        summary["held"], summary["held_files"] = len(held), sorted(held)[:FILES_SHOWN]
+        summary["held_by"] = sorted(set(_claimer(holder[0]) for holder in held.values()))
+    if given:
+        summary["given_up"] = len(given)
+        summary["given_up_files"] = sorted(given)[:FILES_SHOWN]
+    if not summary.get("objects"):
         listed = matched = 0
         try:
             for info in store.list(prefix):
@@ -313,16 +353,109 @@ def run_ingest(ctx: Context) -> None:
         ctx.write(output.to_json(summary))
     else:
         ctx.write(_ingest_text(summary))
-    if summary.get("failed"):
-        raise CliError("%d file%s could not be read to the end. Run the command again to "
-                       "retry; --debug shows why."
-                       % (summary["failed"], "" if summary["failed"] == 1 else "s"))
+    problems = []  # type: List[str]
+    if given:
+        # Never ingested, and not tried by the next run: said every time, by name.
+        problems.append(
+            "%d file%s given up after %d failed attempts and %s not in the index: %s. A "
+            "file is read again when it changes, or with --retry-failed; --debug shows "
+            "why it failed."
+            % (len(given), " was" if len(given) == 1 else "s were", runner.max_attempts,
+               "is" if len(given) == 1 else "are", _names(sorted(given))))
+    again = len(failed - set(given)) if failed or given else summary.get("failed", 0)
+    if again:
+        problems.append("%d file%s could not be read to the end. Run the command again to "
+                        "retry; --debug shows why." % (again, "" if again == 1 else "s"))
+    if problems:
+        raise CliError(" ".join(problems))
+
+
+#: How many file names a sentence or a `--json` answer lists.
+FILES_SHOWN = 20
+
+
+def _names(names: List[str]) -> str:
+    shown = ", ".join(names[:FILES_SHOWN])
+    more = len(names) - FILES_SHOWN
+    return shown + (" and %d more" % more if more > 0 else "")
+
+
+def _claimer(owner: str) -> str:
+    """`process 4711 on host` for the owner text of a claim."""
+    parts = str(owner).rsplit(":", 2)
+    return "process %s on %s" % (parts[1], parts[0]) if len(parts) == 3 else str(owner)
+
+
+def _index_uid(engine: Any, name: str) -> Optional[str]:
+    """What the engine says the index is: another text for every creation of the
+    name. None when the engine cannot tell."""
+    asked = getattr(engine, "index_uid", None)
+    found = asked(name) if callable(asked) else None
+    return None if found is None else str(found)
+
+
+def _index_origins(engine: Any, state: Any, name: str, uid: Optional[str]) -> List[Dict[str, Any]]:
+    """Which indexes the index is a copy of, nearest first: what `trailgrep engine
+    move` told the engine when the copy had verified (`Engine.index_origins`), or, for
+    an engine with no place for it, what that command wrote into the data directory.
+    An engine can only hand on what it was told, so where the last index it names is
+    one of an engine that could not be told, the data directory says what lies behind
+    that one."""
+    from trailgrep.engine.contract import MAX_ORIGINS
+    from trailgrep.ingest.runner import noted_origins
+    asked = getattr(engine, "index_origins", None)
+    found = list(asked(name)) if callable(asked) else noted_origins(state, uid)
+    named = set(entry.get("uid") for entry in found if isinstance(entry, dict))
+    while found and len(found) < MAX_ORIGINS and isinstance(found[-1], dict):
+        behind = [entry for entry in noted_origins(state, found[-1].get("uid"))
+                  if isinstance(entry, dict) and entry.get("uid") not in named]
+        if not behind:
+            break
+        found.extend(behind)
+        named.update(entry.get("uid") for entry in behind)
+    return found
+
+
+def _prepare_index(ctx: Context, engine: Any, runner: Any, rule: Any,
+                   profile: str) -> Tuple[bool, bool]:
+    """Create the index when it is missing, and tie what the data directory remembers
+    about the files to the index as it is now (`IngestRunner.bind`).
+
+    Returns `(the index was created, what was remembered was for another index)`.
+    The second is true after the index was deleted, or deleted and created again:
+    the files that were ingested into the one that is gone are ingested again.
+    """
+    from trailgrep.engine import EngineError
+    name = rule.index
+    try:
+        created = not engine.index_exists(name)
+        replaced = False
+        if created:
+            # Written down before the index is there: should the command stop in
+            # between, the next run does not take the new, empty index for the one
+            # the files went into.
+            replaced = runner.bind(rule.id, None, created=True)
+            engine.create_index(name, profile=profile)
+        uid = _index_uid(engine, name)
+        replaced = runner.bind(rule.id, uid, origins=_index_origins(
+            engine, runner.state, name, uid)) or replaced
+    except EngineError as err:
+        if err.status is None:
+            raise CliError("The search engine at %s cannot be reached: %s. Start it, or "
+                           "pass --engine-url." % (ctx.engine_url, err))
+        raise CliError("The index %s could not be prepared: %s" % (name, err))
+    return created, replaced
 
 
 def _ingest_text(summary: Dict[str, Any]) -> str:
     lines = []  # type: List[str]
     if summary.get("index_created"):
         lines.append("Created the index %s." % summary["index"])
+    if summary.get("index_replaced"):
+        lines.append("The index %s is not the one these files were ingested into before: "
+                     "it is a new index, or one in another search engine. What was "
+                     "remembered about the files is about the index they went into, so "
+                     "every file is ingested again." % summary["index"])
     files = summary.get("objects", 0)
     if files:
         lines.append("Ingested %d file%s, %d events (%s) into %s in %.1f s." % (
@@ -333,11 +466,33 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
         lines.append("Nothing was ingested: none of the %d files under %s has a name this "
                      "source type expects. Pass --all-files to ingest them anyway."
                      % (summary["files_seen"], summary["path"]))
-    elif summary.get("files_seen"):
+    elif summary.get("files_seen") and not (summary.get("held") or summary.get("given_up")
+                                            or summary.get("failed")):
         lines.append("Nothing new: the %d matching files under %s were ingested before."
+                     % (summary["files_matching"], summary["path"]))
+    elif summary.get("files_seen"):
+        # Some of them were not: none is said to have been ingested.
+        lines.append("Nothing was ingested from the %d matching files under %s."
                      % (summary["files_matching"], summary["path"]))
     else:
         lines.append("Nothing was ingested: no file was found under %s." % summary["path"])
+    if summary.get("held"):
+        count = summary["held"]
+        lines.append("%d file%s left to another `trailgrep ingest` that is reading %s now "
+                     "(%s): %s. If that run has died, a later run reads %s once the "
+                     "claim is TRAILGREP_INGEST_CLAIM_SECONDS old (15 minutes unless set)."
+                     % (count, " was" if count == 1 else "s were",
+                        "it" if count == 1 else "them", ", ".join(summary["held_by"]),
+                        _names(summary["held_files"]) if count <= FILES_SHOWN else
+                        _names(summary["held_files"] + [""] * (count - FILES_SHOWN)),
+                        "it" if count == 1 else "them"))
+    if summary.get("given_up"):
+        count = summary["given_up"]
+        lines.append("%d file%s given up and %s not in the index: %s."
+                     % (count, " was" if count == 1 else "s were",
+                        "is" if count == 1 else "are",
+                        _names(summary["given_up_files"]) if count <= FILES_SHOWN else
+                        _names(summary["given_up_files"] + [""] * (count - FILES_SHOWN))))
     for name, label in (("bad_records", "records could not be parsed and were skipped"),
                         ("rejected", "events were refused by the search engine")):
         if summary.get(name):
@@ -347,6 +502,9 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
 
 # -- backfill ----------------------------------------------------------------------------
 
+#: The most backfills `backfill status` prints. A list that stops here with more to
+#: list says so.
+BACKFILL_CAP = 500
 BACKFILL_COLUMNS = [
     ("id", "id"), ("index rule", "index_rule_id"), ("index", "index"), ("status", "status"),
     ("done", lambda row: "%s%%" % (row.get("progress") or {}).get("percent", 0)),
@@ -400,9 +558,11 @@ def backfill_status(ctx: Context) -> None:
         found = client.backfills.get(ctx.args.id)
         ctx.emit_record(found, _backfill_pairs(found))
         return
-    ctx.emit_list(list(client.backfills.iter(limit=500)), BACKFILL_COLUMNS,
+    ctx.emit_list(list(client.backfills.iter(limit=BACKFILL_CAP + 1)), BACKFILL_COLUMNS,
                   "No backfill yet. Start one with: trailgrep backfill start --rule <index "
-                  "rule id> --from -30d --to now")
+                  "rule id> --from -30d --to now", cap=BACKFILL_CAP,
+                  more="These are the first %d backfills; there are more. GET /v1/backfills "
+                       "lists them all, page by page." % BACKFILL_CAP)
 
 
 def backfill_cancel(ctx: Context) -> None:
@@ -460,11 +620,14 @@ CONNECTION_COLUMNS = [
 
 
 def connections_list(ctx: Context) -> None:
-    items = list(ctx.client().connections.iter(limit=1000, source_type=ctx.args.source_type,
+    items = list(ctx.client().connections.iter(limit=LIST_CAP + 1,
+                                               source_type=ctx.args.source_type,
                                                status=ctx.args.status))
     ctx.emit_list(items, CONNECTION_COLUMNS,
                   "No connection yet. Add one in the web app under Sources, or with POST "
-                  "/v1/connections.")
+                  "/v1/connections.", cap=LIST_CAP,
+                  more="These are the first %d connections; there are more. Narrow with "
+                       "--source-type or --status." % LIST_CAP)
 
 
 def _connection_pairs(found: Dict[str, Any], health: Optional[Dict[str, Any]]) -> List[Any]:

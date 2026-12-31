@@ -9,12 +9,13 @@
 
 import { h } from "../../lib/dom.js";
 import { plural } from "../../lib/format.js";
-import { badge, button, codeBlock, confirmDialog, emptyState, kvList, modal, notice, table, toast } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { button, codeBlock, confirmDialog, emptyState, kvList, listCut, modal, notice, table, toast } from "../../components/index.js";
 import { act, exactTime, isForbidden, loadFailure, noAccess, pageHead, section, stateSlot, timeAgo } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { deliveryText, isOwner, periodText, runTone, runWord } from "./model.js";
+import { deliveryText, isOwner, periodText, runShortfall } from "./model.js";
 import { runDialog } from "./rundialog.js";
-import { printHelp, runColumns, runOutput } from "./runs.js";
+import { lastRun, printHelp, runColumns, runOutput } from "./runs.js";
 
 export { runOutput };
 
@@ -43,10 +44,24 @@ export function render(ctx) {
   el.appendChild(slot);
   const me = ctx.store.get("me");
   let report = null;
+  // The runs that were read, and the line of the report's last run, which is drawn from
+  // that run once it is among them: the report itself only names its status.
+  let runsRead = [];
+  const lastSlot = h("span", { class: "reports-last-run" });
+
+  function drawLast() {
+    if (!report) return;
+    const line = lastRun(report, runsRead.find((run) => run.id === report.last_run_id) || null);
+    if (line) lastSlot.replaceChildren(line);
+    else lastSlot.textContent = "Never run";
+  }
 
   // A run comes back finished: say how it went, then read the report and its runs again.
+  // A run that holds less than the report asks for is not announced as a success.
   async function ran(run) {
+    const short = runShortfall(run);
     if (run.status === "failed") toast("The run failed: " + (run.error || "the server did not say why"), { kind: "error" });
+    else if (short.marks.length) toast("The report ran" + (run.status === "delivered" ? " and was sent" : "") + ", but it does not hold everything: " + short.text + " Its output is under Runs.", { timeout: 0 });
     else toast(run.status === "delivered" ? "The report ran and was sent." : "The report ran. Its output is under Runs.", { kind: "success" });
     await Promise.all([load(), loadRuns()]);
   }
@@ -135,10 +150,11 @@ export function render(ctx) {
         { key: "Output", value: deliveryText(report.delivery) },
         { key: "Runs as", value: report.owner },
         { key: "Next run", value: report.enabled === false ? null : timeAgo(report.next_run_at) },
-        { key: "Last run", value: report.last_status ? h("span", { class: "reports-last" }, badge(runWord(report.last_status), { tone: runTone(report.last_status) }), timeAgo(report.last_run_at)) : "Never run" },
+        { key: "Last run", value: lastSlot },
       ],
       { columns: 2 },
     );
+    drawLast();
     const sections = report.sections || [];
     slot.show(
       ...notes,
@@ -150,11 +166,14 @@ export function render(ctx) {
 
   const columns = runColumns(ctx, () => report);
 
-  async function loadRuns() {
-    runsSlot.loading();
+  // The newest runs; when there are more, the notice says so and reads the page after.
+  async function loadRuns(from) {
+    if (!from) runsSlot.loading();
     try {
-      const page = await ctx.api.listReportRuns(id, { limit: 50 }, { cancelKey: "report-runs" });
-      const runs = (page && page.items) || [];
+      const read = await everyPage((query) => ctx.api.listReportRuns(id, query, { cancelKey: "report-runs" }), { limit: 50, pages: 1, from });
+      const runs = read.items;
+      runsRead = runs;
+      drawLast();
       if (!runs.length) {
         runsSlot.show(
           emptyState({
@@ -167,10 +186,10 @@ export function render(ctx) {
         );
         return;
       }
-      runsSlot.show(table({ columns, rows: runs, rowKey: "id", label: "Runs of this report" }), printHelp(runs));
+      runsSlot.show(listCut(read, "run", "runs", { onMore: () => loadRuns(read) }), table({ columns, rows: runs, rowKey: "id", label: "Runs of this report" }), printHelp(runs));
     } catch (err) {
       if (err.cancelled) return;
-      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see the runs of a report", needs: "dashboards:read", onRetry: loadRuns }));
+      runsSlot.fail(loadFailure(ctx, { error: err, what: "Could not load the runs", forbidden: "see the runs of a report", needs: "dashboards:read", onRetry: () => loadRuns() }));
     }
   }
 

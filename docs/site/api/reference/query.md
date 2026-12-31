@@ -127,7 +127,7 @@ curl \
 
 ## POST /v1/query/export
 
-Stream the result as a file. The headers say whether it is cut, before the first byte: `X-Trailgrep-More` is `true`, `false` or `unknown` (see `trailgrep.queryapi.export`), `X-Trailgrep-Note` says what to do when it is not `false`, and `X-Trailgrep-Row-Cap` is the most rows any export holds.
+Stream the result as a file. The headers say whether it is cut, before the first byte: `X-Trailgrep-More` is `true`, `false` or `unknown` (see `trailgrep.queryapi.export`), `X-Trailgrep-Note` says what to do when it is not `false`, and `X-Trailgrep-Row-Cap` is the most rows any export holds. `X-Trailgrep-Partial` is `true` when the rows of the file are made from part of the events that match, because the search stopped early: a table is then built from the events that were read, so a count in it is short. It is absent from a file that holds the whole answer or its first rows. A download that breaks off is not that file: when a later page cannot be read in full and the headers did not say so, the server ends the transfer without finishing it, and the HTTP client reports an error. `max_scan` is the scan limit of each page of a query that is only a filter.
 
 - Permission: `query:run`.
 - Audit action: `query.export`.

@@ -70,6 +70,14 @@ def _query_modules() -> Tuple[Any, Any, Any, Any]:
     return ast, QueryError, expr_module, parse_expr
 
 
+def text_limit() -> Tuple[Callable[[], int], Callable[[], int]]:
+    """Two questions for the functions of the query language: how many texts they gave
+    null for in this thread because the text would be too long, and how long a text
+    they make may be (`TRAILGREP_QUERY_MAX_VALUE_CHARS`)."""
+    expr_module = _query_modules()[2]
+    return expr_module.unmade, expr_module.searchlimits.max_value_chars
+
+
 def walk(node: Any) -> Iterator[Any]:
     """Every dataclass node of an expression tree, the root first."""
     stack = [node]

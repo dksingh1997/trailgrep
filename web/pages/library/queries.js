@@ -208,14 +208,14 @@ export function queriesView(context) {
   }
 
   const columns = [
-    { key: "name", label: "Name", width: 190, render: (row) => h("a", { class: "truncate library-name", href: runHref(row), title: (row.description || row.name) + ". Opens in Search." }, row.name) },
+    { key: "name", label: "Name", width: 240, render: (row) => h("a", { class: "truncate library-name", href: runHref(row), title: (row.description || row.name) + ". Opens in Search." }, row.name) },
     { key: "query", label: "Query", primary: true, minWidth: 200, render: (row) => h("code", { class: "mono truncate", title: row.query }, row.query) },
     { key: "range", label: "Time range", optional: 2, width: 120, render: (row) => h("span", { class: "truncate", title: rangeWords(row) }, rangeWords(row)) },
     { key: "tags", label: "Tags", optional: 1, width: 110, render: (row) => h("span", { class: "truncate", title: (row.tags || []).join(", ") }, (row.tags || []).join(", ")) },
     { key: "owner", label: "Owner", width: 110, render: (row) => (isMine(row) ? "You" : row.owner || "Unknown") },
     { key: "sharing", label: "Seen by", width: 120, render: (row) => seenByBadge(row, { fallback: "private", mine: typeof row.is_owner === "boolean" || row.owner_id || row.owner ? isMine(row) : undefined }) },
-    { key: "updated_at", label: "Changed", width: 90, render: (row) => timeAgo(row.updated_at) },
-    { key: "actions", label: "Actions", width: 64, render: actions },
+    { key: "updated_at", label: "Changed", width: 120, render: (row) => timeAgo(row.updated_at) },
+    { key: "actions", label: "Actions", width: 88, render: actions },
   ];
 
   function draw(total) {

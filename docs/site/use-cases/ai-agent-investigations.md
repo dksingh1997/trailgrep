@@ -218,7 +218,8 @@ _type=aws:cloudtrail userIdentity.accessKeyId=AKIAN1O3QLJY0EXAMPLE | stats count
 
 This decides the alert: 48 objects, about 17 GB, from the database backup bucket. A
 result with more rows returns the first ones and a `result_id`; `fetch_results` pages
-the rest with `offset` and `limit`. A result is kept for 30 minutes.
+the rest with `offset` and `limit`. A result is kept for 30 minutes, for the key that
+ran the query and while the roles of that key open the same data.
 
 ### 6. Check the person, not only the key
 

@@ -3,12 +3,38 @@
 No socket is opened: the engine is the fake one and requests go straight to the router.
 """
 
+import collections
+import shutil
+
 import pytest
 
 from trailgrep.api.testing import call
 from trailgrep.auth import Principal
 
 NOW = 1797854400.0   # 2026-12-21T12:00:00Z
+
+
+_Usage = collections.namedtuple("usage", "total used free")
+
+
+class _RoomyDisk:
+    """`shutil`, with a disk that has half of its room free."""
+
+    def __getattr__(self, name):
+        return getattr(shutil, name)
+
+    @staticmethod
+    def disk_usage(path):
+        return _Usage(200 << 30, 100 << 30, 100 << 30)
+
+
+@pytest.fixture(autouse=True)
+def a_disk_with_room(monkeypatch):
+    """The storage check reads the disk of the machine the tests run on, and warns
+    under a tenth of free room. A laptop or a container on a nearly full disk is not
+    what these tests are about, so they all see the same disk."""
+    from trailgrep.health import checks
+    monkeypatch.setattr(checks, "shutil", _RoomyDisk())
 
 
 def make(tmp_path):

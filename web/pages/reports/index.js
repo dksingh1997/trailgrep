@@ -2,10 +2,12 @@
 // when each runs, where its output goes, who it runs as and how the last run went.
 
 import { h } from "../../lib/dom.js";
-import { badge, button, emptyState, table } from "../../components/index.js";
+import { everyPage } from "../../lib/listing.js";
+import { badge, button, emptyState, listCut, table } from "../../components/index.js";
 import { loadFailure, noAccess, pageHead, stateSlot, timeAgo } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { deliveryText, runTone, runWord } from "./model.js";
+import { deliveryText } from "./model.js";
+import { lastRun } from "./runs.js";
 
 export function render(ctx) {
   const canWrite = ctx.can("dashboards:write");
@@ -39,15 +41,16 @@ export function render(ctx) {
       key: "last_run_at",
       label: "Last run",
       width: 150,
-      render: (row) => (row.last_status ? h("span", { class: "reports-last" }, badge(runWord(row.last_status), { tone: runTone(row.last_status) }), timeAgo(row.last_run_at)) : h("span", { class: "muted" }, "Never run")),
+      render: (row) => lastRun(row) || h("span", { class: "muted" }, "Never run"),
     },
     { key: "next_run_at", label: "Next run", width: 110, render: (row) => (row.enabled === false ? h("span", { class: "muted" }, "Off") : timeAgo(row.next_run_at)) },
   ];
 
-  async function load() {
+  // `from`: what Load more goes on from (lib/listing.js).
+  async function load(from) {
     slot.loading();
     try {
-      const page = await ctx.api.listReports({ limit: 200 }, { cancelKey: "reports" });
+      const page = await everyPage((query) => ctx.api.listReports(query, { cancelKey: "reports" }), { limit: 200, from: from && from.cursor ? from : null });
       const rows = (page && page.items) || [];
       if (!rows.length) {
         slot.show(
@@ -61,10 +64,10 @@ export function render(ctx) {
         );
         return;
       }
-      slot.show(table({ columns, rows, rowKey: "id", label: "Reports", onRowClick: (row) => ctx.navigate(open(row)) }));
+      slot.show(listCut(page, "report", "reports", { onMore: () => load(page) }), table({ columns, rows, rowKey: "id", label: "Reports", onRowClick: (row) => ctx.navigate(open(row)) }));
     } catch (err) {
       if (err.cancelled) return;
-      slot.fail(loadFailure(ctx, { error: err, what: "Could not load reports", forbidden: "see reports", needs: "dashboards:read", onRetry: load }));
+      slot.fail(loadFailure(ctx, { error: err, what: "Could not load reports", forbidden: "see reports", needs: "dashboards:read", onRetry: () => load() }));
     }
   }
 

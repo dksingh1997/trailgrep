@@ -49,12 +49,12 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .alerting import Detection, dedup_key, epoch, iso
 from .backtesting import MAX_SCAN as BACKTEST_MAX_SCAN
 from .backtesting import backtest
-from .delivery import Deliverer
+from .delivery import Deliverer, raise_alert
 from .evaluator import DEFAULT_CATCH_UP_WINDOWS, STREAM_NOTE, Evaluator
 from .exceptions import ExceptionSet
 from .hunt import DEFAULT_WORKERS, MAX_WORKERS, HuntJobs
@@ -69,7 +69,8 @@ from .store import StoreDetectionStore
 from .stream import StreamMatcher
 from .sync import sync_rules
 from .systemquery import system_runner
-from .tuning import MuteSet, Tuning, effective_rule, override_view, pack_of, window_view
+from .tuning import (MuteSet, Tuning, effective_rule, mutes, override_view, pack_of,
+                     window_view)
 
 __all__ = ["NAME", "TICK_SECONDS", "create", "DetectService", "DEFAULT_LAG_SECONDS",
            "DEFAULT_CATCH_UP_SECONDS", "DEFAULT_CATCH_UP_BUDGET_SECONDS"]
@@ -85,7 +86,6 @@ DEFAULT_LAG_SECONDS = 30
 DEFAULT_CATCH_UP_SECONDS = 86400
 #: Seconds of catch-up work in one tick; the rest goes on at the next tick.
 DEFAULT_CATCH_UP_BUDGET_SECONDS = 20.0
-ALERT_SCAN = 5000
 #: Days of history checked against a threat-intelligence feed that has new indicators.
 DEFAULT_THREAT_HUNT_DAYS = 30
 #: Alerts one such check opens at most, when the setting lets it open any.
@@ -132,6 +132,26 @@ def record_runs(app: Any, runs: Dict[str, Dict[str, Any]]) -> int:
         state.close()
 
 
+def _made_as(rules: Sequence[Any]) -> str:
+    """The name of the data scope a check of past data ran under when the system
+    started it (`Visibility.fingerprint`): not limited, and of the built-in indexes
+    (`_audit`, `_usage`, `_detections`) the ones its rules name. No pattern reaches a
+    built-in index, `*` neither, so a rule reads one only by naming it, and what the
+    check found holds nothing of an index no rule named. A correlation rule reads what
+    its members read, which are not all among `rules`: it stands for all three."""
+    from trailgrep.auth.permissions import SYSTEM_INDEX_PERMISSIONS
+    from trailgrep.server.visibility import OPEN
+
+    from .alerting import named_indexes
+    read = set()
+    for rule in rules:
+        if getattr(rule, "is_correlation", False):
+            read.update(SYSTEM_INDEX_PERMISSIONS)
+            continue
+        read.update(name for name in named_indexes(rule) if name in SYSTEM_INDEX_PERMISSIONS)
+    return "%s+%s" % (OPEN, ",".join(sorted(read)))
+
+
 class DetectService(object):
     """app: the server app (`store`, `engine`, `services`, `now`, `log`, `config`).
     transport, sleep: passed to `trailgrep.sinks` (tests inject fakes).
@@ -166,14 +186,29 @@ class DetectService(object):
                                base_url)
         self.deliverer = Deliverer(self.detections, self.sinks.revealed, transport, sleep,
                                    self.now, state, base_url, log=self.log)
+        #: Why the service runs without something it needs, in a sentence, or None.
+        #: `GET /v1/status` is not `ok` while it is set (`trailgrep.api.services`).
+        self.impaired: Optional[str] = None
         if kept is None:
             try:
                 kept = open_state(app)
             except Exception as err:  # noqa: BLE001 - run without: nothing survives a restart
-                from .state import DetectState
+                from .state import FILE_NAME, DetectState
                 self._say("the detect state file could not be opened, so run state, rule "
                           "versions and tuning are kept in memory only: %s" % err)
                 kept = DetectState()
+                self.impaired = (
+                    "its state file %s in the data directory could not be opened (%s). "
+                    "Rules are evaluated, but when each rule last ran, rule versions and "
+                    "the counts of streaming rules are kept in memory only and are lost "
+                    "at the next restart, and the overrides and maintenance windows saved "
+                    "in the file are not in force. Restore the file from a backup, or "
+                    "move it out of the data directory to start with an empty one, and "
+                    "restart the server." % (FILE_NAME, " ".join(str(err).split())[:300]))
+                # What a person changes and expects to be kept is refused, not taken
+                # into memory and lost at the next restart.
+                for name in ("set_override", "add_window", "end_window", "delete_window"):
+                    setattr(kept, name, self._not_kept)
         self.state = kept
         self.rulebook = RuleBook(app.store, self.now, on_change=self._rules_changed,
                                  lookups=self._lookups(), state=kept)
@@ -208,7 +243,8 @@ class DetectService(object):
                                    catch_up_seconds=float(catch_up_seconds),
                                    catch_up_windows=int(catch_up_windows),
                                    catch_up_budget=float(catch_up_budget),
-                                   run_query=self._system_run, builtin_indexes=builtin)
+                                   run_query=self._system_run, builtin_indexes=builtin,
+                                   system_admission=getattr(app, "system_search_admission", None))
         self._restore_runs()
         self.overrides: Dict[str, Dict[str, Any]] = {}
         self.mutes = MuteSet()
@@ -250,6 +286,14 @@ class DetectService(object):
             except Exception:  # noqa: BLE001
                 pass
 
+    def _not_kept(self, *args: Any, **kwargs: Any) -> Any:
+        """In place of a change to the overrides or the maintenance windows while the
+        state file cannot be opened: the change would be gone at the next restart."""
+        from trailgrep.api import ApiError
+        raise ApiError.unavailable(
+            "This change was not made: the detect service cannot keep it, because %s"
+            % self.impaired, "detect_state_unavailable")
+
     def _lookups(self) -> Any:
         services = getattr(self.app, "services", None) or {}
         return services.get("lookups")
@@ -287,17 +331,29 @@ class DetectService(object):
         with self._lock:
             self.evaluator.restore_stream(self.now())
             self._say_restore()
-        self.deliverer.start()
+        try:
+            self.deliverer.start()
+        except Exception:  # noqa: BLE001 - "can't start new thread": the deliverer said so
+            pass                        # `keep_running` and the next alert ask again
+
+    def keep_running(self) -> None:
+        """Ask again for what `start` could not get: a delivery worker whose thread the
+        system refused is started once it gives one. The server calls this at every
+        renewal of its worker lease. Never raises."""
+        self.deliverer.retry()
 
     def stop(self) -> None:
         """Stop delivering, and write the buckets of the stream rules once more, so that
         a stop loses none of the matches counted since the last tick. What is counted
         after this (the server stops its collectors after this service) is written a
-        moment later (`_write_late`)."""
-        self.deliverer.stop()
-        with self._lock:
-            self.evaluator.release_stream(self.now())
-        self._stopped = True
+        moment later (`_write_late`). The buckets are written whatever the stop of the
+        deliverer does."""
+        try:
+            self.deliverer.stop()
+        finally:
+            with self._lock:
+                self.evaluator.release_stream(self.now())
+            self._stopped = True
 
     def _take_up(self) -> None:
         """Read the stored stream buckets back before the first event is counted, when
@@ -529,7 +585,8 @@ class DetectService(object):
         muted now."""
         now = self.now() if now is None else now
         windows = self.tuning.windows_of_rule(rule.id, pack_of(rule))
-        active = [window for window in windows if window["start"] <= now < window["end"]]
+        active = [window for window in windows if window["start"] <= now < window["end"]
+                  and mutes(window, rule)]
         effective = effective_rule(rule, self.state.override(rule.id))
         return {
             "overrides": override_view(rule, self.state.override(rule.id)),
@@ -558,47 +615,39 @@ class DetectService(object):
         return {"supported": not stream, "pending": False, "windows_missed": 0,
                 "note": STREAM_NOTE if stream else None}
 
-    def alert_stats(self, now: Optional[float] = None, days: int = 7) -> Dict[str, Dict[str, Any]]:
-        """Per rule: alerts in the last `days`, when it last fired, false-positive share."""
+    def alert_stats(self, now: Optional[float] = None, days: int = 7,
+                    visible: Any = None) -> Dict[str, Dict[str, Any]]:
+        """Per rule: alerts in the last `days`, when it last fired, false-positive share.
+        The store counts them over every alert of those days (`alert_counts`), so a
+        rule's figures do not depend on how many alerts other rules opened since.
+        `visible` is `Visibility.alert` of a caller whose data scope is limited: then
+        every alert and detection of those days is read, and only the ones it gives are
+        counted (None: every one, counted by the store)."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
-        alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000)
-        seen = 0
-        while True:
-            page, cursor = alerts
-            for alert in page:
-                seen += 1
-                row = out.setdefault(str(alert.get("rule_id")), {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = alert.get("time") or alert.get("created_at")
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
-                if alert.get("resolution"):
-                    row["judged"] += 1
-                    row["false_positive"] += alert["resolution"] == "false_positive"
-                if alert.get("status") == "closed":
-                    row["closed"] = row.get("closed", 0) + 1
-                    row["closed_false_positive"] = row.get("closed_false_positive", 0) + (
-                        alert.get("resolution") == "false_positive")
-            if cursor is None or seen >= ALERT_SCAN:
-                break
-            alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000,
-                                                 cursor=cursor)
+        since = now - days * 86400
         # A staging rule raises no alerts; what it would have raised is what counts.
         staging = [rule.id for rule in self.rules() if rule.status == "staging"]
-        if staging:
-            for found in self.detections.list_detections(
-                    rule_ids=staging, start=now - days * 86400, time_field="_time",
-                    suppressed=False, limit=1000):
-                if found.get("status") != "staging":
-                    continue
-                row = out.setdefault(str(found.get("rule_id")), {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = found.get("_time")
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
+        if visible is not None:
+            counted, staged = self._counts_seen(visible, since, staging)
+        else:
+            counted = self.detections.alert_counts(start=since)
+            staged = self.detections.detection_counts(staging, start=since, status="staging") \
+                if staging else {}
+        for rule_id, found in counted.items():
+            row = out[rule_id] = {
+                "hits_7d": found["alerts"], "last_fired_at": found["last_fired_at"],
+                "judged": found["judged"], "false_positive": found["false_positive"]}
+            if found["closed"]:
+                row["closed"] = found["closed"]
+                row["closed_false_positive"] = found["closed_false_positive"]
+        for rule_id, found in staged.items():
+            row = out.setdefault(rule_id, {
+                "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
+            row["hits_7d"] += found["detections"]
+            fired = found["last_fired_at"]
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
         for row in out.values():
             row["alerts_per_day"] = round(row["hits_7d"] / float(days), 2)
             row["false_positive_share"] = round(row["false_positive"] / float(row["judged"]), 2) \
@@ -612,6 +661,43 @@ class DetectService(object):
                 or (row["judged"] >= MIN_JUDGED
                     and row["false_positive"] / float(row["judged"]) >= NOISY_FALSE_POSITIVE_RATE))
         return out
+
+    def _counts_seen(self, visible: Any, since: float, staging: Sequence[str]
+                     ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+        """What `alert_counts` and `detection_counts` of the store give, for a caller
+        whose data scope is limited: every alert and every staging detection since
+        `since` is read, and only the ones `visible` gives are counted."""
+        alerts: Dict[str, Dict[str, Any]] = {}
+        for alert in self.detections.all_alerts(start=since):
+            if visible(alert) is None:
+                continue            # outside the caller's data scope: not counted
+            row = alerts.setdefault(str(alert.get("rule_id")), {
+                "alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+                "closed": 0, "closed_false_positive": 0})
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        detections: Dict[str, Dict[str, Any]] = {}
+        if staging:
+            for found in self.detections.list_detections(
+                    rule_ids=staging, start=since, time_field="_time", suppressed=False):
+                if found.get("status") != "staging" or visible(found) is None:
+                    continue
+                row = detections.setdefault(str(found.get("rule_id")),
+                                            {"detections": 0, "last_fired_at": None})
+                row["detections"] += 1
+                fired = found.get("_time")
+                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                    row["last_fired_at"] = fired
+        return alerts, detections
 
     def _restore_runs(self) -> None:
         """After a restart a rule that ran before still has a last run: the one the
@@ -680,15 +766,15 @@ class DetectService(object):
                                          % (type(err).__name__, err)]}
         return out
 
-    def rule_health(self) -> List[Dict[str, Any]]:
+    def rule_health(self, visible: Any = None) -> List[Dict[str, Any]]:
         """One row per rule that is evaluated, for the health page. Besides run state, a
         row says how noisy the rule is (`alerts_per_day` and `false_positive_share` over
         the last 7 days, `closed_false_positive_share` of the alerts that were closed, and
         `noisy`, by the thresholds of the noise report), whether it is muted and what
-        its last catch-up did."""
+        its last catch-up did. `visible`: as for `alert_stats`."""
         now = self.now()
-        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS)
-        week = self.alert_stats(now, days=7)
+        stats = self.alert_stats(now, days=NEVER_FIRED_DAYS, visible=visible)
+        week = self.alert_stats(now, days=7, visible=visible)
         rows = []
         loaded, problems = self.rulebook.load()
         for rule, record in loaded:
@@ -733,6 +819,9 @@ class DetectService(object):
         for rule in rules:
             counts[rule.status] = counts.get(rule.status, 0) + 1
         matcher = self.matcher.stats()
+        # The case events are not on the deliverer's queue: they wait in the store,
+        # and the server says how they stand (`trailgrep.server.casenotify.figures`).
+        case_events = getattr(self.app, "case_events", None)
         return {
             "rules": dict(counts, total=len(rules), broken=len(self.problems),
                           stream=len(self.matcher.rule_ids)),
@@ -744,7 +833,11 @@ class DetectService(object):
             "matcher_errors": matcher["errors"],
             "delivery": {"pending": self.deliverer.pending, "sent": self.deliverer.sent,
                          "dropped": self.deliverer.dropped,
-                         "worker": self.deliverer.running},
+                         "worker": self.deliverer.running,
+                         # Meant to run and not running: its thread was refused.
+                         "worker_expected": self.deliverer.expected,
+                         "worker_start_failures": self.deliverer.start_failures,
+                         "case_events": case_events() if callable(case_events) else None},
             "index_errors": self.index_errors,
             "stream_gaps": len(self.evaluator.stream_gaps),
             "catch_up": {
@@ -779,17 +872,20 @@ class DetectService(object):
         return coverage(self.rulebook.rules(), self.connected_source_types())
 
     def noise(self, start: Optional[float] = None, end: Optional[float] = None,
-              limit: int = 100) -> Dict[str, Any]:
+              limit: int = 100, visible: Any = None) -> Dict[str, Any]:
         end = self.now() if end is None else end
         start = end - 7 * 86400 if start is None else start
-        return noise_report(self.detections, self.rulebook.rules(), start, end, limit)
+        return noise_report(self.detections, self.rulebook.rules(), start, end, limit,
+                            visible)
 
     def backtest(self, rule: Rule, start: float, end: float,
                  run: Optional[Callable[..., Any]] = None, detections: Any = None,
                  **options: Any) -> Dict[str, Any]:
         """Backtest a stored or an unsaved rule with the stored exceptions of its id.
-        `run(query, start, end, limit)` searches as the caller; without one the search
-        is the service's own, as the system (`systemquery`). `detections` stands in for
+        `run(query, start, end, limit, after=None)` searches as the caller; without one
+        the search is the service's own, as the system (`systemquery`). A search that
+        takes `after`, the cursor of an earlier result, reads a window on that holds
+        more matching events than one read returns. `detections` stands in for
         the detections store a correlation rule reads (the route passes the ones the
         caller may see). Other options go to `backtest`: `step`, `max_events`, ..."""
         exceptions = [dict(record.body, id=record.id)
@@ -800,9 +896,11 @@ class DetectService(object):
             system_run = self._system_run
             max_scan = options.get("max_scan", BACKTEST_MAX_SCAN)
 
-            def run(query: Any, low: float, high: float, limit: int) -> Any:
+            def run(query: Any, low: float, high: float, limit: int,
+                    after: Any = None) -> Any:
+                on = {} if after is None else {"after": after}
                 return system_run(query, engine, low, high, limit, max_scan=max_scan,
-                                  lookups=lookups, now=high)
+                                  lookups=lookups, now=high, **on)
         report = backtest(rule, engine, start, end,
                           store=detections if detections is not None else self.detections,
                           exceptions=exceptions, lookups=lookups,
@@ -860,9 +958,9 @@ class DetectService(object):
         """Start a check of the past `days` against the active and staging rules that
         read threat-intelligence tables (`tables`, default all of them). It runs as the
         system, over all of the data, so its result is shown to callers whose data scope
-        is not limited. Returns the job, or None when no rule reads those tables.
+        is not limited and who read every built-in index its rules name (`_made_as`).
+        Returns the job, or None when no rule reads those tables.
         Raises `hunt.HuntError` when too many checks are running."""
-        from trailgrep.server.visibility import OPEN
 
         from . import hunt
         from .store import _actor_name
@@ -905,7 +1003,7 @@ class DetectService(object):
         asked = {"start": iso(start), "end": iso(end), "index": None, "open_alerts": opening,
                  "notify": False, "rules": len(rules), "selection": "threat_intel",
                  "threat_tables": names, "trigger": dict(trigger or {"manual": True})}
-        job = self.hunts.start(work, len(rules), _actor_name(actor), OPEN, asked)
+        job = self.hunts.start(work, len(rules), _actor_name(actor), _made_as(rules), asked)
         try:
             self.app.audit(None, "rule.backtest_all", {"kind": "backtests", "id": job.id},
                            dict(asked, job_id=job.id, by=_actor_name(actor),
@@ -913,6 +1011,18 @@ class DetectService(object):
         except Exception:  # noqa: BLE001 - the check runs; its record is in the job list
             pass
         return job
+
+    def _alerting(self, rule_id: str) -> Optional[Rule]:
+        """The stored rule when it is active at this moment, else None. A check of past
+        data runs for a long time on the rules it loaded when it began; one of them may
+        have been paused, sent back to staging, deleted, replaced by something that does
+        not load, or pointed at other sinks since."""
+        from trailgrep.api import ApiError
+        try:
+            stored = self.rulebook.get(rule_id)[0]
+        except ApiError:                # there is none, or it does not load
+            return None
+        return stored if stored.status == "active" else None
 
     def open_backtest_alerts(self, rule: Rule, found: Dict[str, Any], notify: bool = False,
                              actor: Any = None, backtest_id: Optional[str] = None,
@@ -928,10 +1038,18 @@ class DetectService(object):
         `existing`. A match from inside a maintenance window of the rule or its pack is
         recorded as `muted`, as it would have been then. `budget` caps how many are
         opened; the rest are `not_opened`.
+
+        `rule` is the copy the backtest ran on. Whether the rule is active is asked of
+        the store again here, and once more in the transaction that writes each alert
+        and each detection that is recorded without one: a rule that was paused or
+        deleted while the backtest ran opens and records nothing, and what is left when
+        it is paused halfway is `not_opened`. The sinks are the ones the stored rule
+        names in that transaction, not the ones the copy named: an alert is not sent
+        to a sink that was taken off the rule while the backtest ran.
         Returns `{"opened", "existing", "muted", "not_opened"}`."""
         from .store import _actor_name
         counts = {"opened": 0, "existing": 0, "muted": 0, "not_opened": 0}
-        if rule.status != "active":
+        if rule.status != "active" or self._alerting(rule.id) is None:
             return counts               # only an active rule raises alerts
         now = self.now()
         with self._lock:
@@ -961,21 +1079,42 @@ class DetectService(object):
                 if muted is not None:
                     record.update(suppressed=True, muted=True,
                                   maintenance_window=muted.get("id"))
+                # The rule is read in the transaction that writes: a pause that was
+                # answered is seen here, and nothing is recorded for the rule after it.
+                live: List[Optional[Rule]] = [None]
                 if record["suppressed"]:
-                    if not self.detections.add_detection(record):
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        added = live[0] is not None and self.detections.add_detection(record)
+                    if live[0] is None:
+                        counts["not_opened"] += 1
+                    elif not added:
                         counts["existing"] += 1
                     else:
                         counts["muted" if muted is not None else "existing"] += 1
                     continue
                 # The detection and its alert together, so that neither is left alone.
-                alert = self.detections.add_alerted(record)
-                if alert is None:
-                    counts["existing"] += 1
+                # With `notify` the delivery is written in that transaction too, for
+                # the sinks the stored rule names there.
+
+                def open_alert(one: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    with self.store.transaction():
+                        live[0] = self._alerting(rule.id)
+                        if live[0] is None:
+                            return None
+                        one.pop("sinks", None)
+                        if live[0].sinks:
+                            one["sinks"] = list(live[0].sinks)
+                        return self.detections.add_alerted(one)
+
+                def told() -> Dict[str, Any]:
+                    return dict(rule.to_dict(), sinks=list(live[0].sinks))
+
+                if raise_alert(self.deliverer if notify else None, open_alert, record,
+                               told) is None:
+                    counts["existing" if live[0] is not None else "not_opened"] += 1
                     continue
-                record["alert_id"] = alert.get("id")
                 counts["opened"] += 1
-                if notify:
-                    self.deliverer.submit(record, rule.to_dict(), alert.get("id"))
                 try:
                     self._index(record)
                 except Exception:  # noqa: BLE001 - the alert is open; the index is extra
@@ -988,6 +1127,7 @@ class DetectService(object):
         return counts
 
     def sync(self, data: Any, actor: Any = None, **options: Any) -> Dict[str, Any]:
+        options.setdefault("now", self.now())
         report = sync_rules(self.store, data, actor, lookups=self._lookups(), **options)
         if report.get("applied"):
             try:
@@ -1000,13 +1140,122 @@ class DetectService(object):
 
     # -- alerts ------------------------------------------------------------------
 
-    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None
+    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                     notify: bool = True, now: Optional[float] = None
                      ) -> Optional[Dict[str, Any]]:
-        return self.detections.update_alert(alert_id, changes, actor, self.now())
+        """Apply a triage change to an alert. None when there is no such alert.
+
+        `case_id` is not a field of the alert alone: the alert's case and the case's
+        list of alerts are one fact. A change of it goes through the cases service
+        (`CaseManager.move_alert`), in one store transaction with the rest of the
+        change: the alert names a case that exists, that case lists the alert, and a
+        case it leaves no longer lists it. What the cases refuse comes back as an
+        `AlertError` on `case_id`: 400 for a case that does not exist, 409 for an alert
+        that is in another case. Nothing of the change is kept then.
+
+        This is the one place where an alert is closed (the routes for one alert and
+        for several, a playbook step, the server itself in `clear_system` and the demo
+        data all come here), so it is where the sinks are told: a change that closes an
+        alert that was not closed hands it to the delivery queue as a resolve. Closing
+        a closed alert changes no status and tells nobody.
+
+        The close and the row of its resolve in the delivery journal are one write
+        transaction of the store, the way an alert is opened (`delivery.raise_alert`):
+        a process that is killed at any moment leaves the alert closed with its resolve
+        waiting, or the alert as it was and nothing waiting. It cannot leave an alert
+        that is closed and that no sink will be told about. The status the alert had
+        is read inside that transaction, so of two closes at the same moment (two
+        requests, two processes) one finds the alert open and queues the resolve; the
+        other waits for it, finds the alert closed and queues nothing.
+
+        `notify=False` and `now` are for the demo data alone (`trailgrep.demo.activity`).
+        Its alerts are two weeks of history that no sink was ever sent, worked as of
+        the time somebody would have worked them: `now` is that moment, in epoch
+        seconds, instead of this service's clock, and with `notify=False` a close
+        writes no resolve and tells no sink, as the demo promises of everything it
+        loads. A request cannot ask for either: the routes and the playbook step pass
+        the changes and the actor, nothing else."""
+        if not notify or not isinstance(changes, dict) or changes.get("status") != "closed":
+            return self._change_alert(alert_id, changes, actor, now)
+        handed = None
+        with self.deliverer.transaction():
+            before = self.detections.get_alert(alert_id)
+            alert = self._change_alert(alert_id, changes, actor, now)
+            if alert is not None and before is not None \
+                    and before.get("status") != "closed" and alert.get("status") == "closed":
+                handed = self._closed(alert)
+        if handed is not None:
+            detection, rule, ticket = handed
+            try:
+                self.deliverer.submit(detection, rule, alert.get("id"), ticket=ticket,
+                                      action="resolve")
+            except Exception as err:  # noqa: BLE001 - the close stands; say what was not told
+                self._say("the delivery worker was not told that alert %s was closed: "
+                          "%s: %s" % (alert.get("id"), type(err).__name__, err))
+        return alert
+
+    def _change_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """The change of `update_alert` itself: the alert alone, or the alert and its
+        case in one store transaction. It is stamped with `now`, or with this service's
+        clock when that is None."""
+        moment = self.now() if now is None else float(now)
+        cases = getattr(self.app, "services", None) or {}
+        move = getattr(cases.get("cases"), "move_alert", None)
+        if not isinstance(changes, dict) or "case_id" not in changes or not callable(move):
+            return self.detections.update_alert(alert_id, changes, actor, moment)
+        from trailgrep.store.errors import StoreError
+        from .store import AlertError
+        case_id = changes["case_id"]
+        if case_id is not None and (not isinstance(case_id, str) or not case_id.strip()):
+            raise AlertError("`case_id` must be a case id, or null to unlink.", "case_id")
+        rest = {key: value for key, value in changes.items() if key != "case_id"}
+        with self.store.transaction():
+            if self.detections.get_alert(alert_id) is None:
+                return None
+            try:
+                move(alert_id, case_id, actor=actor)
+            except StoreError as err:
+                if err.status not in (400, 409):
+                    raise
+                raise AlertError(err.message, "case_id", err.status)
+            if rest:
+                return self.detections.update_alert(alert_id, rest, actor, moment)
+            return self.detections.get_alert(alert_id)
+
+    def _closed(self, alert: Dict[str, Any]
+                ) -> Optional[Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[int]]]:
+        """An alert is being closed, inside the transaction of `update_alert`: write its
+        detection down for delivery once more, with the action `resolve`, the way it
+        was written down when the alert was opened. Returns the detection, its rule
+        and the number of the row (`Deliverer.accept`), for `submit` to hand to the
+        worker once the transaction is committed. The worker sends it to the sinks that
+        have such a notion, with their retries, and writes a delivery record for each
+        sink; nothing is sent on the caller's thread.
+
+        None when there is nothing to tell (the alert has no detection: nothing was
+        sent for it when it was opened either), and when the detection or its rule
+        cannot be read: that is logged, and the close stands."""
+        try:
+            detection = self.detections.get_detection(str(alert.get("detection_id") or ""))
+            if not detection:
+                return None
+            found = self.evaluator.rules.get(str(detection.get("rule_id") or ""))
+            rule = found.to_dict() if found is not None else None
+            detection = dict(detection, alert_id=alert.get("id"))
+        except Exception as err:  # noqa: BLE001 - the alert is closed; say what was not told
+            self._say("the sinks were not told that alert %s was closed: %s: %s"
+                      % (alert.get("id"), type(err).__name__, err))
+            return None
+        return detection, rule, self.deliverer.accept(detection, rule, alert.get("id"),
+                                                      "resolve")
 
     def set_alert_case(self, alert_id: str, case_id: Optional[str], actor: Any = None) -> None:
-        """Link an alert to a case, or unlink it with None. Used by the cases service."""
-        if self.update_alert(alert_id, {"case_id": case_id}, actor) is None:
+        """Write the case of an alert on the alert, or none with None. The cases service
+        calls this inside the transaction in which it changes the case; nothing else
+        should, because it changes the alert alone (`update_alert` changes both)."""
+        if self.detections.update_alert(alert_id, {"case_id": case_id}, actor,
+                                        self.now()) is None:
             from trailgrep.store import NotFoundError
             raise NotFoundError("no alert with id %r" % alert_id)
 
@@ -1026,11 +1275,9 @@ class DetectService(object):
         found.setdefault("suppressed", False)
         found.setdefault("dedup_key", dedup_key(
             str(found["rule_id"]), [str(group[name]) for name in sorted(group)]))
-        alert = self.detections.add_alerted(found)      # both, or neither and it raises
-        if alert is None:
+        # The alert and its delivery: both, or neither and it raises.
+        if raise_alert(self.deliverer, self.detections.add_alerted, found) is None:
             return None
-        found["alert_id"] = alert.get("id")
-        self.deliverer.submit(found, None, alert.get("id"))
         try:
             self._index(found)
         except Exception as err:  # noqa: BLE001 - recorded and alerted; the index is extra
@@ -1046,8 +1293,8 @@ class DetectService(object):
                                                 rule_id=rule_id):
             if (alert.get("group") or {}) != dict(group or {}):
                 continue
-            if self.detections.update_alert(
+            if self.update_alert(
                     alert["id"], {"status": "closed", "note": "The condition ended."},
-                    None, self.now()) is not None:
+                    None) is not None:
                 closed += 1
         return closed

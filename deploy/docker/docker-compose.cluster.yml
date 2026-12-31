@@ -11,6 +11,7 @@
 # it has to be a bucket; docs/site/operations/several-machines.md says how each machine
 # is started there.
 #
+# Add -f docker-compose.cluster-tls.yml to enable HTTPS between nodes.
 # Needs Docker Compose v2.20 or later.
 # Status on 26 December 2026: run on one laptop (Docker 28.4, Compose v2.39): one
 # server, two search nodes and two ingest nodes on the shared volume, 400,000 events of
@@ -43,17 +44,19 @@ services:
   # It stays single. It hands the chunks of a large search to the search nodes.
   trailgrep:
     <<: *node
+    mem_limit: ${SERVER_MEMORY:-4g}
     command: ["serve"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_DATA_DIR: /var/lib/trailgrep
       TRAILGREP_LISTEN: 0.0.0.0:8280
       TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see cluster.env.example}
       TRAILGREP_ADMIN_API_KEY: ${TRAILGREP_ADMIN_API_KEY:?set TRAILGREP_ADMIN_API_KEY in .env, see cluster.env.example}
       TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
-      # The name `search` resolves to every container of the service below, and the
-      # server uses all of them. It looks again every 10 seconds, so `--scale search=N`
-      # needs no restart.
+      # Plain HTTP discovery refreshes every address for search every 10 seconds.
+      # HTTPS preserves the certificate name. Set TLS_READERS to one unique
+      # certificate-valid URL per replica when using the TLS overlay.
       TRAILGREP_CHUNK_SEARCH_NODES: http://search:8291
       # Worker processes of the server itself: they read when no search node answers.
       TRAILGREP_CHUNK_SCAN_WORKERS: ${SERVER_WORKERS:-2}
@@ -70,9 +73,11 @@ services:
   # Readers. Each holds nothing but a cache; add and remove them freely.
   search:
     <<: *node
+    mem_limit: ${SEARCH_MEMORY:-4g}
     command: ["node", "search", "--listen", "0.0.0.0:8291"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
       # Processes of one node that read chunks. Give a node about as many as it has
       # processors.
@@ -80,10 +85,13 @@ services:
       # What a node read from a bucket is kept in the container's own volume.
       TRAILGREP_CHUNK_CACHE_DIR: /var/lib/trailgrep/cache
       TRAILGREP_CHUNK_CACHE_BYTES: ${SEARCH_CACHE_BYTES:-8GiB}
-      # Read by the health check of the image, which asks GET /healthz there.
+      # The health check of the image asks GET /healthz where `--listen` above says.
+      # This is what it asks when it cannot read the command of the container.
       TRAILGREP_LISTEN: 0.0.0.0:8291
     volumes:
       - index-data:/srv/trailgrep-index
+    healthcheck:
+      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "reader"]
     expose:
       - "8291"
     deploy:
@@ -93,6 +101,7 @@ services:
   # them. Started only with `--profile ingest`.
   ingest:
     <<: *node
+    mem_limit: ${INGEST_MEMORY:-4g}
     profiles: ["ingest"]
     command:
       - node
@@ -109,6 +118,9 @@ services:
       - --watch
     environment:
       <<: *index
+      # Kept on the private network. A missing token disables /metrics.
+      TRAILGREP_NODE_METRICS_LISTEN: 0.0.0.0:8292
+      TRAILGREP_METRICS_TOKEN:
       # 1: take every file under the path. 0: only files whose names look like the
       # source type (an AWSLogs/.../CloudTrail/... key for aws:cloudtrail); the others
       # are named in the log of the node and left alone.
@@ -116,8 +128,16 @@ services:
     volumes:
       - index-data:/srv/trailgrep-index
       - ${LOGS_DIR:-./logs}:/srv/logs:ro
+    expose:
+      - "8292"
+    stop_grace_period: 130s
     healthcheck:
-      disable: true
+      # Liveness only. Scrape readiness separately during temporary backpressure.
+      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "writer"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     deploy:
       replicas: ${INGEST_NODES:-2}
 

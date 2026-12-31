@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from trailgrep.api import ApiError, Request, Response, Router, dispatch, error_response
-from trailgrep.api.routes import load_all
+from trailgrep.api.routes import RoutesMissing, load_all
 from trailgrep.api.services import SERVICE_MODULES, ServiceEntry, load_services
 from trailgrep.auth import Auth, AuthError, CsrfError, Principal
 from trailgrep.auth.web import CSRF_HEADER, SAFE_METHODS, csrf_ok, session_token_from_cookie
@@ -34,7 +34,9 @@ from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.store import USAGE_METRICS, Store, timestamp
 
 from . import config as config_module
-from . import context, logs
+from .. import searchguard, searchlimits
+from ..cluster import telemetry
+from . import admission, context, logs
 from .idempotency import HEADER as IDEMPOTENCY_HEADER
 from .idempotency import IdempotencyStore, check_key, fingerprint
 from .metrics import PATH as METRICS_PATH
@@ -114,6 +116,7 @@ class App(object):
         elif not isinstance(config, config_module.Config):
             config = config_module.from_mapping(config)
         self.config = config
+        self.system_search_admission = admission.SystemAdmission(config)
         self._clock = clock or time.time
         self._log = log
         self._log_lock = threading.Lock()
@@ -146,6 +149,7 @@ class App(object):
         self.sso_transport = None  # type: Any
         self._started = False
         self.metrics = Metrics()
+        self.search_admission = admission.Admission(config)
         self.limiter = RateLimiter(config.rates, clock=self.now)
         self.idempotency = IdempotencyStore(clock=self.now)
         #: How the audit writer is doing; the platform health check reads it.
@@ -154,6 +158,9 @@ class App(object):
                             "last_success_at": None}  # type: Dict[str, Any]
         self._query_seen = threading.local()
         self._event_sizes = {}  # type: Dict[str, Any]
+        #: The reads of index statistics that are under way, by index (`_event_size`).
+        self._event_reads = {}  # type: Dict[str, Any]
+        self._event_lock = threading.Lock()
         #: `query` leaves out the events of pending deletions for every caller, so the
         #: query endpoints must not do it a second time (`trailgrep.lifecycle.guard`).
         self.applies_pending_exclusions = True
@@ -163,10 +170,17 @@ class App(object):
 
         self.auth.bootstrap(env)
         self.router = Router()
-        if route_modules is None:
-            self.route_report = load_all(self.router, self.log)
-        else:
-            self.route_report = _load_routes(self.router, route_modules, self.log)
+        try:
+            if route_modules is None:
+                self.route_report = load_all(self.router, self.log)
+            else:
+                self.route_report = _load_routes(self.router, route_modules, self.log)
+        except RoutesMissing:
+            # A server without its routes does not start. Nothing runs yet; the store
+            # this app opened is closed again.
+            if self._owns_store:
+                self.store.close()
+            raise
         modules = SERVICE_MODULES if service_modules is None else tuple(service_modules)
         self.service_entries = load_services(self, modules, self.log)  # type: List[ServiceEntry]
         self.scheduler = Scheduler(self, self.service_entries)
@@ -398,17 +412,51 @@ class App(object):
                 "a search could not be worked out, so the query was not run. Try again in "
                 "a moment.", "deletions_unavailable")
 
-    def _event_size(self, index: str) -> Optional[float]:
+    def _event_size(self, index: str, until: Optional[float] = None) -> Optional[float]:
         """Mean bytes of one event of an engine index, from the engine's own statistics,
-        remembered for a few minutes. None when the engine does not say."""
+        remembered for a few minutes. None when the engine does not say.
+
+        The statistics are a call to the engine, which on a slow store can take longer
+        than the query that asks, so the caller never makes it: it is made in a thread
+        of its own, one at a time for an index. A size that is remembered answers at
+        once, also when it is old, and is then read again behind the caller's back. An
+        index asked about for the first time is waited for until `until` (on the clock
+        of `time.monotonic`; None: not at all) and is None for this caller when the
+        read is not done by then. The next caller has it."""
         now = self.now()
-        kept = self._event_sizes.get(index)
-        if kept is not None and 0 <= now - kept[0] < EVENT_SIZE_SECONDS:
+        with self._event_lock:
+            kept = self._event_sizes.get(index)
+            if kept is not None and 0 <= now - kept[0] < EVENT_SIZE_SECONDS:
+                return kept[1]
+            done = self._event_reads.get(index)
+            if done is None:
+                done = threading.Event()
+                reader = threading.Thread(target=self._read_event_size, args=(index, done),
+                                          name="trailgrep-event-size", daemon=True)
+                try:
+                    reader.start()
+                except RuntimeError:  # no thread to be had: no new size this time
+                    return kept[1] if kept is not None else None
+                # The reader takes this lock before it is done, so it cannot have
+                # removed the entry that is made here.
+                self._event_reads[index] = done
+        if kept is not None:
             return kept[1]
+        if until is not None:
+            done.wait(max(0.0, until - time.monotonic()))
+        with self._event_lock:
+            kept = self._event_sizes.get(index)
+        return kept[1] if kept is not None else None
+
+    def _read_event_size(self, index: str, done: Any) -> None:
+        """Ask the engine for the statistics of an index and remember the mean size of
+        its events. A read that fails keeps the size it had: what an event weighs does
+        not change because the store did not answer once."""
         size = None  # type: Optional[float]
-        describe = getattr(self.engine, "describe", None)
-        if callable(describe):
-            try:
+        failed = False
+        try:
+            describe = getattr(self.engine, "describe", None)
+            if callable(describe):
                 found = describe(index)
                 events = found.get("num_published_docs", found.get("events"))
                 stored = None
@@ -419,22 +467,31 @@ class App(object):
                         break
                 if stored and isinstance(events, (int, float)) and events > 0:
                     size = float(stored) / float(events)
-            except Exception:  # noqa: BLE001 - an estimate that is missing is not an error
-                size = None
-        self._event_sizes[index] = (now, size)
-        return size
+        except Exception:  # noqa: BLE001 - an estimate that is missing is not an error
+            failed = True
+        finally:
+            with self._event_lock:
+                kept = self._event_sizes.get(index)
+                if failed and kept is not None:
+                    size = kept[1]
+                self._event_sizes[index] = (self.now(), size)
+                self._event_reads.pop(index, None)
+            done.set()
 
     def _bytes_scanned(self, meta: Mapping[str, Any], indexes: Sequence[str],
-                       scanned: int) -> Any:
+                       scanned: int, until: Optional[float] = None) -> Any:
         """`(bytes, estimated)` read by a query. The executor's own figure when it gives
         one; otherwise the events it read times the mean event size of the indexes it
-        read. `(None, False)` when neither is known."""
+        read. `(None, False)` when neither is known, or when the sizes could not be had
+        by `until` (see `_event_size`)."""
         given = meta.get("bytes_scanned")
         if isinstance(given, (int, float)) and not isinstance(given, bool) and given >= 0:
             return int(given), False
         if scanned <= 0 or not indexes:
             return None, False
-        sizes = [size for size in (self._event_size(name) for name in indexes)
+        for name in indexes:
+            self._event_size(name)      # every read that is due starts now, side by side
+        sizes = [size for size in (self._event_size(name, until) for name in indexes)
                  if size is not None]
         if not sizes:
             return None, False
@@ -465,7 +522,7 @@ class App(object):
 
     def query(self, request: Any, text: str, start: Any = None, end: Any = None,
               limit: int = 100, max_scan: Optional[int] = None, source: str = "api", *,
-              record: bool = True) -> Any:
+              record: bool = True, after: Any = None, access: Any = None) -> Any:
         """Run a query as the caller and return a `trailgrep.query.Result`.
 
         `request` is a `Request` or a `Principal`. The caller's allowed indexes,
@@ -479,15 +536,32 @@ class App(object):
         is known, `bytes_scanned`; and (not for the system principal) a `query.run`
         audit event with the text, the time range, the indexes read, the rows returned,
         the events and bytes scanned and the duration. `bytes_scanned` is the executor's
-        own figure when it gives one, else an estimate (see `_bytes_scanned`).
+        own figure when it gives one, else an estimate (see `_bytes_scanned`). The
+        estimate needs the statistics of the indexes that were read; the answer does
+        not wait for them past the search deadline, and is recorded without bytes when
+        they are not there by then.
+
+        `after` is the `cursor` of an earlier result of the same query, range and
+        caller: the events that follow it are returned (`trailgrep.query.Result`). An
+        export reads on with it when more events share one second than one query may
+        return.
+
+        `access` is for a caller in this process that passes a `Principal` and has read
+        that principal's rights itself (`self.access.context(principal)`): the query runs
+        under exactly that `Access`, and none is read here. A query job passes it, so
+        that it knows which data scope the rows it keeps were read under. A `Request`
+        keeps the access it carries, and an `Access` that was read for another principal
+        is not used.
         """
         from trailgrep.query import parse
         is_request = isinstance(request, Request)
         principal = request.principal if is_request else request
         if not isinstance(principal, Principal):
             raise ApiError.unauthenticated()
-        access = request.access if is_request and request.access is not None \
-            else self.access.context(principal)
+        if is_request and request.access is not None:
+            access = request.access
+        elif access is None or getattr(access, "principal", None) is not principal:
+            access = self.access.context(principal)
         if not getattr(access, "live", True):
             raise ApiError.forbidden("This account is no longer active.")
         if is_request and source == "api":
@@ -511,7 +585,6 @@ class App(object):
         last = self._epoch(end, "end", upper=True)
         if first is not None and last is not None and first > last:
             raise ApiError.bad_request("`start` is after `end`.", field="start")
-        parsed = parse(text)
         scope = getattr(access, "scope", None)
         if scope is None:  # an access object without a data scope reads nothing
             from trailgrep.auth import DataScope
@@ -519,22 +592,50 @@ class App(object):
         began = time.monotonic()
         outer = getattr(self._query_seen, "indexes", None)
         read = self._query_seen.indexes = set()  # filled by the executor's pass-through
+        outcome = "error"
         try:
-            result = run_scoped(parsed, self.engine, scope, self._executor(), first, last,
-                                limit=limit, max_scan=max_scan, lookups=self._lookups(),
-                                now=self.now(), parse=parse,
-                                exclusions=self._pending_groups)
+            with self.search_admission.slot(text, request):
+                parsed = parse(text)
+                result = run_scoped(parsed, self.engine, scope, self._executor(), first, last,
+                                    limit=limit, max_scan=max_scan, lookups=self._lookups(),
+                                    now=self.now(), parse=parse,
+                                    exclusions=self._pending_groups, after=after)
+            outcome = admission.outcome(result.meta or {})
+            if outcome == "integrity" and not self.config["search_allow_partial_results"]:
+                raise ApiError.unavailable("Publication could not be verified. Retry the search.",
+                                           "incomplete_index")
         except Refused as err:
-            self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "denied"})
+            outcome = "denied"
             self.audit(request, "access.denied", None,
                        {"reason": err.audit_reason, "query": text, "source": source},
                        "denied")
             raise
-        except Exception:
-            self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "error"})
+        except searchguard.SearchBusy as err:
+            outcome = "rejected"
+            telemetry.inc("search_rejected_total")
+            raise ApiError(429, "search_overloaded", "Reader capacity is busy. Retry later.",
+                           retry_after=1) from err
+        except searchguard.SearchTimeout as err:
+            outcome = "timeout"
+            raise ApiError(504, "search_timeout", "Search deadline exceeded.") from err
+        except searchguard.SearchCancelled as err:
+            outcome = "cancelled"
+            raise ApiError(499, "search_cancelled", "Search was cancelled.") from err
+        except searchlimits.LimitExceeded as err:
+            outcome = "rejected"
+            raise ApiError(422, "aggregation_limit", str(err)) from err
+        except ApiError as err:
+            if err.status == 429:
+                outcome = "rejected"
             raise
         finally:
             self._query_seen.indexes = outer
+            if record or outcome in ("denied", "error", "timeout", "cancelled", "rejected",
+                                     "integrity"):
+                telemetry.inc("search_outcomes_total", labels={"outcome": outcome})
+                self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": outcome})
+                self.metrics.observe("trailgrep_query_duration_seconds", {"source": source},
+                                     time.monotonic() - began)
         seconds = time.monotonic() - began
         meta = result.meta or {}
         if not system and self.config.get("log_queries"):
@@ -545,14 +646,16 @@ class App(object):
                      source=source)
         if not record:
             return result
-        self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "success"})
-        self.metrics.observe("trailgrep_query_duration_seconds", {"source": source}, seconds)
         actor = principal.id
         self.record_usage("queries", 1, actor=actor, source=source)
         scanned = int(meta.get("scanned") or 0)
         if scanned > 0:
             self.record_usage("events_scanned", scanned, actor=actor, source=source)
-        size, estimated = self._bytes_scanned(meta, sorted(read), scanned)
+        # The search is over and its deadline no longer guards anything, so the one call
+        # to the engine that is left is bounded by hand: the answer does not wait for
+        # index statistics past the moment the search itself would have been given up.
+        size, estimated = self._bytes_scanned(
+            meta, sorted(read), scanned, began + float(self.config["search_timeout_seconds"]))
         if size:
             self.record_usage("bytes_scanned", size, actor=actor, source=source)
         if not system:
@@ -717,15 +820,27 @@ class App(object):
         if route.permission and not any(request.access.allowed(name)
                                         for name in route.permission):
             return None, None  # `dispatch` refuses it; a stored response is never a way in
+        from trailgrep.queryapi.held import mark_of
+        mark = mark_of(request.access)  # the data scope this request reads under
+        if mark is None:
+            return None, None  # no readable scope: nothing is stored and nothing replayed
         principal = request.principal
         caller = "%s:%s" % (principal.kind, principal.id)
         found = self.idempotency.begin(caller, key, fingerprint(
-            request.method, request.path, request.query_all, request.body))
+            request.method, request.path, request.query_all, request.body), mark)
         if found.state == "new":
             return None, (caller, key)
         if found.state == "replay":
             self.metrics.inc("trailgrep_http_idempotent_replays_total")
             return found.response, None
+        if found.state == "changed":
+            # The stored response was made under another data scope: it may hold events
+            # of an index, or a field, that this caller may not read any more.
+            return Response.error(ApiError.conflict(
+                "The first request with this Idempotency-Key succeeded, but your data "
+                "scope has changed since, so its response is not shown again. The "
+                "request was not run a second time. Look up what it made, or send it "
+                "again with a new key.", "idempotency_access_changed")), None
         if found.state == "busy":
             err = ApiError.conflict(
                 "A request with this Idempotency-Key is still running. Try again in a "
@@ -775,8 +890,20 @@ class App(object):
             request.session_token = cookie  # type: ignore[attr-defined]
         return None
 
+    @staticmethod
+    def _error_of(response: Response) -> Dict[str, Any]:
+        """The `error` object of an answer that carries one, else an empty one."""
+        read = getattr(response, "json_body", None)
+        try:
+            found = read().get("error") if callable(read) else None
+        except Exception:  # noqa: BLE001 - the answer is not a JSON object
+            found = None
+        return found if isinstance(found, dict) else {}
+
     def _audit_outcome(self, request: Request, route: Any, response: Response) -> None:
-        """Successful writes and refused attempts. Sign-ins are recorded by `trailgrep.auth`."""
+        """Successful writes and refused attempts: a request refused for a missing
+        permission (403), and one refused because the index is under legal hold (409
+        `legal_hold`). Sign-ins are recorded by `trailgrep.auth`."""
         if getattr(request, "audited", False) or route is None:
             return
         status = response.status
@@ -788,6 +915,20 @@ class App(object):
             detail["reason"] = "the caller's roles do not allow this"
             self._record_audit(request, "access.denied", target, detail, "denied")
             return
+        if status == 409:
+            refused = self._error_of(response)
+            if refused.get("code") == "legal_hold":
+                # Refused because the index is under legal hold. Who tried to remove
+                # held data, and when, belongs to the record as much as a request that
+                # was refused for a missing permission.
+                detail["code"] = "legal_hold"
+                detail["request"] = "%s %s" % (route.method, route.pattern)
+                detail["reason"] = "the index is under legal hold"
+                if refused.get("index"):
+                    detail["index"] = refused["index"]
+                    target = target or {"id": refused["index"]}
+                self._record_audit(request, "access.denied", target, detail, "denied")
+                return
         if request.method in SAFE_METHODS or status >= 400:
             return
         if route.audit is None:
@@ -857,6 +998,21 @@ class App(object):
         if self.config["scheduler"]:
             self.scheduler.start()
 
+    def keep_background(self) -> None:
+        """Ask again for what `start_background` could not get: a scheduler whose
+        thread the system refused is started once it gives one, and so is the platform
+        watchdog of the health service. The coordinator calls this at every renewal of
+        the worker lease. Never raises."""
+        if self._background and self.config["scheduler"]:
+            self.scheduler.retry()
+        if self._background:
+            keep = getattr(self.services.get("health"), "keep", None)
+            if callable(keep):
+                keep()
+            # A service asks again for a thread of its own in the same way.
+            for entry in self.service_entries:
+                self._call(entry, "keep_running")
+
     def stop_background(self) -> None:
         """Stop the scheduler and what `start_background` started, last started first.
         A service that only has `stop` closes what requests opened; it stays as it is
@@ -895,9 +1051,35 @@ class App(object):
         self.stop_background()
         if not held:
             self.flush_local()
+            # This process has no later pass: what the engine did not take waits in
+            # the store for the process that holds the lease.
+            keep = getattr(self.services.get("sysindex"), "keep", None)
+            if callable(keep):
+                keep()
         for entry in reversed(self.service_entries):
             if not callable(getattr(entry.service, "start", None)):
                 self._call(entry, "stop")
+        self._keep_usage()
+
+    def _keep_usage(self) -> None:
+        """Write the usage events that still wait in memory to the store, where the
+        `sysindex` service of the server that runs next finds them. They wait there
+        only in a process that has no such service to take them. Never raises."""
+        events = self.drain_usage(MAX_USAGE_BACKLOG)
+        if not events:
+            return
+        kept = 0
+        try:
+            from trailgrep.sysindex.service import keep_usage
+            kept = keep_usage(self.store, events, self.now())
+        except Exception as err:  # noqa: BLE001 - a stop goes on
+            self.log("usage events that waited in memory were not kept: %s: %s"
+                     % (type(err).__name__, err))
+        lost = len(events) - kept
+        if lost > 0:
+            self.metrics.inc("trailgrep_usage_events_lost_total", None, lost)
+            self.log("%d usage events that waited in memory were lost when the server "
+                     "stopped" % lost)
 
     def close(self) -> None:
         self.stop()

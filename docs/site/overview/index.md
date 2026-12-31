@@ -151,8 +151,7 @@ The targets, and the method behind each, are in [Limits and status](limits.md).
 - [Deployment models](deployment-models.md): one machine, your cloud account, hosted.
 - [Data model](data-model.md): events, indexes, source types and normalized fields.
 - [Security model](security-model.md): what is stored where, and who can read it.
-- [Comparison with other approaches](comparison.md): a SIEM, SQL over a data lake, and
-  Scanner.
+- [Comparison with other approaches](comparison.md): a SIEM, SQL over a data lake and self-hosted Trailgrep.
 - [Limits and status](limits.md): what is tested, what is not, and the hard limits.
 - [Glossary](glossary.md): the terms these pages use.
 - [Use cases](../use-cases/index.md): worked examples for each kind of work.

@@ -37,12 +37,20 @@ class Result:
     `partial` is set as well). When `more` is true and `exact` is false, `matched` is the
     number of matching events read so far, not the total. `meta["engine_queries"]` counts
     the requests made to the engine.
+
+    `cursor` is where a read of events stopped: the engine's sort values of the last hit
+    it read. `execute(..., after=cursor)` with the same query, range and indexes returns
+    the events that follow, so a caller can read past the most events one call returns
+    without losing or repeating one, however many share a timestamp. It is None for a
+    table, for a read that came to the end of the hits, and when the engine gives no
+    tie-breaker. It is not in `to_dict()`: a client never sees it.
     """
 
     columns: Optional[List[str]] = None
     rows: Optional[List[List[Any]]] = None
     events: Optional[List[Dict[str, Any]]] = None
     meta: Dict[str, Any] = field(default_factory=new_meta)
+    cursor: Any = field(default=None, compare=False, repr=False)
 
     @property
     def is_table(self) -> bool:

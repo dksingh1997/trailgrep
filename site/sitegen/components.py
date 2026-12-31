@@ -31,11 +31,12 @@ class Components(object):
             "logo": lambda arg, current: brand.LOGO_MARK,
             "use_case_cards": self.use_case_cards,
             "docs_sections": self.docs_sections,
-            "compare_table": self.compare_table,
-            "compare_sources": self.compare_sources,
             "measured": self.measured,
             "benchmarks_measured": self.benchmarks_measured,
             "benchmarks": self.benchmarks,
+            "repository": self.repository,
+            "contributing": self.contributing,
+            "contact": self.contact,
         }  # type: Dict[str, Callable[[str, str], str]]
         self._table.update(self.pricing.components())
 
@@ -45,6 +46,39 @@ class Components(object):
             self.errors.append("%s: unknown component {{ %s }}" % (page_name, name))
             return ""
         return function(argument.strip(), current)
+
+    def repository(self, argument: str, current: str) -> str:
+        """Where the source is, for a build that was told (`--repo-url`). A build that
+        was not says nothing: it does not know whether there is a public repository."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p class="muted">The source is in the public repository at '
+                '<a href="%s" rel="noopener noreferrer">%s</a>.</p>'
+                % (esc(repo), esc(repo.split("://", 1)[-1])))
+
+    def contributing(self, argument: str, current: str) -> str:
+        """How to send a change, for a build that knows the repository."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p class="muted">To send a change, open a pull request against '
+                '<a href="%s" rel="noopener noreferrer">the repository</a>. '
+                '<a href="%s/blob/main/CONTRIBUTING.md" rel="noopener noreferrer">'
+                'CONTRIBUTING.md</a> says what a change needs before it is reviewed.</p>'
+                % (esc(repo), esc(repo)))
+
+    def contact(self, argument: str, current: str) -> str:
+        """Where a question, a bug and a vulnerability go, for a build that knows the
+        repository: its issues, and privately as SECURITY.md says."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p>Questions and bug reports go to the '
+                '<a href="%s/issues" rel="noopener noreferrer">issues of the public repository'
+                '</a>. Report a suspected vulnerability privately and not as an issue: '
+                '<a href="%s/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> '
+                'says how.</p>' % (esc(repo), esc(repo)))
 
     def data(self, name: str) -> Any:
         if name not in self._data:
@@ -121,62 +155,6 @@ class Components(object):
                     '<a href="%s">Open the docs home</a>.</p>'
                     % esc(self.ctx.urls.href("docs/", current)))
         return '<ul class="link-list">%s</ul>' % "".join(rows)
-
-    # -- comparison -----------------------------------------------------------------------
-
-    def compare_table(self, argument: str, current: str) -> str:
-        data = self.data("compare")
-        sources = data.get("sources") or {}
-        groups = [group for group in data.get("groups") or []
-                  if not argument or group.get("id") == argument]
-        if not groups:
-            self.errors.append("compare_table: no group %r in data/compare.yaml" % argument)
-            return ""
-        out = []  # type: List[str]
-        for group in groups:
-            rows = []  # type: List[str]
-            for row in group.get("rows") or []:
-                refs = []  # type: List[str]
-                for key in row.get("sources") or []:
-                    source = sources.get(key)
-                    if not source:
-                        self.errors.append("data/compare.yaml: unknown source %r" % key)
-                        continue
-                    refs.append('<a href="%s" rel="noopener noreferrer">%s</a>' % (
-                        esc(source.get("url", "")), esc(source.get("label", key))))
-                source_line = ""
-                if refs:
-                    source_line = '<p class="cmp-source">Source: %s</p>' % ", ".join(refs)
-                status = row.get("status", "")
-                badge = ""
-                if status:
-                    badge = ' <span class="tag tag-%s">%s</span>' % (
-                        esc(status.split()[0].lower()), esc(status))
-                rows.append(
-                    '<tr><th scope="row">%s</th><td data-label="What Scanner documents"><p>%s</p>%s'
-                    '</td><td data-label="What %s does"><p>%s%s</p></td></tr>' % (
-                        esc(row.get("area", "")), self.fill(row.get("theirs", ""), current),
-                        source_line, esc(brand.PRODUCT), self.fill(row.get("ours", ""), current),
-                        badge))
-            out.append(
-                '<div class="table-wrap" role="region" aria-label="%s" tabindex="0">'
-                '<table class="compare-table"><caption>%s</caption><thead><tr>'
-                '<th scope="col">Area</th><th scope="col">What Scanner documents</th>'
-                '<th scope="col">What %s does</th></tr></thead><tbody>%s</tbody></table></div>' % (
-                    esc(group.get("title", "Comparison")), esc(group.get("title", "")),
-                    esc(brand.PRODUCT), "".join(rows)))
-        return "\n".join(out)
-
-    def compare_sources(self, argument: str, current: str) -> str:
-        sources = self.data("compare").get("sources") or {}
-        rows = []  # type: List[str]
-        for key in sorted(sources, key=lambda name: str(sources[name].get("label", name)).lower()):
-            source = sources[key]
-            rows.append('<li><a href="%s" rel="noopener noreferrer">%s</a> <span class="muted">'
-                        '(%s)</span></li>' % (esc(source.get("url", "")),
-                                              esc(source.get("label", key)),
-                                              esc(source.get("url", ""))))
-        return '<ul class="source-list">%s</ul>' % "".join(rows)
 
     # -- benchmarks -----------------------------------------------------------------------
 

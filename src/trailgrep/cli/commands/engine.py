@@ -60,6 +60,12 @@ _ACTIONS = {"copy": "copy", "skip": "compare, already there",
 
 def register(commands: Any, common: Any) -> None:
     engine = group(commands, common, "engine", "Show the search engine, or move to another")
+    verify = leaf(engine, common, "verify", engine_verify,
+                  "Verify committed segments and receipts without changing the index")
+    verify.add_argument("--index", action="append", metavar="NAME",
+                        help="indexes to verify, defaults to all listed indexes")
+    verify.add_argument("--deep", action="store_true",
+                        help="also read and validate every live token index and chunk")
     leaf(engine, common, "show", engine_show,
          "Show which search engine this deployment uses and what is in it",
          epilog="Prints the provider, the address, whether the engine answers, and every "
@@ -131,7 +137,9 @@ def register(commands: Any, common: Any) -> None:
                         help="when the record of an index is gone or cannot be read, "
                              "write one from the segments that are stored. This can "
                              "bring back events that were deleted, and have events "
-                             "of an unfinished merge there twice")
+                             "of an unfinished merge there twice. A segment of new "
+                             "events that has no receipt is kept in the index and "
+                             "counted: the lost record may have named it")
     repair.add_argument("--unacknowledged", choices=("adopt", "drop"), default=None,
                         help="what to do with segments of new events that have no "
                              "receipt: adopt applies deletions and retention before "
@@ -150,6 +158,19 @@ def _retention(days: Any) -> str:
 
 def _number(value: Any) -> str:
     return "-" if value is None else str(value)
+
+
+def _search_node(node: Dict[str, Any]) -> str:
+    """One line of `engine show` for one search node that the planner is told of."""
+    if node.get("node") is None:
+        return "%s: no host has this name" % node["address"]
+    where = "%s (%s)" % (node["address"], node["node"])
+    if node.get("asked") is False:
+        return "%s: was not asked, the look at the other nodes took all its time" % where
+    if not node["answers"]:
+        return "%s: does not answer" % where
+    workers = "%d worker%s" % (node["workers"], "" if node["workers"] == 1 else "s")
+    return "%s: %s%s" % (where, workers, "" if node["ready"] else ", at capacity")
 
 
 def _local(ctx: Context, what: str) -> None:
@@ -193,9 +214,13 @@ def _open_target(ctx: Context, package: Any, provider: str, url: str) -> Any:
 
 
 def _answers(engine: Any) -> bool:
+    """Whether the engine answers its health check, waited for no longer than
+    `TRAILGREP_HEALTH_ENGINE_SECONDS`: one that hangs does not answer."""
+    from trailgrep.health import probe
     try:
-        return bool(engine.health())
-    except Exception:  # noqa: BLE001 - an engine that fails its health check is down
+        return bool(probe.alone("cli-engine", engine.health, probe.ENGINE_SECONDS,
+                                "its health check"))
+    except Exception:  # noqa: BLE001 - an engine that fails or hangs in its check is down
         return False
 
 
@@ -221,6 +246,7 @@ def engine_show(ctx: Context) -> int:
     _local(ctx, "`trailgrep engine show`")
     package = _package()
     from trailgrep.engine import move
+    from trailgrep.health import probe
     provider, url = ctx.engine, ctx.engine_url
     engine = ctx.open_engine()
     shown = {"provider": provider, "url": url, "answers": _answers(engine),
@@ -236,17 +262,41 @@ def engine_show(ctx: Context) -> int:
     if isinstance(writer, str):
         shown["chunk_writer"] = writer
         pairs.append(("chunk writer", CHUNK_READERS.get(writer, writer)))
+    survey = getattr(engine, "survey_search_nodes", None)
+    if callable(survey):                # the built-in engine, when search nodes are named
+        # The engine gives the nodes a time of their own, after which one that has not
+        # answered is listed as such. The bound here is for the look as a whole, with
+        # what comes before a node is asked: a name that is slow to look up.
+        nodes, why = None, None
+        try:
+            nodes = probe.alone("cli-search-nodes", survey, probe.CHECK_SECONDS)
+        except (package.EngineError, probe.NotAsked) as err:
+            why = output.one_line(err)
+        except probe.Unfinished as err:
+            why = "no answer within %s" % probe.words(err.seconds)
+        if why is not None:             # said with --json too: no node is not the same
+            shown["search_nodes_error"] = why
+            pairs.append(("search nodes", "could not be asked: %s" % why))
+        if nodes is not None:
+            shown["search_nodes"] = nodes
+            pairs.append(("search nodes", "%d of %d answer"
+                          % (sum(1 for node in nodes if node["answers"]), len(nodes))))
+            pairs.extend(("search node", _search_node(node)) for node in nodes)
     if not shown["answers"]:
         ctx.emit(shown, output.record(pairs))
         raise CliError("The search engine (%s at %s) does not answer. Start it, or check "
                        "the settings engine and engine_url (%s and %s)."
                        % (provider, url, PROVIDER_VARIABLE, URL_VARIABLE))
     try:
-        for name in engine.list_indexes():
+        # An engine that says it is there and then hangs in its listing is not waited
+        # for longer than one that hangs in its health check. Counting the events of an
+        # index is a search, and takes the time a search takes.
+        for name in probe.alone("cli-engine-listing", engine.list_indexes,
+                                probe.ENGINE_SECONDS, "the listing"):
             shown["indexes"].append({"index": name,
                                      "documents": move.count_documents(engine, name),
                                      "profile": engine.index_caps(name).profile})
-    except package.EngineError as err:
+    except (package.EngineError, probe.Unfinished, probe.NotAsked) as err:
         raise CliError("The search engine (%s at %s) could not list its indexes: %s"
                        % (provider, url, output.one_line(err)))
     pairs.append(("indexes", len(shown["indexes"])))
@@ -340,6 +390,7 @@ def engine_move(ctx: Context) -> int:
         said = output.one_line(err)
         raise CliError("%s%s. Check --to-url." % (said[:1].upper(), said[1:]))
     reports = result["indexes"]
+    _keep_origins(ctx, reports)
     shown["indexes"] = reports
     shown["ok"] = bool(result["ok"])
     lines = ["", output.table(reports, RESULT_COLUMNS, empty="Nothing to move.")]
@@ -367,6 +418,38 @@ def engine_move(ctx: Context) -> int:
     return 0
 
 
+def _keep_origins(ctx: Context, reports: List[Dict[str, Any]]) -> None:
+    """An index that verified is told which index it is a copy of, so that `trailgrep
+    ingest` does not send it the files of that one again (`engine.move`). For an
+    engine with no place for it (`origins_kept` is false in the report) it is written
+    into the data directory, beside what that command remembers about its files,
+    which is where it looks. A data directory that cannot be written makes it a note
+    of the report."""
+    todo = [report for report in reports
+            if report.get("ok") and report.get("origins") and not report.get("origins_kept")
+            and report.get("target_uid") is not None]
+    if not todo:
+        return
+    import sqlite3
+    from trailgrep.ingest.runner import note_origins
+    from trailgrep.ingest.state import SqliteFileState
+    try:
+        os.makedirs(ctx.data_dir, exist_ok=True)
+        state = SqliteFileState(os.path.join(ctx.data_dir, "ingest.db"))
+        try:
+            for report in todo:
+                note_origins(state, report["target_uid"], report["origins"])
+        finally:
+            state.close()
+    except (OSError, sqlite3.Error) as err:
+        for report in todo:
+            report.setdefault("notes", []).append(
+                "the new engine has no place to keep which index this one is a copy of, "
+                "and the data directory %s could not be written (%s): the first "
+                "`trailgrep ingest` for the new engine reads every file again"
+                % (ctx.data_dir, getattr(err, "strerror", None) or err))
+
+
 # --------------------------------------------------------------------------- engine compact
 
 
@@ -378,6 +461,61 @@ def _shape(engine: Any, name: str) -> Dict[str, Any]:
     found = storage(name)
     return {"segments": found.get("segments"), "bytes": found.get("total"),
             "events": found.get("events")}
+
+
+def engine_verify(ctx: Context) -> int:
+    _local(ctx, "`trailgrep engine verify`")
+    engine = ctx.open_engine()
+    verify = getattr(engine, "verify_index", None)
+    if not callable(verify):
+        raise UsageError("This engine does not provide segment verification.")
+    rows = []
+    names = _names(ctx)
+    # With every index asked for: what is stored of an index that is not listed,
+    # because its settings are gone. It is looked for before the indexes are read
+    # and again after, so that an index that is being deleted meanwhile is not one.
+    unlisted = getattr(engine, "unlisted_indexes", None) if names is None else None
+    before = set(unlisted()) if callable(unlisted) else set()
+    for name in names if names is not None else list(engine.list_indexes()):
+        try:
+            result = verify(name, deep=ctx.args.deep)
+            rows.append(dict(result, index=name, ok=not result["unresolved"]))
+            if result.get("undecided"):
+                # Short, for the table. `engine repair` says in full what was found,
+                # and changes nothing while it is like that.
+                rows[-1]["diagnostic"] = ("Can be read in two ways. Run engine repair to "
+                                          "see why.")
+            elif result.get("deleted_events"):
+                rows[-1]["diagnostic"] = ("Holds events that were deleted. Make the "
+                                          "deletion again.")
+        except (_package().EngineError, OSError, ValueError) as err:
+            # Keep the operator's next step without leaking storage URLs,
+            # credentials or the names of source objects in a provider error.
+            if isinstance(err, PermissionError):
+                reason = "Read access denied. Check the storage credentials."
+            elif isinstance(err, FileNotFoundError):
+                reason = "Missing index data. Check the snapshot and storage location."
+            elif isinstance(err, OSError):
+                reason = "Storage read failed. Check storage availability and retry."
+            else:
+                reason = "Index verification failed. Check the snapshot before repair."
+            rows.append({"index": name, "ok": False, "error": type(err).__name__,
+                         "diagnostic": reason})
+    for name in sorted(before.intersection(unlisted())) if before else ():
+        # Short, as the other diagnostics are: the table cuts a long one.
+        rows.append({"index": name, "ok": False, "error": "SettingsMissing",
+                     "diagnostic": "Segments are stored without settings. Restore "
+                                   "index.json."})
+    # A successful listing of an empty deployment is a valid empty inventory.
+    ok = all(row["ok"] for row in rows)
+    columns = [("index", "index"), ("events", "events"), ("segments", "segments"),
+               ("chunks", "chunks"), ("unresolved", "unresolved"),
+               ("status", lambda r: "ok" if r["ok"] else "FAILED"),
+               ("diagnostic", lambda r: r.get("diagnostic") or
+                ("Unresolved publication receipts" if r.get("unresolved") else ""))]
+    ctx.emit({"ok": ok, "deep": ctx.args.deep, "indexes": rows},
+             output.table(rows, columns) if rows else "No indexes to verify.")
+    return 0 if ok else 1
 
 
 def engine_compact(ctx: Context) -> int:
@@ -462,6 +600,10 @@ def engine_repair(ctx: Context) -> int:
             row["unacknowledged_action"] = done.get("unacknowledged_action")
             if done.get("excluded_events"):
                 row["excluded_events"] = int(done["excluded_events"])
+            if done.get("assumed"):
+                row["assumed"] = list(done["assumed"])
+            if done.get("deleted_events"):
+                row["deleted_events"] = list(done["deleted_events"])
         except package.EngineError as err:
             row["error"] = output.one_line(err)
     lines = [output.table(rows, REPAIR_COLUMNS)]
@@ -485,6 +627,26 @@ def engine_repair(ctx: Context) -> int:
                 lines.append("%s: %s stored without a receipt, and not part of the index. "
                              "Take them in with --unacknowledged adopt, or remove them "
                              "with --unacknowledged drop" % (row["index"], what))
+        taken = row.get("assumed") or []
+        if taken:
+            lines.append("%s: kept in the index %s segment%s of new events (%s events) "
+                         "that have no receipt. The lost record may have named them. If "
+                         "it did not, their writer was not told that they are stored, "
+                         "and events that were sent again are there twice"
+                         % (row["index"], _number(len(taken)), "" if len(taken) == 1 else "s",
+                            _number(sum(int(item.get("events") or 0) for item in taken))))
+        again = row.get("deleted_events") or []
+        if again:
+            held = len(set(item["segment"] for item in again))
+            lines.append("%s: %s segment%s of the index hold%s %s events that match a "
+                         "deletion made after the segment was written (%s). A deletion "
+                         "takes such events out of every segment it finds, so a copy "
+                         "stored them again or their writer published them late. Make "
+                         "the deletion again to remove them"
+                         % (row["index"], _number(held), "" if held == 1 else "s",
+                            "s" if held == 1 else "",
+                            _number(sum(int(item.get("events") or 0) for item in again)),
+                            "; ".join(sorted(set(str(item.get("query")) for item in again)))))
         if row.get("error"):
             # In full: the table cuts it short, and it says how to go on.
             lines.append("%s: %s" % (row["index"], row["error"]))

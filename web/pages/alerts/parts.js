@@ -31,7 +31,8 @@ export function whySection(ctx, alert, actions) {
     { key: "Rule", value: why.rule_name || alert.rule_name || alert.rule_id, href: ctx.can("rules:read") ? ctx.href("/detections/" + encodeURIComponent(alert.rule_id)) : null },
     { key: "Window", value: why.window },
     { key: "Threshold", value: why.threshold === null || why.threshold === undefined ? "Any match" : String(why.threshold) },
-    { key: "Matching events", value: formatNumber(why.count === undefined ? alert.count || 0 : why.count) },
+    // `partial`: the alert was raised from a part of its window, so the number is a lower bound.
+    { key: "Matching events", value: (alert.partial ? "At least " : "") + formatNumber(why.count === undefined ? alert.count || 0 : why.count) },
     { key: "Evaluated", value: why.mode === "stream" ? "As events arrive" : why.mode ? words(why.mode) : null },
     { key: "Looked at", value: alert.window_start ? exactTime(alert.window_start) + " to " + exactTime(alert.window_end) : null },
   ];
@@ -88,7 +89,7 @@ export function eventsSection(ctx, alert) {
     : emptyState({ compact: true, title: "No sample events were kept", body: "The alert stores a few matching events when it is raised.", note: search.query ? "Open the rule's query in Search to see them." : "This alert carries no query to search with." });
   const total = alert.count || events.length;
   const hidden = withheld(alert, "sample_events") ? hiddenLine(events.length ? "Some fields of these events. The events are shown without them." : "The events that matched.") : null;
-  return section("Matching events", [hidden, events.length || !hidden ? body : null], { meta: events.length ? "Showing " + events.length + " of " + formatNumber(total) : null });
+  return section("Matching events", [hidden, events.length || !hidden ? body : null], { meta: events.length ? "Showing " + events.length + " of " + (alert.partial ? "at least " : "") + formatNumber(total) : null });
 }
 
 // What happened to the alert, oldest first, from the times the alert carries.

@@ -39,15 +39,37 @@ export function createShell(opts) {
     for (const item of visibleNav(NAV, me ? me.permissions : [])) {
       const link = h("a", { class: "nav-item", href: router.href(item.path), title: item.label }, icon(item.icon), h("span", { class: "nav-label" }, item.label));
       navLinks.set(item.id, link);
-      navList.appendChild(h("li", null, link));
+      const group = { alerts: "Investigate", dashboards: "Organize", settings: "Manage" }[item.id];
+      navList.appendChild(h("li", null, group ? h("span", { class: "nav-group" }, group) : null, link));
     }
+  }
+
+  const railButton = h("button", {
+    type: "button", class: "rail-button",
+    onClick: () => {
+      const small = !el.classList.contains("rail-small");
+      setRail(small);
+      try {
+        globalThis.localStorage.setItem("trailgrep.rail", small ? "small" : "wide");
+      } catch { /* A blocked preference store only affects the next visit. */ }
+    },
+  });
+
+  function setRail(small) {
+    el.classList.toggle("rail-small", small);
+    const label = small ? "Expand navigation" : "Collapse navigation";
+    railButton.setAttribute("aria-label", label);
+    railButton.setAttribute("aria-expanded", String(!small));
+    railButton.title = label;
+    railButton.replaceChildren(icon(small ? "chevron-right" : "chevron-left"), h("span", { class: "nav-label" }, label));
   }
 
   const nav = h(
     "nav",
     { class: "nav", "aria-label": "Main" },
-    h("a", { class: "nav-brand", href: router.href("/"), "aria-label": "Trailgrep home" }, logoMark(26), h("span", { class: "nav-label" }, "Trailgrep")),
+    h("a", { class: "nav-brand", href: router.href("/"), "aria-label": "Trailgrep home" }, logoMark(32), h("span", { class: "nav-label" }, "Trailgrep")),
     navList,
+    railButton,
     h("div", { class: "nav-foot" }, h("span", null, "Press "), h("kbd", null, "/"), h("span", null, " to search")),
   );
 
@@ -143,21 +165,38 @@ export function createShell(opts) {
   }
   offs.push(store.subscribe("me", renderMe));
 
+  const searchSlot = h("div", { class: "search-slot" }, search.el);
+  const actions = h("div", { class: "topbar-right" }, picker, tooltip(healthLink, () => healthLink.title), themeButton, userButton);
   const topbar = h(
     "header",
     { class: "topbar" },
     workspace,
-    search.el,
-    h("div", { class: "topbar-right" }, picker, tooltip(healthLink, () => healthLink.title), themeButton, userButton),
+    searchSlot,
+    actions,
   );
 
   const main = h("main", { class: "main", id: "main", tabindex: "-1" });
   const el = h("div", { class: "shell" }, nav, topbar, main);
 
+  let compact = false;
+  try {
+    compact = globalThis.localStorage.getItem("trailgrep.rail") === "small";
+  } catch { /* Stay expanded when storage is unavailable. */ }
+  setRail(compact);
   renderMe();
   renderHealth();
 
   function setCurrent(navId) {
+    // Reuse the same combobox across routes so /, permissions and the time window
+    // stay in sync. Ingest-only users still have their page jump in the header.
+    const home = main.querySelector(".home-search");
+    const docked = Boolean(home && can("query:run"));
+    if (home) home.hidden = !docked;
+    searchSlot.hidden = docked;
+    search.setHome(docked, picker);
+    if (!docked && picker.parentNode !== actions) actions.prepend(picker);
+    const slot = docked ? home.querySelector(".home-composer") : searchSlot;
+    if (search.el.parentNode !== slot) slot.appendChild(search.el);
     for (const [id, link] of navLinks) {
       if (id === navId) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");

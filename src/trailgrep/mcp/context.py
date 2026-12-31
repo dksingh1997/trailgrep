@@ -5,6 +5,8 @@
     ctx.times(args)                             # (start, end) in epoch seconds
     ctx.allowed("cases:write")                  # the caller's permissions
     ctx.indexes()                               # the indexes the caller may read
+    ctx.keep(rows, columns, meta, ...)          # store a result for paging: its id
+    ctx.kept(result_id)                         # that result, for the same caller and scope
     ctx.runner()                                # app.query as the caller, for a service
     ctx.api("GET", "/v1/usage/quote", query)    # one route of the API, as the caller
 
@@ -15,10 +17,16 @@ route of the API with the caller's principal and access, so the route's permissi
 checked against the caller's role and a route that reads events does it through
 `app.query` under the same data scope.
 
+A result that is stored for paging (`ctx.keep`) was read under the data scope of the
+call that stored it. `ctx.kept` gives it back only to a call of the same caller whose
+data scope is the same (`ctx.scope_mark`), so rows never outlive the scope they were
+read under: after a change of the caller's roles the query is run again.
+
 Errors the agent can fix are raised as `ToolError` with a hint. A query error keeps the
 parser's character position.
 """
 
+import secrets
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -26,6 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from trailgrep.api import ApiError
 from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.query import QueryError, parse
+from trailgrep.queryapi import held
 
 from .registry import ToolError
 from .render import DEFAULT_LIMIT
@@ -171,6 +180,29 @@ class ToolContext(object):
     def scope(self) -> Any:
         return getattr(self.access, "scope", None)
 
+    @property
+    def scope_mark(self) -> str:
+        """The mark of the data scope this call reads under (`trailgrep.queryapi.held`):
+        equal for two calls exactly when their scopes have the same rules. A call with
+        no scope object (the system principal) has one fixed mark. A scope that cannot
+        be read gets a mark of its own each time, which is equal to no other."""
+        scope = self.scope
+        if scope is None:
+            return held.NO_CONTROL
+        return held.digest(scope) or "scope:unreadable:" + secrets.token_hex(8)
+
+    def keep(self, records: Any, columns: Any, meta: Optional[Dict[str, Any]] = None,
+             query: str = "", start: Any = None, end: Any = None,
+             is_table: bool = False) -> str:
+        """Store rows this call read, for paging with `fetch_results`: the result's id."""
+        return self.cache.put(self.owner, records, columns, meta, query, start, end, is_table,
+                              scope=self.scope_mark)
+
+    def kept(self, result_id: Any) -> Any:
+        """A stored result, or None when it is gone, belongs to another caller or was
+        read under another data scope than this call's."""
+        return self.cache.get(self.owner, result_id, scope=self.scope_mark)
+
     def index_scope(self, name: str) -> Any:
         scope = self.scope
         if scope is None:
@@ -261,8 +293,10 @@ class ToolContext(object):
             raise query_error(text, err)
 
     def query(self, text: str, start: Optional[int], end: Optional[int], limit: int = 100,
-              max_scan: Optional[int] = None) -> Any:
-        """Run a query as the caller and return the `trailgrep.query.Result`."""
+              max_scan: Optional[int] = None, after: Any = None) -> Any:
+        """Run a query as the caller and return the `trailgrep.query.Result`. `after` is
+        the `cursor` of an earlier result of the same query and range: the events that
+        follow it are returned, inside the same data scope."""
         self.check_cancelled()
         self.parse(text)
         record = {"query": text, "start": iso(start), "end": iso(end)}  # type: Dict[str, Any]
@@ -270,7 +304,8 @@ class ToolContext(object):
         try:
             result = self.app.query(self.request, text, start, end, limit=limit,
                                     max_scan=max_scan if max_scan is not None else MAX_SCAN,
-                                    source=self.source)
+                                    source=self.source,
+                                    **({} if after is None else {"after": after}))
         except QueryError as err:
             record["error"] = str(err)
             raise query_error(text, err)

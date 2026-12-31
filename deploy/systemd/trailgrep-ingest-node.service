@@ -18,6 +18,7 @@ Group=trailgrep
 # Where the index is, what to ingest and the number of processes. Mode 0600, owner root.
 EnvironmentFile=/etc/trailgrep/node.env
 Environment=TRAILGREP_ENGINE=chunk
+Environment=TRAILGREP_NODE_METRICS_LISTEN=127.0.0.1:8292
 Environment=TRAILGREP_DATA_DIR=/var/lib/trailgrep
 Environment=TRAILGREP_CHUNK_CACHE_DIR=/var/lib/trailgrep/cache
 Environment=PYTHONUNBUFFERED=1

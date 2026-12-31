@@ -139,6 +139,63 @@ Each section is exactly one of these:
 hard to read on paper. `limit` is the largest number of rows a section keeps, from 1 to
 5000, and 100 when you leave it out.
 
+When a query returns more rows than the section's `limit`, the section keeps the first
+`limit` rows in the order the query gave them, in every format. That holds for a table
+of groups too, such as `stats count() by user`: sort it in the query (`| sort -count`)
+to choose the rows that are kept.
+
+The limit is applied once, to the result of the query, before anything is drawn. The
+chart, the single number, the table on the page and the table behind them are all made
+from the rows that were kept. No kind of chart and no option in `options` shows a row
+past the limit: `rows` (how many rows of a table the page shows) can show fewer rows
+than the limit and never more, and `limit` and `series_limit` (how many groups and
+series a chart draws) choose among the kept rows. A chart over time that was cut draws
+the buckets it kept, and does not draw the others as empty.
+
+Each format says when rows were left out, with the numbers:
+
+| Where | What it says |
+|---|---|
+| The HTML page | `Showing 10 of 250 rows.` under a table; `Drawn from the first 10 of 250 rows the query returned.` under a chart; `This number is taken from the first 10 of 250 rows the query returned.` under a single number |
+| The JSON document | `cut` on the part: `kept`, `of`, `at_least`, `limit`. `total_rows` and `truncated` on the part's `table` |
+| The CSV archive | A second file next to the part's, named `...-rows-left-out.csv`, with one row: `rows_kept`, `rows_returned`, `rows_left_out`. The file of the rows itself stays a plain table |
+| The email | `Not every row is in this report.` and one line for each such part: `By user: 10 of 250 rows` |
+| The summary | The line of the section reads `10 of 250 rows` |
+| The run | `cut` lists each such part, and `complete` is `false` |
+
+For a section that lists events, the second number is how many events match. When the
+engine cannot count them, the numbers read `10 of at least 11 rows`: `at_least` is
+`true`, and the columns of the CSV file are `rows_returned_at_least` and
+`rows_left_out_at_least`.
+
+When the query has a stage after its filter (`where`, `dedup`, `sort`, `eval`, `head`),
+the second number is how many events the query returns after its stages, not how many
+the filter matched before them. The section asks the query for that count
+(`... | count`). With 300 events, `* | where n >= 290` and `limit: 5` read
+`5 of 10 rows`. A single number over such events is that count too: `* | where n >= 10`
+shown as a number prints 290, whatever the limit of rows. When the count cannot be had,
+a list reads `5 of at least 6 rows`, and a single number is a lower bound, which fails
+the run: see "Results that are not complete" below.
+
+A drawing can leave groups out too, and the page says which it keeps, because that
+differs by chart: `Not all of the result is drawn.` followed by the rule of the chart.
+A chart over time keeps the series with the largest totals, a pie the largest slices
+and a map table the countries with the largest values. A chart over names keeps the
+first groups the query returned, and a heatmap the first columns the query returned
+and the rows with the largest totals, so sort the query to choose them. The table
+under the chart holds every row the section kept.
+
+A single number made from a result with several rows is the number of the first row.
+The page says `This number is from the first of the 8 rows the query returned.`, the
+summary line reads `1 (the first of 8 rows)`, and `total_rows` on the part's data holds
+the count. Where the section also kept its limit of the rows, the line reads
+`1 (the first row, 3 of 8 rows kept)`. In a dashboard section such a panel is a part that keeps one row of
+several, so it is listed in `cut` like a table that shows some of its rows.
+
+A run that kept its limit of rows is not a failure. It is delivered, and it says so
+everywhere. A result that does not cover every matching event is a failure: see
+"Results that are not complete" under "Runs".
+
 A query is checked when you save the report. A query that does not parse is refused
 with the position of the mistake.
 
@@ -276,7 +333,9 @@ where your alerts already go.
 
 The sink supplies the destination and the credentials. The report supplies what is sent:
 
-- **Email**: one message with a short plain-text summary and every file attached.
+- **Email**: one message with a short plain-text summary and every file attached. When
+  the run holds less than the report asks for, the subject ends in `rows left out`,
+  `parts left out` or `rows and parts left out`, and the text names each such part.
 - **Object storage**: one object per file under
   `<prefix>/<report name>/<generated time>/<file name>`.
 - **Any other sink** (Slack, Teams, a webhook, a pager, a ticket system): one message
@@ -303,6 +362,11 @@ File: weekly-sign-in-review-20261221-1200.html (5.8 kB)
 Download (sign in first): https://trailgrep.example.com/v1/reports/rep_01mak7n9js70stks58tr0aeay1/runs/rrun_01mac7j3g0kc5v1hnq497bj0qp/download
 ```
 
+When the run holds less than the report asks for, the summary says so in a line of
+its own above the sections: `Not every row is in this report: 1 part keeps the rows up
+to its limit.` and `Not every part is in this report: 1 part was left out of this
+run.` These lines are never among those that are dropped from a long summary.
+
 There is one line per section, with the number a reader looks for first:
 
 | Section | Its line |
@@ -310,7 +374,7 @@ There is one line per section, with the number a reader looks for first:
 | A single number | The number: `Events: 30` |
 | A table or a chart | How many rows it has: `By action: 2 rows`, or `Root use: no rows` |
 | A dashboard | `AWS overview: 2 panels, 3 rows` |
-| A compliance pack | `SOC 2: 9 evidence items, 5 with evidence, 3 with no data, 1 not collected` |
+| A compliance pack | `SOC 2: 9 evidence items, 5 with evidence, 3 with no data, 1 not collected`, and `2 with rows left out` at the end when two items are over their limit |
 | A failed section | `failed` and the reason |
 
 The message links to the download when the server knows its own address, the
@@ -334,8 +398,9 @@ alert, so a receiver can tell the two apart. It has no `rule_id` and no `severit
 | `name` | The report's name |
 | `title` | `Report:` followed by the name |
 | `message` | The text of the summary. `trailgrep.text` holds the same text |
-| `fields` | The period, the account the run was made as, and the run id, each as `label` and `value` |
+| `fields` | The period, the account the run was made as, and the run id, each as `label` and `value`. A run that holds less than the report asks for has a fourth, `Not complete`, that says what is missing |
 | `period` | `start` and `end` of the period the run covered |
+| `run` | The run as data: `id`, `report_id`, `complete`, and the lists `cut` and `skipped` as the run records them. Read `run.complete` to tell a run that holds everything from one that does not |
 | `url`, `trailgrep.report_url` | The report's page. Left out when `public_url` is not set |
 | `trailgrep.event` | `report.ready`. The `X-Trailgrep-Event` header says the same |
 
@@ -391,6 +456,14 @@ with one account's data scope, so who may download it depends on the reader:
   run. When the dashboard was deleted after the run, the sharing it had when the run
   was made decides.
 
+A reader for whom `readable` is `false` is told that the run exists, what started it,
+when, as which account and how it ended. Nothing that was made from its data is on the
+record they get, in the list of runs or in a single run: no `cut`, `incomplete`,
+`skipped`, `error`, `errors`, `complete`, `next_try`, `files`, `bytes` or `delivery`.
+`withheld` lists the fields that were left out. The report says no more of that run
+either: for this reader it comes without `last_complete`, `last_cut`, `last_incomplete`
+and `last_skipped`, in the list of reports and on the report itself.
+
 Give a report an owner whose data scope fits everyone who should read it, and put only
 dashboards in it that those readers may see. The rules for data scope are in
 [Data scope](../admin/data-scope.md).
@@ -406,6 +479,80 @@ failed section, so you can see what went wrong. A failed report is not delivered
 
 A section that is left out because its dashboard is not shared with the account the
 run is made as does not fail the run. See "Dashboards in a report" above.
+
+A scheduled run is made once for its due time, and a report that went out is not sent
+again for it. The run takes its due time in the run log before the report is sent, with
+a record that says that what happened is not recorded yet, and what happened is then
+written over that record. If the server stops in between, the record keeps saying so:
+the run is `failed`, its `error` says that it is not known whether the report was
+delivered, and the report is not sent again for that due time: when it did not arrive,
+send it with "Run now". When only the last step fails, the writing of what happened,
+the server keeps the outcome and writes it a minute later, or when it stops; the report
+is not sent again. A second server process on the same data folder finds the due time
+taken and sends nothing; while the first one is sending, it lists the run with that
+same `error`. When the due time cannot be taken at all, as on a full disk, nothing is
+sent and no run is listed: the server tries again every minute and says why in its log.
+
+A run that failed is not made again every minute either. It is listed once for its due
+time, and `next_try` on the run is the next due time, when the report is made again.
+
+### Results that are not complete
+
+A query does not always read every matching event. The scan limit stops a search that
+has to check too many events one by one. A read of the engine can stop early or come
+back short. Segments whose publication cannot be verified are left out. A list of
+groups can be cut. The query says so itself (`partial` in its `meta`), and its figures
+are then a lower bound.
+
+A report with such a part is not a success:
+
+- The run is `failed`. `error` names the first such part and gives the reason of the
+  query, for example `Events: The result does not cover every matching event, so its
+  figures are a lower bound. Read the newest 2 of 8 matching events (the scan limit is
+  2); the result covers those only. Narrow the time range or the filter.`
+- `incomplete` on the run lists every such part: `id`, `title`, `code` and `message`.
+  `code` is `partial_result`, `unverified_publication` (segments were left out), or
+  `lower_bound` (a single number that counts the events that were read, where more
+  match and the engine cannot count them; or, for a query with a stage after its
+  filter, where the query returns more and its count could not be had). The page prints
+  `at least` above such a number and the summary line reads `at least 3`. End the
+  query with `| count` and the number is the count. `errors` counts these parts too.
+- The run is not delivered, as for any failed run.
+- The output is kept and marked. The HTML page prints `Incomplete:` and the reason
+  above the part, in the place and color of a failure. The JSON document carries
+  `incomplete` on the part and the query's own `meta` (`exact`, `partial`, `more`,
+  `matched`, `scanned`, `notes`). The CSV archive holds a file named
+  `...-incomplete.csv` next to the part's, with the columns `incomplete` and `reason`.
+
+The same holds for a panel of a dashboard in a report and for an item of a compliance
+pack, each of which counts as a part. It holds for a scheduled run, for "Run now" and
+for a preview, which answers with `incomplete`, `cut` and `complete` too.
+
+An item of a pack is a part under each control that prints it, named after the
+section, the control and the item (`SOC 2 evidence, CC6.1, Admin console sign-ins`).
+Its state decides what it means for the run: `partial` is an incomplete part, `error`
+is a part that failed, an item over its limit is a part that was cut, and an item
+that was not collected is a part that was left out and is listed under `skipped`. See
+"Install a pack as a scheduled report" in
+[Compliance evidence](../compliance/index.md).
+
+`complete` on a run is `true` only when no part failed, none is incomplete, none kept
+fewer rows than its query returned, and none was left out. A run that is `succeeded`
+or `delivered` with `complete: false` holds less than the report asks for, and `cut`
+or `skipped` says what.
+
+The app says the same beside the status of a run, in the list of runs, as the last run
+of the report and after "Run now": **Incomplete result** with the parts of `incomplete`
+and their reasons, **Rows left out** with the numbers of `cut` ("10 of 250 rows"),
+**Section left out** for `skipped`, and **Not complete** for a run that says
+`complete: false` and names no part. A preview says it in its notice. A run without
+any of these marks holds everything the report asks for. The list of reports puts the
+same marks beside the last run of each report. It has no runs to read there, so it goes
+by what the report says of its last run, and it shows no mark for a report that does
+not say: open the report to see its runs.
+
+To get a complete run, narrow the period or the filter of the query, or count in the
+query (`| count`, `| stats count() by ...`) where you listed events.
 
 ## Limits
 

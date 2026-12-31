@@ -79,6 +79,14 @@ def main(argv: Optional[List[str]] = None, env: Optional[Mapping[str, str]] = No
     except SystemExit as stop:  # argparse printed help or a usage error
         code = stop.code
         return code if isinstance(code, int) else (EXIT_OK if code is None else EXIT_USAGE)
+    except ValueError as err:
+        # A module that a command names did not load: it reads a TRAILGREP_* setting when
+        # it is loaded (the TRAILGREP_PRESSURE_* ones are), the setting is malformed, and
+        # the message says what it must be. No command can be looked up without it.
+        if "--debug" in arguments:
+            traceback.print_exc(file=stderr)
+        _fail(stderr, err)
+        return EXIT_USAGE
 
     context = Context(args, env, stdout, stderr, stdin, deps)
     try:

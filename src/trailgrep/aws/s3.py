@@ -196,6 +196,15 @@ def _http_time(value: Optional[str]) -> Optional[datetime]:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
+def _copy_listing(page: Dict[str, Any]) -> Dict[str, Any]:
+    # The API returns mutable dictionaries. Their scalar fields (including
+    # timestamps and continuation tokens) are immutable.
+    copied = page.copy()
+    for key in ("Contents", "CommonPrefixes"):
+        copied[key] = [item.copy() for item in page[key]]
+    return copied
+
+
 def _iso_time(value: Optional[str]) -> Optional[datetime]:
     seconds = parse_time(value)
     return None if seconds is None else datetime.fromtimestamp(seconds, timezone.utc)
@@ -287,11 +296,15 @@ class S3Client(object):
         self._credentials = (as_source(credentials) if credentials is not None
                              else default_credentials(region=self.region, environ=environ))
         # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        if transport is None:
+            from trailgrep.aws.capacity import limits
+            limits()
         self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
         self._rand = rand
         self._bucket_regions: Dict[str, str] = {}
+        self._decoded_listing: Optional[Tuple[bytes, Dict[str, Any]]] = None
 
     def __repr__(self) -> str:
         return "S3Client(region=%r, endpoint=%r)" % (self.region, self.endpoint)
@@ -395,7 +408,8 @@ class S3Client(object):
             delay = self._backoff(attempt - 1, response)
             log.info("S3 %s failed (%s), retry %d in %.1fs", method,
                      getattr(failure, "code", type(failure).__name__), attempt, delay)
-            self._sleep(delay)
+            from trailgrep.aws.capacity import operation, retry
+            retry(operation(method, url), self._sleep, delay)
 
     def _redirect(self, bucket: str, failure: S3Error) -> bool:
         """Learn the bucket's real region from an error. True when the call should repeat."""
@@ -437,8 +451,15 @@ class S3Client(object):
             params.append(("delimiter", Delimiter))
         query = "&".join("%s=%s" % (uri_encode(k), uri_encode(v)) for k, v in sorted(params))
         response = self._call("GET", Bucket, "", query)
+        document = response.read()
+        # Always issue the signed LIST. Reuse only the parsing of an identical
+        # successful response, never a previous view of the bucket. Publish
+        # bytes and decoded data together so concurrent callers see one pair.
+        cached = self._decoded_listing
+        if cached is not None and document == cached[0]:
+            return _copy_listing(cached[1])
         try:
-            root = parse_xml(response.read())
+            root = parse_xml(document)
         except XmlError as err:
             raise S3Error("InvalidListing", str(err), response.status)
         # Keys are percent-encoded only when the store confirms it honoured the request.
@@ -463,6 +484,8 @@ class S3Client(object):
         token = text(root, "NextContinuationToken")
         if token:
             page["NextContinuationToken"] = token
+        if len(document) <= 64 * 1024 and len(contents) + len(page["CommonPrefixes"]) <= 256:
+            self._decoded_listing = (document, _copy_listing(page))
         return page
 
     def get_paginator(self, name: str) -> _Paginator:

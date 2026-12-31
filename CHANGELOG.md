@@ -30,8 +30,95 @@ First public version. Everything below is new.
   normalized fields or wrapped JSON.
 - 29 source types that had only a built-in pull also accept files in a bucket, so an
   open-source collector can deliver them.
+- `trailgrep node ingest` ties what a job has written down to the index it wrote into.
+  With the built-in engine each part keeps a record inside the index of what it last
+  published, next to its checkpoint in the job. A node compares the two when it takes
+  a part. When the job folder or the index was put back from a copy that is older than
+  the other, the node ingests nothing for that part. The command prints `The node
+  stopped: ingest checkpoint does not match the index for .../parts/p0001; restore the
+  job and index from the same snapshot.` and ends with status 1. Under
+  `Restart=on-failure` the unit starts again every 5 seconds and stops the same way.
+  Stop it, restore the job and the index from the same snapshot, and start the nodes
+  again. `--forget` is not the way back: every event in the index would be stored a
+  second time.
+- Each holder of a part writes its own record in the index before its first
+  checkpoint. A write of the holder before it that arrives late can no longer speak
+  for the part.
+- The writer state is version 3 since 30 December 2026. A node of this release goes on
+  with a job that an earlier release started and makes it one of version 3. A node of
+  an earlier release refuses such a job and says that it was written by another
+  release of Trailgrep. Stop every node of a job before you upgrade them, and do not
+  start an earlier release on the job again.
+- A part that an earlier release has ingested is bound to its index the first time a
+  node of this release opens it, before anything more is ingested.
+- A job whose progress is lost is not taken for a new job. Before a node reads the
+  first file of a part that the job has nothing written down about, it asks the index
+  for events of the part's files, and ingests nothing more when the index holds some.
+  That stops what no record inside the index stops: a job of an earlier release that
+  lost its folder, its `parts/` or its `job.json` before this release first opened
+  it, a job on an index without receipts, and a job on another engine. Such a job
+  used to read every file again and store every event twice. The message names one
+  of the files and the ways on: put the folder back, or start over with `--forget`.
+  The question searches every segment for each name, so it is asked only where
+  nothing else can tell: a job that this release started on an index with receipts
+  is refused by its records with the index and is not asked about. With
+  `TRAILGREP_INGEST_CHECK_INDEX=2` a node asks always, which also refuses a second
+  job over files that another job has ingested into the same index and sees the
+  one loss the default does not: the whole folder of a job of an earlier release
+  on an index with receipts. `0` leaves the question out, and
+  `TRAILGREP_INGEST_CHECK_FILES` (1000, from 1 to 10000) is how many file names
+  one question holds. A value that cannot be read stops the node when it
+  starts.
+- A merge that fails no longer fails the request that set it off. The built-in engine
+  tidies an index after a request has stored its events: it merges small segments,
+  removes replaced ones, writes the commit record and the footers object. A tidy that
+  failed with anything the engine did not expect (a disk without room for the merged
+  segment, a chunk that cannot be read, a merge that ran out of memory) came out of
+  the request, and whoever had sent the events sent them again: a file run, a pulled
+  or pushed connection, a stream, a backfill and the built-in indexes stored them
+  twice, and an ingest node that tidies before its requests answer stored one request
+  five times and gave up. The request now answers with what it stored. The failed
+  round is
+  counted in `trailgrep_writer_maintenance_failures_total`, which ingest nodes and
+  the server report from zero and the dashboard charts, the log says it once for each
+  kind of failure and once when it is over, and the next round tries again.
+- A node of an earlier release that was still running during the upgrade can write to
+  a part afterwards. The nodes of this release then stop at that part, and nothing was
+  lost. With the writers stopped, delete the part's `*.checkpoint.*` objects and the
+  job's `ingested.*` records together. Either alone is still refused, and `--forget`
+  would store every event twice.
 
 ### Search
+
+- All callers of `app.query` now share a default of eight concurrent searches per API
+  process and a 30-second deadline including queue time. This covers exports, dashboards,
+  deletion checks, compliance evidence and audit-log searches. On HTTP 429, follow
+  `Retry-After`. On HTTP 504, narrow the time range or raise `search_timeout_seconds`
+  if the workload needs it. Tune capacity with `search_max_concurrent`.
+- Deletion verification retries a refused or timed-out read once. It requires complete
+  counts and never retries the deletion itself as part of that check.
+- Scheduled detections have a separate pool. Configure
+  `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` (default 2, range 1–256) and
+  `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` (default 120, range 1–3600).
+  Scheduled rules, feed hunts and stream checks wait in arrival order for a
+  permit. Up to 64 searches may wait. The deadline covers waiting and execution.
+  A busy or timed-out scheduled window is retried on the next scheduler tick.
+- Readers require the signed body digest. On a POST the planner sends the SHA-256 of
+  the body as `X-Trailgrep-Content-SHA256`, covered by the signature. A reader checks
+  the signature and the declared size before it reads the body, and refuses a POST
+  without the header. Upgrade the planner first and the readers after it. A reader of
+  this release refuses a planner of an earlier one, and that planner then reads every
+  chunk itself: answers stay complete and searches are slower. To go back, take the
+  readers back first and the planner last.
+- A reader limits what a caller can hold before it is authenticated. The request line
+  and the headers share 32 KiB and a deadline of three seconds, or the reader task
+  timeout when that is shorter. A reused connection has one second for its next
+  request. Connections that wait for TLS or for their first headers are capped for
+  each source address and in total, and under pressure the oldest unfinished one is
+  closed. Keep the reader port (8291) on a private network: allow only the planner and
+  trusted probes and scrapers.
+- `trailgrep engine show` lists every search node the planner is told of, asked at that
+  moment: its worker count, `at capacity` or `does not answer`.
 
 - A piped query language compiled to the engine, with aggregations pushed down where the
   engine can answer them and a row verifier where it cannot. Results say when they are
@@ -82,6 +169,30 @@ First public version. Everything below is new.
   leaves.
 - Backup and restore, health checks, metrics, structured logs, rate limits, TLS, rotation
   of the secrets key, and configuration as code (`config export`, `diff`, `apply`).
+- Fleet alert rules in `deploy/monitoring`. `TrailgrepRoleUnavailable` pages when every
+  target of a scraped role is down, and when the planner job has no target. A fleet
+  that runs no ingest nodes is not paged for a writer role it does not have. The
+  alert carries the `job` label.
+- `TrailgrepPlannerReadsChunks` is a warning: the planner read chunks that no reader
+  took. It also shows a planner that was upgraded after its readers.
+- `TrailgrepCanaryCleanup` is a warning of its own for a probe object that could not
+  be removed after a good search. Give it a route in Alertmanager. Such a run reports
+  `trailgrep_canary_ok 1` and its timing, and exits 1. The canary reports a 200 answer
+  that ends before its declared length as `unavailable` and asks again until its
+  deadline.
+- Series for a fleet monitor: `trailgrep_storage_rejected_total` counts storage
+  requests that got no slot in time, on every role.
+  `trailgrep_writer_checkpoint_rechecks_total` counts checkpoint reads a writer
+  discarded before it took the lease. A planner with search nodes reports
+  `trailgrep_search_reader_addresses`, `trailgrep_search_readers_known` by `state` and
+  `trailgrep_search_readers_look_age_seconds`. The planner reports
+  `trailgrep_search_local_fallback_chunks_total` as zero from its start.
+- The health check of the container image reads its role from the container's
+  command: `trailgrep node search` is a reader, `trailgrep node ingest` a writer and
+  any other command the planner, or a writer when `TRAILGREP_NODE_METRICS_LISTEN` is
+  set. A reader started from the image with the node
+  certificate and key is probed over HTTPS. `healthcheck.py` also takes `planner`,
+  `reader` or `writer` as its argument.
 - A standby process on the same host takes over the background work when the primary
   stops.
 
@@ -484,6 +595,125 @@ First public version. Everything below is new.
   package reaches up or a new package starts to import the engine; one fails when code
   outside `trailgrep.engine` names an engine implementation.
 
+### Changed
+
+Answers that a script or a program written against an earlier state of this version may
+depend on, with what to do about each. The fix each one belongs to is described under
+"Fixed".
+
+- SDK: `client.query`, `client.query_iter`, `client.query.histogram` and
+  `client.query.export` raise `ApiError` with the code `incomplete_result` for a result
+  the server made from part of the matching events, where they returned it. Pass
+  `allow_partial=True` to get the result as it is, and read `.partial`.
+- SDK: every `iter` of a list raises `incomplete_result` for a list that was cut, and
+  `client.query.follow` for an answer that left events out, where they ended or went on
+  without a word. Pass `allow_partial=True` to take what there is; reaching your own
+  `limit` raises nothing.
+- SDK: `client.audit.iter` raises `incomplete_result` for an audit trail that is cut;
+  the code was `incomplete_response`. Change code that compares the code.
+- `GET /v1/audit` can give a page without an event that still has a `next`, while it
+  looks through events that wait to be indexed. Read until `next` is null, not until a
+  page is empty.
+- `GET /v1/alerts` refuses with 400 a cursor that an earlier state of the list gave
+  out, a cursor of other filters and one the list did not give out, and `GET /v1/cases`
+  refuses a cursor it did not give out. Start the list again without a cursor.
+- For a caller with a limited data scope a page of `GET /v1/cases` can hold fewer cases
+  than `limit`, or none, and still have a `next`. Read until `next` is null, not until
+  a page is short.
+- A request that decides about an index (a legal hold, a deletion, a change of its
+  settings, a deletion of events, the removal of the demo) can answer 503 `index_busy`
+  after `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (30) or 409 `index_changed`, and a change
+  of a lookup table 503 `lookup_table_busy` after `TRAILGREP_LOOKUP_GATE_WAIT_SECONDS`
+  (30) or 409 `lookup_table_changed`. Nothing was changed, and a deletion of events
+  that gave up this way is listed as failed and is not carried out later: repeat the
+  request.
+- Promoting a rule answers 409 `rule_changed` when the rule was changed while its tests
+  ran, and `PUT /v1/settings/{name}` with a `version` that is no longer the stored one
+  answers 409 `version_conflict`. Read the rule or the setting again and repeat the
+  request if it is still wanted.
+- A report run whose query did not read every matching event is failed and not
+  delivered, where it was delivered as a success. Its output is kept and marked, and
+  the run lists the parts in `incomplete`.
+- An entry of the query history has `matched: null`, `more: true` and `at_least` when
+  its run did not count every matching event. A program that prints `matched` has to
+  expect null.
+- MCP tools mark an answer made from part of the events or the records (`partial`,
+  `complete: false`, `lower_bounds`, `matched_exact: false`, `matching_exact: false`
+  and the others named under "Fixed"), and `list_alerts` gives a `next` to call it
+  again with as `cursor`. A program that calls the tools has to read the marks before
+  it takes an answer for the whole.
+- `GET /readyz` is answered by a process with the worker role, where it answered 503
+  `worker_only`. A readiness probe can be set on a worker now.
+- Chunk engine: the operations of `IndexFolder` answer 404 for a folder without
+  settings, where a look at such a folder came back empty. Code that uses the engine as
+  a library and took the empty look for an empty index has to expect the 404.
+
+- First-run setup without an admin API key is taken from the machine only when the
+  request names the server: `localhost`, a loopback address, the host the server
+  listens on, or the host of `public_url`. A page of another site that points a name of
+  its own at `127.0.0.1` could otherwise create the first administrator through a
+  browser on that machine. Open the page as `http://localhost:8280` or
+  `http://127.0.0.1:8280`.
+- `trailgrep mcp --http` now answers only requests whose `Host` names the bridge and
+  whose `Origin`, if any, names it too, so a web page can no longer use the key the
+  bridge was started with. It refuses to listen on an address that is not loopback
+  unless `TRAILGREP_MCP_HTTP_FROM_ANYWHERE=true`; list extra names in
+  `TRAILGREP_MCP_ALLOWED_HOSTS`.
+- A `${NAME}` placeholder in a threat feed now reads only environment variables that a
+  secret reference may read (`TRAILGREP_SECRET_*` by default, never the server's own
+  keys). A saved feed that names another variable stops being fetched until the name is
+  allowed with `TRAILGREP_SECRET_ENV_ALLOW`. A threat feed whose stored secret
+  reference cannot be read is shown as `invalid` and skipped; the other feeds, the list
+  and the delete keep working.
+- `trailgrep restore` no longer lets back in what was taken away after the backup: over
+  the workspace's own store, revoked keys, deleted or disabled users and narrowed roles
+  stay so and are listed, and every session is ended. Into an empty directory or with
+  `--credentials-as-of-backup` they are as of the backup, and the status is `degraded`
+  until an administrator acknowledges it (`trailgrep admin acknowledge-restore`,
+  `POST /v1/admin/restore/acknowledge`). Each restore writes one audit event,
+  `workspace.restored`.
+- After a restore no event is removed on the word of the restored store. A legal hold
+  placed after the backup is put back from a mark the built-in engine keeps with the
+  index (Quickwit keeps none: place those holds again). A retention period that was
+  made longer after the backup stays as the engine holds it, and the shorter one needs
+  `confirm`. A deletion the backup holds as pending waits for an administrator, who
+  sends it again or ends it. `GET /v1/health` names what is open (`restore_unsettled`,
+  `retention_restored`, `deletion_waiting`). Releasing a hold now needs the engine to
+  take the mark off; when it cannot, the release answers 503 `hold_unknown` and the
+  hold stays.
+- A kept report run, and the kept result of a check of past data, is read only by a
+  caller who reads every built-in index (`_audit`, `_usage`, `_detections`) the account
+  that made it could read, or by a caller with that very data scope. A role with `*`
+  and without `audit:read` no longer reads a run an administrator made. A check the
+  system starts after a feed refresh is kept under the built-in indexes its rules name,
+  so analysts keep reading it.
+- A caller whose data scope is limited gets 403 from `/metrics` and from the list of
+  deletions of an index they do not read whole, and the rule figures of the health page
+  are counted over the alerts they may see.
+- An alert names every index its rule read (`provenance.indexes`), not only those of
+  its sample events, and says what holds for the events it only counted
+  (`provenance.events`). An alert stored before this release has neither: a reader
+  whose role has a restriction filter no longer sees it. For a caller with masks, an
+  object emptied by masking is left out instead of shown as `{}`, and a search for a
+  bare word or `field=*` above a mask is evaluated by the server, so it reads more and
+  reaches the scan limit sooner.
+- A maintenance window records whether its maker held `rules:promote`. One made without
+  it never mutes an active rule. Windows stored before this release keep muting as they
+  did. A caller without `rules:promote` can no longer change `pack` or `tags` of an
+  active rule, nor set a pack with active rules to staging: both answer 403.
+- The store schema is version 7 (every stored alert has a `time`). A database this
+  release has opened is not opened by an earlier build.
+- A whole number of more than 309 digits in a request body is refused with 400, in JSON
+  and in YAML, before it is read. In an ingested event such a number is still kept as
+  null.
+- A disabled owner who asks for their own API key gets 401, not 400. The budget, the
+  playbook settings and the price table carry a `version` and are saved from the
+  version that was read: a save over someone else's save answers 409.
+- A look of the built-in engine asks by name for the commit record after the one it
+  went by. When that record is stored and the listing leaves it out, search, verify,
+  repair, merge, deletion and sweep fail and name the record, where verify said
+  `unresolved` before. In a bucket this costs two requests by key for each look.
+
 ### Fixed
 
 Found by failure drills on a fleet in containers with 24 GB of logs on 28 December
@@ -533,6 +763,37 @@ searches. The ninth round, on the tree with everything below, has no failure.
   the thread look ended. Five of six writers of the first round stopped that way.
 - An ingest node that lost a worker process went on with one worker fewer for as long
   as it ran.
+- An ingest node gave a file up for good after three reads that failed, whatever had
+  failed: also a store that was away for some seconds or a connection that broke off.
+  No node read the file again, not after a restart, and `trailgrep node status` said
+  nothing was left. A read that failed because of the store (the file could not be
+  opened, or its bytes stopped coming) now uses up none of the three attempts. A node
+  that watches reads the file again after 5 seconds, then after twice as long each
+  time up to 300 (`TRAILGREP_INGEST_OBJECT_RETRY_SECONDS`,
+  `TRAILGREP_INGEST_OBJECT_RETRY_MAX_SECONDS`), and goes on after the events that
+  were sent; the wait is written down with the job, so another node and a node that
+  was started again keep to it. A node without `--watch` reads the file three times
+  and ends with status 1, and the next run reads it again. Until it is read the
+  status counts the file under `failed`, `to retry` and `left`, and the writer counts
+  the reads in `trailgrep_writer_source_failures_total`. A file whose bytes cannot be
+  decoded is given up after three reads, as before.
+- A worker process of an ingest node that watches ended when the bucket or the
+  engine did not answer while it started, and left with status 0, as a worker that
+  is done. The node starts a worker again that left with another status, so nothing
+  took its place: it went on with one worker fewer for as long as it ran, and a node
+  whose workers all started in such a moment ingested nothing until someone started
+  it again. Such a worker now asks again with waits of 5 seconds to a minute, as it
+  does when the bucket fails later, says so on the standard error and is not ready
+  meanwhile. A worker that ends on its own for another reason leaves with status 75
+  and is started again like one that was killed. A worker that the job refuses
+  (other settings, another release, an index that is not the one the job ingested
+  into) is not started again, and the node says why. A node without `--watch` is
+  unchanged.
+- An ingest node counted the worker processes it started again over its whole life,
+  so the fifth worker a node lost in weeks left it short for good. It now counts the
+  starts of the last hour (`TRAILGREP_INGEST_WORKER_RESTART_WINDOW_SECONDS`, 3600;
+  `0` counts as before). A node that has started as many as it may says so, is not
+  ready, and starts the missing worker when a start is an hour ago.
 - An ingest node that was told to stop left with status 1 and said it had failed when
   it had been held up for longer than its lease shortly before, and no pass had gone
   through since. The seventh round of the drills froze a writer for 55 seconds half a
@@ -746,6 +1007,755 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   that is given no name is named after its folder, and a name holds 128 characters.
   Such a name is now the last 117 characters of the path behind `...`; the path
   itself is kept whole.
+- An ingest node on a disk smaller than its part cache stopped for good. The cache
+  of the chunk engine may hold 8 GiB and nothing gave room back, so the node saw less
+  free room than it wants for a batch and stayed not ready. The cache now leaves
+  `TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES` (256 MiB) of its disk free, and a writer
+  that lacks room for a batch asks the cache for it before it waits.
+- An ingest node with a small memory limit was killed while it merged. Where many
+  segments had gathered, one merge of all of them was started; in an ingest of 24 GB
+  with a limit of 1.5 GiB three of six writers lost a worker that way and 912
+  segments were left where 29 are with room. A merge that nobody asked for now reads
+  no more than fits in the memory the node has left
+  (`TRAILGREP_MERGE_MEMORY_FACTOR`, 6). A merge that is asked for is made as before.
+- An ingest node that was told to stop went on merging. Over a store held to 8 MB a
+  second a writer finished one merge, started the next and was killed when its time
+  to stop was over. A node that is told to stop now starts no merge: it finishes the
+  one under way and the next writer merges what is left. No event was lost either
+  way.
+
+Fixed on 30 December 2026. The entries are in this order: what could lose an event or
+store it twice; legal holds; backup and restore; the audit trail; detections and what
+they send; answers that gave a part of the data as the whole; sign-in and
+administration; the engine and its files; several processes on one data directory; the
+documentation search, the tests and CI. An entry names the setting its fix added, with
+the default, and the code or the field an answer has now.
+
+- A backfill whose process was killed after the engine had made a request part of the
+  index sent the same events again when it went on: 20 events for 10 with one worker,
+  12 for the 6 of a file read in byte ranges. With the built-in engine the position
+  each file goes on from is now written down before the engine publishes, with one
+  worker, with threads, with worker processes and for every byte range; an engine that
+  gives no receipt is still at-least-once across a kill.
+- The worker processes of a backfill whose own process was gone waited for work for
+  ever. They end now, and a backfill whose positions cannot be written down fails
+  instead of waiting.
+- An API pull that had lost one of the buffer files of a poll indexed the files that
+  were left and asked the vendor for the whole poll again, so the events of the files
+  that were left were stored twice. A poll now writes down which events each buffer
+  file holds, and only the events that are not indexed are taken from the vendor's
+  answer.
+- A buffer file of a poll that was cut short was given up after three readings, and the
+  position moved past its events. A file that is cut short, empty or holds other
+  content now counts as lost and its events are asked of the vendor again; how many
+  runs look for a missing buffer file of a push or a stream is a setting,
+  `TRAILGREP_CONNECTIONS_GONE_ATTEMPTS` (3).
+- A push whose events were stored was answered as failed when the note on its
+  connection could not be written afterwards (a disk that was full for that one
+  statement): an HTTP sender got a 500 and sent again, a syslog listener stored its
+  lines again, and every event of the batch was indexed twice. HTTP push, both Splunk
+  HEC endpoints, OTLP, the Elastic bulk endpoint and the syslog listeners now answer
+  such a batch as stored, and what could not be noted is noted with the connection's
+  next batch.
+- A syslog listener whose thread could not be started, on a server short of threads for
+  a moment, kept its port open with nobody reading it and said `listening` until the
+  server was restarted; one TCP or TLS connection whose thread could not be started
+  ended the listener the same way. Such a listener is now `failed` with the reason, its
+  port is closed and it is tried again after `TRAILGREP_INTAKE_LISTENER_RETRY_SECONDS`
+  (30); such a connection is closed and counted under `dropped.connection_limit`.
+- When the thread that stores what the syslog listeners buffer could not be started,
+  lines were taken in and never stored. They are now stored every five seconds until
+  the thread runs, and the server asks for it again every
+  `TRAILGREP_INTAKE_FLUSHER_RETRY_SECONDS` (5).
+- `trailgrep ingest` after `trailgrep index delete` created the index again, found
+  every file recorded as done, ingested nothing and ended with status 0; with `--watch`
+  only files that arrived later went in. What is recorded about the files now belongs
+  to the index as the engine identifies it: an index that was deleted and created again
+  gets every file again and the command says so (`"index_replaced": true` with
+  `--json`), and with `--watch` an index that is gone stops the command with status 1.
+- A legal hold placed while its index was being deleted answered 200, the deletion
+  answered 200 too, and the index was gone. Placing and releasing a hold, deleting and
+  creating the index, every change of its record, the deletion requests and the expiry
+  now take turns for one index, also between server processes on one data directory; a
+  hold for an index that is gone by its turn answers 404, and a request that waits
+  longer than `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (30) answers 503 `index_busy` with
+  nothing changed.
+- A change of the description or of the retention period of an index wrote its whole
+  record back, so it wrote over a legal hold placed in between and put back one that
+  was released in between; creating an index wrote its record over a hold placed
+  meanwhile, and over one left under its name. The description is now changed alone, a
+  whole record is written only while it still is what its writer read (otherwise 409
+  `index_changed`), and a new index takes over the hold left under its name.
+- Releasing a legal hold wrote back the retention period it had read: a period saved in
+  between was lost with both requests answered 200, the record said 30 days where 365
+  had just been saved, and the engine removed events by the shorter period. Both
+  requests are still answered 200, and the record and the engine now hold the period
+  that was saved.
+- Removing the demo deleted the demo's indexes without a look at their legal hold, and
+  so did loading the demo again after a load that stopped half way. The removal is now
+  refused with 409 `legal_hold` while one of its indexes is held and with 503
+  `index_busy` while one of them is being decided about for too long, and nothing of
+  the demo is touched.
+- With several server processes on one data directory a deletion of events could drop
+  out of the list of deletions: its request was answered 201, its events were shown
+  again and nothing followed it up, or a deletion that had ended became pending again.
+  The list is now changed inside one store transaction, so both changes are kept, the
+  limit of pending deletions for an index holds across processes, and a deletion that
+  two processes end at once has one `events.delete_applied`.
+- A server that stopped between its delete request to the engine and the audit event
+  left a deletion that removed its events with no `events.delete`, so the audit log did
+  not say who asked for it or why; an audit log that could not be written at that
+  moment turned the answer into 500 with the events already hidden. The request is now
+  answered 201, and the check that runs once a minute writes the event a deletion still
+  owes, once, with the one who asked as its actor and `recovered` and `asked_at` in its
+  detail.
+- A backup left out a database whose header was damaged, passed its own check, which
+  only looked at what had been copied, and took the place of the last backup that still
+  held the database. A file with the name of a database anywhere in the data directory
+  now has to be one, or the backup stops and names it; every backup is read back and
+  checked before it gets its name, and a backup that is there already is replaced only
+  by one that holds every database it holds.
+- `trailgrep backup` passed links over: a database that was moved to another disk and
+  linked back stopped it, and a database in a linked folder was left out without a
+  word, of a backup that then passed its check. Links are followed now, and a linked
+  database is in the backup under the name it has in the data directory; a link that
+  leads nowhere, as when a disk is not mounted, stops the backup with the name in the
+  message.
+- The check of a backup and `trailgrep restore` took a file that did not agree with its
+  manifest. The manifest now says which databases the data directory held
+  (`databases_found`), and both refuse a file with a database the manifest does not
+  name, one it names that the file lacks, and one that is there twice.
+- What a killed backup left beside the backup file stayed there, and a backup written
+  into the data directory copied its own work folders. The next backup removes what was
+  left once nothing was put into it for a day (`TRAILGREP_BACKUP_LEFTOVER_SECONDS`,
+  86400), and the work folders are not taken for databases.
+- `trailgrep restore --force` moved aside only the databases the backup named: one
+  first written after the backup, or added by a later release, stayed where it was, and
+  the restored server opened it beside the restored ones, a state that never existed.
+  Every database of the data directory is now moved aside with its `-wal`, `-shm` and
+  `-journal` files, and the command names what it moved that the backup does not hold;
+  before anything is moved, a forced restore refuses a data directory with a file or
+  folder it cannot look at, a link that leads nowhere or a database on another file
+  system.
+- The folder for what a forced restore replaced was named to the second: a second
+  restore in that second, or one run again after a restore that failed part way, wrote
+  over the only copy of the state from before. The folder is a new one every time
+  (`replaced-<time>`, then `replaced-<time>-2`), and a second restore at the same time
+  in one data directory is refused.
+- `trailgrep restore --check` exited 0 and said "complete" for a backup written by a
+  newer Trailgrep and for a manifest that names no database, and the restore of the
+  same file then refused it; a backup without `trailgrep.db` failed the check and was
+  restored. The check and the restore now refuse the same files: no database, no store,
+  a store schema newer than this build knows.
+- A server that started after a stop or a kill, and a second server process, sent the
+  audit events that still waited to the engine again, so each of them was in the
+  `_audit` index twice. A request for waiting audit events is now written down in the
+  store before the engine publishes it, and asked about before anything is sent again;
+  with Quickwit, or the chunk engine with receipts off, a kill between the engine's
+  answer and the acknowledgement can still leave two copies.
+- When the engine had stored the report of lost system-index events and could not say
+  so, the next report carried the later losses under the same id and was taken for a
+  repeat: those losses were in no audit event. A report now keeps its id and its counts
+  from the moment it is made, and what is lost after it goes into the next report.
+- A server that stopped while the engine was away lost everything buffered for the
+  usage and the detections index, and the count of losses not reported yet; a process
+  without the worker lease lost its usage events the same way. What is not written at a
+  stop is now handed to the store and taken back by the server that runs next, and the
+  log says what could not be kept.
+- A read of the audit log looked at the oldest 5,000 of the events that still waited to
+  be indexed: with 5,001 waiting, a search for the newest answered no event,
+  `truncated` false and no cursor. Waiting events are now read newest first, at most
+  20,000 in one read (`TRAILGREP_AUDIT_OUTBOX_SCAN`); a read that stops there says
+  `truncated`, and its `next` goes on from where it stopped, also from a page that
+  holds no event.
+- The compliance evidence tables of rule changes and of access changes left out a
+  change whose audit event still waited to be indexed, and the changes their search did
+  not reach before the scan limit, with `truncated` false and no note. The table is now
+  marked `truncated` in these cases, and its note counts the changes that still wait.
+- At its scan limit a rule did two things wrong: a window that held exactly as many
+  matching events as the limit was taken to hold more, so the rule had an error at
+  every evaluation time and its position did not move, and every read asked for a whole
+  read's worth, so a limit of 6, read four at a time, evaluated 8 events. The last read
+  now asks for what is left of the limit and the engine is asked whether the window
+  goes on, and the size of one read, the scan limit and the events of a group kept
+  between two sorts are settings: `TRAILGREP_DETECT_RULE_EVENTS` (10,000),
+  `TRAILGREP_DETECT_RULE_SCAN` (200,000) and `TRAILGREP_DETECT_WHOLE_KEEP` (64).
+- A backtest of a rule that is run through the engine failed in every window that held
+  more matching events than one read returns. Through the two backtest routes of the
+  API, whose search cannot read a window on, such a window is now evaluated on what was
+  read and the report is `partial` with a warning that counts these evaluations; a
+  range with exactly `max_events` matching events is no longer called partial.
+- The check of past data that the server starts after a refresh of a
+  threat-intelligence feed evaluated a window with more matching events than one read
+  returns on its newest events only, and said partial although every event could be
+  read. It reads such a window on to its end now, and a search that says nothing about
+  further events is read on as well, where it was taken to have none and its window was
+  reported whole with events missing.
+- A backtest lost an evaluation that failed anywhere but at the end of its range (a
+  search that failed or timed out): the report counted the window as evaluated and gave
+  too few alerts, with `partial` false and no warning, and a failure of the last
+  evaluation failed the whole backtest. The report is now `partial` with `alerts` as a
+  lower bound, `evaluations_failed` and `failed_windows` say which evaluations failed,
+  and the API, the command line and the MCP tool carry the warning.
+- An open digest, the delivery queue and the alerts a rate limit held back for its
+  summary were in the memory of the server: a process that was killed took them with
+  it, and their alerts stayed "queued" and were never sent. They are rows of the
+  metadata store now and are read back at every start; delivery is at least once, and a
+  message can repeat only when the process is killed after the destination accepted it
+  and before that was recorded.
+- A stop that had no time to send every waiting alert recorded the rest as failed, and
+  alerts held for a destination that had been removed stayed held. What a stop cannot
+  send now stays stored for the next start, and alerts for a removed destination are
+  recorded as failed with `unknown_sink`.
+- A case event (a case was opened, its status changed, it got an owner) that found the
+  delivery queue full was recorded as a failed delivery with the reason `queue_full`,
+  every few seconds, and then delivered all the same; while alerts kept the queue full
+  no case event went out. Case events are now sent from their outbox in the metadata
+  store and taken out when their delivery is recorded, so none is recorded as dropped
+  for want of room and none is lost by a kill; one run lasts at most
+  `TRAILGREP_CASE_EVENTS_RUN_SECONDS` (60).
+- A change, a deletion and a promotion of a rule each decided on a copy read earlier: a
+  caller without `rules:promote` who deleted a staging rule while someone else promoted
+  it deleted the active rule, and a rename that said nothing about the status wrote
+  "paused" back over a promotion that had been answered. A change and a deletion now
+  read the rule again inside the store transaction that writes and decide there, also
+  between server processes on one data directory.
+- A promotion wrote the rule it had tested over an edit that was saved while its tests
+  ran. It now writes only when the rule still is the one its tests ran on, and
+  otherwise answers 409 `rule_changed` and promotes nothing.
+- An install or an upgrade of a rule pack replaced a rule that an engineer edited while
+  it ran, deleted a dropped rule with the edit in it, made a rule active again that was
+  paused meanwhile, and let a caller without `rules:promote` pause or delete a rule
+  that had just been promoted. Every write now names the version of the rule it was
+  decided on; a rule that changed is read again and sorted again, so an edit is kept
+  and listed under `changed` or `kept_modified` and the status kept is the one the rule
+  has.
+- The MCP tool `propose_rule` replaced a rule that someone promoted or paused while the
+  proposal's tests ran, put it back to staging, and wrote over an edit a person saved
+  in that time. Its write now names the version it read before the tests; when the rule
+  was created, changed or deleted meanwhile, the tool answers `conflict` and changes
+  nothing.
+- A check of past data, which can read up to 90 days, opened real alerts for a rule
+  that was paused, sent back to staging or deleted while the check ran, and with
+  `notify` they were sent. Whether the rule is active is now asked when its alerts are
+  opened and again inside the transaction that opens each one; this also holds for the
+  check after a refresh of a threat-intelligence feed.
+- Two approvals of a playbook run by one person that arrived together (the same click
+  sent twice, a session and an API key, two server processes) were both counted: a run
+  that asks for several people was approved by one alone, and its high-risk step was
+  sent to the vendor. The second is now refused with 403 `already_approved` and
+  recorded in the audit trail as denied, and the run keeps waiting for someone else.
+- A playbook step that was repeated after a timeout or a restart read the clock again:
+  a repeat of `aws.iam.revoke_role_sessions` twenty minutes after a restart revoked
+  every session started in those twenty minutes, which the first request had left
+  working. The moment a step is first started is now written to the run
+  (`first_started_at`) and given to every attempt.
+- A change of an alert destination that said nothing about routing, such as a rename,
+  removed a routing restriction that another administrator had saved a moment before,
+  and the destination got the alerts it had just been told to leave out. The routing
+  that is kept is now read inside the write, and a destination that was deleted
+  meanwhile answers as one that is not there.
+- The test of a correlation rule that gives raw events stopped after 5,000 evaluation
+  times of its member rules without a word: with members that run every minute and an
+  event older than 83 hours and 20 minutes, a test that expects no alert passed on a
+  part of the time. A test that needs more than `TRAILGREP_DETECT_TEST_TICKS` (5,000)
+  evaluation times now fails before anything is evaluated and says how many it needs.
+- The events of a rule's test were ordered by the text of `_time`, so a whole second
+  came after its own fractions (`...:05Z` after `...:05.9Z`) and a time with an offset
+  went by its local clock. Both runners of a rule's tests order by the instant now, and
+  the checker reads a YAML timestamp written without quotes as the engine's loader
+  does, so the two see the same events.
+- A query job that stopped before the start of its time range gave what its slices had
+  reported as `result.meta.matched`, with `exact: true`: a job that kept the newest 50
+  of 120 events said that 53 match. The job now counts what lies before the slice it
+  stopped in, so `matched` is what matches in the whole range whenever `exact` is true;
+  where that count is no count, `exact` is false.
+- The query history gave the number of events a run had found when it stopped as the
+  number that match, and the web app printed it beside the query: 50 events for a query
+  that matches 3,000. An entry now has `matched` only when its run counted every
+  matching event; otherwise `matched` is null, `more` is true and the number found so
+  far is in `at_least`.
+- `GET /v1/alerts` with `tag` skipped alerts when the list changed between two pages: a
+  triage pass that acknowledged what it read ended with `next: null` after 4 of 6 open
+  alerts. The list now pages by a position in the order the alerts were opened in, with
+  every filter, so an alert that leaves the list or arrives moves no other, and `next`
+  is null exactly when nothing is left.
+- For a caller with a limited data scope, and with `sla`, the next page of
+  `GET /v1/alerts` started again at the first alert when the alert of the cursor had
+  left the list, and a cursor nobody gave out was taken for a first page. The same
+  position is the cursor for every caller now; a cursor of other filters, a damaged
+  one, one the list did not give out and the cursors of the two old kinds are refused
+  with 400.
+- For a caller with a limited data scope `GET /v1/cases` ended after 5,000 cases with
+  `total: 5000` and `next: null`, started again at the first case when the case of the
+  cursor was gone, and took any text for a cursor. One call now reads at most
+  `TRAILGREP_CASES_SCOPE_SCAN` (5,000) cases to fill its page, so a page can be short
+  or empty and still have a `next` that reaches every case; `total` counts within the
+  newest that many, with `partial: true` and a `note` when more match, and a cursor the
+  list did not give out is refused with 400.
+- `GET /v1/cases/{id}/suggestions` looked through the newest 1,000 alerts only, so a
+  case whose alerts were older got an empty list, and it took out the alerts a caller
+  may not see after `limit` was applied, so they took the places of alerts the caller
+  may see. The alerts are now picked by their time, at most
+  `TRAILGREP_CASES_SUGGEST_SCAN` (10,000) of them, with `partial: true` and a `note`
+  when there are more; the data scope is applied before `limit`, and the answer has
+  `total`.
+- The watchlist (`GET /v1/entities?watched=true`) and the entity list read one page of
+  1,000 stored entity records: with more entities that have a note, a tag or the watch
+  flag, the watched entities with an older record were missing from the watchlist and
+  lost the flag and its score in the list. Every watched record is now read, and the
+  list reads at most `TRAILGREP_ENTITIES_STORED_SCAN` (20,000) stored records and says
+  `partial`, with an entry `stored` in `capped` and a note, when there are more.
+- The figures beside a rule (`hits_7d`, `alerts_7d`, `alerts_per_day`, `last_fired_at`,
+  `never_fired`, the share judged false positive) were counted over the newest 5,000
+  alerts of all rules, so a rule whose alerts of the week were older showed fewer than
+  it opened, or none and `never_fired`. They are now counted for each rule in the
+  database over every alert of the time asked for, in `GET /v1/rules`,
+  `GET /v1/rules/{id}` and `GET /v1/rules/health`.
+- For a caller whose role reads some indexes only, Home stopped counting open alerts
+  after 5,000 and did not say so: with three open critical alerts behind 5,000 newer
+  ones on an index the caller may not read, Home said that none were open. The count
+  now reads on, up to `TRAILGREP_HOME_OPEN_ALERT_SCAN` (100,000) alerts, and a count
+  that stopped there says so: `alerts.open_truncated` is true and the "needs attention"
+  item says "At least" with how many alerts were read.
+- The SDK returned a result that the server had marked `partial` as the answer:
+  `query_iter` with `max_rows=1` gave a count of 3 for 120 matching events and no
+  error. `client.query`, `client.query_iter` and `client.query.histogram` now raise
+  `incomplete_result` for such a result, before a row of it is yielded;
+  `allow_partial=True` returns it as it is, and `.partial` says what it is.
+- A file from `POST /v1/query/export` whose rows are made from part of the matching
+  events did not say so. The answer now carries the header `X-Trailgrep-Partial: true`
+  and `client.query.export` raises `incomplete_result` for it; the command line still
+  writes the file and prints the server's note.
+- An `iter` method of the SDK kept nothing of what the server said about a page, so a
+  list that was cut passed for the whole one: `client.entities.iter` gave 1,000 of
+  1,100 entities and `client.entities.iter_timeline` 3 of 20 events. Every `iter` of a
+  list now follows `next` for as long as the server gives one, and raises `ApiError`
+  with the code `incomplete_result` for a page marked `partial`, for a last page that
+  sets `truncated`, `more`, `incomplete` or `cut`, and when the server gives a cursor a
+  second time.
+- `client.audit.iter` follows `next` whenever there is one, whatever `truncated` says,
+  so it reads through the pages without an event that `GET /v1/audit` gives while it
+  looks through waiting events. Where the trail is cut and cannot be read on it raises
+  `incomplete_result`; the code was `incomplete_response`.
+- `client.query.follow` went on as if no event had been left out when an answer said
+  `skipped`, `reset` or `meta.partial`. It now raises `incomplete_result` before the
+  events of such an answer, unless it is called with `allow_partial=True`.
+- A report over eight matching events could hold two of them, record no failure and
+  write a CSV without a notice, when its query had not read every matching event (the
+  scan limit, a read that stopped early, a list of groups that was cut). Such a run is
+  now failed and not delivered, its output is kept and marked in every format, and the
+  run lists the parts in `incomplete` with the reason; a panel of a dashboard and an
+  item of a compliance pack count as parts.
+- A report section that kept its limit of rows while its query returned more did not
+  say so. Such a run is still delivered, and the run record (`cut`, `complete`), the
+  email, the page, the CSV archive, the JSON document and the summary say how many rows
+  of how many it shows.
+- A chart or a display option of a report section (`rows`, `limit`, `series_limit`)
+  could show rows past the limit of the section. The limit is now applied once, to the
+  result of the query, and the chart, the number and the tables are made from the rows
+  that were kept.
+- A dashboard panel with a single number over events showed `meta.matched`: 2,000 for
+  3,000 matching events where the filter is checked row by row, and 3,000 for a query
+  whose stages return 100. The number is now the events the query returns, counted by
+  the query where nobody had counted them; when the scan limit stops that count, the
+  panel says `partial` and the number carries `at_least`.
+- A table panel that was cut at the 2,000 events a panel reads said `truncated: false`
+  and gave the events read as `total_rows`. It now says `truncated`, with the number of
+  matching events when the engine counted them and `at_least` when it could not, and
+  `meta.more` reaches the web app.
+- A number over a time chart added up the first 5,000 buckets, or showed the 5,000th
+  bucket as the last, and `total_rows` of a table of more than 5,000 rows was 5,000.
+  The number is made from every bucket now, `total_rows` is the number of rows, and a
+  trend line says when it shows the newest 5,000 points only (`sparkline_cut`).
+- A heat map that left out columns past its limit said `truncated: false`, and a
+  dashboard variable listed the choices of a query stopped at the scan limit, or the
+  first 500 of more, as all there are. The heat map says `truncated` now, the variable
+  says `partial` with the notes and `truncated` with `total_options`, and the web app
+  prints each of these beside the figure.
+- The MCP tool `run_query` kept 1,000 of the matching events and said nothing when the
+  server had not counted them, and `count_by` returned totals that had stopped at the
+  scan limit as the totals. `run_query` now says `complete: false` with a note, gives
+  `rows_left_out` only when the server counted the events and marks a `matched` that is
+  the number read so far with `matched_exact: false`; `count_by` names the numbers that
+  are lower bounds (`lower_bounds`, `partial`).
+- `first_last_seen` added up the ten largest source types and called that the total, so
+  a value seen in more than ten source types had too few events and `first_seen` could
+  miss the source type that saw it first; `list_indexes` and `get_context` listed the
+  largest source types of an index as all of them. Each adds up every source type now
+  and says how many it does not list (`source_types_not_listed`).
+- `first_last_seen.first_event` and the later side of `surrounding_events` were taken
+  from what one read returned, which under the scan limit is the newest events, so
+  "earliest" and "just after" came from those. The earliest event is now read from the
+  second the engine's aggregate names, and the events after an anchor from a range
+  narrowed until one read holds it; what still cannot be read in order is left out and
+  said (`first_event_unknown`, `partial`).
+- `fetch_results` searched only the first 4,000 characters of a row with
+  `filter_regex`. It now searches up to `TRAILGREP_MCP_FILTER_ROW_CHARS` (1,000,000)
+  characters, counts the longer rows that did not match (`rows_searched_in_part`,
+  `filter_partial`), and says `partial` on every page of a result the scan limit
+  stopped.
+- `entity_timeline` gave the number and the first time of the events it kept as those
+  of its range. It now asks the engine for the count and the first and last time of the
+  range, and says when that count stopped early (`events_total_exact: false`,
+  `partial`).
+- `list_alerts` stopped after 5,000 alerts and answered "No alert matches these
+  filters." when none of them passed the time range and the data scope. It now says
+  `partial: true` and how many it read, and gives a `next` to call it again with as
+  `cursor`; the bound is `TRAILGREP_MCP_ALERT_SCAN` (5,000), and a cursor the list did
+  not give out is refused.
+- `backtest_rule` applied the first 200 exceptions of a rule and took a failed read of
+  them for "the rule has none", so it reported alerts that the live rule never raises.
+  It now reads every exception and fails when it cannot read them, and a backtest made
+  from part of the events carries `partial`, `lower_bound` and `complete_from`.
+- `list_cases` read one page of cases for a caller with a limited data scope, and
+  `list_rules` gave a count that had stopped at 20,000 as `matching`. `list_cases` now
+  reads on up to `TRAILGREP_MCP_CASE_SCAN` (1,000) cases and says when it stopped
+  there, `list_rules` counts up to `TRAILGREP_MCP_RULE_SCAN` (20,000) rules and says
+  `matching_exact: false` for a count that stopped, and `get_alert` and `get_case` name
+  the lists they show in part (`not_all_shown`).
+- The MCP tools `surrounding_events`, `run_query` (its `event_span`) and
+  `first_last_seen`, and the newest event time of a connection, compared event times as
+  text: a whole second read later than its own fractions, a time with an offset went by
+  its local clock, and a value that is no time read later than any year. They go by the
+  instant now, and one `_time` that is no time no longer hides the others of its
+  request.
+- The web app drew the first page of a list as the list: 500 of 700 API keys, and in
+  the same way the first 50 single sign-on connections, SCIM tokens and storage
+  accounts, the first 200 dashboards, reports, playbooks, alert destinations and
+  backfills, and the first 500 connections, indexes, service accounts and lookup
+  tables. Every list is now read page after page; past 20,000 rows the page says "The
+  first 20,000 of 31,400 API keys are shown." and offers Load more, and the lists of
+  the newest runs and queries offer the page after.
+- A password sign-in read the account, checked the password, which takes most of the
+  time of a sign-in, and started the session without looking again: a sign-in checked
+  against the old password got a working session after the password was changed, a
+  sign-in that wrote the hash again put the replaced password back, and a password
+  change checked against the old password replaced the new one, so whoever knew the old
+  password ended up owning the account. What follows a right password is now one store
+  transaction that reads the account again, and it goes on only if the account still
+  has the password that was checked, is active and is not locked.
+- Sign-ins sent together were all checked against the account as it was before it
+  locked: the one with the right password was accepted during the lockout and cleared
+  it, a late wrong password started a new count, which dropped the lockout, and the
+  current password asked for before a password change and the code of the second step
+  were accepted during a lockout too. Every attempt during a lockout is now answered
+  429 and changes nothing.
+- A session that was started while its user was being disabled or deleted could be
+  written after that user's sessions were ended. Starting a session now reads the user
+  and writes the session in one transaction.
+- An API key that was requested while its owner was being disabled was written after
+  the owner's keys were revoked, answered 201, and worked when the account was enabled
+  again; one requested while its owner was deleted was left behind for an account that
+  no longer existed. The owner is now read again inside the transaction that writes the
+  key, and the request answers 400 for a disabled owner and 404 for a deleted one.
+- Two deletions of users that were sent together each saw the other administrator still
+  there and both answered 200: no administrator was left, and when the two
+  administrators had deleted each other no user was left and first-run setup opened
+  again. The look and the deletion are one store transaction now, and the second
+  request answers 409 `last_admin`.
+- A change of a role skipped the grant ceiling when what was sent gave the same as the
+  role it had read, and then replaced whatever was stored, so a holder of the role
+  could put back a permission that an administrator had taken out a moment earlier. The
+  comparison is now made inside the write, and such a change answers 403.
+- A change of the description of a service account turned an account on again that had
+  just been turned off, so its keys worked again, and roles that had just been taken
+  away went back in without the grant ceiling. The change now decides on the account as
+  it is stored at the moment of the write.
+- A role could be deleted in the moment it was given: a user or a service account kept
+  the name of a role that was gone, and held any later role of that name. Deleting a
+  role and giving one are each one store transaction now, and answer 409 `role_in_use`
+  or 400 for a role that does not exist.
+- `PUT /v1/settings/{name}` did not look at the `version` that `GET` hands out, so two
+  administrators who each changed one field of the sign-in policy lost the first one's
+  change, and nobody was told. A stale version now answers 409 `version_conflict` and
+  stores nothing, also for a setting that was deleted since it was read; a version that
+  is no whole number answers 400, the SDK's `settings.put` takes the version, and
+  without one the value replaces what is there, as before.
+- Signing out of the web app could leave the search history of the user in the browser
+  for the next person, when a request of the Search page was answered 401 in the same
+  moment as the sign-out. The user is now read before the server is asked, and that
+  user's history is dropped.
+- On a folder that is shared into a virtual machine (the shared folders of Docker
+  Desktop, about once in 1,500 publications) the file system answered "no such file"
+  for a reservation a writer had made a few milliseconds before: the writer cancelled
+  its own publication, and an ingest whose events were stored failed with "cancelled
+  during recovery". The writer now looks again for up to
+  `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` (1; `0` looks once, as before), in a folder
+  and in a bucket. The proof of a cancelled publication is kept for as long as the
+  index is, in one record per index (`voided.<identity of the index>`), so a late
+  writer is told that its publication was cancelled at any age.
+- The listing of such a folder can leave out files that are there while others are
+  added and removed, and a segment that was not listed twice in a row meant "the index
+  is damaged": two searches of 17,240 beside four writers failed that way with every
+  file in place. A look now asks for the segment and for the next commit record by
+  their names and is repeated for `TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS` before the
+  search fails; the error then names the files the folder does not list.
+- When such a listing left out the receipt of a published segment, a merge removed the
+  segment and left the receipt: every look after that found a published segment that is
+  not stored, the index was called damaged for good and no merge ran any more, with
+  every event stored in the merged segment. Whoever removes a segment now removes its
+  receipt first, by its name.
+- A commit record that was in place counted as not written when its temporary file
+  could not be removed; after a merge, the merged segment was then taken away while the
+  record still named it, and every search of the index ended with "the index is
+  damaged". A temporary file that cannot be removed is now left for the sweep, and a
+  link that is said to have found its name taken is looked at before it counts as
+  failed.
+- The chunk engine took one "no such file", or one I/O error, on the settings of an
+  index for "there is no such index": a search and a count answered "0, exactly" over
+  stored events, and a search over a pattern left out indexes and still called its
+  count exact. For the settings, the folder of an index and the folder of the engine,
+  "no such file" is now believed only when it is the answer
+  `TRAILGREP_CHUNK_SETTINGS_LOOKS` times (3) and no listing shows the file; an error is
+  asked again as often, after `TRAILGREP_CHUNK_SETTINGS_PAUSE` seconds (0.05), and a
+  call whose looks do not agree fails with an error that is no 404.
+- After such an answer the engine said of stored events that they are not stored and
+  will not be, and the caller stored them a second time (6 events for 3); the commit of
+  a merge or of a deletion wrote a record that named nothing and removed the segments,
+  so the index was damaged while the ingest that set the merge off had answered ok. Now
+  the engine says that it cannot tell, and a merge writes no record.
+- After such an answer a deletion of events answered "done" and removed nothing, a
+  deletion of the index answered ok and deleted nothing, and the creation of an index
+  that exists created it again over itself, with a new identity and no events. Nothing
+  is created or deleted now on an answer that is not settled.
+- The writer of the built-in indexes made its engine requests on the thread of whoever
+  called it and waited for as long as they took: a scheduler tick, the thread that
+  keeps the worker lease, a thread that serves an API request, the stop of the server.
+  A sending now runs on a thread of its own: one engine request is waited for
+  `TRAILGREP_SYSINDEX_REQUEST_SECONDS` (30) at most, a flush
+  `TRAILGREP_SYSINDEX_FLUSH_SECONDS` (60) in all, a request that adds an event
+  `TRAILGREP_SYSINDEX_INLINE_SECONDS` (2) and the last writing of a stop
+  `TRAILGREP_SYSINDEX_STOP_SECONDS` (10), and the events of a request that is not
+  answered are neither lost nor sent twice.
+- One batch that the engine could never tell of kept every later event out of its
+  built-in index. Such a batch now stops its index for
+  `TRAILGREP_SYSINDEX_UNSURE_SECONDS` (60) and is then held and asked about while newer
+  events are written; `GET /metrics` says when a request is not answered and when a
+  batch is held (`trailgrep_sysindex_stalls_total`, `trailgrep_sysindex_held_events`).
+- A process with the worker role answered `GET /readyz` with 503 `worker_only`, so the
+  readiness probe of a deployment never saw a worker as ready. Every role answers
+  `/readyz` now, with the same two checks of the database and the engine; how long each
+  may take is `TRAILGREP_READY_DATABASE_SECONDS` and `TRAILGREP_READY_ENGINE_SECONDS`
+  (2 each).
+- One read of a query job's record that failed ended the worker thread that made it,
+  and nothing replaced the thread: with one worker, that job and every job after it
+  stayed queued for as long as the process lived, and a write that failed at the end of
+  a job left it running the same way. Nothing a job does ends its worker now: a read or
+  a write that fails is tried again for `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS`
+  (2), and a worker thread that ends all the same is replaced and counted
+  (`trailgrep_query_job_worker_restarts_total`).
+- When the system had no thread to give, the manager of query jobs kept the worker
+  thread it could not start as if it ran: two submissions answered 500 and stayed
+  queued, and every job after them was accepted and never run. A thread that could not
+  be started is now asked for again, by the next job or at the next beat.
+- A query job in the hand of a worker thread that was gone stayed running. It now ends
+  as failed within one beat, and a job whose turn in the queue was lost is queued again
+  after two; the beat and the silence after which a job of a process that stopped
+  answering is ended as lost are settings, `TRAILGREP_QUERY_JOB_BEAT_SECONDS` (15) and
+  `TRAILGREP_QUERY_JOB_HOLDER_SILENT_SECONDS` (90).
+- In the scheduler, one job that could not be looked at kept the jobs after it from
+  starting, and a log that failed ended the loop. Neither does now: a loop that ended
+  is started again by its thread, a job whose thread could not be started is tried
+  again after `TRAILGREP_SCHEDULER_START_RETRY_SECONDS` (5), and
+  `trailgrep_scheduler_loop_errors_total` counts what went wrong.
+- Stopping the scheduler waited its timeout for the loop and then once more for every
+  job that was still running, so the fourteen jobs of a server could hold its stop for
+  more than a minute, longer than a server is given to stop; the manager of query jobs
+  waited two seconds for every worker. Each now waits one time for all of them:
+  `TRAILGREP_SCHEDULER_STOP_SECONDS` (5) and `TRAILGREP_QUERY_JOB_STOP_SECONDS` (2).
+- A scheduler, a coordinator or a platform watchdog whose thread the system refused
+  made the stop that followed raise: the services after the scheduler were not stopped,
+  and after a failed start of the coordinator the background work went on and the
+  worker lease was kept until it ran out. Each keeps its thread only once it runs, so
+  the stop is quiet and the lease is given up.
+- A process that took the worker lease in a moment when the system gave no thread for
+  the scheduler logged the error once and never asked again: it held the lease,
+  answered requests and ran no rule, no report, no retention and no digest for as long
+  as it lived. It now asks again at every renewal of the lease, no sooner than
+  `TRAILGREP_SCHEDULER_START_RETRY_SECONDS` (5) after the refused start; meanwhile
+  `GET /v1/status` answers `degraded` with the reason under `reasons.scheduler`, and
+  `trailgrep_scheduler_start_failures_total` counts the refused starts.
+- Two server processes that started together on an empty data directory with
+  `TRAILGREP_ADMIN_API_KEY` set both saw no key, and the second failed to start on the
+  key the first had made; one step earlier, one of them could fail with "database is
+  locked" when both asked for WAL mode. One process now creates the key and the others
+  find it and start, and the store asks for WAL mode again until its busy timeout is
+  over.
+- Rows added to one lookup table through two server processes on one data directory at
+  the same moment were each answered as added, and the rows of one request were gone;
+  the same held for an upload, a change of options, a rollback, a deletion and the
+  scheduled refresh. A change now holds the gate of its table, also between processes,
+  and reads the record and the file again: a request waits up to
+  `TRAILGREP_LOOKUP_GATE_WAIT_SECONDS` (30) and then answers 503 `lookup_table_busy`
+  with nothing changed, and a record that changed all the same answers 409
+  `lookup_table_changed`.
+- The query history lost a run when one query ran twice at the same moment, from two
+  tabs, from a dashboard and a script, or through two server processes, and two first
+  runs of a new query each added an entry. A run is now remembered in one store
+  transaction.
+- The documentation search put a long title that contains the searched words before the
+  page that is about them: "what is a SIEM" put the guide to SIEM augmentation first
+  and the page "What is SIEM?" third, and "how do I create a service account" put an
+  article before the page "Service accounts". A page now has one score, in which a
+  title that is the question, or that mostly consists of the searched words, comes
+  first; the tests hold the search to 146 questions whose answer must be the first
+  result.
+- The documentation search left out every name longer than 40 characters, so a search
+  for `trailgrep_writer_unsettled_publication_seconds` found nothing, and it indexed
+  two pages only up to 1,500 words. Names of up to 80 characters are kept now, and a
+  page is indexed up to 3,000 words.
+- The stdio bridge of the MCP server ran the handshake on a thread like any request, so
+  a request written together with `initialize` could be sent on before the agreed
+  revision was known, without the `MCP-Protocol-Version` header. `initialize` is now
+  answered before the next line is read.
+- The unit tests of CI passed in 44 minutes 40 seconds and the job was cancelled at its
+  limit of 45. `tests/conftest.py` takes `--part I/N` and runs one of N groups of test
+  files, and CI runs four parts on each Python with 30 minutes each.
+- A failed run of the web app's JavaScript tests named no test, where Node wrote its
+  report as TAP: the check failed and its log could not say why. The wrapper now starts
+  its message with the names and the files of the failing tests, and CI runs these
+  tests once, through the wrapper, where it ran them twice.
+- Tests of the web app failed on a wait, never on a wrong answer, when a second suite
+  ran beside them: ten waits for real work of the server (the demo load, a rule checked
+  against days of events, the evidence of a pack) had 1.1 to 4.6 times the time they
+  need, and one test slept 60 ms where it had to wait for a result. The ten now share
+  one limit of two minutes, and that test waits for the result.
+
+- A changed connection runs once, its cursor changes in one transaction, stop waits a
+  set time and a state file opens beside another process.
+- Dashboard panels draw or name every row, and four dashboard and home limits are
+  settings.
+- A stream stopped after a refused write stores nothing twice, a new Kafka partition is
+  read from its start, and a gap or a lost file is said.
+- A masked field stays masked after a rename and in subqueries, and an alert says how
+  its samples were made.
+- The audit page reads on from the cursor, report runs show what was cut, and pages say
+  what the server calls partial.
+- The caller is asked again inside the write, a role is deleted only when nobody holds
+  it, and alert targets carry a version.
+- The search page says how many events it shows without calling the filter's count the
+  result's.
+- Repair and verify ask the files before they believe a listing, and a segment stored
+  again after a merge is not read twice.
+- A first-seen rule keeps its alert when the record was refused, and backtests, the MCP
+  tool, the CLI and the demo replay say what they did not evaluate.
+- A report counts what its query returns behind a stage, and a run a reader may not
+  open tells only an allowed list of fields.
+- An alert opened just before a kill is sent, two deliverers never send one row, and
+  the alerts of a deleted destination are recorded as failed.
+- Doctor and the engine commands wait a set time for the engine, and the status text
+  names failed services and the watchdog.
+- A playbook run takes its steps and its approvals from one read, the timer starts one
+  run for an alert, and a step has one runner.
+- The logic of a rule covers its fields, scope, baseline and learning, a rule is
+  removed in one step, and a pack rule is upgraded again.
+- An event nested too deep or with a number too long is handled the same on every
+  Python and silences no rule.
+- A CSV heading that reads as a formula is made safe, context finds the closest events,
+  a broken export can be told, and head N says no more than it has.
+- Two ingest runs claim a file once, and input that was given up is not called
+  ingested.
+- An open syslog connection follows the allow list and a rotated token, a full buffer
+  does not spin, and a line end split across two reads is one.
+- An ingest after a move stores nothing twice, a replaced index stops the run, and a
+  stopped service starts no listener.
+- A write made from a stale copy is refused, and a case id set on an alert reaches the
+  case.
+- A stored whole number beyond a float is left out of a sum and said, not turned into
+  an error.
+- The second pass on alert and case lists that were cut without a word.
+- A refused push leaves nothing half taken in, and buffered events are stored once.
+- An audit event with half a surrogate pair is indexed, and only what was sent is taken
+  out of the outbox.
+- The last administrator who can act stays, and a SCIM write reads what it decides on
+  inside its transaction.
+- Deleting events and previewing a deletion need sight of the whole index.
+- The retention of a built-in index is not changed through the API, and a deletion
+  refused for a legal hold is in the audit log.
+- A case event with long texts reaches the outbox, and merging two cases does not send
+  the other case's past again.
+- The claim of an ingest run holds beside the index identity change.
+- One line that cannot be written stops no listener, and a JSON file is read past its
+  first array.
+- Closing an alert tells the destinations that were told of it, through the same
+  journal an alert goes.
+- The proof that a publication was cancelled is kept at any age, and a published
+  segment whose receipt a listing leaves out stays in the index.
+- Two creators of one index end with one index, and the lock file answers 404 only when
+  the settings are gone.
+- A merge or a deletion on an index without a commit record is not refused for its own
+  new segment.
+- The listener test takes no order of events from their times, and four more tests for
+  a run that keeps rejected text.
+- 57 tests that two administrators removed at the same moment leave one, by threads and
+  by two processes.
+- List_alerts reads an alert that has no time of its own again, and says when it
+  stopped at its scan limit.
+- A list of the command line says when it stopped at its limit.
+- The console says when a history count, a context list or a report run is not whole,
+  and acts on the query that gave the result on screen.
+- A scheduled report is sent once, a reader who may not read a run gets none of its
+  figures, and the audit event of a run names what failed as one word.
+- A look at a bucket that a commit crossed is taken again, and what its listing lacks
+  is asked for by key.
+- A buffer file that was put back is read on, a failed store read is no attempt of a
+  backfill, and a polled event that cannot be written is kept as rejected.
+- A restore leaves a note in the store it restored, and health names the parts that
+  have not settled since.
+- A lookup table writer gives up after a bounded wait, a rollback undoes only the
+  version it names, and the folder and the record of a table cannot stay apart.
+- A playbook step says who holds it and is kept alive by a heartbeat, and a stored run
+  is held to the approvals its version asks.
+- A verified engine move hands the copy its origin and counts the source again at the
+  end.
+- An MCP tool finds the oldest events of a range wherever they lie in it.
+- A pie or map table is made from every row and only of counts and sums, and a chart
+  says whether its series add up.
+- Health counts the engine as reachable only when its listing answered in time, and is
+  never ok while the watchdog is expected and not running.
+- An alert's close and its journal row are one write, and a resolve waits for a sink
+  that cannot take it yet.
+- Every alert of a digest that was not delivered has its own record, and a stop or a
+  fault in one delivery loses no alert.
+- A segment whose cancellation was cut short is not taken for a sealed one.
+- A report run over the built-in indexes is read only by those who may read them.
+- Lists, figures and metrics show a limited caller only what its scope holds.
+- An alert names every index its rule read, not only those of its samples.
+- A screened backtest leaves out no alert at a cut of its requests.
+- The MCP bridge answers only requests that name it.
+- A case change fails when its event cannot be written.
+- SCIM and single sign-on cannot remove the last administrator.
+- A threat feed placeholder reads only what a secret reference may read, and one
+  unreadable feed stops no other.
+- Case and entity figures say when they are cut, and every stored alert has a time.
+- Administration writes ask the caller again, and settings are saved from the version
+  read.
+- A change made on a stale copy is refused.
+- Stream connections lose and repeat nothing at their faults.
+- The site search puts the how-to page first.
+- Faults at the commit record of the engine.
+- Repair refuses what it cannot decide and says what a copy stored again.
+- Creating an index starts over at a deletion and writes on its own mark only.
+- A segment is counted once whichever line a process dies at.
+- A run under way at a stop ends at its next page.
+- Masks and filters hold in aggregates, case pins and presence.
+- After a restore an audit event is asked for in the index before it is sent.
+- A restore lets back in nothing that was taken away after the backup.
+- A pushed buffer file the restored database does not name is found and indexed once.
+- No whole number of more than 309 digits is read from a request.
+- A look that an older commit record or a late receipt crossed is taken again.
+- After a restore no held event is removed and no finished deletion is sent again.
+- Pack status, pack marks and mute windows hold for a rule promoted later.
+- The audit log is read to its end, and a start that finds its database locked says so.
+- First-run setup is taken from the machine itself only under a name of this server: a
+  request that reaches the loopback address under another host name (a page in a
+  browser on the same machine, by DNS rebinding) is refused with `setup_not_local`, and
+  the status call says so. The names that count are `localhost`, a loopback address,
+  the listen host when it is one address, and the host of `public_url`.
+- A threat-intelligence check the system starts by itself after a feed refresh is kept
+  under the built-in indexes its rules name, so its alerts are shown to the roles that
+  may read those indexes and to no others.
 
 ### Known limits
 

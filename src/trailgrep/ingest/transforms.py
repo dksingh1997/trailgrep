@@ -68,6 +68,7 @@ import importlib
 import json
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from trailgrep.core import jsondepth
 from trailgrep.enrich import geoip as _geoip
 from trailgrep.enrich import grok as _grok
 from trailgrep.enrich import redact as _redact
@@ -97,6 +98,8 @@ from trailgrep.enrich.timestamps import (  # noqa: F401
     parse_timestamp,
     parse_zone,
 )
+
+from .formats import decode_field_json
 
 Step = Callable[[Event, Dict[str, Any]], Any]
 
@@ -187,12 +190,14 @@ def _extract_timestamp(spec: Dict[str, Any], context: StepContext) -> Step:
 
 
 def _parse_json_everywhere(node: Dict[str, Any], top: bool, depth: int) -> None:
+    # What the text may nest: the limit of a whole event, less the levels above it.
+    room = jsondepth.MAX_DEPTH - depth - 1
     for key, value in node.items():
         kind = type(value)
         if kind is str:
             if value.lstrip()[:1] in ("{", "[") and not (top and key[:1] == "_"):
                 try:
-                    node[key] = json.loads(value)
+                    node[key] = jsondepth.loads(value, room, decode_field_json)
                 except (ValueError, RecursionError):
                     pass
         elif kind is dict and depth < 32:
@@ -215,7 +220,9 @@ def _parse_json_fields(spec: Dict[str, Any], context: StepContext) -> Step:
             if type(value) is not str or value.lstrip()[:1] not in ("{", "["):
                 continue
             try:
-                parsed = json.loads(value)
+                # No deeper than a whole event may be, less the levels above the field.
+                parsed = jsondepth.loads(value, jsondepth.MAX_DEPTH - len(parts),
+                                         decode_field_json)
             except (ValueError, RecursionError):
                 continue
             set_path(event, parts, parsed)

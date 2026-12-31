@@ -27,17 +27,31 @@ RESOLUTIONS = ("true_positive", "false_positive", "benign", "duplicate")
 _ALERT_CHANGES = ("status", "assignee", "note", "resolution", "verdict", "case_id")
 _COPIED = ("rule_id", "rule_name", "severity", "title", "group", "dedup_key", "count", "tags",
            "fields", "samples", "window_start", "window_end", "mode", "runbook", "event_time",
-           "provenance", "origin", "opened_at", "opened_by", "backtest_id")
+           "provenance", "origin", "opened_at", "opened_by", "backtest_id", "partial")
+#: What an evaluation that counted more of a window writes into the detection that an
+#: earlier one made from a part of it, and into its alert (`recount_detection`).
+_RECOUNTED = ("count", "title", "fields", "samples", "event_time", "mode")
 MAX_NOTE_CHARS = 10000
+#: `keep(alert)` of `list_alerts` and `count_alerts`: the alert as it is to be shown, or
+#: None to leave it out.
+Keep = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
+#: Alerts read at once while a page is filled alert by alert (`keep`).
+_KEEP_READ = 1000
+#: What the metadata store is asked for the detections that are not suppressed: a
+#: detection that does not say is not (`Detection.suppressed`), and None stands for those.
+_NOT_SUPPRESSED = (False, None)
 
 
 class AlertError(ValueError):
-    """A change to an alert that cannot be made. `field` names what was wrong."""
+    """A change to an alert that cannot be made. `field` names what was wrong. `status`
+    is 400, or 409 when the change contradicts what is stored (the alert is in another
+    case)."""
 
-    def __init__(self, message: str, field: Optional[str] = None):
+    def __init__(self, message: str, field: Optional[str] = None, status: int = 400):
         ValueError.__init__(self, message)
         self.message = message
         self.field = field
+        self.status = status
 
 
 def _actor_name(actor: Any) -> str:
@@ -54,19 +68,78 @@ def _actor_name(actor: Any) -> str:
     return "unknown"
 
 
-def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
-    """The alert opened for a detection. It carries a copy of what triage needs."""
+def raised_at(detection: Dict[str, Any], now: Optional[float] = None) -> Optional[str]:
+    """When a detection was raised, as the text an alert keeps as its `time`: the
+    detection's `_time`. For a detection that does not say, the end of the window it
+    was found in, or the time of its newest event; and with none of these `now`, the
+    moment the alert is opened (None without one)."""
+    for name in ("_time", "window_end", "event_time"):
+        value = detection.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return iso(now) if now is not None else None
+
+
+def alert_from_detection(detection: Dict[str, Any],
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """The alert opened for a detection. It carries a copy of what triage needs.
+
+    This is the one place the body of an alert is made, whoever opens it (a rule's
+    evaluation, a check of past data that keeps its alerts, the server about itself,
+    the demo). Every alert gets a `time` here (`raised_at`): the lists and the counts
+    that ask for a period ask the database for a range of it, and an alert without it
+    would be in none of their answers. `now` is the moment the alert is opened.
+    """
+    raised = raised_at(detection, now)
     alert: Dict[str, Any] = {"detection_id": detection.get("detection_id"), "status": "open",
                              "assignee": None, "notes": [], "resolution": None, "case_id": None,
-                             "created_at": detection.get("_time"),
-                             "updated_at": detection.get("_time"),
-                             "time": detection.get("_time"),
+                             "created_at": raised,
+                             "updated_at": raised,
+                             "time": raised,
                              "acknowledged_at": None, "closed_at": None,
                              "resolved_at": None, "reopened_count": 0}
     for key in _COPIED:
         if key in detection:
             alert[key] = copy.deepcopy(detection[key])
     return alert
+
+
+def _counts_more(stored: Dict[str, Any], detection: Dict[str, Any]) -> bool:
+    """Whether `detection`, the same group and window as the recorded `stored`, is to
+    be written over its count. Only a record that was made from a part of its window
+    (`partial`) is: by a detection of the whole window, or of a larger part."""
+    if stored.get("partial") is not True:
+        return False
+    if detection.get("partial") is not True:
+        return True
+    try:
+        return int(detection.get("count") or 0) > int(stored.get("count") or 0)
+    except (TypeError, ValueError):
+        return False
+
+
+def _recount(body: Dict[str, Any], detection: Dict[str, Any], alert: bool = False) -> None:
+    """Write what `detection` counted into `body`, a recorded detection or its alert, in
+    place. The mark of a part (`partial`) goes when `detection` does not carry it. Where
+    the record came from (`provenance.origin`) stays. An alert says when it was changed."""
+    for key in _RECOUNTED:
+        if key in detection:
+            body[key] = copy.deepcopy(detection[key])
+    made = detection.get("provenance")
+    if isinstance(made, dict):
+        before = body.get("provenance")
+        origin = before.get("origin") if isinstance(before, dict) else None
+        body["provenance"] = copy.deepcopy(made)
+        if origin is not None:
+            body["provenance"]["origin"] = origin
+    if detection.get("partial") is True:
+        body["partial"] = True
+    else:
+        body.pop("partial", None)
+    if alert:
+        moment = detection.get("_time")
+        if isinstance(moment, str) and moment > str(body.get("updated_at") or ""):
+            body["updated_at"] = moment
 
 
 def apply_alert_changes(alert: Dict[str, Any], changes: Dict[str, Any], actor: Any = None,
@@ -190,6 +263,26 @@ class DetectionStore(object):
             self._detections[identity] = copy.deepcopy(dict(detection))
             return True
 
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """Write the count of a detection that is recorded already. Something is written
+        only when the record was made from a part of its window (`partial`) and
+        `detection`, the same group and window evaluated again, counted the whole
+        window or a larger part of it: then the count, the title, the summary fields,
+        the sample events and the time of the newest event are written into the record
+        and into its alert, and `partial` is taken away when `detection` does not carry
+        it. What people did to the alert (status, assignee, notes) stays. A record
+        made from a whole window is never changed. True when something was written."""
+        with self._lock:
+            identity = detection["detection_id"]
+            stored = self._detections.get(identity)
+            if stored is None or not _counts_more(stored, detection):
+                return False
+            _recount(stored, detection)
+            for alert in self._alerts.values():
+                if alert.get("detection_id") == identity:
+                    _recount(alert, detection, alert=True)
+            return True
+
     def has_detection(self, detection_id: str) -> bool:
         with self._lock:
             return detection_id in self._detections
@@ -243,7 +336,9 @@ class DetectionStore(object):
     # -- alerts ------------------------------------------------------------------
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        """Open the alert for a detection and return it."""
+        """Open the alert for a detection and return it. Its `time` is what the detection
+        says (`raised_at`); this store has no clock to give one to a detection that
+        says nothing."""
         alert = alert_from_detection(detection)
         with self._lock:
             alert["id"] = "alr_" + str(detection.get("detection_id") or len(self._alerts))[2:]
@@ -284,15 +379,92 @@ class DetectionStore(object):
     def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                     end: Optional[float] = None, limit: int = 50,
-                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-        """One page of alerts, newest first: `(items, next cursor or None)`."""
-        found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
-        return _offset_page(found, limit, cursor)
+                    cursor: Optional[str] = None, keep: Optional[Keep] = None
+                    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """One page of alerts, newest first: `(items, next cursor or None)`.
+
+        The cursor is a position in the order the alerts were opened in, not a count of
+        alerts to skip and not an alert that must still be in the list: an alert that
+        leaves the filter between two pages (acknowledged, while the list is of open
+        alerts) or one that arrives moves no other alert, so a pass that follows the
+        cursors sees every alert once. A cursor this list did not give out, or one of
+        another filter, is refused with `AlertError` (or the store's `ValidationError`).
+
+        keep: decides alert by alert after the filters, for what the store cannot test
+        (a caller's data scope, a response target): it returns the alert as it is to be
+        shown, or None to leave it out. The alerts are read on until the page is full.
+        The cursor is None exactly when nothing that passes is left.
+        """
+        with self._lock:
+            order = list(self._alerts.values())     # oldest first; none is ever removed
+        position = _position(cursor, len(order))
+        limit = max(1, int(limit))
+        found = []  # type: List[Dict[str, Any]]
+        while position > 0:
+            position -= 1
+            alert = order[position]
+            if not _matches(alert, status, severity, rule_id, assignee, tag, start, end):
+                continue
+            shown = copy.deepcopy(alert)  # type: Optional[Dict[str, Any]]
+            if keep is not None:
+                shown = keep(shown)
+                if shown is None:
+                    continue
+            if len(found) == limit:
+                return found, "p%d" % (position + 1)
+            found.append(shown)
+        return found, None
 
     def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                      assignee: Any = None, tag: Any = None, start: Optional[float] = None,
-                     end: Optional[float] = None) -> int:
-        return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
+                     end: Optional[float] = None, keep: Optional[Keep] = None) -> int:
+        """How many alerts match, over all of them. With `keep` (see `list_alerts`),
+        how many of those it passes: they are read one by one, to the last."""
+        found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
+        if keep is None:
+            return len(found)
+        return sum(1 for alert in found if keep(alert) is not None)
+
+    def alert_counts(self, start: Optional[float] = None, end: Optional[float] = None
+                     ) -> Dict[str, Dict[str, Any]]:
+        """Per rule, over every alert opened in `[start, end)`: `{rule id: {"alerts",
+        "last_fired_at", "judged", "false_positive", "closed", "closed_false_positive"}}`.
+        `judged` counts the alerts with a verdict. Nothing is sampled and nothing stops
+        at a number of alerts: the figures beside a rule are made of these."""
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for alert in self.all_alerts(start=start, end=end):
+            row = out.setdefault(str(alert.get("rule_id")), _no_alerts())
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        return out
+
+    def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
+                         status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """Per rule of `rule_ids`, over every detection recorded since `start` that was
+        not suppressed: `{rule id: {"detections", "last_fired_at"}}`. `status` keeps
+        those raised while the rule had that status. A staging rule opens no alert; this
+        is what it would have opened."""
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for found in self.list_detections(rule_ids=rule_ids, start=start, time_field="_time",
+                                          suppressed=False):
+            if status is not None and found.get("status") != status:
+                continue
+            row = out.setdefault(str(found.get("rule_id")),
+                                 {"detections": 0, "last_fired_at": None})
+            row["detections"] += 1
+            fired = found.get("_time")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+        return out
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -325,18 +497,50 @@ class DetectionStore(object):
                    and (sink_id is None or record.get("sink_id") == sink_id)]
         return out[-limit:] if limit else out
 
+    def delivery_counts(self, sink_id: str, since: Optional[float] = None) -> Dict[str, Any]:
+        """Of every delivery to one destination: `last_delivered_at`, `last_failed_at`,
+        `last_error` (what the newest failure said), `failures` (how many failed since
+        `since`, all of them without it; a failure without a time counts) and `newest`
+        (`delivered` or `failed`, whichever the newest attempt was; None without one).
+        Nothing stops at a number of records: the health of a destination is made of
+        these."""
+        last_ok = last_failed = last_error = newest = None
+        failures = 0
+        for item in self.list_deliveries(sink_id=sink_id):
+            moment = epoch(item.get("time"))
+            status = item.get("status")
+            if status == "delivered":
+                if last_ok is None or (moment or 0) > (epoch(last_ok) or 0):
+                    last_ok = item.get("time")
+            elif status == "failed":
+                if since is None or moment is None or moment >= since:
+                    failures += 1
+                if last_failed is None or (moment or 0) >= (epoch(last_failed) or 0):
+                    last_failed = item.get("time")
+                    last_error = item.get("error") or item.get("reason")
+            if status in ("delivered", "failed") and (
+                    newest is None or (moment or 0) >= (epoch(newest.get("time")) or 0)):
+                newest = item
+        return {"last_delivered_at": last_ok, "last_failed_at": last_failed,
+                "last_error": last_error, "failures": failures,
+                "newest": newest.get("status") if newest is not None else None}
 
-def _offset_page(found: List[Dict[str, Any]], limit: int,
-                 cursor: Optional[str]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    offset = 0
-    if cursor:
-        if not cursor.startswith("o") or not cursor[1:].isdigit():
-            raise AlertError("The cursor is not valid; start again without it.", "cursor")
-        offset = int(cursor[1:])
-    limit = max(1, int(limit))
-    page = found[offset:offset + limit]
-    more = offset + limit < len(found)
-    return page, ("o%d" % (offset + limit) if more else None)
+
+def _position(cursor: Optional[str], size: int) -> int:
+    """Where a page of the store in memory starts: the number of alerts, in the order
+    they were opened in, that are still to be read. Without a cursor that is all of
+    them. An alert is never removed, so the number names the same place for good."""
+    if not cursor:
+        return size
+    if not isinstance(cursor, str) or not cursor.startswith("p") \
+            or not cursor[1:].isdigit() or not cursor.isascii() or int(cursor[1:]) > size:
+        raise AlertError("The cursor is not valid; start again without it.", "cursor")
+    return int(cursor[1:])
+
+
+def _no_alerts() -> Dict[str, Any]:
+    return {"alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+            "closed": 0, "closed_false_positive": 0}
 
 
 class StoreDetectionStore(DetectionStore):
@@ -358,6 +562,24 @@ class StoreDetectionStore(DetectionStore):
             return False
         return True
 
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """See `DetectionStore.recount_detection`. The detection and its alert are
+        written in one transaction of the metadata store: both say the new count, or
+        neither does."""
+        identity = detection["detection_id"]
+        with self.store.transaction():
+            found = self.store.find("detections", identity)
+            if found is None or not _counts_more(found.body, detection):
+                return False
+            self.store.mutate("detections", identity,
+                              lambda body: _recount(body, detection))
+            page = self.store.list("alerts", {"rule_id": found.body.get("rule_id"),
+                                              "detection_id": identity}, limit=1)
+            for record in page.items:
+                self.store.mutate("alerts", record.id,
+                                  lambda body: _recount(body, detection, alert=True))
+            return True
+
     def has_detection(self, detection_id: str) -> bool:
         return self.store.exists("detections", detection_id)
 
@@ -376,7 +598,7 @@ class StoreDetectionStore(DetectionStore):
         elif rule_ids is not None:
             filters["rule_id"] = list(rule_ids)
         if suppressed is not None:
-            filters["suppressed"] = bool(suppressed)
+            filters["suppressed"] = True if suppressed else list(_NOT_SUPPRESSED)
         if start is not None or end is not None:
             span: Dict[str, Any] = {}
             if start is not None:
@@ -393,7 +615,7 @@ class StoreDetectionStore(DetectionStore):
     def fired_times(self, rule_id: str, dedup_key: str,
                     status: Optional[str] = None) -> List[float]:
         filters: Dict[str, Any] = {"rule_id": rule_id, "dedup_key": dedup_key,
-                                   "suppressed": False}
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if status is not None:
             filters["status"] = status
         page = self.store.list("detections", filters, limit=200, order="desc")
@@ -409,7 +631,9 @@ class StoreDetectionStore(DetectionStore):
         return alert
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        body = alert_from_detection(detection)
+        """The one place a record of an alert is created. It always has a `time`: a
+        detection that says nothing of when it was raised is an alert of this moment."""
+        body = alert_from_detection(detection, self.store.now())
         return self._alert(self.store.create("alerts", body))
 
     def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -426,8 +650,13 @@ class StoreDetectionStore(DetectionStore):
 
     @staticmethod
     def _alert_filters(status: Any, severity: Any, rule_id: Any, assignee: Any,
-                       start: Optional[float], end: Optional[float]) -> Dict[str, Any]:
+                       start: Optional[float], end: Optional[float],
+                       tag: Any = None) -> Dict[str, Any]:
         filters: Dict[str, Any] = {}
+        if tag not in (None, ""):
+            # Tags are a list inside the body: the store looks for the tag in it, so a
+            # list or a count with a tag is paged and counted like any other.
+            filters["tags"] = {"contains": tag}
         for name, value in (("status", status), ("severity", severity), ("rule_id", rule_id)):
             if value not in (None, "", []):
                 filters[name] = list(value) if isinstance(value, (list, tuple, set)) else value
@@ -445,33 +674,95 @@ class StoreDetectionStore(DetectionStore):
     def all_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                    assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                    end: Optional[float] = None) -> List[Dict[str, Any]]:
-        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
         found = [self._alert(record) for record in self.store.list_all("alerts", filters)]
-        if tag not in (None, ""):
-            found = [alert for alert in found if tag in (alert.get("tags") or [])]
         found.reverse()
         return found
 
     def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
                     end: Optional[float] = None, limit: int = 50,
-                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-        if tag not in (None, ""):
-            # Tags are a list inside the body; the store cannot filter on membership.
-            found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
-            return _offset_page(found, limit, cursor)
-        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
-        page = self.store.list("alerts", filters, limit=max(1, int(limit)), cursor=cursor,
-                               order="desc")
-        return [self._alert(record) for record in page.items], page.next_cursor
+                    cursor: Optional[str] = None, keep: Optional[Keep] = None
+                    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """See `DetectionStore.list_alerts`. The cursor is the metadata store's: the
+        sequence number of the last alert read, with the filters it belongs to."""
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
+        limit = max(1, int(limit))
+        if keep is None:
+            page = self.store.list("alerts", filters, limit=limit, cursor=cursor,
+                                   order="desc")
+            return [self._alert(record) for record in page.items], page.next_cursor
+        found = []  # type: List[Dict[str, Any]]
+        following = None  # type: Optional[str]    # just after the last alert of the page
+        while True:
+            page = self.store.list("alerts", filters, limit=_KEEP_READ, cursor=cursor,
+                                   order="desc")
+            for position, record in enumerate(page.items):
+                shown = keep(self._alert(record))
+                if shown is None:
+                    continue
+                if len(found) == limit:
+                    return found, following       # one more passes: there is a next page
+                found.append(shown)
+                if len(found) == limit:
+                    following = page.next_cursor if position == len(page.items) - 1 \
+                        else self.store.list("alerts", filters, limit=position + 1,
+                                             cursor=cursor, order="desc").next_cursor
+                    if following is None:
+                        return found, None
+            cursor = page.next_cursor
+            if cursor is None:
+                return found, None
 
     def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
                      assignee: Any = None, tag: Any = None, start: Optional[float] = None,
-                     end: Optional[float] = None) -> int:
-        if tag not in (None, ""):
-            return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
-        return self.store.count("alerts", self._alert_filters(status, severity, rule_id,
-                                                              assignee, start, end))
+                     end: Optional[float] = None, keep: Optional[Keep] = None) -> int:
+        """Counted by the database over every matching alert. With `keep` the alerts
+        are read page by page, to the last, and the ones it passes are counted."""
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end, tag)
+        if keep is None:
+            return self.store.count("alerts", filters)
+        count, cursor = 0, None
+        while True:
+            page = self.store.list("alerts", filters, limit=_KEEP_READ, cursor=cursor,
+                                   order="desc")
+            count += sum(1 for record in page.items if keep(self._alert(record)) is not None)
+            cursor = page.next_cursor
+            if cursor is None:
+                return count
+
+    def alert_counts(self, start: Optional[float] = None, end: Optional[float] = None
+                     ) -> Dict[str, Dict[str, Any]]:
+        """See `DetectionStore.alert_counts`: one grouped count in the database."""
+        found = self.store.count_by(
+            "alerts", "rule_id", self._alert_filters(None, None, None, None, start, end),
+            latest="time", tallies={
+                "judged": {"resolution": {"exists": True}},
+                "false_positive": {"resolution": "false_positive"},
+                "closed": {"status": "closed"},
+                "closed_false_positive": {"status": "closed",
+                                          "resolution": "false_positive"}})
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for rule_id, row in found.items():
+            out[str(rule_id)] = {
+                "alerts": row["count"], "last_fired_at": row["latest"],
+                "judged": row["judged"], "false_positive": row["false_positive"],
+                "closed": row["closed"],
+                "closed_false_positive": row["closed_false_positive"]}
+        return out
+
+    def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
+                         status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """See `DetectionStore.detection_counts`: one grouped count in the database."""
+        filters: Dict[str, Any] = {"rule_id": list(rule_ids),
+                                   "suppressed": list(_NOT_SUPPRESSED)}
+        if start is not None:
+            filters["_time"] = {"gte": iso(start)}
+        if status is not None:
+            filters["status"] = status
+        found = self.store.count_by("detections", "rule_id", filters, latest="_time")
+        return dict((str(rule_id), {"detections": row["count"], "last_fired_at": row["latest"]})
+                    for rule_id, row in found.items())
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -508,3 +799,37 @@ class StoreDetectionStore(DetectionStore):
         else:
             records = self.store.list_all("deliveries", filters)
         return [dict(record.body, id=record.id) for record in records]
+
+    def delivery_counts(self, sink_id: str, since: Optional[float] = None) -> Dict[str, Any]:
+        """See `DetectionStore.delivery_counts`: grouped and counted in the database."""
+        mine = {"sink_id": sink_id}  # type: Dict[str, Any]
+        groups = self.store.count_by("deliveries", "status", mine, latest="time")
+        delivered, failed = groups.get("delivered"), groups.get("failed")
+        last_ok = delivered["latest"] if delivered else None
+        last_failed = failed["latest"] if failed else None
+
+        def newest_of(status: Any, time: Any) -> Optional[Dict[str, Any]]:
+            page = self.store.list("deliveries", dict(mine, status=status, time=time),
+                                   limit=1, order="desc")
+            return page.items[0].body if page.items else None
+
+        last_error, failures, newest = None, 0, None
+        if failed:
+            found = newest_of("failed", last_failed) or {}
+            last_error = found.get("error") or found.get("reason")
+            failures = failed["count"]
+            if since is not None:
+                failures = self.store.count("deliveries", dict(
+                    mine, status="failed", time={"gte": iso(since)})) + self.store.count(
+                        "deliveries", dict(mine, status="failed", time=None))
+        if delivered or failed:
+            ok, bad = epoch(last_ok) or 0, epoch(last_failed) or 0
+            if not failed or (delivered and ok > bad):
+                newest = "delivered"
+            elif not delivered or bad > ok:
+                newest = "failed"
+            else:       # the same instant: the one recorded last
+                found = newest_of(["delivered", "failed"], last_ok) or {}
+                newest = found.get("status") or "failed"
+        return {"last_delivered_at": last_ok, "last_failed_at": last_failed,
+                "last_error": last_error, "failures": failures, "newest": newest}

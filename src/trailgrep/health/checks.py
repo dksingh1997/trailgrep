@@ -15,6 +15,12 @@ Each check is a function `(app, now) -> dict` that never raises. The dict has
 A part is `fail` when none of it works (the engine does not answer, the disk is nearly
 full, every source is failing) and `warn` when some of it needs attention. A service
 that is not running gives `unknown`, never an error.
+
+No check waits for ever (`trailgrep.health.probe`). The engine has
+`TRAILGREP_HEALTH_ENGINE_SECONDS` to say that it is there and to list its indexes; one
+that does not is `fail`, like one that refuses. A whole check has
+`TRAILGREP_HEALTH_CHECK_SECONDS`; one that has not finished by then is `unknown` with
+`unfinished` true, and the overall reading is then not `ok`.
 """
 
 import inspect
@@ -25,10 +31,12 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.store import timestamp
 
+from . import probe
+
 __all__ = [
     "CHECKS", "LEVELS", "STATUS_WORDS", "check_engine", "check_ingest", "check_rules",
     "check_sinks", "check_sources", "check_storage", "human_bytes", "human_duration",
-    "make", "plural", "run_check", "worst",
+    "make", "plural", "rules_for", "rules_in_brief", "rules_unnamed", "run_check", "worst",
 ]
 
 LEVELS = ("ok", "warn", "fail", "unknown")
@@ -38,7 +46,28 @@ _RANK = {"fail": 3, "warn": 2, "ok": 1, "unknown": 0}
 DAY = 86400
 #: Engine index names that hold the product's own records, not customer events.
 SYSTEM_ENGINE_INDEXES = ("audit", "usage", "detections")
-MAX_INDEXES_DESCRIBED = 200
+#: The most indexes the engine check describes one by one: the first so many by name
+#: get a row in `per_index`, and they are the ones an engine that describes one index a
+#: call is asked about. Every index is counted in `indexes` whatever this is; the answer
+#: says how many have a row (`indexes_listed`) and how many the sums cover
+#: (`indexes_counted`). `TRAILGREP_HEALTH_INDEXES_DESCRIBED`, from 1 to 10,000.
+INDEXES_DESCRIBED_VARIABLE = "TRAILGREP_HEALTH_INDEXES_DESCRIBED"
+DEFAULT_INDEXES_DESCRIBED = 200
+INDEXES_DESCRIBED_LEAST, INDEXES_DESCRIBED_MOST = 1, 10000
+
+
+def _indexes_described() -> int:
+    """`TRAILGREP_HEALTH_INDEXES_DESCRIBED`, read once when the program starts: the
+    default when it is not set or is no whole number, and never outside its range."""
+    text = os.environ.get(INDEXES_DESCRIBED_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_INDEXES_DESCRIBED
+    except ValueError:
+        found = DEFAULT_INDEXES_DESCRIBED
+    return max(INDEXES_DESCRIBED_LEAST, min(found, INDEXES_DESCRIBED_MOST))
+
+
+MAX_INDEXES_DESCRIBED = _indexes_described()  # type: int
 DELIVERY_SCAN = 5000
 SINK_WARN_RATE = 0.05
 SINK_FAIL_RATE = 0.5
@@ -144,6 +173,20 @@ def _rows(value: Any) -> Optional[List[Dict[str, Any]]]:
     return [dict(item) for item in value if isinstance(item, Mapping)]
 
 
+def _did_not_start(app: Any, name: str) -> Optional[str]:
+    """Why the service `name` did not start, when it was to start and failed
+    (`app.services_failed`, kept by `trailgrep.api.services`). None when it runs, or is
+    simply not part of this process: that is `unknown`, a failed start is `fail`."""
+    failed = getattr(app, "services_failed", None)
+    why = failed.get(name) if isinstance(failed, Mapping) else None
+    return why if isinstance(why, str) and why else None
+
+
+_START_FIX = ("Remove the cause and restart the server; the server log has the full "
+              "error. A database of the data directory that cannot be opened is put back "
+              "from a backup with `trailgrep restore`.")
+
+
 def _call_first(service: Any, names: Sequence[str]) -> Tuple[bool, Any]:
     """(found, value) of the first method of `service` that exists among `names`."""
     for name in names:
@@ -199,9 +242,41 @@ def _source_item(row: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def check_sources(app: Any, now: float) -> Dict[str, Any]:
+    """The sources: every connection's status, and what the intake service says is
+    wrong with the syslog listeners that feed them (`IntakeService.trouble()`). A
+    listener that is `failed` takes nothing in and a flusher that is not there stores
+    late; no connection reports either, so they are said here and the check is at
+    least `warn` while they last."""
+    found = _connection_sources(app, now)
+    report = getattr(app.services.get("intake"), "trouble", None)
+    wrong = list(report()) if callable(report) else []
+    if not wrong:
+        return found
+    fixes = [entry["fix"] for entry in wrong]
+    headlines = [entry["headline"] for entry in wrong]
+    if found["level"] != "ok":      # what the sources say is wrong comes first
+        fixes.insert(0, found["fix"])
+        headlines.insert(0, found["headline"])
+    if _RANK[found["level"]] < _RANK["warn"]:
+        found["level"], found["status"] = "warn", STATUS_WORDS["warn"]
+    found["summary"] = "; ".join([str(found["summary"]).rstrip(".")]
+                                 + [entry["summary"] for entry in wrong])
+    found["detail"] = found["summary"]
+    found["fix"] = " ".join(text for text in fixes if text)
+    found["headline"] = ", ".join(text for text in headlines if text)
+    return found
+
+
+def _connection_sources(app: Any, now: float) -> Dict[str, Any]:
     """Every connection's status, from the connections service."""
     name, path = "Sources", "/connections"
     service = app.services.get("connections")
+    if service is None and _did_not_start(app, "connections"):
+        return make("sources", name, "fail",
+                    "The connections service did not start (%s), so no source is collected "
+                    "and nothing is ingested." % _did_not_start(app, "connections"),
+                    _START_FIX, "the connections service did not start", path,
+                    items=[], total=0, counts={})
     if service is None:
         return make("sources", name, "unknown",
                     "The connections service is not running, so the state of the sources "
@@ -270,9 +345,41 @@ def _mapping_attr(service: Any, name: str) -> Optional[Mapping[str, Any]]:
     return None
 
 
-def _rule_rows(app: Any, service: Any, now: float) -> Optional[List[Dict[str, Any]]]:
+#: What a row of the detect service says that is counted from alerts.
+_ALERT_FIGURES = ("alerts", "alerts_7d", "alerts_per_day", "false_positive_share", "closed_7d",
+                  "closed_false_positive_share", "noisy", "last_fired_at", "never_fired")
+
+
+def _takes(method: Any, name: str) -> bool:
+    """True when `method` can be called with the keyword `name`."""
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(item.kind is item.VAR_KEYWORD
+                                     for item in parameters.values())
+
+
+def _rule_rows(app: Any, service: Any, now: float,
+               visible: Any = None) -> Optional[List[Dict[str, Any]]]:
     """Rule run state. From `detect.rule_health()` when the service has it; otherwise
-    from the evaluator's `errors` and `last_run` maps joined with the stored rules."""
+    from the evaluator's `errors` and `last_run` maps joined with the stored rules.
+
+    `visible` is `Visibility.alert` of a caller whose data scope is limited. What a row
+    says of alerts then counts only the alerts it gives: the detect service counts that
+    way (`rule_health(visible=...)`). From a service that cannot, the rows come without
+    those figures, for a count of every alert is not shown to such a caller."""
+    if visible is not None:
+        method = getattr(service, "rule_health", None)
+        if callable(method) and _takes(method, "visible"):
+            return _rows(method(visible=visible))
+        rows = _rule_rows(app, service, now)
+        for row in rows or []:
+            for name in _ALERT_FIGURES:
+                row.pop(name, None)
+            if row.get("status") == "never_fired":
+                row["status"] = None
+        return rows
     found, value = _call_first(service, ("rule_health", "rules_health"))
     if found:
         return _rows(value)
@@ -366,16 +473,44 @@ def _rule_item(row: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def check_rules(app: Any, now: float) -> Dict[str, Any]:
-    """Rules that fail when they run, run slowly, or have never fired."""
+_IMPAIRED_SUMMARY = "%s; the detection state is not being saved"
+_IMPAIRED_FIX = "The detect service is impaired: %s"
+
+
+def _impaired(result: Dict[str, Any], service: Any) -> Dict[str, Any]:
+    """A detect service that runs without something it needs (its state file could not
+    be opened: `service.impaired` says why) is trouble whatever its rules do: the part
+    is at least `warn`, and says why and what to do."""
+    why = getattr(service, "impaired", None)
+    if not isinstance(why, str) or not why.strip():
+        return result
+    why = " ".join(why.split())
+    if result["level"] in ("ok", "unknown"):
+        result["level"], result["status"] = "warn", STATUS_WORDS["warn"]
+    result["summary"] = result["detail"] = _IMPAIRED_SUMMARY % (result["summary"],)
+    result["headline"] = result.get("headline") or "the detection state is not being saved"
+    result["fix"] = _IMPAIRED_FIX % why
+    result["impaired"] = why
+    return result
+
+
+def check_rules(app: Any, now: float, visible: Any = None) -> Dict[str, Any]:
+    """Rules that fail when they run, run slowly, or have never fired. `visible`: see
+    `_rule_rows`; None counts every alert, which is the reading all callers share."""
     name, path = "Detection rules", "/detections"
     service = app.services.get("detect")
+    if service is None and _did_not_start(app, "detect"):
+        return make("rules", name, "fail",
+                    "The detect service did not start (%s), so rules are not being "
+                    "evaluated and no alert is raised." % _did_not_start(app, "detect"),
+                    _START_FIX, "the detect service did not start", path,
+                    items=[], total=0, counts={})
     if service is None:
         return make("rules", name, "unknown",
                     "The detect service is not running, so rules are not being evaluated.",
                     "Start the server with the detect service. The server log says why a "
                     "service did not start.", path=path, items=[], total=0, counts={})
-    rows = _rule_rows(app, service, now)
+    rows = _rule_rows(app, service, now, visible)
     if rows is None:
         return make("rules", name, "unknown", "The detect service does not report rule runs.",
                     None, path=path, items=[], total=0, counts={})
@@ -386,12 +521,25 @@ def check_rules(app: Any, now: float) -> Dict[str, Any]:
     counts = {}  # type: Dict[str, int]
     for item in items:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
-    errors, slow, never = (counts.get("error", 0), counts.get("slow", 0),
-                           counts.get("never_fired", 0))
     if not items:
-        return make("rules", name, "ok", "No rules are running yet.",
-                    "Enable the starter rules on the Detections page.", path=path,
-                    items=[], total=0, counts={})
+        return _impaired(make("rules", name, "ok", "No rules are running yet.",
+                              "Enable the starter rules on the Detections page.", path=path,
+                              items=[], total=0, counts={}), service)
+    summary, fix, headline, level = _rule_words(items)
+    return _impaired(make("rules", name, level, summary, fix, headline, path,
+                          items=items, total=len(items), counts=counts), service)
+
+
+def _rule_words(items: List[Dict[str, Any]], alerts: bool = True
+                ) -> Tuple[str, Optional[str], Optional[str], str]:
+    """`(summary, fix, headline, level)` of the rules part, from its rows (at least
+    one). With `alerts` False, without what is counted from alerts: how many rules
+    never fired and how many are noisy."""
+    counts = {}  # type: Dict[str, int]
+    for item in items:
+        counts[item["status"]] = counts.get(item["status"], 0) + 1
+    errors, slow, never = (counts.get("error", 0), counts.get("slow", 0),
+                           counts.get("never_fired", 0) if alerts else 0)
     parts = ["%d running" % len(items)]
     if errors:
         parts.append("%d with errors" % errors)
@@ -400,7 +548,7 @@ def check_rules(app: Any, now: float) -> Dict[str, Any]:
     if never:
         parts.append("%d never fired" % never)
     for word, key in (("noisy", "noisy"), ("muted", "muted"), ("waiting", "waiting")):
-        count = sum(1 for item in items if item[key])
+        count = sum(1 for item in items if item[key]) if alerts or key != "noisy" else 0
         if count:
             parts.append("%d %s" % (count, word))
     noted = [item for item in items if item["notes"]]
@@ -433,8 +581,66 @@ def check_rules(app: Any, now: float) -> Dict[str, Any]:
                "that their filter still matches its events."
                % ("1 rule has never" if never == 1 else "%d rules have never" % never,
                   NEVER_FIRED_DAYS))
-    return make("rules", name, level, ", ".join(parts), fix, headline, path, items=items,
-                total=len(items), counts=counts)
+    return ", ".join(parts), fix, headline, level
+
+
+def rules_in_brief(result: Mapping[str, Any]) -> Dict[str, Any]:
+    """The reading of the rules part with its words made again without what is counted
+    from alerts ("3 never fired", "2 noisy"). The reading all callers share counts every
+    alert, so where it is shown in brief to a caller whose data scope is limited (the
+    parts of the overall reading, the history), it is shown like this. A reading
+    without rows (no rule runs, the service is not there, the check did not finish)
+    says nothing of alerts and is returned as it is."""
+    out = dict(result)
+    items = result.get("items")
+    if not isinstance(items, list) or not items:
+        return out
+    summary, fix, _, _ = _rule_words(items, alerts=False)
+    why = result.get("impaired")
+    if isinstance(why, str) and why:
+        summary, fix = _IMPAIRED_SUMMARY % summary, _IMPAIRED_FIX % why
+    out["summary"] = out["detail"] = summary
+    out["fix"] = fix
+    return out
+
+
+_UNNAMED_FIX = ("Someone whose role reads rules (`rules:read`) sees on this page which rules "
+                "these are and what to do about each.")
+
+
+def rules_unnamed(result: Mapping[str, Any]) -> Dict[str, Any]:
+    """The reading of the rules part for a caller who may not read rules: its level, and
+    in words how many rules run, fail and are slow. It has no rows, so it names no rule
+    and gives no rule's error text, and like `rules_in_brief` it says nothing counted
+    from alerts. The rule list is refused to such a caller; this says no more."""
+    out = rules_in_brief(result)
+    items = result.get("items")
+    if not isinstance(items, list) or not items:
+        return out
+    counts = {}  # type: Dict[str, int]
+    for item in items:
+        if item.get("status") in ("error", "slow"):
+            counts[item["status"]] = counts.get(item["status"], 0) + 1
+    out["items"], out["counts"] = [], counts
+    if out.get("fix") and not out.get("impaired"):
+        out["fix"] = _UNNAMED_FIX       # the fix of a rule names it and quotes its error
+    return out
+
+
+def rules_for(app: Any, now: float, visible: Any) -> Dict[str, Any]:
+    """`check_rules` for one caller whose data scope is limited (`visible` is their
+    `Visibility.alert`), made when they ask. As in `run_check`, an error becomes
+    `unknown` with the error in words; the shared reading is not shown in its place."""
+    try:
+        return check_rules(app, now, visible)
+    except Exception as err:  # noqa: BLE001 - health answers, and not with a guess
+        log = getattr(app, "log", None)
+        if callable(log):
+            log("health: the rules check for one caller failed: %s: %s"
+                % (type(err).__name__, err))
+        return make("rules", _NAMES.get("rules", "rules"), "unknown",
+                    "This check could not run: %s" % _words(err),
+                    "The error was written to the server log.", path="/settings/health")
 
 
 # ----------------------------------------------------------------------------- sinks
@@ -464,7 +670,38 @@ def _recent_deliveries(app: Any,
     return found, cursor is not None
 
 
+#: What to do when case messages have waited too long to be sent.
+CASE_EVENTS_FIX = ("Case messages are sent by the process that does the background work, in "
+                   "its job housekeeping.cases. See that this process runs, and read the "
+                   "last error of the job in GET /v1/status and in the server log.")
+
+
 def check_sinks(app: Any, now: float) -> Dict[str, Any]:
+    """The alert destinations (`_deliveries`), and the case messages that wait to be
+    sent to them: `case_events` is what the app says of its case events (the figures of
+    `trailgrep.server.casenotify`, read through `app.case_events` because this package
+    imports nothing of the server), None from an app that cannot say. When the oldest
+    of them has waited longer than the server allows (`late`), the part is `warn` at
+    least and says so."""
+    found = _deliveries(app, now)
+    read = getattr(app, "case_events", None)
+    waiting = found["case_events"] = read() if callable(read) else None
+    if not (isinstance(waiting, Mapping) and waiting.get("late")):
+        return found
+    text = "%s to be sent, the oldest for %s" % (
+        plural(int(waiting.get("waiting") or 0), "case message waits", "case messages wait"),
+        human_duration(waiting.get("oldest_seconds")))
+    level = worst([found["level"], "warn"])
+    found.update(level=level, status=STATUS_WORDS[level],
+                 summary="%s; %s" % (found["summary"].rstrip("."), text),
+                 headline=", ".join(part for part in (found.get("headline"), text) if part),
+                 fix=". ".join(part for part in ((found.get("fix") or "").rstrip("."),
+                                                 CASE_EVENTS_FIX) if part))
+    found["detail"] = found["summary"]
+    return found
+
+
+def _deliveries(app: Any, now: float) -> Dict[str, Any]:
     """How often each alert destination failed in the last 24 hours, from the stored
     delivery records."""
     name, path = "Alert destinations", "/settings/sinks"
@@ -576,14 +813,17 @@ def check_sinks(app: Any, now: float) -> Dict[str, Any]:
 
 
 def _describe(engine: Any, names: Sequence[str]
-              ) -> Tuple[Optional[int], Optional[int], List[Dict[str, Any]]]:
-    """(events, bytes, per index) when the engine can describe its indexes."""
+              ) -> Tuple[Optional[int], Optional[int], List[Dict[str, Any]], int]:
+    """(events, bytes, per index, indexes counted) when the engine can describe its
+    indexes. At most `MAX_INDEXES_DESCRIBED` are asked about, one call each, and no
+    more are listed, whether the engine describes them or not; the last figure says
+    how many of `names` the two sums cover, so that sums over a part are never shown
+    as the engine's."""
     describe = getattr(engine, "describe", None)
     if not callable(describe):
         return None, None, [{"name": name, "events": None, "size_bytes": None}
-                            for name in names]
-    events = size = 0
-    known = False
+                            for name in list(names)[:MAX_INDEXES_DESCRIBED]], 0
+    events = size = counted = 0
     rows = []
     for name in list(names)[:MAX_INDEXES_DESCRIBED]:
         row = {"name": name, "events": None, "size_bytes": None}  # type: Dict[str, Any]
@@ -595,17 +835,17 @@ def _describe(engine: Any, names: Sequence[str]
                 if isinstance(count, (int, float)) and not isinstance(count, bool):
                     row["events"] = int(count)
                     events += int(count)
-                    known = True
                 if isinstance(stored, (int, float)) and not isinstance(stored, bool):
                     row["size_bytes"] = int(stored)
                     size += int(stored)
-                    known = True
         except Exception:  # noqa: BLE001 - one index that cannot be described
             pass
+        if row["events"] is not None and row["size_bytes"] is not None:
+            counted += 1
         rows.append(row)
-    if not known:
-        return None, None, rows
-    return events, size, rows
+    if not any(row["events"] is not None or row["size_bytes"] is not None for row in rows):
+        return None, None, rows, 0
+    return events, size, rows, counted
 
 
 def engine_provider(app: Any, engine: Any = None) -> Optional[str]:
@@ -644,11 +884,21 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
     if engine is None:
         return make("engine", name, "unknown", "No search engine is configured.", fix,
                     path=path, reachable=None, indexes=None)
-    try:
+
+    def answers() -> List[str]:
         alive = getattr(engine, "health", None)
         if callable(alive) and not alive():
             raise RuntimeError("it does not answer its health check")
-        names = list(engine.list_indexes())
+        return list(engine.list_indexes())
+
+    try:
+        # Waited for no longer than the bound: an engine that hangs is unusable.
+        names = probe.bounded(app, "check-engine-answers", answers, probe.ENGINE_SECONDS)
+    except probe.NotAsked as err:       # not asked: that says nothing about the engine
+        return make("engine", name, "unknown", "This check could not run: %s" % _words(err),
+                    "The server has no thread to spare for this check. It is made again "
+                    "with the next reading.", path=path, reachable=None, url=url,
+                    provider=provider, indexes=None)
     except Exception as err:  # noqa: BLE001 - whatever went wrong, the engine is unusable
         return make("engine", name, "fail",
                     "The search engine%s cannot be used: %s" % (where, _words(err)), fix,
@@ -656,14 +906,56 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
                     provider=provider, indexes=None, system_indexes=None, events=None,
                     size_bytes=None, per_index=[])
     ordinary = sorted(item for item in names if item not in SYSTEM_ENGINE_INDEXES)
-    events, size, rows = _describe(engine, ordinary)
+    verify = getattr(engine, "verify_index", None)
+    if callable(verify):
+        totals = dict(indexes=len(names), failed=0, unresolved=0, bytes=0,
+                      events=0, segments=0, chunks=0)
+        rows = []
+        events = size = 0
+        for item in sorted(names):
+            try:
+                state = verify(item)
+            except Exception:  # no provider error text in a monitoring response
+                totals["failed"] += 1
+                state = None
+            if state is not None:
+                for key in ("segments", "chunks", "bytes", "events", "unresolved"):
+                    totals[key] += state[key]
+            if item not in SYSTEM_ENGINE_INDEXES:
+                if state is not None:
+                    events += state["events"]
+                    size += state["bytes"]
+                if len(rows) < MAX_INDEXES_DESCRIBED:
+                    rows.append({"name": item, "events": state and state["events"],
+                                 "size_bytes": state and state["bytes"]})
+        app.index_verification = dict(totals, checked_at=now)
+        if totals["failed"] or totals["unresolved"]:
+            return make("engine", name, "fail", "Index publication cannot be verified.",
+                        "Check storage access and run trailgrep engine verify --deep. "
+                        "Preserve existing segments and checkpoints.",
+                        "an index could not be verified", path, reachable=True,
+                        provider=provider, indexes=len(ordinary), integrity=totals,
+                        system_indexes=len(names) - len(ordinary), events=events,
+                        size_bytes=size, per_index=rows, indexes_listed=len(rows))
+        counted = len(ordinary)
+    else:
+        events, size, rows, counted = _describe(engine, ordinary)
+    # The sums cover a part when the engine was asked about the first indexes only, or
+    # when one of them could not be described: then they are a floor, and say so.
+    partial = events is not None and counted < len(ordinary)
     summary = "Reachable, %s" % plural(len(ordinary), "index", "indexes")
     if events is not None:
-        summary += ", %s events, %s" % ("{:,}".format(events), human_bytes(size))
+        summary += ", %s%s events, %s" % ("at least " if partial else "",
+                                          "{:,}".format(events), human_bytes(size))
+    if partial:
+        summary += " (counted in %d of them)" % counted
+    # `per_index` has a row for the first indexes only: how many is said beside it, so
+    # that a reader of the rows does not take them for every index.
     return make("engine", name, "ok", summary, None, None, path, reachable=True, url=url,
                 provider=provider, indexes=len(ordinary),
                 system_indexes=len(names) - len(ordinary), events=events, size_bytes=size,
-                per_index=rows)
+                per_index=rows, indexes_listed=len(rows), partial=partial,
+                indexes_counted=counted if events is not None else None)
 
 
 def _number(value: Any) -> Optional[float]:
@@ -877,13 +1169,32 @@ _NAMES = {"engine": "Search engine", "ingest": "Ingest", "sources": "Sources",
 
 def run_check(ident: str, check: Callable[[Any, float], Dict[str, Any]], app: Any,
               now: float) -> Dict[str, Any]:
-    """Run one check. A check that raises becomes `unknown` with the error in words."""
-    try:
-        return check(app, now)
-    except Exception as err:  # noqa: BLE001 - the health page must always load
-        log = getattr(app, "log", None)
+    """Run one check, on a thread of its own, and wait for it no longer than
+    `TRAILGREP_HEALTH_CHECK_SECONDS`. A check that raises becomes `unknown` with the
+    error in words. So does one that has not finished: it says for how long it has
+    been running and carries `unfinished`, and while it is out it is not started a
+    second time."""
+    log = getattr(app, "log", None)
+    title = _NAMES.get(ident, ident)
+    outcome = probe.probe(app, "check-%s" % ident).ask(lambda: check(app, now),
+                                                       probe.CHECK_SECONDS)
+    if not outcome.done:
+        waited = probe.words(outcome.seconds)
+        if callable(log):
+            log("health: the %s check has not finished after %s" % (ident, waited))
+        return make(ident, title, "unknown",
+                    "This check has not finished: it has been running for %s, so the "
+                    "state of this part is not known." % waited,
+                    "Something this check asks does not answer: the search engine, the "
+                    "disk of the data directory or a database in it. The other parts "
+                    "and the server log say which.",
+                    "the %s check does not finish" % title.lower(),
+                    path="/settings/health", unfinished=True)
+    if outcome.error is not None:
+        err = outcome.error
         if callable(log):
             log("health: the %s check failed: %s: %s" % (ident, type(err).__name__, err))
-        return make(ident, _NAMES.get(ident, ident), "unknown",
+        return make(ident, title, "unknown",
                     "This check could not run: %s" % _words(err),
                     "The error was written to the server log.", path="/settings/health")
+    return outcome.value

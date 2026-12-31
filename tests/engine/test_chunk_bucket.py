@@ -180,11 +180,19 @@ LISTING_CHECK = 2
 
 
 def spent(engine, action):
-    """What `action()` asked of the bucket: the difference of `Bucket.stats`."""
+    """What `action()` asked of the bucket: the difference of `Bucket.stats`, less
+    what every look asks after its listing: two requests by key, side by side, for the
+    commit record the listing shows as the newest and for the one after it. A listing
+    can leave the newest record out, and nothing else in the look says so. They are
+    counted on their own (`newest_asked`), so that the numbers below stay what a
+    search asks for the events it reads."""
     before = engine.bucket.stats()
     result = action()
     after = engine.bucket.stats()
-    return result, dict((name, after[name] - before[name]) for name in after)
+    cost = dict((name, after[name] - before[name]) for name in after)
+    cost["gets"] -= cost["newest_asked"]
+    cost["requests"] -= cost["newest_asked"]
+    return result, cost
 
 
 def no_footers_object(monkeypatch):

@@ -22,13 +22,35 @@ owner, because the route permission cannot.
 Every write here is a store change, and the store writes the audit event for a change in
 the same transaction, with the actor, the target and what changed. So these handlers ask
 the server not to add its own event for the request (`_stored`): one change, one event.
+
+A handler that looks at what is stored and then writes does both in ONE store
+transaction, and reads what it decides on inside it: is another administrator left, does
+the role still give what the caller sent, does anybody hold the role. The transaction
+takes the write lock of the database, so two such requests take turns, between the
+threads of one server process and between the processes that share a data directory.
+The second one decides on what the first one left, never on a copy read before it.
+
+Who the caller is belongs to what is stored. The permission of a route is checked
+before its handler asks for the write lock, so EVERY handler here that writes asks
+again as the first statement inside its transaction (`_still_allowed`, `_caller_now`):
+a caller who was disabled, signed out or stripped of the right while the request waited
+for its turn changes nothing. A handler added here needs the same two lines; the test
+of the route table fails for one that has no row.
+
+A request that is refused inside such a transaction leaves nothing of what it had
+written, and still leaves its audit event (`_deciding`).
 """
 
 import functools
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 
 from trailgrep.api import ApiError, Request, Response
+from trailgrep.auth.firstrun import ADMINISTRATOR, PERSON, SETUP
 from trailgrep.auth.permissions import BUILTIN_ROLES
+from trailgrep.auth.roleuse import RoleUse
+from trailgrep.auth.roleuse import describe as describe_role_use
+from trailgrep.store import ValidationError, VersionConflictError
 from trailgrep.server.identity import (key_view, listing, page_args, record_view, role_body,
                                     role_body_problem, role_view,
                                     session_view, store_page, user_view)
@@ -50,6 +72,93 @@ def _stored(handler: Callable[[Any, Request], Any]) -> Callable[[Any, Request], 
         request.audited = True  # type: ignore[attr-defined]
         return result
     return run
+
+
+@contextmanager
+def _deciding(app: Any, request: Request) -> Iterator[None]:
+    """The one store transaction of a handler that reads, decides and writes.
+
+    A refusal undoes everything the request wrote, and must still be in the audit log:
+
+    - a refusal of the grant ceiling keeps its own event, with what was asked and why
+      (`GrantCeiling.deciding`);
+    - the store marks a request as audited when it writes the event of the route's
+      own action. When that write is undone with the rest, the mark goes too, so the
+      server writes its event for a refused request as it does for any other.
+    """
+    marked = getattr(request, "audited", False)
+    try:
+        with app.auth.ceiling.deciding():
+            yield
+    except BaseException:
+        request.audited = marked  # type: ignore[attr-defined]
+        raise
+
+
+def _keeping_admins(handler: Callable[[Any, Request], Any],
+                    settings: Optional[Sequence[str]] = None
+                    ) -> Callable[[Any, Request], Any]:
+    """A write that can take the `admin` role, or the way in, from accounts it does not
+    name: the role mapping of SCIM (the setting `scim`), a single sign-on connection
+    that is turned off, deleted or pointed at another provider.
+
+    The handler runs inside one store transaction. Who administers the workspace is
+    looked at before the change and again after it, and a change that leaves no
+    administrator is undone and answered 409 `last_admin` (`FirstRun.keeping`).
+    `settings`: only the settings with these names are guarded; the others go
+    straight to the handler."""
+    @functools.wraps(handler)
+    def keeping_admins(app: Any, request: Request) -> Any:
+        if settings is not None and request.params.get("name") not in settings:
+            return handler(app, request)
+        with _deciding(app, request):
+            with app.auth.firstrun.keeping():
+                return handler(app, request)
+    return keeping_admins
+
+
+def _caller_now(app: Any, request: Request) -> Any:
+    """What the caller may do as it is stored at this moment. 401 when the account
+    was disabled or deleted, the session ended or the key revoked since the request
+    was let in."""
+    access = app.access.context(request.principal)
+    if not access.live:
+        raise ApiError.unauthenticated(
+            "This account or key is no longer active. Sign in again.")
+    return access
+
+
+def _still_allowed(app: Any, request: Request, permission: str,
+                   resource: Any = None) -> None:
+    """Ask the caller's right again, as the first statement inside the transaction.
+
+    The permission of a route is checked before its handler asks for the write lock.
+    A request that waits for its turn behind the one that disables its caller, ends
+    their session, revokes their key or takes the right away was let in on what was
+    stored before. With the write lock held the answer is the one that holds: 401
+    when the caller is no longer active, 403 when the right is gone, and nothing is
+    changed. The server writes the audit event of the 403, as it does at the door.
+
+    resource: for `keys:manage`, the user the key belongs to; everyone may manage
+    their own keys while the workspace allows that (`self_service_keys`)."""
+    if not _caller_now(app, request).allowed(permission, resource):
+        raise ApiError.forbidden(
+            "You no longer hold the permission %s: it was taken away while this request "
+            "waited for its turn." % permission, needs=[permission])
+
+
+def _same_version(record: Any, version: Any, what: str) -> None:
+    """Compare the `version` a caller sent with the record read inside the write."""
+    if version is None:
+        return
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ValidationError("version must be an integer", field="version")
+    if version != record.version:
+        raise VersionConflictError(
+            "%s %s was changed by someone else: you sent version %d, the current "
+            "version is %d; read it again and retry"
+            % (what, record.id, version, record.version),
+            expected=version, actual=record.version)
 
 
 def register(router: Any) -> None:
@@ -92,19 +201,21 @@ def register(router: Any) -> None:
 
     router.get("/v1/settings", list_settings, permission="settings:read")
     router.get("/v1/settings/{name}", get_setting, permission="settings:read")
-    router.put("/v1/settings/{name}", _stored(put_setting), permission=config,
-               audit="setting.update")
-    router.delete("/v1/settings/{name}", _stored(delete_setting), permission=config,
+    # The setting `scim` holds the role mapping of SCIM, which can give `admin`.
+    router.put("/v1/settings/{name}", _stored(_keeping_admins(put_setting, ("scim",))),
+               permission=config, audit="setting.update")
+    router.delete("/v1/settings/{name}",
+                  _stored(_keeping_admins(delete_setting, ("scim",))), permission=config,
                   audit="setting.delete")
 
     router.get("/v1/sso-connections", list_sso, permission="settings:read")
     router.post("/v1/sso-connections", _stored(create_sso), permission=config,
                 audit="sso_connection.create")
     router.get("/v1/sso-connections/{id}", get_sso, permission="settings:read")
-    router.put("/v1/sso-connections/{id}", _stored(update_sso), permission=config,
-               audit="sso_connection.update")
-    router.delete("/v1/sso-connections/{id}", _stored(delete_sso), permission=config,
-                  audit="sso_connection.delete")
+    router.put("/v1/sso-connections/{id}", _stored(_keeping_admins(update_sso)),
+               permission=config, audit="sso_connection.update")
+    router.delete("/v1/sso-connections/{id}", _stored(_keeping_admins(delete_sso)),
+                  permission=config, audit="sso_connection.delete")
 
     router.get("/v1/scim-tokens", list_scim_tokens, permission="settings:read")
     router.post("/v1/scim-tokens", _stored(create_scim_token), permission=config,
@@ -161,21 +272,59 @@ def _names(app: Any) -> Dict[str, str]:
 # --------------------------------------------------------------------------- users
 
 
-def _is_admin(app: Any, record: Any) -> bool:
-    return record.body.get("active") is not False and "admin" in \
-        app.access.user_role_names(record.body, record.id)
+def _without_admin(body: Dict[str, Any]) -> None:
+    """A user's stored body once `admin` is out of the roles they were given directly."""
+    body["roles"] = [name for name in body.get("roles") or [] if name != "admin"]
 
 
-def _keep_an_admin(app: Any, record: Any, what: str) -> None:
-    """Refuse a change that would leave the workspace with no administrator."""
-    if not _is_admin(app, record):
-        return
-    others = [user for user in app.store.list_all("users")
-              if user.id != record.id and _is_admin(app, user)]
-    if not others:
+def _keep_an_admin(app: Any, record: Any, what: str, leaves: bool = True) -> None:
+    """The one check for a change that takes an account away (deleted, disabled:
+    `leaves`) or takes the `admin` role out of the roles it was given directly
+    (`leaves=False`). Call it inside the transaction of the change, before the change.
+    It refuses a change that would leave:
+
+    - no administrator, or no administrator who is a person: a service account with
+      the role does not stand in for the last person who holds it;
+    - nobody who can sign in, so that first-run setup would open again on a workspace
+      that is in use, for whoever reaches the server first.
+
+    What must stay is said in one place, `FirstRun.loss`, which SCIM and single
+    sign-on ask too. Who counts as an administrator is one rule as well,
+    `FirstRun.can_act_as`, which first-run setup asks: a disabled account, a service
+    account without a key that works and a person with no password and no single
+    sign-on link are administrators for nobody.
+
+    An account that keeps the `admin` role another way (a role mapped by single
+    sign-on or SCIM, or the role of a group) loses nothing when its direct roles
+    change, and is not refused. The one exception to the person and to the setup rule
+    is a server that runs with `TRAILGREP_ADMIN_API_KEY`: setup then asks for that
+    key, so it opens for its holder only, and that way back in stays."""
+    lost = app.auth.firstrun.loss(record.id, None if leaves else _without_admin)
+    if lost in (ADMINISTRATOR, PERSON):
         raise ApiError.conflict(
-            "%s is the only administrator, so you cannot %s. Give another user the admin "
-            "role first." % (record.body.get("username"), what), "last_admin")
+            "%s is the only administrator, so you cannot %s. Give another user the "
+            "admin role first." % (record.body.get("username"), what), "last_admin")
+    if lost == SETUP:
+        raise ApiError.conflict(
+            "%s is the only person who can sign in, so you cannot %s: first-run setup "
+            "would open again. Give another person an account first."
+            % (record.body.get("username"), what), "last_admin")
+
+
+def _revoke_but_keep_an_admin(app: Any, record: Any, actor: Any) -> None:
+    """Revoke an API key, unless it is the last key that works of a service account that
+    is the only administrator: the role would stay and nobody could use it. The look and
+    the revocation are one transaction, so two such requests take turns."""
+    with app.store.transaction():
+        owner = record.body.get("user_id")
+        first = app.auth.firstrun
+        if first.is_administrator(owner) \
+                and not first.administrators(without_key=record.id):
+            raise ApiError.conflict(
+                "This is the last API key of the only administrator, so you cannot revoke "
+                "it. Give another user the admin role first, or create another key for "
+                "this account.", "last_admin")
+        app.auth.keys.revoke(record.id, actor)
 
 
 def _users_shown(app: Any, request: Request, records: Any) -> List[Dict[str, Any]]:
@@ -216,10 +365,18 @@ def create_user(app: Any, request: Request) -> Any:
     if not isinstance(username, str) or not username.strip():
         raise ApiError.bad_request("A user needs a username or an email address.",
                                    field="username")
-    record = app.auth.create_user(
-        username.strip(), body.get("password"), roles=body.get("roles") or [],
-        actor=request.principal, email=body.get("email"),
-        display_name=body.get("name") or body.get("display_name"), type=body.get("type"))
+    # The password is hashed before the write lock is asked for: the hash is slow on
+    # purpose, and under the lock every sign-in and every change would wait for it.
+    # Who the caller is, what they may give and whether the roles exist is asked
+    # after it, inside the transaction that writes the account.
+    hashed = app.auth.password_hash(body.get("password"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = app.auth.create_user(
+            username.strip(), body.get("password"), roles=body.get("roles") or [],
+            actor=request.principal, hashed=hashed, email=body.get("email"),
+            display_name=body.get("name") or body.get("display_name"),
+            type=body.get("type"))
     shown = _users_shown(app, request, [record])[0]
     shown["invite_sent"] = False  # no email is sent; set a password or use single sign-on
     return Response.created(shown, "/v1/users/%s" % record.id)
@@ -233,19 +390,27 @@ def update_user(app: Any, request: Request) -> Any:
             "A user's %s cannot be changed here. You can change: roles, active, password, "
             "email, name, unlock." % ", ".join(unknown), field=unknown[0])
     ident = request.params["id"]
-    record = app.store.get("users", ident)
     actor = request.principal
     active = body.get("active")
     if body.get("status") in ("active", "disabled") and active is None:
         active = body["status"] == "active"
-    with app.store.transaction():
+    # Hashed before the write lock is asked for, as for a new user (`create_user`).
+    hashed = app.auth.password_hash(body.get("password"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        # Read with the write lock held: whether this user is an administrator is asked
+        # of the record as it is now, not as it was before another request changed it.
+        # A body that changes several things is one change: when one of them is
+        # refused, none of them is made.
+        record = app.store.get("users", ident)
+        _same_version(record, body.get("version"), "user")
         if "roles" in body:
             roles = body["roles"]
             if not isinstance(roles, list):
                 raise ApiError.bad_request("`roles` must be a list of role names.",
                                            field="roles")
             if "admin" not in roles:
-                _keep_an_admin(app, record, "remove their admin role")
+                _keep_an_admin(app, record, "remove their admin role", leaves=False)
             app.auth.set_roles(ident, roles, actor)
         changes = {}
         if "email" in body:
@@ -256,7 +421,8 @@ def update_user(app: Any, request: Request) -> Any:
             app.store.patch("users", ident, changes, actor=actor)
         if isinstance(body.get("password"), str):
             keep = actor.session_id if actor.user_id == ident else None
-            app.auth.set_password(ident, body["password"], actor, keep_session=keep)
+            app.auth.set_password(ident, body["password"], actor, keep_session=keep,
+                                  hashed=hashed)
         if body.get("unlock"):
             app.auth.unlock_user(ident, actor)
         if active is False:
@@ -271,11 +437,16 @@ def update_user(app: Any, request: Request) -> Any:
 
 def delete_user(app: Any, request: Request) -> Any:
     ident = request.params["id"]
-    record = app.store.get("users", ident)
-    if request.principal.user_id == ident:
-        raise ApiError.conflict("You cannot delete your own account.", "self_change")
-    _keep_an_admin(app, record, "delete them")
-    app.auth.delete_user(ident, request.principal)
+    # The look for another administrator and the deletion are one transaction. Two
+    # deletions sent together take turns, and the second one counts who is left after
+    # the first: it can no longer see an administrator who is on the way out.
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        record = app.store.get("users", ident)
+        if request.principal.user_id == ident:
+            raise ApiError.conflict("You cannot delete your own account.", "self_change")
+        _keep_an_admin(app, record, "delete them")
+        app.auth.delete_user(ident, request.principal)
     return _deleted(ident)
 
 
@@ -320,9 +491,21 @@ def _role_body(body: Any, name: Any = None) -> Any:
 
 def create_role(app: Any, request: Request) -> Any:
     body = _role_body(request.json_object())
-    app.auth.ceiling.check(request.principal, [body], "create a role that gives more "
-                           "than you hold")
-    record = app.store.create("roles", body, actor=request.principal)
+    # A role starts with nobody holding it. Its name may still be written on an
+    # account, a group or an API key from a role of that name that was deleted
+    # (`trailgrep.auth.roleuse`); in the transaction that creates the role the name is
+    # taken off them, so that none of them holds a role nobody gave it.
+    # The caller is asked again, and what they hold is compared with the role, with
+    # the write lock held: both are answered on what is stored at that moment.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        app.auth.ceiling.check(request.principal, [body], "create a role that gives "
+                               "more than you hold")
+        record = app.store.create("roles", body, actor=request.principal)
+        RoleUse(app.access).forget(
+            record.id, request.principal,
+            "a role named %s was created; the name was left from a role that is gone"
+            % record.id)
     return Response.created(role_view(record.body, 0, record), "/v1/roles/%s" % record.id)
 
 
@@ -331,28 +514,47 @@ def update_role(app: Any, request: Request) -> Any:
     _not_builtin(name, "changed")
     body = request.json_object()
     wanted = _role_body(body, name)
-    stored = app.store.find("roles", name)
-    app.auth.ceiling.check_role_change(
-        request.principal, stored.body if stored is not None else None, wanted,
-        "change a role so that it gives more than you hold", {"kind": "roles", "id": name})
-    record = app.store.update("roles", name, wanted, body.get("version"),
-                              request.principal)
+    # The role is read, compared with what was sent and written in one transaction. The
+    # ceiling is skipped only when the role that is stored at the moment of the write
+    # gives what was sent; a role read earlier may have been narrowed since, and
+    # writing its old permissions back would hand out what the caller does not hold.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        stored = app.store.find("roles", name)
+        app.auth.ceiling.check_role_change(
+            request.principal, stored.body if stored is not None else None, wanted,
+            "change a role so that it gives more than you hold",
+            {"kind": "roles", "id": name})
+        record = app.store.update("roles", name, wanted, body.get("version"),
+                                  request.principal)
     return role_view(record.body, _role_users(app).get(name, 0), record)
 
 
 def delete_role(app: Any, request: Request) -> Any:
+    """Delete a role nobody holds. While anything still gives it, the answer is 409
+    `role_in_use`, and `in_use` in the error lists what: `kind` (`user`,
+    `service_account`, `group`, `sso_connection`, `sso_user`, `scim_mapping`,
+    `scim_user`, `api_key`), `count` and up to ten `names` of each."""
     name = request.params["id"]
     _not_builtin(name, "deleted")
-    app.store.get("roles", name)
-    holders = [record.body.get("username") for record in app.store.list_all("users")
-               if name in (record.body.get("roles") or [])]
-    holders += ["group %s" % record.body.get("name") for record in app.store.list_all("groups")
-                if name in (record.body.get("roles") or [])]
-    if holders:
-        raise ApiError.conflict(
-            "The role %s is still assigned to %s. Remove it from them first."
-            % (name, ", ".join(str(item) for item in holders[:10])), "role_in_use")
-    app.store.delete("roles", name, actor=request.principal)
+    uses = RoleUse(app.access)
+    # What gives the role is counted and the role is removed in one transaction.
+    # Whatever gives a role (a change of a user, a new user, a service account, a
+    # sign-in through single sign-on) looks the role up and writes the name in a
+    # transaction of its own, so the two take turns: the role is refused to the one,
+    # or the deletion is refused here. What carries the name and gets nothing from it
+    # (an API key whose owner lost the role) has the name taken off, so that nothing
+    # is left to come alive when a role of this name is created again.
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        app.store.get("roles", name)
+        found = uses.holders(name)
+        if found:
+            raise ApiError.conflict(
+                "The role %s is still in use: %s. Take it from them first."
+                % (name, describe_role_use(found)), "role_in_use", in_use=found)
+        uses.forget(name, request.principal, "the role %s was deleted" % name)
+        app.store.delete("roles", name, actor=request.principal)
     return _deleted(name)
 
 
@@ -415,21 +617,30 @@ def create_key(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the key a name that says what it is for.",
                                    field="name")
-    key, record = app.auth.keys.create(
-        owner, body["name"].strip(), roles=body.get("roles"),
-        expires_at=body.get("expires_at"), expires_in_days=body.get("expires_in_days"),
-        actor=request.principal, allowed_cidrs=body.get("allowed_cidrs"))
+    # A key outlives the session it was made from. So the caller is asked again with
+    # the write lock held, and the key is made on what is stored at that moment
+    # (`ApiKeys.create`): a session that was ended while this request waited, or an
+    # account that was disabled, leaves no key behind.
+    with _deciding(app, request):
+        _still_allowed(app, request, "keys:manage", owner)
+        key, record = app.auth.keys.create(
+            owner, body["name"].strip(), roles=body.get("roles"),
+            expires_at=body.get("expires_at"), expires_in_days=body.get("expires_in_days"),
+            actor=request.principal, allowed_cidrs=body.get("allowed_cidrs"))
     shown = _key_shown(app, record, _names(app))
     shown["key"] = key  # shown once, here; only its hash is stored
     return Response.created(shown)
 
 
 def revoke_key(app: Any, request: Request) -> Any:
-    record = app.store.get("api_keys", request.params["id"])
-    if not request.access.allowed("keys:manage", record.body.get("user_id")):
-        raise ApiError.forbidden("Your role does not allow revoking this API key.",
-                                 needs=["keys:manage"])
-    app.auth.keys.revoke(record.id, request.principal)
+    with app.store.transaction():
+        # The caller is asked as it is stored now, with the write lock held.
+        access = _caller_now(app, request)
+        record = app.store.get("api_keys", request.params["id"])
+        if not access.allowed("keys:manage", record.body.get("user_id")):
+            raise ApiError.forbidden("Your role does not allow revoking this API key.",
+                                     needs=["keys:manage"])
+        _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 
@@ -458,9 +669,11 @@ def create_service_account(app: Any, request: Request) -> Any:
     body = request.json_object()
     _only(body, _SERVICE_ACCOUNT_FIELDS, "a service account")
     accounts = app.auth.service_accounts
-    record = accounts.create(body.get("name"), body.get("roles") or [], request.principal,
-                             description=body.get("description"), scope=body.get("scope"),
-                             enabled=body.get("enabled"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = accounts.create(body.get("name"), body.get("roles") or [],
+                                 request.principal, description=body.get("description"),
+                                 scope=body.get("scope"), enabled=body.get("enabled"))
     return Response.created(accounts.view(record, _names(app)),
                             "/v1/service-accounts/%s" % record.id)
 
@@ -471,13 +684,21 @@ def update_service_account(app: Any, request: Request) -> Any:
     body = request.json_object()
     _only(body, _SERVICE_ACCOUNT_FIELDS + ("version",), "a service account")
     accounts = app.auth.service_accounts
-    record = accounts.get(request.params["id"])
-    if body.get("enabled") is False and request.principal.user_id == record.id:
-        raise ApiError.conflict("A key cannot turn off the service account it belongs to.",
-                                "self_change")
-    updated = accounts.update(record.id, {key: value for key, value in body.items()
-                                          if key != "version"},
-                              request.principal, body.get("version"))
+    # One transaction, as for a person: the caller is asked again and the account is
+    # read with the write lock held, and the workspace keeps an administrator.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        record = accounts.get(request.params["id"])
+        if body.get("enabled") is False and request.principal.user_id == record.id:
+            raise ApiError.conflict(
+                "A key cannot turn off the service account it belongs to.", "self_change")
+        if body.get("enabled") is False:
+            _keep_an_admin(app, record, "turn them off")
+        if isinstance(body.get("roles"), list) and "admin" not in body["roles"]:
+            _keep_an_admin(app, record, "remove their admin role", leaves=False)
+        updated = accounts.update(record.id, {key: value for key, value in body.items()
+                                              if key != "version"},
+                                  request.principal, body.get("version"))
     return accounts.view(updated, _names(app))
 
 
@@ -485,11 +706,14 @@ def delete_service_account(app: Any, request: Request) -> Any:
     """Delete a service account and every API key it has. A key cannot delete the
     account it belongs to."""
     accounts = app.auth.service_accounts
-    record = accounts.get(request.params["id"])
-    if request.principal.user_id == record.id:
-        raise ApiError.conflict("A key cannot delete the service account it belongs to.",
-                                "self_change")
-    accounts.delete(record.id, request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        record = accounts.get(request.params["id"])
+        if request.principal.user_id == record.id:
+            raise ApiError.conflict(
+                "A key cannot delete the service account it belongs to.", "self_change")
+        _keep_an_admin(app, record, "delete them")
+        accounts.delete(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -509,11 +733,13 @@ def create_service_account_key(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the key a name that says what it is for.",
                                    field="name")
-    key, record = app.auth.service_accounts.create_key(
-        request.params["id"], body["name"].strip(), request.principal,
-        roles=body.get("roles"), expires_at=body.get("expires_at"),
-        expires_in_days=body.get("expires_in_days"),
-        allowed_cidrs=body.get("allowed_cidrs"))
+    with _deciding(app, request):
+        _still_allowed(app, request, "keys:manage")
+        key, record = app.auth.service_accounts.create_key(
+            request.params["id"], body["name"].strip(), request.principal,
+            roles=body.get("roles"), expires_at=body.get("expires_at"),
+            expires_in_days=body.get("expires_in_days"),
+            allowed_cidrs=body.get("allowed_cidrs"))
     shown = _key_shown(app, record, _names(app))
     shown["key"] = key  # shown once, here; only its hash is stored
     return Response.created(shown)
@@ -522,8 +748,11 @@ def create_service_account_key(app: Any, request: Request) -> Any:
 def revoke_service_account_key(app: Any, request: Request) -> Any:
     """Revoke one API key of a service account. It stops working at once. A key of
     another account answers 404 here."""
-    record = app.auth.service_accounts.key(request.params["id"], request.params["key_id"])
-    app.auth.keys.revoke(record.id, request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "keys:manage")
+        record = app.auth.service_accounts.key(request.params["id"],
+                                               request.params["key_id"])
+        _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 
@@ -582,20 +811,33 @@ SETTING_CHECKS = {"alert_sla": _check_alert_sla, "entity_risk": _check_entity_ri
 def put_setting(app: Any, request: Request) -> Any:
     """Store the value of one setting: `{"value": ...}`. The settings whose form is
     known (`alert_sla`, `entity_risk`) are checked first, and a value they could not
-    use is refused with 400 and the path of what to change in `field`."""
+    use is refused with 400 and the path of what to change in `field`. With `version`
+    (the one `GET` gave) the value is stored only while the setting is still at that
+    version; otherwise the answer is 409 `version_conflict` and nothing is stored.
+    `version: 0` says that `GET` answered 404: the value is stored only while there is
+    still no setting of that name.
+
+    A setting is one value for the whole of what it configures, so writing it back
+    from an older copy would undo what someone else changed or deleted since. Without
+    `version` the value replaces whatever is there."""
     body = request.json_object()
     if "value" not in body:
         raise ApiError.bad_request('Send the new value as {"value": ...}.', field="value")
     check = SETTING_CHECKS.get(request.params["name"])
     if check is not None:
         check(body["value"])
-    return _setting_view(app.store.set_setting(request.params["name"], body["value"],
-                                               request.principal))
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.set_setting(request.params["name"], body["value"],
+                                       request.principal, version=body.get("version"))
+    return _setting_view(record)
 
 
 def delete_setting(app: Any, request: Request) -> Any:
     name = request.params["name"]
-    app.store.delete("settings", name, actor=request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        app.store.delete("settings", name, actor=request.principal)
     return _deleted(name)
 
 
@@ -616,21 +858,27 @@ def _sso_body(body: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def create_sso(app: Any, request: Request) -> Any:
-    record = app.store.create("sso_connections", _sso_body(request.json_object()),
-                              actor=request.principal)
+    body = _sso_body(request.json_object())
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.create("sso_connections", body, actor=request.principal)
     return Response.created(record_view(record), "/v1/sso-connections/%s" % record.id)
 
 
 def update_sso(app: Any, request: Request) -> Any:
     body = request.json_object()
-    record = app.store.update("sso_connections", request.params["id"], _sso_body(body),
-                              body.get("version"), request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        record = app.store.update("sso_connections", request.params["id"],
+                                  _sso_body(body), body.get("version"), request.principal)
     return record_view(record)
 
 
 def delete_sso(app: Any, request: Request) -> Any:
     ident = request.params["id"]
-    app.store.delete("sso_connections", ident, actor=request.principal)
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        app.store.delete("sso_connections", ident, actor=request.principal)
     return _deleted(ident)
 
 
@@ -645,8 +893,10 @@ def create_scim_token(app: Any, request: Request) -> Any:
     if not isinstance(body.get("name"), str) or not body["name"].strip():
         raise ApiError.bad_request("Give the token a name, for example the identity "
                                    "provider it is for.", field="name")
-    token, record = Scim(app.auth).create_token(body["name"].strip(), request.principal,
-                                                body.get("expires_in_days"))
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        token, record = Scim(app.auth).create_token(
+            body["name"].strip(), request.principal, body.get("expires_in_days"))
     shown = record_view(record)
     shown["token"] = token  # shown once, here; only its hash is stored
     shown["base_url"] = app.config["public_url"].rstrip("/") + "/scim/v2"
@@ -656,8 +906,10 @@ def create_scim_token(app: Any, request: Request) -> Any:
 def revoke_scim_token(app: Any, request: Request) -> Any:
     from trailgrep.auth.scim import Scim
     ident = request.params["id"]
-    if not Scim(app.auth).revoke_token(ident, request.principal):
-        raise ApiError.not_found("SCIM token")
+    with app.store.transaction():
+        _still_allowed(app, request, "settings:write")
+        if not Scim(app.auth).revoke_token(ident, request.principal):
+            raise ApiError.not_found("SCIM token")
     return _deleted(ident)
 
 
@@ -677,12 +929,17 @@ def list_sessions(app: Any, request: Request) -> Any:
 
 
 def revoke_session(app: Any, request: Request) -> Any:
-    record = app.store.get("sessions", request.params["id"])
-    if record.body.get("user_id") != request.principal.user_id \
-            and not request.access.allowed("users:manage"):
-        raise ApiError.forbidden("Your role does not allow ending other people's sessions.",
-                                 needs=["users:manage"])
-    app.auth.sessions.revoke(record.id, request.principal)
+    with app.store.transaction():
+        # The caller is asked as it is stored now, with the write lock held: a session
+        # that was ended while this request waited ends no other session.
+        access = _caller_now(app, request)
+        record = app.store.get("sessions", request.params["id"])
+        if record.body.get("user_id") != request.principal.user_id \
+                and not access.allowed("users:manage"):
+            raise ApiError.forbidden(
+                "Your role does not allow ending other people's sessions.",
+                needs=["users:manage"])
+        app.auth.sessions.revoke(record.id, request.principal)
     return _deleted(record.id)
 
 
@@ -703,10 +960,13 @@ def revoke_user_sessions(app: Any, request: Request) -> Any:
     """End every session of a user: they are signed out everywhere at once. The session
     making this request is kept when it is the caller's own. API keys are not touched;
     revoke those one by one, or disable the user."""
-    user = app.store.get("users", request.params["id"])
-    keep = request.principal.session_id if user.id == request.principal.user_id else None
-    ended = app.auth.sessions.revoke_all(user.id, request.principal,
-                                         "revoked by an administrator", keep=keep)
+    with app.store.transaction():
+        _still_allowed(app, request, "users:manage")
+        user = app.store.get("users", request.params["id"])
+        keep = request.principal.session_id if user.id == request.principal.user_id \
+            else None
+        ended = app.auth.sessions.revoke_all(user.id, request.principal,
+                                             "revoked by an administrator", keep=keep)
     return {"revoked": ended, "user_id": user.id}
 
 
@@ -721,8 +981,12 @@ def reset_user_mfa(app: Any, request: Request) -> Any:
     if reason is not None and (not isinstance(reason, str) or len(reason) > 500):
         raise ApiError.bad_request("reason must be text of at most 500 characters.",
                                    field="reason")
-    user = app.store.get("users", request.params["id"])
-    removed = app.auth.mfa_reset(user.id, request.principal, reason)
+    # One transaction: the caller is asked again, and what the user holds is compared
+    # with what the caller holds (`Auth.mfa_reset`), with the write lock held.
+    with _deciding(app, request):
+        _still_allowed(app, request, "users:manage")
+        user = app.store.get("users", request.params["id"])
+        removed = app.auth.mfa_reset(user.id, request.principal, reason)
     return {"reset": bool(removed), "user_id": user.id, "mfa": app.auth.mfa.status(user.id)}
 
 

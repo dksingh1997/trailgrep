@@ -10,9 +10,22 @@ staging rules of docs/spec/product.md section 6 hold whoever makes the change:
   `window`, `every`, `dedup`, `group_by`, `severity`, `sinks`, `alert`, or the parts of a
   correlation rule), the rule goes back to `staging`: it keeps recording detections but
   alerts nobody until someone promotes it again.
-- Pausing an active rule, and deleting a rule that is not in staging, need promotion
-  rights.
+- Pausing an active rule, sending an active or a paused rule back to staging without
+  such a change, and deleting a rule that is not in staging, need promotion rights.
+- So does moving an active rule to another `pack` or changing its `tags`: a maintenance
+  window on a pack mutes its rules, and destinations and playbooks choose alerts by
+  tag. Without promotion rights the change is refused and the rule stays as it is.
 - Promoting runs the rule's inline tests first and refuses when one fails.
+
+Who may do which of these is decided in one place, `trailgrep.core.promotion.settle`,
+which the pack installer, the sync and the MCP tool ask as well.
+
+These hold for two requests at the same moment as well. A change and a deletion read the
+rule again inside the store transaction that writes, and decide there: what they are
+allowed, and which status the rule keeps, follows from the rule as it is stored at that
+moment, not from a copy read earlier. A promotion runs the tests outside the transaction,
+so it writes only when the rule still is the one it tested; otherwise it answers 409
+`rule_changed` and nothing is promoted.
 
 Every write is also kept as a version of the rule (`trailgrep.detect.history`), and
 `revert` brings an earlier version back. A revert is an ordinary change: it goes through
@@ -25,23 +38,38 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from trailgrep.api.http import ApiError
+from trailgrep.core.promotion import ROUTING_KEYS, Refused, same_value, settle, status_of
+from trailgrep.store.errors import VersionConflictError
 
 from .alerting import iso
 from .exceptions import compile_exception
-from .history import RuleHistory, document_of
+from .history import RuleHistory, changed_keys, document_of
 from .plan import plan_rule
-from .rules import (Rule, RuleError, _plain, format_span, rule_problems, storage_doc,
-                    validate_rule)
+from .rules import (KNOWN_KEYS, Rule, RuleError, _plain, format_span, rule_problems,
+                    storage_doc, validate_rule)
 from .store import _actor_name
 from .testing import run_rule_tests
 from .views import is_test_summary, strip_view_keys
 
-__all__ = ["RuleBook", "LOGIC_KEYS", "rule_error"]
+__all__ = ["RuleBook", "LOGIC_KEYS", "PRESENTATION_KEYS", "ROUTING_KEYS", "rule_error",
+           "rule_changed"]
 
-#: Changing one of these changes what a rule raises or who hears about it.
-LOGIC_KEYS = ("query", "window", "every", "dedup", "group_by", "severity", "sinks", "alert",
-              "type", "entity", "within", "sequence", "all_of", "any_of")
-_KEPT_SERVER_KEYS = ("managed_by", "sync_path", "promoted_at", "promoted_by", "pack_id")
+#: Rule keys that say nothing about which events raise an alert, how they are grouped,
+#: or where and how the alert is sent: what the rule is called, how it is described and
+#: tested, where it came from. Nothing in the product decides by one of them what
+#: happens to an alert. `status` has rules of its own, and `id` never changes. `tags`
+#: and `pack` are not here: they are `ROUTING_KEYS`.
+PRESENTATION_KEYS = frozenset((
+    "id", "name", "description", "status", "references", "author", "license",
+    "tests", "origin", "false_positives", "data_sources", "version",
+    "investigation", "response",
+))
+#: Changing one of these changes what a rule raises or who hears about it. It is every
+#: key a rule of any kind can have (`rules.KNOWN_KEYS`) that is not named above and is
+#: not a routing key, so a key that is added to the rule language counts as logic until
+#: someone lists it there.
+LOGIC_KEYS = tuple(sorted(KNOWN_KEYS - PRESENTATION_KEYS - frozenset(ROUTING_KEYS)))
+_KEPT_SERVER_KEYS = ("managed_by", "sync_path", "pack_id")
 STAGING_NOTE = "Saved in staging. Making a rule active needs the permission rules:promote."
 DEMOTED_NOTE = ("The rule was active and what it detects changed, so it went back to staging. "
                 "It keeps recording detections but raises no alerts until it is promoted.")
@@ -56,6 +84,14 @@ def rule_error(err: RuleError, status: int = 400) -> ApiError:
         else str(first["message"])
     return ApiError(status, "invalid_rule", "The rule is not valid: %s." % message.rstrip("."),
                     field=first["field"], errors=problems, position=err.position)
+
+
+def rule_changed(rule_id: str, doing: str = "changed") -> ApiError:
+    """409 `rule_changed`: the rule is not what this request decided on any more."""
+    return ApiError.conflict(
+        "The rule %s was changed by another request at the same moment. It was not %s "
+        "by this one. Read the rule again and repeat the request if it is still wanted."
+        % (rule_id, doing), "rule_changed", rule=rule_id)
 
 
 def _whole(value: Any) -> bool:
@@ -157,8 +193,10 @@ class RuleBook(object):
             extra = {}
         if isinstance(raw, str):
             import yaml
+
+            from trailgrep.core import yamlnumber
             try:
-                raw = yaml.safe_load(raw)
+                raw = yamlnumber.safe_load(raw)
             except yaml.YAMLError as err:
                 raise ApiError.bad_request("The rule is not valid YAML: %s"
                                            % " ".join(str(err).split()), "invalid_rule")
@@ -260,26 +298,37 @@ class RuleBook(object):
         kept.update(more)
         return storage_doc(rule, updated_by=_actor_name(actor), **kept)
 
+    def _settle(self, old: Optional[Dict[str, Any]], wanted: Optional[str], actor: Any,
+                can_promote: bool, changed: bool = False, rerouted: Any = ()
+                ) -> Tuple[Any, Dict[str, Any]]:
+        """`settle` for this caller, at this moment: the status to write and the stamps
+        the written rule carries. What it refuses is the API's 403."""
+        try:
+            return settle(old, wanted, can_promote, _actor_name(actor), iso(self.now()),
+                          changed, rerouted)
+        except Refused as err:
+            raise ApiError.forbidden(err.message, needs=err.needs)
+
     def create(self, raw: Any, actor: Any = None, can_promote: bool = False
                ) -> Tuple[Rule, Any, List[str]]:
         rule = self.parse(raw)
         notes: List[str] = []
-        if rule.status == "active" and not can_promote:
-            rule = validate_rule(dict(rule.to_dict(), status="staging"))
+        status, stamps = self._settle(None, rule.status, actor, can_promote)
+        if status != rule.status:
+            rule = validate_rule(dict(rule.to_dict(), status=status))
             notes.append(STAGING_NOTE)
-        more = {}
-        if rule.status == "active":
-            more = {"promoted_at": iso(self.now()), "promoted_by": _actor_name(actor)}
-        record = self.store.create("rules", self._body(rule, actor, **more), actor=actor,
+        record = self.store.create("rules", self._body(rule, actor, **stamps), actor=actor,
                                    id=rule.id)
         self._keep(record, actor, "create")
         self._changed()
         return rule, record, notes
 
     def update(self, rule_id: str, raw: Any, actor: Any = None, can_promote: bool = False,
-               change: str = "update") -> Tuple[Rule, Any, List[str]]:
-        old = self.store.find("rules", rule_id)
-        if old is None:
+               change: str = "update", keep_status: bool = False
+               ) -> Tuple[Rule, Any, List[str]]:
+        """keep_status: the status in `raw` is not a wish of the caller's: the rule keeps
+        the status it has when the change is written (a revert)."""
+        if self.store.find("rules", rule_id) is None:
             raise ApiError.not_found("rule")
         if isinstance(raw, dict) and "id" not in raw:
             raw = dict(raw, id=rule_id)
@@ -288,27 +337,46 @@ class RuleBook(object):
         if doc["id"] != rule_id:
             raise ApiError.bad_request("The rule id cannot be changed; create a new rule "
                                        "instead.", "invalid_rule", field="id")
-        if "status" not in doc and old.body.get("status"):
-            doc["status"] = old.body["status"]          # a change that says nothing keeps it
-        rule = self.parse(doc)
-        before, _ = self._rule_of(old)
-        was = old.body.get("status") or "active"
         notes: List[str] = []
-        more: Dict[str, Any] = {}
-        if not can_promote:
-            new_doc, old_doc = rule.to_dict(), before.to_dict() if before is not None else {}
-            logic = before is None or any(new_doc.get(key) != old_doc.get(key)
-                                          for key in LOGIC_KEYS)
-            if was == "active" and rule.status == "paused":
-                raise ApiError.forbidden("Pausing an active rule needs the permission "
-                                         "rules:promote.", needs=["rules:promote"])
-            if rule.status == "active" and (was != "active" or logic):
-                rule = validate_rule(dict(rule.to_dict(), status="staging"))
-                notes.append(DEMOTED_NOTE if was == "active" else STAGING_NOTE)
-        if rule.status == "active" and was != "active":
-            more = {"promoted_at": iso(self.now()), "promoted_by": _actor_name(actor)}
-        record = self.store.update("rules", rule_id, self._body(rule, actor, old.body, **more),
-                                   actor=actor)
+        # The rule is read and the change decided and written in one transaction of the
+        # store: the status that is kept, and what the caller may do, follow from the
+        # rule as it is stored now. A promotion, a pause or a deletion that was answered
+        # a moment ago is seen here, in this process or in another one.
+        with self.store.transaction():
+            old = self.store.find("rules", rule_id)
+            if old is None:
+                raise ApiError.not_found("rule")
+            if keep_status:
+                doc["status"] = old.body.get("status") or "active"
+            elif "status" not in doc and old.body.get("status"):
+                doc["status"] = old.body["status"]      # a change that says nothing keeps it
+            rule = self.parse(doc)
+            before, _ = self._rule_of(old)
+            was = status_of(old.body)
+            logic, moved = False, []
+            if not can_promote:
+                new_doc = rule.to_dict()
+                old_doc = before.to_dict() if before is not None else {}
+                logic = before is None or any(new_doc.get(key) != old_doc.get(key)
+                                              for key in LOGIC_KEYS)
+                # The pack and the tags of the stored rule, also of one that does not load.
+                moved = [key for key in ROUTING_KEYS
+                         if not same_value(key, old.body.get(key), new_doc.get(key))]
+            # An active or a paused rule is not taken out of that by a caller who may
+            # not promote: such a wish is refused here, and so is another pack or other
+            # tags for an active rule. Only a change to what an active rule detects
+            # brings it to staging, and that is said in the answer.
+            status, stamps = self._settle(old.body, rule.status, actor, can_promote, logic,
+                                          moved)
+            if not can_promote and was == "active" and status == "staging":
+                notes.append(DEMOTED_NOTE)
+            elif status != rule.status:
+                notes.append(STAGING_NOTE)
+            if status != rule.status:
+                rule = validate_rule(dict(rule.to_dict(), status=status))
+            record = self.store.update("rules", rule_id,
+                                       self._body(rule, actor, old.body, **stamps),
+                                       version=old.version, actor=actor)
         if old.body.get("managed_by") == "sync":
             notes.append("This rule comes from rule sync; the next sync replaces this change.")
         if self.history is not None:
@@ -323,16 +391,18 @@ class RuleBook(object):
         return rule, record, notes
 
     def delete(self, rule_id: str, actor: Any = None, can_promote: bool = False) -> None:
-        old = self.store.find("rules", rule_id)
-        if old is None:
+        if self.store.find("rules", rule_id) is None:
             raise ApiError.not_found("rule")
-        if not can_promote and (old.body.get("status") or "active") != "staging":
-            raise ApiError.forbidden("Deleting a rule that is not in staging needs the "
-                                     "permission rules:promote.", needs=["rules:promote"])
         with self.store.transaction():
+            # Read inside the transaction that deletes: a rule that was promoted a moment
+            # ago is active here, and deleting it needs the right to promote.
+            old = self.store.find("rules", rule_id)
+            if old is None:
+                raise ApiError.not_found("rule")
+            self._settle(old.body, None, actor, can_promote)
             for record in self.exceptions(rule_id):
                 self.store.delete("rule_exceptions", record.id, actor=actor)
-            self.store.delete("rules", rule_id, actor=actor)
+            self.store.delete("rules", rule_id, version=old.version, actor=actor)
         if self.state is not None:
             try:
                 self.state.forget(rule_id)       # run state, versions, overrides, windows
@@ -345,7 +415,13 @@ class RuleBook(object):
     def promote(self, rule_id: str, actor: Any = None, run_tests: bool = True
                 ) -> Tuple[Rule, Any, Any]:
         """Make a rule active. Returns `(rule, record, test report)`. Raises 409 when an
-        inline test fails."""
+        inline test fails.
+
+        The tests run on the rule as it was read, and they take a while. The rule is
+        written only when it still is that rule: when someone changed it meanwhile, what
+        would become active is not what was tested, so nothing is written and 409
+        `rule_changed` is raised. Two promotions of one rule at the same moment are both
+        answered with the active rule."""
         rule, old = self.get(rule_id)
         report = self.run_tests(rule) if run_tests else None
         if report is not None and report.failed:
@@ -355,9 +431,15 @@ class RuleBook(object):
                                     "promoted." % report.failed, "tests_failed", tests=failures)
         if rule.status != "active":
             rule = validate_rule(dict(rule.to_dict(), status="active"))
-            old = self.store.update("rules", rule_id, self._body(
-                rule, actor, old.body, promoted_at=iso(self.now()),
-                promoted_by=_actor_name(actor)), actor=actor)
+            _, stamps = self._settle(old.body, "active", actor, True)
+            try:
+                old = self.store.update("rules", rule_id, self._body(
+                    rule, actor, old.body, **stamps), version=old.version, actor=actor)
+            except VersionConflictError:
+                now_rule, now = self.get(rule_id)
+                if now_rule.status != "active" or changed_keys(old.body, now.body) != ["status"]:
+                    raise rule_changed(rule_id, "promoted")
+                return now_rule, now, report       # promoted meanwhile, as it was tested
             self._keep(old, actor, "promote")
             self._changed()
         return rule, old, report
@@ -409,8 +491,11 @@ class RuleBook(object):
         if document_of(old.body) == document:
             raise ApiError.conflict("The rule is already what it was in version %d."
                                     % int(number), "nothing_to_revert")
+        # The status that stays is the one the rule has when the change is written, and
+        # `update` reads it there. The one read here may be old by then.
         rule, record, notes = self.update(rule_id, document, actor, can_promote,
-                                          change="revert to version %d" % int(number))
+                                          change="revert to version %d" % int(number),
+                                          keep_status=True)
         return rule, record, ["Reverted to version %d. The status was kept." % int(number)] + notes
 
     # -- exceptions --------------------------------------------------------------
@@ -422,15 +507,12 @@ class RuleBook(object):
         An exception on an active rule takes alerts away, as a mute does, so it needs
         `can_promote` (the permission `rules:promote`). On a rule in staging or paused
         nobody is alerted yet and `rules:write` is enough; whoever promotes the rule
-        later sees its exceptions and answers for them."""
-        found = self.store.find("rules", rule_id)
-        if found is None:
-            raise ApiError.not_found("rule")
-        if (found.body.get("status") or "active") == "active" and not can_promote:
-            raise ApiError.forbidden(
-                "An exception on an active rule silences alerts, so it needs the permission "
-                "rules:promote. Ask someone who has it, or add the exception while the rule "
-                "is in staging.", needs=["rules:promote"])
+        later sees its exceptions and answers for them.
+
+        The rule is looked at again inside the transaction that stores the exception: a
+        rule that was promoted a moment ago is active there, and one that was deleted
+        gets no exception that would wait for the next rule of its id."""
+        self._may_except(rule_id, can_promote)
         if not isinstance(raw, dict):
             raise ApiError.bad_request("Send the exception as an object with `filter` and "
                                        "`reason`.")
@@ -452,9 +534,21 @@ class RuleBook(object):
             if compiled.expires <= self.now():
                 raise ApiError.bad_request("`expires_at` is in the past.", "invalid_exception",
                                            field="expires_at")
-        record = self.store.create("rule_exceptions", body, actor=actor)
+        with self.store.transaction():
+            self._may_except(rule_id, can_promote)
+            record = self.store.create("rule_exceptions", body, actor=actor)
         self._changed()
         return record
+
+    def _may_except(self, rule_id: str, can_promote: bool) -> None:
+        found = self.store.find("rules", rule_id)
+        if found is None:
+            raise ApiError.not_found("rule")
+        if (found.body.get("status") or "active") == "active" and not can_promote:
+            raise ApiError.forbidden(
+                "An exception on an active rule silences alerts, so it needs the permission "
+                "rules:promote. Ask someone who has it, or add the exception while the rule "
+                "is in staging.", needs=["rules:promote"])
 
     def delete_exception(self, rule_id: str, exception_id: str, actor: Any = None) -> None:
         record = self.store.find("rule_exceptions", exception_id)

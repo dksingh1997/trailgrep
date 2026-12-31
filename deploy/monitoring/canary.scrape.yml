@@ -1,0 +1,10 @@
+# Add this item to scrape_configs before enabling canary.rules.yml.
+# The private proxy in front of node_exporter must verify the monitoring token.
+- job_name: trailgrep-canary
+  scheme: https
+  tls_config:
+    ca_file: /etc/prometheus/trailgrep-ca.pem
+  authorization:
+    credentials_file: /etc/prometheus/trailgrep.token
+  static_configs:
+    - targets: [monitor.example.com:19100]
