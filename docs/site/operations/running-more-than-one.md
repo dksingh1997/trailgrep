@@ -505,6 +505,8 @@ neither listed the other's indexes.
   default timeout. Data that a collector would have fetched in that time is fetched afterwards.
   The syslog listeners of the dead process are gone, and the new holder opens its own
   only when it takes over; what senders pushed in between is lost unless they retry.
+  So is what the dead process held in the buffers of its listeners. The lines that
+  were kept on disk at an earlier stop are stored by the new holder.
 - Rate limits, idempotency keys, the health history and metrics are kept by each
   process, as listed above.
 - The processes compare their own clocks. On one host that is one clock.

@@ -212,10 +212,13 @@ check is `unknown` when the connections service is not running.
 One item for each connection, the troubled ones first. The statuses and their
 thresholds are described in [Source health](../ingestion/source-health.md).
 
-The check also says two things that no connection reports. A
+The check also says three things that no connection reports. A
 [syslog listener](../ingestion/forwarders/syslog.md) that is `failed` takes nothing in:
-its port is closed. And when the server has no thread to store the lines the listeners
-have buffered, they are stored every five seconds and not every second. While either
+its port is closed. When the server has no thread to store the lines the listeners
+have buffered, they are stored every five seconds and not every second. And a file of
+lines that were kept on disk when a listener stopped, and that could not be read at
+its next start, was set aside with its lines not stored; the check names the file
+until it is deleted or moved away. While any of them
 lasts the check is at least `degraded`. Its summary counts the listeners and names the
 first three, its `fix` carries the first one's own `status_reason`, and the summary of
 the whole system says it in a few words:
