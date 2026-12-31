@@ -306,6 +306,8 @@ class Runner(object):
                 # out); that it was made from the kept rows is in `cut`.
             block["data"], block["table"], block["cut"] = data, table, held.cut
             block["meta"] = {key: held.meta.get(key) for key in _META}
+            if "at_least" in held.meta:
+                block["meta"]["at_least"] = held.meta["at_least"]  # beside a `matched` of None
             block["incomplete"] = incomplete_of(held.meta) or _lower_bound(data, held.staged)
         except Exception as err:  # noqa: BLE001 - the reason goes into the report
             block["status"] = "error"

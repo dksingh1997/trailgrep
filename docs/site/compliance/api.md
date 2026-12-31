@@ -201,9 +201,10 @@ Each item carries `id`, `title`, `type`, `why`, the `query` or `source` it came 
 `status`, a `note`, `columns`, `rows`, `truncated` and `total_rows`: how many rows there
 were before the item's limit cut them, or null for an item that did not run. For a
 query item, `meta` holds what the query said about its result: `partial`, `approximate`,
-`exact`, `more`, `matched`, `scanned` and `notes`. An item whose query did not read
-every matching event has the `status` `partial`, whatever rows it has; see "Evidence
-made from part of the events" in [Compliance evidence](index.md).
+`exact`, `more`, `matched`, `scanned` and `notes`, and `at_least` beside a `matched`
+of `null` (see "Read `meta`" in [Performance](../query/performance.md)). An item whose
+query did not read every matching event has the `status` `partial`, whatever rows it
+has; see "Evidence made from part of the events" in [Compliance evidence](index.md).
 
 `truncated` says one thing: the item's limit cut the table, and `total_rows` says how
 many rows there were. A table that lacks rows for another reason is `partial`: for the
