@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -101,6 +102,8 @@ def reads_files(source: SourceType) -> bool:
 
 _REGISTRY: Dict[str, SourceType] = {}
 _loaded = False
+#: The thread that imports the built-in sources at this moment, if one does.
+_loading: Optional[int] = None
 
 
 def register(source: SourceType) -> SourceType:
@@ -117,14 +120,32 @@ def register(source: SourceType) -> SourceType:
 
 
 def load_builtin() -> None:
-    """Import every module in this package so built-in sources register themselves."""
-    global _loaded
-    if _loaded:
+    """Import every module in this package so built-in sources register themselves.
+
+    The registry counts as loaded only once every module is imported. It used to count
+    as loaded before the first import, so a second thread that asked for a source type
+    while the first was still importing was told that there is none: a server that
+    starts its connections together compiled their pipelines without a source type,
+    and stored events without their own time, normalised fields or parsed lines until
+    it was started again. A thread that comes meanwhile imports the modules as well:
+    the import system lets it wait for a module another thread is in the middle of.
+    A module of this package that asks while it is itself being imported is answered
+    from what is registered so far, as before."""
+    global _loaded, _loading
+    me = threading.get_ident()
+    if _loaded or _loading == me:
         return
-    _loaded = True
-    for module in pkgutil.iter_modules(__path__):
-        if not module.name.startswith("_"):
-            importlib.import_module("%s.%s" % (__name__, module.name))
+    first = _loading is None
+    if first:
+        _loading = me
+    try:
+        for module in pkgutil.iter_modules(__path__):
+            if not module.name.startswith("_"):
+                importlib.import_module("%s.%s" % (__name__, module.name))
+        _loaded = True
+    finally:
+        if first:
+            _loading = None
 
 
 def get_source(source_id: str) -> Optional[SourceType]:
