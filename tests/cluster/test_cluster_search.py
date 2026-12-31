@@ -2186,13 +2186,122 @@ def test_reader_spare_sockets_are_bounded_and_closed_on_shutdown(tmp_path, monke
         key, (_, _, conn) = next(iter(fans[0]._idle.items()))
         node.stop()
         assert not node.server._keepers
-        assert _settled(lambda: bool(remotefan.select.select([conn.sock], [], [], 0)[0]))
+        assert _settled(lambda: remotefan._stale(conn.sock))
         assert fans[0]._borrow(key)[1] is None
         assert conn.sock is None
     finally:
         for fan in fans:
             fan.close()
         node.stop()
+
+
+@pytest.fixture
+def high_descriptors():
+    """What is opened next gets a descriptor numbered 1024 or more, as late in a long run
+    of a program that holds many files and sockets. select() refuses such a number."""
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 2048
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE,
+                               (wanted if hard == resource.RLIM_INFINITY
+                                else min(wanted, hard), hard))
+        except (ValueError, OSError):
+            pass
+    held = []
+    try:
+        try:
+            while not held or held[-1] < 1100:
+                held.append(os.open(os.devnull, os.O_RDONLY))
+        except OSError as err:
+            pytest.skip("no descriptor numbered 1024 or more can be had here (%s)" % (err,))
+        yield
+    finally:
+        for number in held:
+            os.close(number)
+        if soft != resource.RLIM_INFINITY and soft < wanted:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+            except (ValueError, OSError):
+                pass
+
+
+def test_a_spare_socket_with_a_high_descriptor_is_used_again(tmp_path, monkeypatch,
+                                                              high_descriptors):
+    node = Running(str(tmp_path))
+    fan = remotefan.RemoteFan([node.url], KEY)
+    monkeypatch.setattr(node.node, "_scan", lambda *_: [[1, None, None]])
+    try:
+        target = fan.nodes()[0]
+        key = target.host, target.port, target.secure
+        for _ in range(4):
+            assert fan._ask(target, "POST", SCAN_PATH, _scan_payload(1),
+                            3, remotefan._Call()) == [[1, None, None]]
+            first = fan._idle[key][2] if _ == 0 else first
+            assert first.sock.fileno() >= 1024
+            # One connection for all four requests: it was not thrown away as broken.
+            assert fan._idle[key][2] is first
+    finally:
+        fan.close()
+        node.stop()
+
+
+def test_a_spare_socket_with_a_high_descriptor_that_the_node_closed_is_not_used(
+        tmp_path, monkeypatch, high_descriptors):
+    node = Running(str(tmp_path))
+    fan = remotefan.RemoteFan([node.url], KEY)
+    monkeypatch.setattr(node.node, "_scan", lambda *_: [[1, None, None]])
+    try:
+        target = fan.nodes()[0]
+        key = target.host, target.port, target.secure
+        assert fan._ask(target, "POST", SCAN_PATH, _scan_payload(1),
+                        3, remotefan._Call()) == [[1, None, None]]
+        conn = fan._idle[key][2]
+        assert conn.sock.fileno() >= 1024
+        assert not remotefan._stale(conn.sock)
+        node.stop()
+        assert _settled(lambda: remotefan._stale(conn.sock))
+        assert fan._borrow(key)[1] is None
+        assert conn.sock is None
+    finally:
+        fan.close()
+        node.stop()
+
+
+@pytest.mark.parametrize("without_poll", [False, True])
+def test_a_spare_socket_with_bytes_nobody_asked_for_is_not_used(monkeypatch, without_poll):
+    if without_poll:
+        monkeypatch.delattr(remotefan.select, "poll", raising=False)
+    ours, theirs = socket.socketpair()
+    try:
+        assert not remotefan._stale(ours)
+        theirs.sendall(b"x")
+        assert _settled(lambda: remotefan._stale(ours))
+        assert ours.recv(1) == b"x" and not remotefan._stale(ours)
+        theirs.close()
+        assert _settled(lambda: remotefan._stale(ours))
+    finally:
+        ours.close()
+        theirs.close()
+
+
+def test_a_spare_socket_that_cannot_be_looked_at_is_closed_and_not_used():
+    fan = remotefan.RemoteFan(["http://127.0.0.1:9"], KEY)
+    try:
+        key = ("127.0.0.1", 9, False)
+        gone = http.client.HTTPConnection("127.0.0.1", 9)       # never connected: no socket
+        fan._idle[key] = time.monotonic(), time.monotonic(), gone
+        assert fan._borrow(key)[1] is None and key not in fan._idle
+        ours, theirs = socket.socketpair()
+        theirs.close()
+        shut = http.client.HTTPConnection("127.0.0.1", 9)
+        shut.sock = ours
+        ours.close()                                            # a descriptor of -1
+        fan._idle[key] = time.monotonic(), time.monotonic(), shut
+        assert fan._borrow(key)[1] is None and shut.sock is None
+    finally:
+        fan.close()
 
 
 @pytest.mark.parametrize("prefix", [b"GET /health", b"GET /healthz HTTP/1.1\r\nX-Info: "])
