@@ -172,7 +172,8 @@ def _rule_page(request: Any, service: Any, rule: Any, record: Any,
     versions = history.state.versions(rule.id) if history is not None else []
     view = rule_view(rule, record,
                      service.alert_stats(visible=_counted(request)).get(rule.id),
-                     len(service.rulebook.exceptions(rule.id)), service.health_of(rule.id),
+                     len(service.rulebook.exceptions(rule.id)),
+                     service.health_of(rule.id, view=_view(request)),
                      service.tuning_of(rule), versions[0]["version"] if versions else None)
     if notes:
         view["notes"] = notes
@@ -206,6 +207,7 @@ def list_rules(app: Any, request: Any) -> Any:
     kinds, tags = request.list_query("type"), request.list_query("tag")
     text = (request.str_query("q") or "").lower()
     stats = service.alert_stats(visible=_counted(request))
+    view = _view(request)
     counts: Dict[str, int] = {}
     for record in service.rulebook.exceptions():
         rule_id = record.body.get("rule_id")
@@ -215,7 +217,8 @@ def list_rules(app: Any, request: Any) -> Any:
     now = app.now()
     for rule, record in loaded:
         row = rule_summary(rule, record, stats.get(rule.id), counts.get(rule.id, 0),
-                           service.health_of(rule.id), service.tuning_summary(rule, now))
+                           service.health_of(rule.id, view=view),
+                           service.tuning_summary(rule, now))
         if statuses and rule.status not in statuses or severities and rule.severity not in severities:
             continue
         if kinds and row["type"] not in kinds or tags and not set(tags) <= set(rule.tags):
@@ -301,7 +304,7 @@ def get_rule_health(app: Any, request: Any) -> Any:
     whether it is muted, and what its last catch-up did. Rules with problems come first,
     then noisy ones. `?noisy=true` keeps the noisy rules only. The alerts counted are the
     ones the caller may see."""
-    rows = _detect(app).rule_health(visible=_counted(request))
+    rows = _detect(app).rule_health(visible=_counted(request), view=_view(request))
     if request.bool_query("noisy"):
         rows = [row for row in rows if row.get("noisy")]
     rows.sort(key=lambda row: (not row.get("last_error"), not row.get("noisy"),

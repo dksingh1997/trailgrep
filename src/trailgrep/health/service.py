@@ -456,7 +456,8 @@ class HealthService(object):
         if not shared.get("items"):
             return None
         now = float(self.app.now())
-        mine = rules_for(self.app, now, visible)
+        from trailgrep.server.visibility import Visibility
+        mine = rules_for(self.app, now, visible, Visibility.of(request))
         mine["checked_at"] = _stamp(now)
         return mine
 
