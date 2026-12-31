@@ -1422,10 +1422,18 @@ class IngestRunner(object):
         positions of a request that is on its way. A runner that claims writes them
         only while their objects are its own, and with `release` gives those claims
         back in the same transaction (`SqliteFileState.save_claimed`). False when a
-        claim was lost: nothing was written then. What the state raises is raised."""
+        claim was lost: nothing was written then. What the state raises is raised,
+        but for a run that is ending because its claims could not be renewed."""
         save = self._claims("save_claimed")
         if save is not None:
-            lost = save(records, self.claimer, release=release)
+            try:
+                lost = save(records, self.claimer, release=release)
+            except Exception:  # noqa: BLE001 - raised, but for one case
+                if self._lost_for is None:
+                    raise
+                # The run is ending because its claims could not be renewed: the
+                # state cannot be written. That is the error to tell, not this one.
+                return False
             if lost:
                 self._lose(lost[0][0][1], lost[0][1])
             return not lost

@@ -529,6 +529,52 @@ def test_in_one_process_renewals_that_fail_for_too_long_stop_the_next_request(
     assert free(state, runner, what, runner.store)
 
 
+@pytest.mark.parametrize("mode", ["run_once", "backfill", "watch"])
+@pytest.mark.parametrize("kind", ["memory", "sqlite"])
+def test_a_state_that_takes_no_write_at_all_ends_the_run_with_what_the_renewals_said(
+        tmp_path, states, monkeypatch, mode, kind):
+    """Another program holds the state: no renewal works, and when the run stops
+    for that, what it has to write down about the request that was not sent is
+    refused as well. The run names the renewals: they are why it stopped."""
+    monkeypatch.setattr(state_module, "CLAIM_SECONDS", 0.3)
+    monkeypatch.setattr(state_module, "_beat_seconds", lambda: 0.01)
+    state = states(kind)
+    engine, gave_up, refused = RecordingEngine(), [], []
+    runner, what = here(tmp_path, state, kind, True, engine)
+    real, sent = engine.ingest, []
+
+    def renew(owner, now=None):
+        raise sqlite3.OperationalError("database is locked")
+
+    def save_claimed(records, owner, release=False):
+        refused.append(release)
+        raise sqlite3.OperationalError("database is locked: a later write")
+
+    def ingest(index, events):
+        if not sent:
+            sent.append(None)
+            state.renew = renew
+            until = threading.Event()
+            for _ in range(int(LIMIT / 0.01)):
+                if getattr(runner._keeper, "failed", None) is not None:
+                    gave_up.append(True)
+                    break
+                until.wait(0.01)
+            state.save_claimed = save_claimed
+        return real(index, events)
+
+    engine.ingest = ingest
+    with pytest.raises(RunAborted) as caught:
+        start(mode, runner, what)
+    assert gave_up == [True] and refused, "the run wrote nothing after it had stopped"
+    assert "the claims of this run could not be renewed" in str(caught.value)
+    assert "a later write" not in str(caught.value)
+    assert str(caught.value.__cause__) == "database is locked"
+    assert [len(batch) for _index, batch in engine.calls] == [4]
+    del state.renew, state.save_claimed
+    assert free(state, runner, what, runner.store)
+
+
 # -- which write an outcome and a position take -------------------------------------------
 
 
