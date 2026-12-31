@@ -10,6 +10,10 @@ index. Nothing in the audit trail said that the record exists or who made it.
 Now such a text is made encodable where the event is shaped (half a pair becomes
 U+FFFD), so the event is indexed, and the outbox acknowledges only what was sent: an
 event that cannot be shaped for another reason stays in the outbox.
+
+A request body with half a pair is now refused with 400 where it is read, so no new
+change is made with one; an audit event that the store holds with such a text (written
+before bodies were checked) is indexed as said above.
 """
 
 import json
@@ -88,20 +92,29 @@ CHANGES = {
 
 
 @pytest.mark.parametrize("what", sorted(CHANGES))
-def test_the_audit_event_of_a_change_with_half_a_pair_is_indexed(server, what):
+def test_a_change_with_half_a_pair_is_refused_and_nothing_is_audited(server, what):
     app, admin, clock, logs = server
     action, url, body, made = CHANGES[what]
-    before = set(_waiting(app, action))
+    before = _waiting(app, action)
     answer = _post(admin, url, body)
-    assert made(app), "nothing was made (%d): nothing to audit" % answer.status
-    written = [event_id for event_id in _waiting(app, action) if event_id not in before]
-    assert len(written) == 1, "the store wrote the audit event with the change"
+    assert answer.status == 400, answer.data()
+    assert "surrogate" in answer.json_body()["error"]["message"]
+    assert not made(app) and _waiting(app, action) == before
+
+
+def test_the_audit_event_with_half_a_pair_that_the_store_holds_is_indexed(server):
+    """As a version that did not check request bodies wrote it."""
+    app, admin, clock, logs = server
+    action = "role.create"
+    written = [app.store.record_audit("usr_1", action, detail={"description": "on call \ud83d"})]
+    assert [event_id for event_id in _waiting(app, action) if event_id in written] == written
 
     app.services["sysindex"].tick(clock.now + 5)
     assert [event_id for event_id in _indexed(app, action) if event_id in written] == written
     assert [event_id for event_id in _waiting(app, action) if event_id in written] == []
-    shown = admin.get("/v1/audit?limit=500&action=" + action).json_body()
-    assert [item["id"] for item in shown["items"] if item["id"] in written] == written
+    listed = admin.get("/v1/audit?limit=500&action=" + action)
+    assert listed.status == 200, listed.data()
+    assert [item["id"] for item in listed.json_body()["items"] if item["id"] in written] == written
     assert not [line for line in logs if "could not be indexed" in line]
     stored = [event for event in app.engine.events("audit")
               if event.get("event_id") == written[0]]

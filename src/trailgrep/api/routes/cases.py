@@ -577,7 +577,7 @@ def export_case(app: Any, request: Any) -> Any:
         text, content_type, name = (export_markdown(view), "text/markdown; charset=utf-8",
                                     safe + ".md")
     if request.bool_query("download"):
-        return Response(200, text.encode("utf-8"), content_type,
+        return Response(200, text.encode("utf-8", "backslashreplace"), content_type,
                         [("Content-Disposition", 'attachment; filename="%s"' % name)])
     return {"format": kind, "filename": name, "content": text}
 

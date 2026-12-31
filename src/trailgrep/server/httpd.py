@@ -277,7 +277,8 @@ def _clean(text: Any) -> str:
 def _chunks(body: Iterable[bytes]) -> Iterator[bytes]:
     for piece in body:
         if piece:
-            data = piece if isinstance(piece, (bytes, bytearray)) else str(piece).encode("utf-8")
+            data = piece if isinstance(piece, (bytes, bytearray)) else str(piece).encode(
+                "utf-8", "backslashreplace")
             yield b"%x\r\n" % len(data) + bytes(data) + b"\r\n"
     yield b"0\r\n\r\n"
 
