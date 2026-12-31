@@ -83,6 +83,11 @@ def _stamp(now: float) -> str:
     return timestamp(now)[:19] + "Z"
 
 
+#: What the Home item about failing rules says to a caller who may not read rules.
+_UNNAMED_RULES = ("Someone whose role reads rules (`rules:read`) sees which rules these "
+                  "are and what to do about each.")
+
+
 def _no_alert(alert: Any) -> None:
     """What `HealthService._counted` gives for a caller who may not read alerts: none
     of them is theirs to see."""
@@ -542,7 +547,7 @@ class HealthService(object):
                     "since": row.get("last_event_at"),
                     "link": link("/connections/%s" % row.get("connection_id")),
                     "action": "Open connection"})
-        if self._may(request, "health:read", "rules:read"):
+        if self._names_rules(request):
             rows = [row for row in (self.check("rules") or {}).get("items") or []
                     if row.get("status") == "error"]
             for row in rows[:ATTENTION_LIMIT]:
@@ -554,6 +559,20 @@ class HealthService(object):
                     "since": row.get("last_error_at") or row.get("last_run_at"),
                     "link": link("/detections/%s" % row.get("rule_id")),
                     "action": "Fix rule"})
+        elif self._may(request, "health:read"):
+            # The rule list is refused to this caller, so no rule is named and no error
+            # is quoted here either: one item says how many rules fail, as the rules
+            # part of `GET /v1/health` does for them (`rules_unnamed`).
+            part = self.check("rules", request=request) or {}
+            failing = int((part.get("counts") or {}).get("error") or 0)
+            if failing:
+                items.append({
+                    "kind": "rule_error", "severity": "warning",
+                    "title": "%s failing" % ("1 rule is" if failing == 1
+                                             else "%d rules are" % failing),
+                    "detail": _UNNAMED_RULES, "count": failing,
+                    "since": part.get("since"), "link": link(PAGE),
+                    "action": "Open system health"})
         if self._may(request, "health:read", "sinks:read"):
             rows = [row for row in (self.check("sinks") or {}).get("items") or []
                     if row.get("status") in ("failing", "degraded")]
