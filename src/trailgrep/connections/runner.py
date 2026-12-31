@@ -179,6 +179,9 @@ class Live(object):
         self.away: Optional[List[Any]] = None
         # How many of them `_count` has still to leave out of the files that failed.
         self.spared = 0
+        # While a push connection runs: the objects on its list whose files have not
+        # got their final names (`unlisted.finishing`).
+        self.finishing: Optional[List[str]] = None
 
 
 class _Named(object):
@@ -917,6 +920,10 @@ class Worker(object):
             # stopped between the two, or a list that could not be written to.
             state.remove_pending(connection_id, done)
             gone = [key for key in gone if key not in done]
+        if gone and live.method == "push":
+            # On the list, and its file has not got its final name: the request that
+            # writes it is not answered yet, or never was. It is not missing.
+            gone = unlisted.finishing(self, connection_id, live, gone, now)
         settled = self._index(connection_id, live, infos, now) + done
         if gone:
             self._gone(connection_id, live, gone)
@@ -1445,14 +1452,20 @@ class Worker(object):
             unlisted.look(self, record, live, now)
             if unlisted.restoring(self.svc, record):
                 return  # a long folder: the look goes on in the next run
-        keys = state_.pending(record.id, PENDING_PER_RUN)
-        if keys:
-            self._ingest(record.id, live, keys, now)
-        if unlisted.due(self, record, now) and unlisted.look(self, record, live, now):
-            # Buffer files that no list named are on the list now.
+        live.finishing = []
+        try:
             keys = state_.pending(record.id, PENDING_PER_RUN)
             if keys:
                 self._ingest(record.id, live, keys, now)
+            if unlisted.due(self, record, now) and unlisted.look(self, record, live, now):
+                # Buffer files that no list named are on the list now.
+                keys = state_.pending(record.id, PENDING_PER_RUN)
+                if keys:
+                    self._ingest(record.id, live, keys, now)
+        finally:
+            waiting, live.finishing = live.finishing, None
+            unlisted.note_finishing(self.svc, record.id,
+                                    state.get(unlisted.FINISHING_KEY), waiting)
 
     def _run_stream(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                     stage: List[str]) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import gzip
 import hashlib
 import json
@@ -20,9 +21,11 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from trailgrep.collect.errors import AuthError, CollectorError, RateLimited
 from trailgrep.ingest import DONE, FileRecord, PushBuffer, RunAborted
 from trailgrep.ingest.push import encode_event
+from trailgrep.objstore import move
 
 from .checks import pull_failure, queue_failure, scrub, storage_failure
 from .errors import ConnectionsError
+from .landed import provisional_key
 
 #: The status `ClaimedState` reports for an object another runner is reading. It is not
 #: one of the ingest statuses, so the ingest runner treats the object as needing no work.
@@ -115,30 +118,87 @@ class Arriving(object):
 
 
 class Written(Arriving):
-    """A store that remembers the objects that were written through it, so that those
-    of a request that is refused in the end can be taken away again (`remove`): what
-    is refused must leave nothing behind that a later reader could take for events
-    that were accepted. `announced` holds the keys `before` was told of, written or
-    not."""
+    """A store for the buffer objects of one request, which is accepted as a whole or
+    refused as a whole.
+
+    An object is written under a provisional name (`landed.provisional_key`), in a
+    folder that nothing reads, and gets the key the caller knows it by only when the
+    caller says that the request is accepted (`finish`). The caller says so when the
+    objects are on the list of what waits to be indexed, as its last step before the
+    answer. So the name of a file says whether its request was accepted, and says it
+    without the database, which a restore replaces: a file under a provisional name is
+    of a request that was refused, or whose process was killed, and no reader takes
+    it for events that were accepted.
+
+    `keys` holds the objects that were written, `final` those of them that have their
+    own key or may have it, `announced` the keys `before` was told of, written or not.
+    What a request that is refused in the end has written is taken away again
+    (`remove`)."""
 
     def __init__(self, inner: Any, before: Optional[Callable[[str], Any]] = None):
         Arriving.__init__(self, inner, before)
         self.keys: List[str] = []
         self.announced: List[str] = []
+        self.final: List[str] = []
 
     def put(self, key: str, data: Any) -> None:
         if self.before is not None:
             self.before(key)
             self.announced.append(key)
-        self.inner.put(key, data)
+        self.inner.put(provisional_key(key), data)
         self.keys.append(key)
 
-    def remove(self) -> List[str]:
-        """Delete what was written. Returns the keys that could not be deleted."""
-        left: List[str] = []
+    def finish(self) -> None:
+        """Give every object that was written its own key: from the first of them on
+        the request is accepted. In a local folder each is one rename, which is done
+        or is not. An error leaves the others under their provisional names, and the
+        caller refuses the request and takes back those that had got their key
+        (`unfinish`)."""
         for key in self.keys:
+            if key not in self.final:
+                # Written down first: a store that copies may have put the object
+                # under its key and then failed.
+                self.final.append(key)
+                move(self.inner, provisional_key(key), key)
+
+    def _back(self, key: str) -> None:
+        """Make sure that nothing is under the object's own key, and that what was
+        there is under the provisional name. Raises when that cannot be said."""
+        inner, name = self.inner, provisional_key(key)
+        if not inner.exists(key):
+            return
+        if getattr(inner, "move", None) is not None:
+            move(inner, key, name)
+            return
+        # A store that copies. Not `move`: that an object stays under the key it had
+        # is no error there, and here it is the one thing that must not be.
+        if not inner.exists(name):
+            with contextlib.closing(inner.open(key)) as stream:
+                inner.put(name, stream.read())
+        inner.delete(key)
+
+    def unfinish(self) -> List[str]:
+        """Give the objects that have their own key the provisional name again, for a
+        request that is refused after all. Returns the keys of those that keep their
+        own, or may: such a file says that it was accepted, and it was not."""
+        for key in list(self.final):
             try:
-                self.inner.delete(key)
+                self._back(key)
+            except Exception:  # noqa: BLE001 - the caller says which are left
+                continue
+            self.final.remove(key)
+        return list(self.final)
+
+    def remove(self) -> List[str]:
+        """Delete what was written. Returns the keys of the objects that could not be
+        deleted; all of them are under their provisional names, but for those that
+        `unfinish` could not take back (`final`)."""
+        left = self.unfinish()
+        for key in self.keys:
+            if key in left:
+                continue
+            try:
+                self.inner.delete(provisional_key(key))
             except Exception:  # noqa: BLE001 - the caller says which are left
                 left.append(key)
         self.keys = left

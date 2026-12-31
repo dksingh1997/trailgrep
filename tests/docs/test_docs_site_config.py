@@ -152,7 +152,7 @@ READ_ELSEWHERE = {
     "TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS": "trailgrep/engine/chunk/store.py",
     "TRAILGREP_CHUNK_SETTINGS_LOOKS": "trailgrep/engine/chunk/store.py",
     "TRAILGREP_CHUNK_SETTINGS_PAUSE": "trailgrep/engine/chunk/store.py",
-    "TRAILGREP_CONNECTIONS_ARRIVING_SECONDS": "trailgrep/connections/unlisted.py",   # not printed in any docs page
+    "TRAILGREP_CONNECTIONS_ARRIVING_SECONDS": "trailgrep/connections/unlisted.py",
     "TRAILGREP_CONNECTIONS_GONE_ATTEMPTS": "trailgrep/connections/runner.py",
     "TRAILGREP_CONNECTIONS_REFETCH_POLLS": "trailgrep/connections/runner.py",
     "TRAILGREP_CONNECTIONS_STOP_SECONDS": "trailgrep/connections/service.py",

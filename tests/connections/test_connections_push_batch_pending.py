@@ -98,8 +98,10 @@ def store(app, svc):
 
 
 def objects(svc):
-    """The buffer files that are in Trailgrep's store."""
-    return sorted(info.key for info in svc.clients.system_store().list("collect/"))
+    """The buffer files that are in Trailgrep's store: those of accepted requests
+    under `collect/`, and what a request that was not accepted left under its
+    provisional name."""
+    return sorted(info.key for info in svc.clients.system_store().list(""))
 
 
 def health_of(api, connection_id):

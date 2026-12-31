@@ -36,6 +36,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, Optional
 
 from . import health
+from . import unlisted
 from .metering import rfc3339
 from .state import KEEP_HOURS, HOUR
 
@@ -90,7 +91,9 @@ def view(svc: Any, record: Any, now: Optional[float] = None) -> Dict[str, Any]:
         {"rule_id": rule_id, "since": rfc3339(episode.get("since")),
          "detection_id": episode.get("detection_id")}
         for rule_id, episode in sorted((state.get("episodes") or {}).items())]
-    found["pending_objects"] = svc.state.pending_count(record.id) + len(
+    # Not an object whose file has not got its final name: its request is not
+    # answered yet, or never was, and nothing of it is indexed.
+    found["pending_objects"] = unlisted.waiting_count(svc.state, record.id, state) + len(
         (state.get("pending") or {}).get("keys") or [])
     found["failed_objects"] = int(state.get("failed_objects") or 0)
     found["rejected_events"] = int(state.get("rejected_total") or 0)

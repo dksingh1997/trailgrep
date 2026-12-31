@@ -625,6 +625,23 @@ What to expect afterwards:
   again, and the rest is indexed. The part `buffers` of the restore note stays open
   until every push connection that is not paused has done so. See
   [Landed objects](../ingestion/landed-objects.md).
+- A push request that was **not** accepted after the backup is not indexed by the
+  restore. A request that was answered 503, or whose process was killed before it
+  was accepted, may have left its file in the object store. That file is under
+  `arriving/` and never got a key under `collect/`, and this is what the look goes
+  by, not the database: the restored `connections.db` knows nothing of the file and
+  does not need to. The sender sends the request again, before or after the restore,
+  and the events are stored once.
+- Two things can still put pushed events into the index twice:
+  - A process that was killed in the moment after a request was accepted and before
+    its sender got the 200. The sender sends the request again. This is the
+    at-least-once of every push, with or without a restore; the server keeps the
+    moment as short as it can, and a restore neither adds to it nor removes it.
+  - A file that an earlier version left under `collect/` for a request it did not
+    accept. The upgraded server removes such a file while it runs on the database
+    that knows of it. Restore an older backup only after that, or the file is taken
+    for an accepted one. See "Files of an earlier version" in
+    [Landed objects](../ingestion/landed-objects.md).
 - The stored counts of streaming rules are used only when the backup was written at most
   30 minutes before the server starts. From an older backup they are discarded, and each
   streaming rule starts empty and is evaluated by a query against the index until its
