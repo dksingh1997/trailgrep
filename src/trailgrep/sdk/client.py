@@ -86,7 +86,9 @@ class Rows(list):
     For a query that returns events, each row is one event. For a query that ends in a
     table (`stats`, `top`, `table` ...), each row maps a column name to its value and
     `columns` lists the names in order. `meta` is the result's metadata: `matched`,
-    `scanned`, `partial`, `more`, `indexes`, `notes` and the timings.
+    `scanned`, `partial`, `more`, `indexes`, `notes` and the timings. `meta["matched"]`
+    is None when a `head` in the query had its rows before every event was checked:
+    nobody counted, and `meta["at_least"]` is how many had matched by then.
     """
 
     def __init__(self, items: Any = (), columns: Optional[List[str]] = None,

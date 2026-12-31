@@ -204,6 +204,9 @@ def _summary(result: Dict[str, Any], count: int, table: bool) -> str:
     parts = ["%d %s" % (count, ("row" if table else "event") + ("" if count == 1 else "s"))]
     if isinstance(meta.get("matched"), int):
         parts.append("%d matched" % meta["matched"])
+    elif isinstance(meta.get("at_least"), int) and not isinstance(meta["at_least"], bool):
+        # A `head` had its rows and the search stopped there: nobody counted.
+        parts.append("at least %d matched" % meta["at_least"])
     if isinstance(meta.get("scanned"), int):
         parts.append("%d scanned" % meta["scanned"])
     if isinstance(meta.get("total_ms"), (int, float)):
