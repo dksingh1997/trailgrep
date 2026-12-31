@@ -35,7 +35,10 @@ class Result:
     `meta["more"]`: there are, or may be, further matching events beyond the ones returned
     (the limit was reached with hits left unread, or `max_scan` stopped the read; then
     `partial` is set as well). When `more` is true and `exact` is false, `matched` is the
-    number of matching events read so far, not the total. `meta["engine_queries"]` counts
+    number of matching events read so far, not the total. When a `head` stopped the read
+    with hits left unchecked, the result is whole and `more` is false: `matched` is then
+    None and `meta["at_least"]`, which no other result has, is that number. So a number
+    in `matched` without `more` is always the total. `meta["engine_queries"]` counts
     the requests made to the engine.
 
     `cursor` is where a read of events stopped: the engine's sort values of the last hit

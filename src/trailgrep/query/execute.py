@@ -34,7 +34,11 @@ filter sees it.
   limit was reached and hits were left unread), or the result is `partial`.
 - `matched`: when the engine answers the filter exactly, every matching event in range,
   however many were returned or read. When rows are checked after the engine it is the
-  number of matching events read, which is all of them unless `more` is true.
+  number of matching events read, which is all of them unless `more` is true. None when
+  that number is not all of them and `more` does not say so: a `head` had its rows and
+  the read stopped there, with hits left that nobody checked. The result is whole, so
+  `more` is false, and there is no count.
+- `at_least`: only beside a `matched` of None: the matching events read by then.
 - `engine_queries`: the requests made to the engine, searches and metadata alike.
 - `indexes`: the indexes that were searched.
 
@@ -148,6 +152,10 @@ MAX_EXPANSIONS = 8
 CHEAP_CANDIDATES_MAX = 2000
 #: The virtual field that names the index of a returned event.
 INDEX_FIELD = "_index"
+#: In the `meta` of a result on its way out of `_run_resolved`: `matched` is the matching
+#: events a read had found when it stopped, not all of them. `execute` takes it out
+#: again (`_uncounted`); no caller sees it.
+_STOPPED_COUNT = "count_stopped"
 #: `stats ... by _index` is answered with one aggregation per index for up to this many
 #: indexes. Each index costs two to four small requests, one after the other (the kinds of
 #: its fields, the checks of the plan, the aggregation), so 64 indexes are some 200
@@ -1470,6 +1478,8 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
         meta["matched"] = len(scan.events)
         if compiled.exact and scan.total is not None:
             meta["matched"] = max(scan.total, len(scan.events))  # the engine's count is the truth
+        elif scan.unread:
+            meta[_STOPPED_COUNT] = True  # the events found so far: see `_uncounted`
         # `head n` up to the limit asked for n events and got them: nothing was cut
         # short. Only a `head` above the limit, or no `head`, leaves rows unreturned.
         cut_by_limit = not head_only or max(int(stages[0].n), 0) > limit
@@ -1525,10 +1535,33 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
     meta["matched"] = len(scan.events)
     if compiled.exact and scan.total is not None:
         meta["matched"] = max(scan.total, len(scan.events))  # the engine's count is the truth
+    elif scan.unread:
+        meta[_STOPPED_COUNT] = True  # the events found so far: see `_uncounted`
     meta["scanned"] = scan.scanned
     meta["partial"] = scan.partial
     meta["notes"].extend(scan.notes)
     return result
+
+
+def _uncounted(meta: Dict[str, Any]) -> None:
+    """Take the number of a count that stopped out of `matched`, when nothing else in
+    `meta` says that it is not the total.
+
+    A read stops at as many events as the stages can use: `head 5`, also behind stages
+    that give a row for each row and in front of any stage (`_events_needed`). When the
+    filter is checked row by row, or the engine gave no count of its own, `matched` is
+    then the events found by that moment: 5, for a filter that matches 3,000. A result
+    cut by its limit or by the scan limit says so with `more`, and whoever reads
+    `matched` knows to read it as "so many so far". A `head` that had its rows is whole:
+    `more` is false, and the same number read as the count of every matching event, in
+    the answer, in the caller's history and in everything that quotes either. So that
+    result has no `matched`: it is None, and `at_least` holds the number.
+
+    A read that stopped at the last hit the engine had counted left nothing unchecked
+    (`_Scan.unread`): its number is the total and stays."""
+    if meta.pop(_STOPPED_COUNT, False) and not meta.get("more"):
+        meta["at_least"] = meta["matched"]
+        meta["matched"] = None
 
 
 def _run_query(context: _Context, query: Any, start: Optional[int], end: Optional[int],
@@ -1609,6 +1642,7 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
         result.meta["more"] = True
         if not result.meta.get("notes"):
             result.meta["notes"] = ["a read of the engine stopped early; the result is incomplete"]
+    _uncounted(result.meta)  # after `more` is final
     result.meta["engine_queries"] = context.engine_queries
     result.meta["engine_ms"] = int(round(context.engine_ms))
     result.meta["total_ms"] = int(round((time.monotonic() - began) * 1000.0))
