@@ -667,11 +667,12 @@ depend on, with what to do about each. The fix each one belongs to is described 
   and the delete keep working.
 - `trailgrep restore` no longer lets back in what was taken away after the backup: over
   the workspace's own store, revoked keys, deleted or disabled users and narrowed roles
-  stay so and are listed, and every session is ended. Into an empty directory or with
+  stay so and are listed, and every session is ended. With
   `--credentials-as-of-backup` they are as of the backup, and the status is `degraded`
   until an administrator acknowledges it (`trailgrep admin acknowledge-restore`,
-  `POST /v1/admin/restore/acknowledge`). Each restore writes one audit event,
-  `workspace.restored`.
+  `POST /v1/admin/restore/acknowledge`). Into a data directory without a store there
+  is nothing to compare with, and the credentials of the backup are held until then
+  (next entry). Each restore writes one audit event, `workspace.restored`.
 - After a restore no event is removed on the word of the restored store. A legal hold
   placed after the backup is put back from a mark the built-in engine keeps with the
   index (Quickwit keeps none: place those holds again). A retention period that was
@@ -713,6 +714,51 @@ depend on, with what to do about each. The fix each one belongs to is described 
   went by. When that record is stored and the listing leaves it out, search, verify,
   repair, merge, deletion and sweep fail and name the record, where verify said
   `unresolved` before. In a bucket this costs two requests by key for each look.
+- After `trailgrep restore` into a data directory without a store, the API keys, the
+  users, the single sign-on connections and the SCIM tokens of the backup are refused
+  with 401 `credentials_held`, because nothing says what was revoked since the backup.
+  Look through the keys and users on the machine, take away what should stay away, and
+  release the rest with `trailgrep admin acknowledge-restore` or
+  `POST /v1/admin/restore/acknowledge`. Not held: the administrator key of the
+  environment, whatever is made after the restore, and the tokens of push receivers.
+  A store the build before restored that way, and that nobody acknowledged, is held
+  when this build opens it.
+- An alert made from `_audit` or `_usage` is shown only to a caller who holds
+  `audit:read` or `usage:read` and reads that index whole: in the alert list, by id,
+  in cases, on entity pages, in playbook runs, compliance evidence, the MCP tools and
+  in searches of `_detections`. `GET /metrics` now also needs `audit:read`,
+  `usage:read` and `alerts:read`: give them to the role that scrapes it.
+- Without `alerts:read` the figures beside a rule (alerts in seven days and per day,
+  last fired, share of false positives) read as for a rule that has not fired, on the
+  rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` and
+  `GET /v1/health/rules`. Home gives a caller without `rules:read` one item with the
+  number of failing rules and no names.
+- `meta.matched` of a search is null when a `head` stopped the read before the events
+  were counted, and the new `meta.at_least` holds how many had matched by then. A
+  program that reads `matched` as a total has to allow null. The query history shows
+  such a run as `matched: null, more: true, at_least: N`; the `run_query` MCP tool
+  keeps the number in `matched` and adds `matched_exact: false`; `trailgrep query`
+  prints "at least N matched".
+- A search of the built-in engine that finds a published receipt its look left out
+  takes the look again, four looks at most, and then answers `partial`; a deletion
+  then answers 503 and deletes nothing. `trailgrep engine move` fails an index whose
+  answers say they are not whole, so an index with a segment without a receipt does
+  not move: run `trailgrep engine verify` and `trailgrep engine repair`, then move.
+- An HTTP push request keeps its buffer file under `arriving/` until the request is
+  accepted and moves it to `collect/` as its last step. The credentials of the buffer
+  store need permission to delete under its prefix. The answer of the retention sweep
+  has `provisional`.
+- A syslog listener keeps the lines it cannot store at a stop in
+  `intake-spool/<listener id>.spool` of the data directory and stores them after the
+  next start. `counters.kept` of a listener says how many wait there. The folder is
+  not part of a backup.
+- A run of `trailgrep ingest` renews its claims while it works, every fifth of
+  `TRAILGREP_INGEST_CLAIM_SECONDS` or every `TRAILGREP_INGEST_CLAIM_BEAT_SECONDS`
+  (new). A run that lost a claim, or whose claims could not be renewed for as long as
+  a claim may get old, ends with status 1 and says so.
+- A thread that still works on the metadata store when the store is closed ends what
+  it does and is then told "store is closed"; it used to find its connection closed in
+  the middle.
 
 ### Fixed
 
@@ -1756,6 +1802,28 @@ the default, and the code or the field an answer has now.
 - A threat-intelligence check the system starts by itself after a feed refresh is kept
   under the built-in indexes its rules name, so its alerts are shown to the roles that
   may read those indexes and to no others.
+- An alert made from the audit log or the usage index is shown only to who may read
+  that index, at every door that reads alerts and in searches of `_detections`.
+- After a restore into an empty data directory no key and no user of the backup signs
+  in until an administrator has released them, so a key revoked after the backup stays
+  out.
+- A receipt that the store denies several times no longer leaves stored events out of
+  an answer that is called exact, and no published segment is removed as abandoned.
+- A run of `trailgrep ingest` keeps its claims however long an object takes, so a
+  second run does not store the same file again.
+- A run whose state cannot be written ends with that error, with claims and without,
+  where a run with worker processes waited for ever.
+- A syslog listener that stops loses no line it had taken in.
+- A push request that was refused or killed leaves nothing that a restore indexes, so
+  the sender's retry is stored once.
+- A search behind a `head` no longer gives the rows it read as the number of events
+  that match.
+- A role without `alerts:read` is told no alert counts through the rule and health
+  figures, and Home names no rule to a role without `rules:read`.
+- Closing the metadata store under a thread that writes to it no longer ends the
+  process where SQLite is built for one thread per connection.
+- A search node uses its spare connections again in a process that holds more than
+  1,024 files and sockets.
 
 ### Known limits
 
