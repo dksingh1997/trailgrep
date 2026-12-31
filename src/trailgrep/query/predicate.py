@@ -534,6 +534,7 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
     `core.tokenize.tokenize` and compared token by token.
     """
     ascii_parts = []
+    one_regex = True
     token_tests: List[Optional[Callable[[str], Any]]] = []
     literals: List[str] = []
     for pattern in patterns:
@@ -545,20 +546,21 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
             ascii_parts.append("[a-z0-9]+")
             token_tests.append(None)  # any one token
             continue
-        ascii_piece, any_piece = [], []
+        ascii_piece = []
         for run in re.split(r"([*?])", pattern):
             if run == "*":
                 ascii_piece.append("[a-z0-9]*")
-                any_piece.append(".*")
             elif run == "?":
                 ascii_piece.append("[a-z0-9]")
-                any_piece.append(".")
             elif run:
                 ascii_piece.append(re.escape(run))
-                any_piece.append(re.escape(run))
                 literals.append(run)
         ascii_parts.append("".join(ascii_piece))
-        token_tests.append(re.compile("".join(any_piece), re.DOTALL).fullmatch)
+        token_tests.append(_glob_match(pattern))
+        # Two stars in one token give the one regex below several ways to share a run of
+        # letters between them, and it tries them all: such a phrase goes token by token.
+        if pattern.count("*") > 1:
+            one_regex = False
     search = re.compile(
         "(?<![a-z0-9])" + "[^a-z0-9]+".join(ascii_parts) + "(?![a-z0-9])", re.DOTALL
     ).search
@@ -577,7 +579,7 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
         for i in range(len(tokens) - size + 1):
             for j in range(size):
                 check = token_tests[j]
-                if check is not None and check(tokens[i + j]) is None:
+                if check is not None and not check(tokens[i + j]):
                     break
             else:
                 return True
@@ -589,7 +591,8 @@ def _phrase_test(patterns: List[str], wildcard: bool) -> Callable[[str], bool]:
             if anchor not in low:
                 return False
             # A token of 255 bytes or more is dropped by the tokenizer; leave that to it.
-            if len(low) < MAX_TOKEN_BYTES or _ASCII_LONG_TOKEN.search(low) is None:
+            if one_regex and (
+                    len(low) < MAX_TOKEN_BYTES or _ASCII_LONG_TOKEN.search(low) is None):
                 return search(low) is not None
         return tokens_match(tokenize(text))
 
@@ -609,16 +612,57 @@ def _glob_test(pattern: str) -> Callable[[str], bool]:
             if tail:
                 return lambda text: text.startswith(body)
             return lambda text: text.endswith(body)
-    parts = []
-    for run in re.split(r"([*?])", pattern):
-        if run == "*":
-            parts.append(".*")
-        elif run == "?":
-            parts.append(".")
-        elif run:
-            parts.append(re.escape(run))
-    fullmatch = re.compile("".join(parts), re.DOTALL).fullmatch
-    return lambda text: fullmatch(text) is not None
+    return _glob_match(pattern)
+
+
+def _glob_piece(piece: str) -> Callable[[str, int, int], int]:
+    """`(text, start, end) -> index` of the first place between `start` and `end` where a
+    piece of a glob that holds no `*` fits, or -1. `?` is exactly one character."""
+    if "?" not in piece:
+        return lambda text, start, end: text.find(piece, start, end)
+    search = re.compile(
+        "".join("." if ch == "?" else re.escape(ch) for ch in piece), re.DOTALL
+    ).search
+
+    def find(text: str, start: int, end: int) -> int:
+        found = search(text, start, end)
+        return -1 if found is None else found.start()
+
+    return find
+
+
+def _glob_match(pattern: str) -> Callable[[str], bool]:
+    """The glob as a test of a whole string that never goes back over the text.
+
+    The pattern is cut at its stars. The first piece has to stand at the start and the
+    last at the end; each piece between them is taken at the first place it fits after
+    the one before it, which leaves the most text for the pieces that follow. One regex
+    with `.*` for each star gives the same answers, but tries every way to place the
+    pieces before it says no: n letters and k stars cost it n**k steps.
+    """
+    pieces = pattern.split("*")
+    first, last = pieces[0], pieces[-1]
+    first_size, last_size = len(first), len(last)
+    first_at, last_at = _glob_piece(first), _glob_piece(last)
+    if len(pieces) == 1:
+        return lambda text: len(text) == first_size and first_at(text, 0, first_size) == 0
+    middle = [(_glob_piece(piece), len(piece)) for piece in pieces[1:-1] if piece]
+
+    def test(text: str) -> bool:
+        end = len(text) - last_size
+        if end < first_size:
+            return False
+        if first_at(text, 0, first_size) != 0 or last_at(text, end, len(text)) != end:
+            return False
+        at = first_size
+        for find, size in middle:
+            at = find(text, at, end)
+            if at < 0:
+                return False
+            at += size
+        return True
+
+    return test
 
 
 def _on_text(test: Callable[[str], bool]) -> LeafTest:
