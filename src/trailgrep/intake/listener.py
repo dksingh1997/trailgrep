@@ -36,6 +36,19 @@ nothing such a connection delivers goes into the buffer: the lines it had read a
 buffered yet, and what arrives before its socket is closed, are dropped and counted
 under `not_allowed`.
 
+Stopping. `stop` closes the sockets and waits for the threads. The whole lines a
+connection had read and that waited for room in the buffer are taken into it then, past
+its bound: the sender has them acknowledged, and nothing arrives behind them any more.
+The start of a line that had not ended is no line; it goes with the connection. What
+is buffered after that the caller stores, and what it cannot store it keeps on disk
+for the listener's next start (`put_away`, `trailgrep.intake.spool`).
+
+Kept lines. A listener that starts is given the lines that were kept for it
+(`restore`). They are the oldest in its buffer and stay in their file until they are
+stored: `kept` says how many of the oldest buffered lines are in the file, and each
+time lines leave the buffer `keep` is called with the ones that are still there, to
+bring the file in line. A line is taken off the disk only after the receiver took it.
+
 Counters (since the listener was created in this process):
 
     received          datagrams and framed messages seen, refused connections included
@@ -45,7 +58,8 @@ Counters (since the listener was created in this process):
     dropped           by reason: too_large, not_allowed, buffer_full, malformed,
                       connection_limit (also a connection no thread could be
                       started for), no_receiver (the receiver was deleted),
-                      not_stored (storage refused them until the listener stopped),
+                      not_stored (storage refused them until the listener stopped,
+                      and they could not be kept on disk for its next start),
                       not_writable (a line that can never be written to storage, such
                       as JSON with half a surrogate pair; it is in the connection's
                       rejected records, and the reason is listed once it happened)
@@ -88,6 +102,16 @@ def stamp(epoch: float) -> str:
     """Epoch seconds as RFC 3339 with milliseconds."""
     moment = datetime.fromtimestamp(float(epoch), timezone.utc)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (moment.microsecond // 1000,)
+
+
+def record(listener_id: str, line: str, peer: str, received_at: float,
+           transport: str) -> Dict[str, Any]:
+    """The record a line is handed to the receiver as: its text, and under `syslog`
+    the peer it came from, when it was received, the protocol it arrived over and the
+    listener that took it in."""
+    return {"message": line,
+            "syslog": {"peer": peer, "received_at": stamp(received_at),
+                       "transport": transport, "listener_id": listener_id}}
 
 
 def peer_host(peer: Any) -> str:
@@ -304,6 +328,10 @@ class Session(object):
         except socket.timeout:
             return True
         except OSError:
+            if listener.stopping:
+                # The listener closed the connection itself, to stop. That is not the
+                # sender ending its last line: what it had begun is no line.
+                return False
             data = b""
         if self.refused:
             # The allow list changed while this read was waiting. What the read brought
@@ -394,6 +422,15 @@ class Listener(object):
         #: Held from `peek` to `drop`: two callers that store at the same moment (the
         #: flusher, a tick, a stop) take turns, so no line is stored twice.
         self._flushing = threading.Lock()
+        #: How many of the oldest buffered lines are also in the listener's file of
+        #: kept lines, and what makes that file hold the lines it is given: it returns
+        #: False when the file could not be written. None for a listener that has no
+        #: such file. Both change under `_flushing`.
+        self.kept = 0
+        self.keep: Optional[Callable[[List[Any]], bool]] = None
+        #: The file could not be brought in line when lines left the buffer: it holds
+        #: lines that were stored since. It is written again with the next flush.
+        self.behind = False
 
     @property
     def stopping(self) -> bool:
@@ -541,6 +578,29 @@ class Listener(object):
         self._socket = None
         if self.status == LISTENING:
             self.status = STOPPED
+        self._take_waiting(sessions)
+
+    def _take_waiting(self, sessions: Sequence[Session]) -> None:
+        """The whole lines the connections had read and that waited for room in the
+        buffer when the listener stopped. They were taken in, so they go into the
+        buffer now, past its bound and in the order each connection read them: what
+        the stop cannot store of them it keeps or counts, and none goes unsaid. Those
+        of a connection that the allow list had shut out are dropped and counted, as
+        its own thread would have done."""
+        now = self.clock()
+        for session in sessions:
+            while True:
+                try:
+                    # One at a time: a thread that outlived the wait may take one too.
+                    message = session.pending.popleft()
+                except IndexError:
+                    break
+                if session.refused:
+                    self.counters.drop("not_allowed")
+                    continue
+                self.buffer.force(self._item(message, session.peer, now),
+                                  len(message) + LINE_OVERHEAD)
+                self.counters.took()
 
     def _serve(self) -> None:
         """What the listener's thread runs: the loop of its protocol, and the loop
@@ -691,20 +751,50 @@ class Listener(object):
                 return False
             return self.offer(message, session.peer, self.clock())
 
+    def _item(self, message: bytes, peer: str, now: float) -> Tuple[Any, ...]:
+        """What the buffer holds of a line: its text, where it came from, when, its
+        size in bytes, and the protocol it arrived over. The protocol is kept with the
+        line because a line that waits on disk over a stop may be handed over by a
+        listener whose protocol was changed since."""
+        return (syslog.text(message), peer, now, len(message), self.protocol)
+
     def offer(self, message: bytes, peer: str, now: float) -> bool:
         """Buffer one message. False when the buffer is full."""
-        if not self.buffer.offer((syslog.text(message), peer, now, len(message)),
+        if not self.buffer.offer(self._item(message, peer, now),
                                  len(message) + LINE_OVERHEAD):
             return False
         self.counters.took()
         return True
 
-    def record(self, line: str, peer: str, received_at: float) -> Dict[str, Any]:
+    def record(self, line: str, peer: str, received_at: float,
+               transport: Optional[str] = None) -> Dict[str, Any]:
         """The record handed to the receiver: the line, as the HEC raw endpoint hands
-        it over, with where it came from beside it."""
-        return {"message": line,
-                "syslog": {"peer": peer, "received_at": stamp(received_at),
-                           "transport": self.protocol, "listener_id": self.id}}
+        it over, with where it came from beside it. `transport` is the protocol the
+        line arrived over; the listener's own when not given."""
+        return record(self.id, line, peer, received_at, transport or self.protocol)
+
+    def restore(self, lines: Sequence[Tuple[Any, ...]],
+                keep: Callable[[List[Any]], bool]) -> None:
+        """Take the lines that were kept on disk for this listener, before it starts:
+        they are the oldest in its buffer from here on, and `keep` is what brings
+        their file in line as they are stored (see the module text). `lines` are as
+        the buffer holds them (`_item`)."""
+        with self._flushing:
+            self.buffer.restore([(line, int(line[3]) + LINE_OVERHEAD) for line in lines])
+            self.kept += len(lines)
+            self.keep = keep
+
+    def _left(self, count: int) -> None:
+        """`count` of the oldest lines left the buffer, stored or dropped: the ones
+        among them that were in the file of kept lines are taken out of it. Called
+        under `_flushing`. A file that cannot be written now is written with the next
+        flush; until then it holds lines that are stored already."""
+        if self.keep is None or not (self.kept or self.behind):
+            return
+        if count:
+            self.kept = max(0, self.kept - count)
+        still = self.buffer.peek(self.kept, float("inf")) if self.kept else []
+        self.behind = not self.keep(still)
 
     def flush(self, store: Callable[[List[Dict[str, Any]], int], Any]) -> int:
         """Hand the oldest buffered lines to `store(records, size)`. They leave the
@@ -713,14 +803,19 @@ class Listener(object):
         the buffer too, counted as dropped (`not_writable`), so that one such line
         does not hold up every line behind it. Returns how many were stored."""
         with self._flushing:
+            if self.behind:
+                self._left(0)
             items = self.buffer.peek(FLUSH_LINES, FLUSH_BYTES)
             if not items:
                 return 0
-            records = [self.record(line, peer, at) for line, peer, at, _ in items]
-            refused = store(records, sum(size for _, _, _, size in items))
+            records = [self.record(line, peer, at, transport)
+                       for line, peer, at, _, transport in items]
+            refused = store(records, sum(size for _, _, _, size, _ in items))
             if type(refused) is not int or not 0 < refused <= len(items):
                 refused = 0
             self.buffer.drop(len(items))
+            # Only now, when the receiver has them, do they leave the disk too.
+            self._left(len(items))
             self.counters.kept(len(items) - refused)
             if refused:
                 self.counters.drop("not_writable", refused)
@@ -732,10 +827,31 @@ class Listener(object):
         away and not as both."""
         with self._flushing:
             count = self.buffer.clear()
+            self._left(count)
         if count:
             self.counters.drop(reason, count)
         return count
 
+    def put_away(self, keep: Callable[[List[Any]], int], reason: str) -> Tuple[int, int]:
+        """For a listener that has stopped: hand everything that is still buffered to
+        `keep(lines)`, which says how many of them, from the oldest, are kept on disk
+        for the listener's next start; it never raises. The others are counted as
+        dropped under `reason`. Returns `(kept, dropped)`. The buffer is empty then,
+        and this listener has nothing to do with the file any more. Waits for a
+        `flush` that is under way, so its lines are stored or kept and not both."""
+        with self._flushing:
+            lines = self.buffer.peek(len(self.buffer), float("inf"))
+            kept = keep(lines)
+            if type(kept) is not int or not 0 <= kept <= len(lines):
+                kept = 0
+            self.buffer.clear()
+            self.kept, self.keep, self.behind = 0, None, False
+        lost = len(lines) - kept
+        if lost:
+            self.counters.drop(reason, lost)
+        return kept, lost
 
-__all__ = ["Counters", "DROP_REASONS", "FAILED", "LISTENING", "Listener", "STOPPED",
-           "Session", "SocketLayer", "explain_bind", "peer_host", "stamp"]
+
+__all__ = ["Counters", "DROP_REASONS", "FAILED", "LINE_OVERHEAD", "LISTENING", "Listener",
+           "STOPPED", "Session", "SocketLayer", "explain_bind", "peer_host", "record",
+           "stamp"]

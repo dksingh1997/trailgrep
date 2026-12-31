@@ -126,6 +126,7 @@ What the file never holds:
 | `TRAILGREP_SECRET_KEY` | A backup with its key would reveal every stored credential | Keep the key in a secret store, apart from the backups |
 | Other files in the data directory, such as lookup table files and collected objects | They are not databases. The command counts them and says so | Copy the folder, or keep the object store in a bucket |
 | The events in the index | They are in the engine's storage | See "The index was lost" below |
+| `intake-spool/`, the syslog lines a listener could not store when it stopped | They are events on their way, and a line leaves the folder as soon as it is stored. A copy of the folder that is restored later would store lines a second time | Leave the folder in the data directory. The next start stores the lines. Do not put an older copy of it back |
 | A `replaced-` folder left by an earlier restore | It is the state a restore replaced | Delete it when the restore is confirmed |
 
 To run a backup every night on a Linux host, the repository has a systemd timer in
@@ -517,6 +518,7 @@ backup and are not compared: look at them after a restore.
 | The secret key | Your secret store, given as `TRAILGREP_SECRET_KEY` | The key that encrypts inline secrets | Inline secrets in `trailgrep.db` cannot be read and must be entered again |
 | The index | The engine's storage: a bucket or a local folder | The events | Search is empty until you ingest again from the raw logs |
 | Collected objects | The object store of the deployment, by default `objects/` in the data directory | Events fetched by API pull collectors | Events from vendor APIs that the vendor may no longer serve |
+| Kept syslog lines | `intake-spool/` in the data directory, only while lines wait | The lines a [syslog listener](../ingestion/forwarders/syslog.md) could not store when it stopped, until the next start stores them | Those lines |
 | Raw logs | Your buckets | The source of everything | Not Trailgrep's to lose. Trailgrep only reads them |
 
 The databases use write-ahead logging: next to each `.db` file there is a `-wal` and a
@@ -785,6 +787,14 @@ page says about that case follows from how ingested files are recorded.
   scheduler, or with the systemd timer in `deploy/systemd`.
 - The backup holds the SQLite databases only. Lookup table files, collected objects and
   the index are not in it, and neither is the secret key.
+- The syslog lines that are kept on disk over a stop (`intake-spool/` in the data
+  directory, see [Syslog](../ingestion/forwarders/syslog.md)) are
+  not in a backup. The command counts their files with the other files it did not
+  take. A restore does not touch the folder, also with `--force`: the lines that are
+  in the data directory are stored after the next start, for the receiver they were
+  taken in for when the restored state still has it, and dropped and logged when it
+  does not. A restore into an empty folder, such as on a new machine, has no kept
+  lines; the ones on the old disk are lost with it.
 - A database behind a link is copied through the link. What else is in a linked folder
   is counted with the other files, and a linked folder that is very large is walked
   in full.

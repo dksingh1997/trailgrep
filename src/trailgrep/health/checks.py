@@ -244,9 +244,10 @@ def _source_item(row: Mapping[str, Any]) -> Dict[str, Any]:
 def check_sources(app: Any, now: float) -> Dict[str, Any]:
     """The sources: every connection's status, and what the intake service says is
     wrong with the syslog listeners that feed them (`IntakeService.trouble()`). A
-    listener that is `failed` takes nothing in and a flusher that is not there stores
-    late; no connection reports either, so they are said here and the check is at
-    least `warn` while they last."""
+    listener that is `failed` takes nothing in, a flusher that is not there stores
+    late, and kept lines that could not be read were not stored; no connection reports
+    any of them, so they are said here and the check is at least `warn` while they
+    last."""
     found = _connection_sources(app, now)
     report = getattr(app.services.get("intake"), "trouble", None)
     wrong = list(report()) if callable(report) else []

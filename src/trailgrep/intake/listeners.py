@@ -28,6 +28,29 @@ whether that process has the thread that stores the buffered lines (`flusher`).
 Counted for the metrics page, for each listener, since the server started: how often
 its thread had ended and was started again (`restarts`), and how often a try to start
 the listener failed (`start_failures`). `threads()` gives both.
+
+Kept over a stop. A listener that stops (the server stops, or the listener was changed,
+disabled or deleted) stores what it had buffered. What its receiver does not take at
+that moment is kept in the data directory (`trailgrep.intake.spool`), counted as
+`kept` and not as dropped, and stored later, each line once:
+
+- A listener that starts takes the lines that were kept for it and hands them over
+  before the ones that arrive, to the receiver it has now. They leave the disk as they
+  are stored, so a start that is killed half way hands over what is still there. A
+  listener whose port or protocol was changed keeps its lines, and each is stored
+  with the protocol it arrived over.
+- Lines of a listener that is not there to take them (it was deleted or disabled, or
+  its receiver is gone) are handed, at every `reconcile`, to the receiver they were
+  taken in for. When that receiver is gone too they are dropped, counted under
+  `no_receiver` and logged.
+- A file of kept lines that cannot be read is set aside and named in the log, in the
+  listener's `last_error` and by `unreadable()`, which the health answer reads. The
+  listener starts without it.
+
+Only a started process does any of this: the one that runs the listeners. Without a
+data directory nothing can be kept, and a line that could not be stored at the stop is
+dropped and counted under `not_stored`, as a line is that does not fit in the file or
+that the disk does not take.
 """
 
 from __future__ import annotations
@@ -43,8 +66,10 @@ from trailgrep.store import new_id, timestamp
 
 from . import door, syslog
 from .errors import DoorRejected, IntakeError, bad, conflict, not_found
-from .listener import (FAILED, LISTENING, STOPPED, Counters, Listener, SocketLayer,
-                       explain_bind)
+from .listener import (FAILED, FLUSH_BYTES, FLUSH_LINES, LISTENING, STOPPED, Counters,
+                       Listener, SocketLayer, explain_bind)
+from .listener import record as line_record
+from .spool import Line, Spool, Unreadable, fit
 
 SETTING = "intake_listeners"
 STATE_FILE = "intake-listeners.json"
@@ -118,6 +143,13 @@ class Listeners(object):
         #: nothing after it, also when the service was started again in between.
         self._stops = 0
         self._start_failures: Dict[str, int] = {}
+        #: By listener: how many lines at the head of its file of kept lines the
+        #: receiver has taken although the file could not be written since. They are
+        #: not handed over again by this process.
+        self._handed: Dict[str, int] = {}
+        #: By listener: why its kept lines still wait, as last written to the log, so
+        #: that the log says it once and not at every tick.
+        self._waiting: Dict[str, str] = {}
 
     # -- settings --------------------------------------------------------------------
 
@@ -339,17 +371,21 @@ class Listeners(object):
 
     def _state(self, record: Mapping[str, Any]) -> Dict[str, Any]:
         ident = str(record.get("id"))
-        empty = dict(Counters().view(), buffered=0)
+        with self._lock:
+            running = self._running.get(ident) if record.get("enabled") else None
+        if running is not None:
+            return self._live(running)
+        # What waits on disk is said also of a listener that does not run.
+        empty = dict(Counters().view(), buffered=0, kept=self._spool().count(ident))
         if not record.get("enabled"):
             return {"status": DISABLED, "status_reason": None, "last_error": None,
                     "counters": empty}
-        with self._lock:
-            running = self._running.get(ident)
-        if running is not None:
-            return self._live(running)
         if not self.started:
             remote = self._read_state().get(ident)
             if isinstance(remote, dict):
+                if isinstance(remote.get("counters"), dict):
+                    # A process of an older build did not say it.
+                    remote["counters"].setdefault("kept", empty["kept"])
                 return remote
             return {"status": STOPPED,
                     "status_reason": "The listeners run in the process that does the "
@@ -360,10 +396,13 @@ class Listeners(object):
         return {"status": STOPPED, "status_reason": "It starts within a few seconds.",
                 "last_error": None, "counters": empty}
 
-    @staticmethod
-    def _live(running: Listener) -> Dict[str, Any]:
+    def _live(self, running: Listener) -> Dict[str, Any]:
         counters = running.counters.view()
         counters["buffered"] = len(running.buffer)
+        # The lines kept at an earlier stop: the ones this listener holds to hand
+        # over, or, for one that cannot (its receiver is gone), the ones on disk.
+        counters["kept"] = running.kept if running.keep is not None \
+            else self._spool().count(running.id)
         return {"status": running.status, "status_reason": running.reason,
                 "last_error": running.last_error, "counters": counters}
 
@@ -383,12 +422,15 @@ class Listeners(object):
         """Start every enabled listener. A failure is recorded on the listener."""
         with self._lock:
             self.started = True
+            # What a write of kept lines that was killed left behind.
+            self._spool().sweep()
         self.reconcile()
 
     def stop(self) -> None:
-        """Close every socket, then store what the listeners had taken in. From here on
-        nothing starts: a `reconcile` that was under way (a tick, the end of a request)
-        finds the stop when it gets the lock, and ends without starting anything."""
+        """Close every socket, then store what the listeners had taken in, and keep on
+        disk what cannot be stored now. From here on nothing starts: a `reconcile`
+        that was under way (a tick, the end of a request) finds the stop when it gets
+        the lock, and ends without starting anything."""
         with self._lock:
             self.started = False
             self._stops += 1
@@ -407,7 +449,8 @@ class Listeners(object):
             stops = self._stops
         moment = self.app.now() if now is None else now
         try:
-            wanted = {str(record.get("id")): record for record in self.records()
+            stored = {str(record.get("id")): record for record in self.records()}
+            wanted = {ident: record for ident, record in stored.items()
                       if record.get("enabled")}
         except Exception as err:  # noqa: BLE001 - keep what runs; try again next tick
             self.app.log("intake: the stored listeners could not be read: %s: %s"
@@ -445,6 +488,7 @@ class Listeners(object):
                         self._retry_at[ident] = moment + RETRY_SECONDS
                         self.app.log("intake: listener %s stopped listening: %s"
                                      % (ident, running.reason))
+            self._hand_kept(stored)
 
     @staticmethod
     def _networks(record: Mapping[str, Any]) -> List[Any]:
@@ -465,6 +509,10 @@ class Listeners(object):
         self._running[ident] = listener
         self._bound[ident] = self._signature(record)
         gone = self._receiver_gone(record)
+        if not gone:
+            # Before its port is open, so that they go first. The lines of a listener
+            # without a receiver are not its to hand over (`_hand_kept`).
+            self._take_kept(listener)
         if gone:
             listener.status, listener.reason = FAILED, gone
             self._not_started(ident)
@@ -514,10 +562,236 @@ class Listeners(object):
             return
         listener.stop()
         self._flush_one(listener)       # what it had taken in is still stored
-        lost = listener.discard("not_stored")
+        why: List[str] = []
+        kept, lost = listener.put_away(
+            lambda lines: self._keep_at_stop(listener, lines, why), "not_stored")
+        if kept:
+            self.app.log("intake: listener %s stopped with %d lines that could not be "
+                         "stored. They are kept in %s and stored after its next start"
+                         % (ident, kept, self._spool().path(ident)))
         if lost:
             self.app.log("intake: listener %s stopped with %d lines that could not be "
-                         "stored" % (ident, lost))
+                         "stored%s" % (ident, lost, "".join(why)))
+
+    # -- kept over a stop ------------------------------------------------------------
+
+    def _spool(self) -> Spool:
+        """The folder of kept lines of this install's data directory."""
+        return Spool.under(self._config("data_dir", None))
+
+    def _lines(self, listener: Listener, items: List[Any]) -> List[Line]:
+        """What the buffer of a listener holds, as kept lines: each with the receiver
+        the listener has now, which is where it would have gone."""
+        receiver_id = str(listener.receiver_id)
+        return [(text, peer, at, size, transport, receiver_id)
+                for text, peer, at, size, transport in items]
+
+    def _take_kept(self, listener: Listener) -> None:
+        """Give a listener that is about to start the lines that were kept for it:
+        they go into its buffer before its port is open, so they are handed over
+        before what arrives. Their file stays as it is until they are stored; from
+        here on the listener brings it in line (`_rewrite`). A file that cannot be
+        read is set aside, and the listener starts without it."""
+        spool = self._spool()
+        if not spool.usable(listener.id):
+            return
+        try:
+            lines = spool.read(listener.id)
+        except Unreadable as err:
+            listener.note(self._set_aside(spool, listener.id, err))
+            lines = []
+        # Not again what this process handed over while the listener was not there
+        # and could not take out of the file: the listener does that with its flush.
+        handed = self._handed.pop(listener.id, 0)
+        lines = lines[handed:]
+        self._waiting.pop(listener.id, None)
+        listener.restore([line[:5] for line in lines],
+                         lambda items: self._rewrite(listener, items))
+        listener.behind = bool(handed)
+        if lines:
+            self.app.log("intake: listener %s starts with %d lines that were kept when "
+                         "it last stopped" % (listener.id, len(lines)))
+
+    def _set_aside(self, spool: Spool, ident: str, err: BaseException) -> str:
+        """A file of kept lines cannot be read: move it out of the way and say so in
+        the log. Returns the sentence, for the listener's `last_error`."""
+        name = spool.set_aside(ident)
+        said = ("The lines that were kept for this listener when it last stopped "
+                "cannot be read: %s. They were not stored. %s"
+                % (err, "The file was set aside as %s in %s."
+                   % (name, spool.folder) if name else
+                   "The file %s could not be moved out of the way."
+                   % (spool.path(ident),)))
+        self.app.log("intake: listener %s: %s" % (ident, said))
+        return said
+
+    def _rewrite(self, listener: Listener, items: List[Any]) -> bool:
+        """Make the file of kept lines of a running listener hold `items`, the ones
+        that are still buffered. False when it could not be written; the listener
+        asks again with its next flush. Called under the listener's flush lock, from
+        whichever thread stores: it takes no other lock."""
+        try:
+            self._spool().write(listener.id, self._lines(listener, items))
+        except Exception as err:  # noqa: BLE001 - the lines are stored; say what stays
+            if not listener.behind:
+                self._say("intake: the kept lines of listener %s that were stored could "
+                          "not be taken out of %s: %s: %s. It is tried again; should the "
+                          "server be killed before that, they are stored once more at "
+                          "its next start" % (listener.id, self._spool().path(listener.id),
+                                              type(err).__name__, err))
+            return False
+        return True
+
+    def _say(self, message: str) -> None:
+        """One line in the server's log, from a thread that must not end on it."""
+        try:
+            self.app.log(message)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _keep_at_stop(self, listener: Listener, items: List[Any], why: List[str]) -> int:
+        """Keep on disk what a stopped listener still holds. Returns how many of the
+        lines, from the oldest, are kept; `why` gets the reason when some are not.
+        Lines that are in the file already (kept at an earlier stop, and not stored
+        since) stay before the new ones, in their order. Never raises."""
+        ident = listener.id
+        spool = self._spool()
+        if not spool.usable(ident):
+            return 0        # no data directory: as it always was
+        holds = listener.keep is not None
+        if holds and not listener.behind and listener.kept == len(items):
+            return len(items)       # the file is what the buffer holds
+        try:
+            before: List[Line] = []
+            if not holds:
+                # A listener that never took its file (its receiver was gone when
+                # it started): what is there stays, and this is added to it.
+                try:
+                    before = spool.read(ident)[self._handed.get(ident, 0):]
+                except Unreadable as err:
+                    self._set_aside(spool, ident, err)
+            lines = before + self._lines(listener, items)
+            room = fit(lines)
+            spool.write(ident, lines[:room])
+            self._handed.pop(ident, None)
+        except Exception as err:  # noqa: BLE001 - a stop goes on
+            why.append(": they could not be kept in %s either (%s: %s)"
+                       % (spool.path(ident), type(err).__name__, err))
+            # What the file held before is still in it.
+            return listener.kept if holds and not listener.behind else 0
+        kept = max(0, room - len(before))
+        if kept < len(items):
+            why.append(": %s holds the most lines that are kept for one listener"
+                       % (spool.path(ident),))
+        return kept
+
+    def _hand_kept(self, stored: Mapping[str, Mapping[str, Any]]) -> None:
+        """Hand over the kept lines of every listener that is not there to do it: one
+        that was deleted or disabled, and one whose receiver is gone. They go to the
+        receiver they were taken in for; when that is gone as well they are dropped,
+        counted under `no_receiver` and logged. Lines of a listener that runs, or
+        that will be started, are left for it. Called by `reconcile`, under the
+        lock. Never raises."""
+        try:
+            spool = self._spool()
+            for ident in spool.idents():
+                running = self._running.get(ident)
+                if running is not None and running.keep is not None:
+                    continue
+                record = stored.get(ident)
+                if record is not None and record.get("enabled") \
+                        and not self._receiver_gone(record):
+                    continue    # it starts, or is tried again, and takes them then
+                self._hand_one(spool, ident)
+        except Exception as err:  # noqa: BLE001 - what is kept stays; next tick
+            self.app.log("intake: kept syslog lines could not be handed over: %s: %s"
+                         % (type(err).__name__, err))
+
+    def _hand_one(self, spool: Spool, ident: str) -> None:
+        """The kept lines of one listener that is not there, to the receivers they
+        were taken in for, in their order. A batch leaves the file when its receiver
+        took it. Stops at the first receiver that does not take lines now (paused,
+        storage down): what is behind it waits with it, so the order holds."""
+        try:
+            lines = spool.read(ident)
+        except Unreadable as err:
+            self._set_aside(spool, ident, err)
+            return
+        handed = self._handed.get(ident, 0)
+        lines = lines[handed:]
+        if handed:
+            # Stored at an earlier tick, and the file could not be written then.
+            try:
+                spool.write(ident, lines)
+                self._handed.pop(ident, None)
+            except Exception:  # noqa: BLE001 - said when it first failed
+                pass
+        counters = self._counters.get(ident)
+        while lines:
+            receiver_id = lines[0][5]
+            same = 0
+            while same < len(lines) and lines[same][5] == receiver_id:
+                same += 1
+            # As many as one flush of a running listener hands over.
+            size, count = 0, 0
+            while count < min(same, FLUSH_LINES) and (
+                    not count or size + lines[count][3] <= FLUSH_BYTES):
+                size += lines[count][3]
+                count += 1
+            unwritable: List[int] = []
+            try:
+                service, connection, collect = door.receiver(self.app, receiver_id)
+                door.keep(service, connection, collect,
+                          [line_record(ident, text, peer, at, transport)
+                           for text, peer, at, _, transport, _ in lines[:count]],
+                          size, "syslog", unwritable)
+            except DoorRejected as err:
+                if err.status != 404:
+                    self._waits(ident, len(lines), err.message)
+                    return
+                # Every line for that receiver, not only this batch.
+                count = same
+                if counters is not None:
+                    counters.drop("no_receiver", count)
+                self.app.log("intake: %d kept lines of listener %s were dropped: %s"
+                             % (count, ident, err.message))
+            except Exception as err:  # noqa: BLE001 - they stay kept
+                self._waits(ident, len(lines), "%s: %s" % (type(err).__name__, err))
+                return
+            else:
+                taken = count - len(unwritable)
+                if counters is not None:
+                    counters.kept(taken)
+                    if unwritable:
+                        counters.drop("not_writable", len(unwritable))
+                self.app.log("intake: %d kept lines of listener %s were stored for the "
+                             "receiver %s" % (taken, ident, receiver_id))
+            lines = lines[count:]
+            try:
+                spool.write(ident, lines)
+                self._handed.pop(ident, None)
+            except Exception as err:  # noqa: BLE001 - they are stored; not again here
+                self._handed[ident] = self._handed.get(ident, 0) + count
+                self._waits(ident, len(lines),
+                            "the lines that were stored could not be taken out of %s "
+                            "(%s: %s); should the server be killed before that works, "
+                            "they are stored once more at its next start"
+                            % (spool.path(ident), type(err).__name__, err))
+                return
+        self._waiting.pop(ident, None)
+
+    def _waits(self, ident: str, count: int, why: str) -> None:
+        """Kept lines of a listener that is not there could not be handed over now.
+        Said in the log when the reason is a new one, not at every tick."""
+        if self._waiting.get(ident) != why:
+            self._waiting[ident] = why
+            self.app.log("intake: %d kept lines of listener %s wait in %s: %s"
+                         % (count, ident, self._spool().path(ident), why))
+
+    def unreadable(self) -> List[str]:
+        """The names of the files of kept lines that could not be read and were set
+        aside, for the health answer. Any process may ask: it only lists a folder."""
+        return self._spool().aside()
 
     # -- storing ---------------------------------------------------------------------
 
