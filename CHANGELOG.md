@@ -759,6 +759,9 @@ depend on, with what to do about each. The fix each one belongs to is described 
 - A thread that still works on the metadata store when the store is closed ends what
   it does and is then told "store is closed"; it used to find its connection closed in
   the middle.
+- A field name in a query has at most 64 parts between dots; a longer one is refused
+  with 400 `invalid_query`. A prefix of digits on a field that holds numbers
+  (`status=4*`) is checked row by row, so `exact` is false for it and it reads more.
 
 ### Fixed
 
@@ -1824,6 +1827,10 @@ the default, and the code or the field an answer has now.
   process where SQLite is built for one thread per connection.
 - A search node uses its spare connections again in a process that holds more than
   1,024 files and sockets.
+- `field=17978*` on a field that holds numbers finds whole numbers of 19 digits and
+  floats written with an exponent, which an answer called exact left out.
+- A field name of thousands of parts between dots no longer takes seconds and a
+  gigabyte before the deadline of a search is looked at.
 
 ### Known limits
 
