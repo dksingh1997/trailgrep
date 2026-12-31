@@ -118,6 +118,11 @@ WRITE_THREAD_BYTES_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREAD_BYTES"
 WRITE_THREAD_BYTES = 1 << 18
 WRITE_THREAD_BYTES_MOST = 1 << 31
 META_FILE = "index.json"
+#: In a folder: the name the settings of an index have from the moment it is being
+#: deleted until its folder is gone (`IndexFolder.destroy`).
+GONE_FILE = "index.gone"
+#: How many segment ids an error that names segments names at most.
+HELD_NAMED = 3
 LOCK_FILE = "lock"
 _REFERENCE_CHUNK = b"TGR1"
 _REFERENCE_INDEX = b"TGX0"
@@ -781,6 +786,28 @@ def _linked(temporary: str, final: str) -> bool:
         return False
 
 
+class SettingsLost(EngineError):
+    """`create_index` found the events of an index without its settings, and no mark
+    of a deletion: it refuses, and does not start over (`settings_lost`)."""
+
+
+def settings_lost(name: str, held: Sequence[str]) -> SettingsLost:
+    """What `create_index` says of a name under which segments are stored that a
+    commit record names, and no settings. Creating the index once answered as for a
+    new one and removed them: every event of an index whose copy came without
+    `index.json`."""
+    return SettingsLost(
+        "chunk engine: the index %r was not created: its settings (%s) are missing "
+        "while a commit record names %d stored segment%s (%s%s), and nothing says "
+        "that the index was deleted. They hold events, and creating the index anew "
+        "would remove them. Nothing was changed. Put %s back from where the segments "
+        "came from and the index is whole; see what is stored with: trailgrep engine "
+        "verify" % (name, META_FILE, len(held), "" if len(held) == 1 else "s",
+                    ", ".join(held[:HELD_NAMED]),
+                    " and %d more" % (len(held) - HELD_NAMED,)
+                    if len(held) > HELD_NAMED else "", META_FILE), status=409)
+
+
 def _drop(temporary: str) -> None:
     """Remove a temporary file whose content is in place under its own name, or is
     not needed. One that cannot be removed now is left for `IndexFolder.sweep`."""
@@ -878,14 +905,60 @@ class IndexFolder(object):
         that is meant, which a bucket goes by (`IndexBucket.destroy`); in a folder the
         lock is all it takes, because a file is removed when the call says so."""
         try:
-            # The settings go first: from then on the index does not exist.
-            os.unlink(self.meta_path)
+            # The settings go first: from then on the index does not exist. They are
+            # renamed to the mark of a deletion (`GONE_FILE`), in one step, so that a
+            # deletion that is cut off is told from an index that lost its settings:
+            # `create_index` makes the first anew and refuses the second (`stranded`).
+            os.replace(self.meta_path, os.path.join(self.path, GONE_FILE))
         except FileNotFoundError:
             pass
         except OSError as err:
             raise EngineError("chunk engine: cannot delete the index %s: %s"
                               % (self.name, err))
+        # The mark goes last, with the folder: while a segment is stored, it says why.
+        try:
+            names = os.listdir(self.path)
+        except OSError:
+            names = []
+        for name in names:
+            if name != GONE_FILE:
+                try:
+                    os.unlink(os.path.join(self.path, name))
+                except OSError:
+                    pass                 # a folder, or not to be removed: `rmtree`
         shutil.rmtree(self.path, ignore_errors=True)
+
+    def stranded(self) -> List[str]:
+        """With the lock held, where no settings are stored: the ids of the stored
+        segments that a stored commit record names, or that a published receipt
+        speaks for beside a record. They are the events of an index that lost its
+        settings (a copy that came without `index.json`), which `create_index` must
+        not start over. None when the mark of a deletion is there: what is stored is
+        what that deletion did not get to."""
+        if os.path.exists(os.path.join(self.path, GONE_FILE)):
+            return []
+        # The look that found no settings can have been answered wrongly (`asked`).
+        # Settings that can be opened are there: this is the index, and the first
+        # settings of this creation will not replace them (`write_meta`).
+        try:
+            with open(self.meta_path, "rb"):
+                return []
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return []
+        segments, records, receipts = self._entries()
+        stored = set(name[:-len(SUFFIX)] for name in segments)
+        if not stored or not records:
+            return []
+        spoken = set(parts[0] for parts in receipts.values() if not parts[3])
+        for _, name in records:
+            try:
+                with open(os.path.join(self.path, name), "rb") as handle:
+                    spoken.update(Commit.read(handle.read()).segments)
+            except (OSError, ValueError):
+                continue
+        return sorted(stored & spoken)
 
     def meta(self) -> Dict[str, Any]:
         try:
@@ -928,6 +1001,8 @@ class IndexFolder(object):
                         return False
                 finally:
                     _drop(temporary)
+                # The index is made: the mark of a deletion before it has done its work.
+                _drop(os.path.join(self.path, GONE_FILE))
             else:
                 os.replace(temporary, self.meta_path)
             sync_folder(self.path)

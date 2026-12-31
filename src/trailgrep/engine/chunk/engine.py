@@ -830,7 +830,11 @@ class ChunkEngine(object):
                 return self._create(folder, name, caps, commit_timeout_secs, retention_days,
                                     exist_ok)
             except EngineError as err:
-                if err.status not in (404, 409) and not isinstance(err, remote.LeaseLost):
+                # The events of an index that lost its settings are under the name:
+                # that does not change by itself, and is said as it is.
+                if isinstance(err, store.SettingsLost) or (
+                        err.status not in (404, 409)
+                        and not isinstance(err, remote.LeaseLost)):
                     raise
                 last = err
         if folder.exists():
@@ -864,6 +868,13 @@ class ChunkEngine(object):
             if not folder.exists():
                 if self.bucket is not None:
                     folder.create()
+                else:
+                    # Segments that a commit record names, no settings and no mark
+                    # of a deletion: an index that lost its settings. It is not
+                    # started over (in a bucket `create` says the same).
+                    held = folder.stranded()
+                    if held:
+                        raise store.settings_lost(name, held)
                 # `uid` is this creation of the index: every segment written for it
                 # names it, and one that names another is not read (`store.py`).
                 # `commits`: the index goes by commit records from the start, so that

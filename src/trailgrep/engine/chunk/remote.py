@@ -2095,6 +2095,13 @@ class IndexBucket(IndexFolder):
             try:
                 data, tag = self.bucket.get_tagged(key)
             except FileNotFoundError:
+                # No settings and no mark of a deletion. Segments that a commit
+                # record names are then the events of an index that lost its
+                # settings (a copy that came without them), and are not cleared.
+                held = self._stranded(seen)
+                if held:
+                    from . import store as folders
+                    raise folders.settings_lost(self.name, held)
                 reserved = self.bucket.put_if_absent(key, mark)
             else:
                 reserved = False
@@ -2120,6 +2127,21 @@ class IndexBucket(IndexFolder):
             except FileNotFoundError:
                 pass
             self._fence = bytes(data) if is_gone(data) else b""
+
+    def _stranded(self, seen: Any) -> List[str]:
+        """Of a listing without settings: the ids of the stored segments that a
+        stored commit record names, or that a published receipt speaks for beside a
+        record (`IndexFolder.stranded`)."""
+        sizes, commits, receipts = seen[1], seen[4], seen[6]
+        if not sizes or not commits:
+            return []
+        spoken = set(parts[0] for parts in receipts.values() if not parts[3])
+        for entry in commits:
+            try:
+                spoken.update(Commit.read(self.bucket.get(self.prefix + entry[1])).segments)
+            except (FileNotFoundError, ValueError):
+                continue
+        return sorted(name[:-len(SUFFIX)] for name in sizes if name[:-len(SUFFIX)] in spoken)
 
     def _settings_text(self, read: Callable[[str], bytes]) -> str:
         """The settings as text, read with `read`. A 404 when there are none, or what
