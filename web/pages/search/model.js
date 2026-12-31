@@ -35,6 +35,8 @@ export function nextLimit(limit, shown) {
 //                 the count before the stage and says nothing of the size of the result.
 //   meta.exact    the index answered the filter, so `matched` is a count. Without it, or
 //   meta.partial  after a read that stopped early, `matched` is only how many were read.
+//                 It is null when a `head` had its rows before the events were counted
+//                 (`meta.at_least` is then how many had matched): the answer is whole.
 // Returns {whole, staged, text}: whether every event of the answer is here, whether a
 // stage stands behind the filter, and the sentence that says how much is shown.
 export function eventsShown(result, text) {
@@ -246,7 +248,10 @@ export function factsLine(result, text) {
     out.push(eventsShown(Object.assign({}, result, { events: result.events || [] }), text).text);
   } else {
     // A table's rows are groups, not events: `matched` is what they were made from.
-    out.push(plural(result.rows.length, "row", "rows") + (known(meta.matched) ? " from " + plural(meta.matched, "event", "events") : ""));
+    // A `head` that had its rows stopped the read before the events were counted:
+    // `matched` is then null and `at_least` is how many had matched by then.
+    const from = known(meta.matched) ? " from " + plural(meta.matched, "event", "events") : known(meta.at_least) ? " from at least " + plural(meta.at_least, "event", "events") : "";
+    out.push(plural(result.rows.length, "row", "rows") + from);
     if (meta.truncated) out.push("The table is longer than this; export it for every row");
   }
   out.push(meta.exact ? "Exact: the index answered the filter" : "Verified: every event was re-checked against the filter");
@@ -310,8 +315,9 @@ export function columnChoices(fields, chosen) {
 // runs, matched, more, at_least, total_ms, how}) as rows for the history dialog, newest
 // first, one row per query text and time range. A run that stopped before it had counted
 // every matching event has no total: `matched` is null, `more` is true and `at_least` is
-// how many it had found. The row keeps that as `atLeast` (null when the run was whole,
-// or when the entry does not say).
+// how many it had found. That is so for a run that stopped at its limit, at the scan
+// limit, or at a `head` that had its rows. The row keeps that as `atLeast` (null when
+// the run was whole, or when the entry does not say).
 export function historyRows(items) {
   const seen = new Set();
   const out = [];
