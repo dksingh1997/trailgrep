@@ -191,9 +191,11 @@ def metrics(app: Any, request: Request) -> Any:
     The page is one for the whole server: it counts every alert, every event that was
     ingested or read by a query and every audit event, whatever index they are of. So
     a caller who signed in reads it only when their data scope hides nothing; one whose
-    roles show them a part of the data is refused, as for a figure of a whole index."""
+    roles show them a part of the data is refused, as for a figure of a whole index.
+    The built-in indexes are a part of the data: an alert that the audit log made is
+    counted here too, so the caller must read each of them (`Visibility.as_stored`)."""
     from trailgrep.server.visibility import Visibility
-    if not Visibility.of(request).unrestricted:
+    if not Visibility.of(request).as_stored:
         raise ApiError.forbidden(
             "The metrics page counts the alerts and the events of the whole server, and "
             "your role shows you a part of the data, so the page is not shown to you. "

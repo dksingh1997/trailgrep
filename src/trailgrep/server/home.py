@@ -133,7 +133,7 @@ def _open_alerts(app: Any, view: Any) -> Dict[str, Any]:
     store = app.store
     counts = {severity: 0 for severity in SEVERITIES}
     oldest = {severity: None for severity in SEVERITIES}  # type: Dict[str, Any]
-    if view.unrestricted:
+    if view.as_stored:
         for severity in SEVERITIES:
             filters = {"status": "open", "severity": severity}
             counts[severity] = store.count("alerts", filters)
@@ -205,7 +205,7 @@ def _alerts(app: Any, request: Any) -> Dict[str, Any]:
         page = store.list("alerts", filters, min(1000, ALERT_SCAN - seen), cursor, "desc")
         for record in page.items:
             seen += 1
-            if not view.unrestricted and view.alert(record.body) is None:
+            if not view.as_stored and view.alert(record.body) is None:
                 continue                    # outside the caller's data scope
             row = days.get(record.created_at[:10])
             severity = record.body.get("severity")

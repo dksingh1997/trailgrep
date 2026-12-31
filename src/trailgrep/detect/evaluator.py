@@ -1364,19 +1364,19 @@ class Evaluator(object):
 
     def _resolved(self, patterns: Sequence[str]) -> List[str]:
         """The indexes that `patterns` stand for at this moment: a name as it is, the
-        engine's indexes that a pattern with `*` matches, every ordinary index for `*`
-        alone (a built-in index is read only by a rule that names it). A pattern that
-        matches no index, and every pattern when the engine cannot be asked, stays as it
-        is written: a reader is then held to all that the pattern covers."""
+        engine's ordinary indexes that a pattern with `*` matches (a built-in index is
+        read only by a rule that names it, never through a pattern: `a*` does not read
+        `_audit`, and an alert that named it would be kept from readers who do not hold
+        `audit:read`). A pattern that matches no index, and every pattern when the
+        engine cannot be asked, stays as it is written: a reader is then held to all
+        that the pattern covers."""
         names = self._index_names()
         out: List[str] = []
         for pattern in patterns:
             found = [pattern]
             if names is not None and "*" in pattern:
-                if pattern.strip("*"):
-                    matched = [name for name in names if fnmatch.fnmatchcase(name, pattern)]
-                else:
-                    matched = [name for name in names if name not in self.builtin_indexes]
+                matched = [name for name in names if name not in self.builtin_indexes
+                           and fnmatch.fnmatchcase(name, pattern)]
                 found = matched or found
             for name in found:
                 if name not in out:

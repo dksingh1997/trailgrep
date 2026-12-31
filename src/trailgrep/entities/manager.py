@@ -1395,7 +1395,7 @@ def _seen_body(record: Any, view: Any) -> Optional[Dict[str, Any]]:
     `trailgrep.server.visibility.Visibility`, or None for no limit); None when the alert is
     outside their data scope."""
     body = record.body if isinstance(getattr(record, "body", None), dict) else {}
-    if view is None or getattr(view, "unrestricted", False):
+    if view is None or getattr(view, "as_stored", False):
         return body
     return view.alert(dict(body, id=record.id))
 

@@ -212,7 +212,7 @@ def _visible(app: Any, view: Any, record: Any) -> bool:
 def _guard(app: Any, request: Any, case_id: Any = None) -> Any:
     """The caller's view, after checking that the case of this request is theirs to see."""
     view = _view(request)
-    if not view.unrestricted:
+    if not view.as_stored:
         case_id = request.params["id"] if case_id is None else case_id
         if not _visible(app, view, app.service("cases").get(case_id)):
             raise ApiError.not_found("case")
@@ -230,7 +230,7 @@ def _scoped(handler: Any) -> Any:
 
 
 def _may_link(app: Any, view: Any, ids: Any) -> None:
-    if view.unrestricted:
+    if view.as_stored:
         return
     for alert_id in ids if isinstance(ids, (list, tuple)) else [ids]:
         if isinstance(alert_id, str) and not _alert_in_full(app, view, alert_id):
@@ -262,7 +262,7 @@ def list_cases(app: Any, request: Any) -> Any:
         q=request.str_query("q"), alert_id=request.str_query("alert_id"))
     limit = request.int_query("limit", 50, minimum=1, maximum=500)
     view = _view(request)
-    if view.unrestricted:
+    if view.as_stored:
         items, cursor = cases.list(limit=limit, cursor=request.str_query("cursor"),
                                    **criteria)
         return {"items": [cases.brief(record) for record in items],
@@ -309,7 +309,7 @@ def get_metrics(app: Any, request: Any) -> Any:
                                    cursor=cursor)
         read += len(items)
         records.extend(record for record in items
-                       if view.unrestricted or _visible(app, view, record))
+                       if view.as_stored or _visible(app, view, record))
         if cursor is None:
             break
     found = case_metrics(records, first, last)
@@ -389,7 +389,7 @@ def suggest_alerts(app: Any, request: Any) -> Any:
     return app.service("cases").suggest_alerts(
         request.params["id"], window_seconds=window,
         limit=request.int_query("limit", 20, minimum=1, maximum=100),
-        only=None if view.unrestricted
+        only=None if view.as_stored
         else lambda alert: _alert_in_full(app, view, alert.id))
 
 
@@ -587,7 +587,7 @@ def merge_case(app: Any, request: Any) -> Any:
     body = _only_body(request, "source", "source_id")
     cases = app.service("cases")
     source = body.get("source") or body.get("source_id")
-    if not _guard(app, request).unrestricted and isinstance(source, str):
+    if not _guard(app, request).as_stored and isinstance(source, str):
         _guard(app, request, source)
     record = cases.merge(request.params["id"], source, actor=request.principal)
     return _shown(app, request, record)
