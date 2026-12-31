@@ -91,7 +91,7 @@ _LIMITED = (" Only the %s this account's data scope shows are counted: its roles
 
 def _seen(view: Any, record: Any) -> bool:
     """True when the caller of this report may see the stored alert `record`."""
-    return view.unrestricted or view.alert(dict(record.body, id=record.id)) is not None
+    return view.as_stored or view.alert(dict(record.body, id=record.id)) is not None
 
 
 def _median(values: List[float]) -> Optional[float]:
@@ -242,7 +242,7 @@ def _source_health(app: Any, request: Any, control: Mapping[str, Any], start: in
             "note": "Built from the alerts Trailgrep raised when a connected source went "
                     "quiet or its credentials were rejected. No rows means no such alert "
                     "overlapped the period; a source that was never connected has none."
-                    + ("" if view.unrestricted else _LIMITED % "alerts")}
+                    + ("" if view.as_stored else _LIMITED % "alerts")}
 
 
 def _alert_handling(app: Any, request: Any, control: Mapping[str, Any], start: int,
@@ -279,7 +279,7 @@ def _alert_handling(app: Any, request: Any, control: Mapping[str, Any], start: i
                         "median_hours_to_close"], "rows": rows,
             "note": "Alerts opened in the period, by their state when the report was "
                     "built. Alerts about log sources are in the item on gaps in collection."
-                    + ("" if view.unrestricted else _LIMITED % "alerts")}
+                    + ("" if view.as_stored else _LIMITED % "alerts")}
 
 
 def _cases(app: Any, request: Any, control: Mapping[str, Any], start: int,
@@ -302,7 +302,7 @@ def _cases(app: Any, request: Any, control: Mapping[str, Any], start: int,
     return {"columns": ["case", "title", "severity", "status", "owner", "opened",
                         "resolved", "hours_to_resolve", "linked_alerts"], "rows": rows,
             "note": "Cases opened in the period, by their state when the report was built."
-                    + ("" if view.unrestricted else _LIMITED % "cases")}
+                    + ("" if view.as_stored else _LIMITED % "cases")}
 
 
 SOURCES = {

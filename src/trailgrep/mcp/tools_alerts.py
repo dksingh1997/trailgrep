@@ -599,7 +599,7 @@ def list_cases(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     more = False
     while True:
         page = _page_of(ctx, "cases", filters, cursor,
-                        limit + 1 if view.unrestricted else _PAGE)
+                        limit + 1 if view.as_stored else _PAGE)
         for record in page.items:
             scanned += 1
             if not view.case(store, record):

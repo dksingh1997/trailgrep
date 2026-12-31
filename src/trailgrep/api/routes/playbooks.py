@@ -39,6 +39,8 @@ when they may see that alert with nothing withheld (`trailgrep.server.visibility
 for a run with no
 alert, when they asked for it themselves. Any other run answers 404 and is left out of
 the lists, and such a caller cannot start a run for an alert they may not see in full.
+The run of an alert made from a built-in index (`_audit`, `_usage`) is for a caller who
+holds the permission of that index, whatever index pattern their roles hold.
 
 `run` waits for the steps that can run now and answers 201 with the run. Its `status`
 is `succeeded`, `failed`, `cancelled` or, when a step waits for approval,
@@ -236,17 +238,21 @@ def _view(request: Any) -> Any:
 
 def _run_shown(app: Any, view: Any, request: Any, body: Dict[str, Any]) -> bool:
     """True when the caller may see this run. See "Data scope" above."""
-    if view.unrestricted:
+    if view.as_stored:
         return True
     alert_id = body.get("alert_id")
     if alert_id:
         # The run keeps the alert's title and group values. Whether the caller may see
         # those is decided on the stored alert, which says where its events came from;
-        # when that alert is gone, nothing can be checked and the run is not shown.
+        # when that alert is gone, nothing can be checked and the run is not shown
+        # to a caller whose roles limit indexes, rows or fields. One who reads every
+        # ordinary index whole is held to the alert only for a built-in index
+        # (`_audit`), and without its alert a run does not say that it came from one.
         if not isinstance(alert_id, str) or app.store.find("alerts", alert_id) is None:
-            return False
+            return bool(view.unrestricted)
         return view.alert_in_full(app.store, alert_id)
-    return same_person(body.get("requester") or {}, request.principal)
+    return bool(view.unrestricted) or same_person(body.get("requester") or {},
+                                                  request.principal)
 
 
 def _run_guard(app: Any, request: Any) -> Any:
@@ -308,7 +314,7 @@ def _runs(app: Any, request: Any, playbook_id: Optional[str]) -> Any:
     limit = request.int_query("limit", 50, minimum=1, maximum=200)
     after = request.str_query("cursor", "") or None
     view = _view(request)
-    if view.unrestricted:
+    if view.as_stored:
         return service.runs(limit=limit, cursor=after, **criteria)
     # A limited data scope decides run by run. The page is read on from the cursor, which
     # is the same position in the order of the store as for anyone else, until it is full

@@ -55,8 +55,10 @@ The page is never open. A request needs one of two things:
 A person who signs in also needs a [data scope](../admin/data-scope.md) that hides
 nothing. The page is one for the whole server: it counts the alerts and the events of
 every index. A role that reads a part of the data is refused with status 403 and
-`"reason": "data_scope"`, whatever its permissions. The metrics token is not tied
-to a role and reads the page as before.
+`"reason": "data_scope"`, whatever its permissions. The built-in indexes are a part of
+the data: the page counts the alerts that the audit log made as well, so the role
+needs `audit:read`, `usage:read` and `alerts:read` beside the index pattern `*`. The
+metrics token is not tied to a role and reads the page as before.
 
 Without either, the answer is the usual refusal:
 

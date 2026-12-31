@@ -417,18 +417,18 @@ class HealthService(object):
     @staticmethod
     def _counted(request: Any) -> Any:
         """What a count of alerts made for the caller of `request` counts: None when
-        their data scope is not limited, and when nobody asks (every alert, as in the
+        they see every alert as stored, and when nobody asks (every alert, as in the
         reading all callers share), else `Visibility.alert`, which gives an alert only
         when they may see it."""
         if request is None:
             return None
         from trailgrep.server.visibility import Visibility
         view = Visibility.of(request)
-        return None if view.unrestricted else view.alert
+        return None if view.as_stored else view.alert
 
     def _rules_for(self, request: Any) -> Optional[Dict[str, Any]]:
         """The rules part made for the caller of `request` alone, or None when the
-        reading all callers share is theirs to see: their data scope is not limited, or
+        reading all callers share is theirs to see: they see every alert as stored, or
         that reading has no rows and so says nothing of alerts (no rule runs, the
         detect service is not there, the check did not finish). Every alert of the last
         days is read for it, as for `GET /v1/rules/health`, so no lock is held."""
