@@ -146,12 +146,21 @@ def _moment(app: Any, value: Any, name: str) -> Optional[float]:
                                    % name, field=name)
 
 
+def _no_alert(alert: Any) -> None:
+    """What `_counted` gives for a caller who may not read alerts: none is theirs."""
+    return None
+
+
 def _counted(request: Any) -> Any:
     """What a count of alerts made for this caller counts: None for a caller who sees
     every alert as stored (every alert), else `Visibility.alert`, which gives an alert
     only when the caller may see it. The numbers a rule carries (the rule list, a rule's
     page, the noise and health reports) are counts of alerts, and so never say more
-    than the caller's alert list does."""
+    than the caller's alert list does. That list is refused to a caller without
+    `alerts:read`, so for them no alert is counted: every rule reads as one whose
+    alerts are all hidden, which is one that has not fired."""
+    if not request.access.allowed("alerts:read"):
+        return _no_alert
     view = _view(request)
     return None if view.as_stored else view.alert
 

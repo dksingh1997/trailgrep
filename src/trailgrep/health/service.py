@@ -74,12 +74,19 @@ _INDEX = "_index"
 #: part keeps those words under `_LIMITED`, which is not a part of the answer.
 #: The rows of the part name the rules and quote their errors, which is what the rule
 #: list shows: a caller without `rules:read` is given the part without rows, and without
-#: the fix that names a rule (`rules_unnamed`).
+#: the fix that names a rule (`rules_unnamed`). A caller without `alerts:read` is shown
+#: no alert anywhere, so for them the part counts none.
 _LIMITED = "_limited"
 
 
 def _stamp(now: float) -> str:
     return timestamp(now)[:19] + "Z"
+
+
+def _no_alert(alert: Any) -> None:
+    """What `HealthService._counted` gives for a caller who may not read alerts: none
+    of them is theirs to see."""
+    return None
 
 
 def _sentence(text: str) -> str:
@@ -414,14 +421,18 @@ class HealthService(object):
         asks."""
         return request is None or cls._may(request, "rules:read")
 
-    @staticmethod
-    def _counted(request: Any) -> Any:
+    @classmethod
+    def _counted(cls, request: Any) -> Any:
         """What a count of alerts made for the caller of `request` counts: None when
         they see every alert as stored, and when nobody asks (every alert, as in the
         reading all callers share), else `Visibility.alert`, which gives an alert only
-        when they may see it."""
+        when they may see it. A caller who may not read alerts (`alerts:read`) is given
+        none: the alert list is refused to them, and what the rules part says of alerts
+        says no more. Every rule then reads as one whose alerts are all hidden."""
         if request is None:
             return None
+        if not cls._may(request, "alerts:read"):
+            return _no_alert
         from trailgrep.server.visibility import Visibility
         view = Visibility.of(request)
         return None if view.as_stored else view.alert
