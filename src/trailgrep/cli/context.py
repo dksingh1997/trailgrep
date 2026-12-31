@@ -423,7 +423,13 @@ class Context(object):
     # -- printing ----------------------------------------------------------------------
 
     def write(self, text: str = "") -> None:
-        self.stdout.write(text + "\n")
+        try:
+            self.stdout.write(text + "\n")
+        except UnicodeEncodeError:
+            # Text the terminal's encoding cannot hold (half of a surrogate pair in a
+            # stored event): printed as its escape, so that the result is still shown.
+            encoding = getattr(self.stdout, "encoding", None) or "utf-8"
+            self.stdout.write(text.encode(encoding, "backslashreplace").decode(encoding) + "\n")
 
     def note(self, text: str) -> None:
         """A remark that is not part of the result: one line on standard error."""
