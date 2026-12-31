@@ -33,6 +33,7 @@ from trailgrep.store import DuplicateError, ValidationError
 from trailgrep.store.records import timestamp
 
 from . import config
+from . import restorehold
 from . import sessionstate
 from .apikeys import ApiKeys, is_key_shaped
 from .errors import (AccountLocked, AuthError, Forbidden, MfaRequired,
@@ -79,6 +80,9 @@ class Auth:
         self.sessions = Sessions(store, self.settings)
         self.keys = ApiKeys(store, self.access, self.settings, self.ceiling)
         self.firstrun = FirstRun(self)
+        # The key of the environment is never held after a restore; which key that is
+        # is read where first-run setup reads it.
+        self.keys.exempt = self.firstrun.admin_key_hash
         from .serviceaccounts import ServiceAccounts
         self.service_accounts = ServiceAccounts(self)
 
@@ -333,6 +337,8 @@ class Auth:
         while a lockout lasts, even for the right password; a name that belongs to no
         account locks the same way, so the answer does not say which names exist.
         Raises MfaRequired when the password was right and a second step must follow.
+        Raises CredentialsHeld when the password was right and the account is held
+        since a restore (`trailgrep.auth.restorehold`).
 
         The answer is the one the account calls for at the moment the sign-in is acted
         on, not when it was read: a password that was replaced while it was checked is
@@ -391,6 +397,14 @@ class Auth:
                         who, "auth.lockout", {"kind": "users", "id": user.id}, "failure",
                         {"username": shown, "seconds": settings["lockout_seconds"]})
                 raise refuse("wrong password", user.id)
+            # The right password of an account that is held since a restore: no session
+            # and no second step. Only someone who knows the password is told so.
+            held = restorehold.refusal(self.store, "users", user.id, "account")
+            if held is not None:
+                self.store.record_audit(who, "auth.login", {"kind": "users", "id": user.id},
+                                        "failure", {"username": shown,
+                                                    "reason": held.reason})
+                raise held
             # The slow part of writing the hash again is done before the store is asked
             # for its one writer's turn.
             upgraded = hash_password(password, settings["password_iterations"]) \

@@ -240,6 +240,13 @@ password all get the same answer, and all take about the same time:
 The real reason is written to the [audit log](audit.md), where an administrator can read
 it.
 
+One refusal does say why, and only to someone who gave the right password. After
+`trailgrep restore` into a data directory without a store, the accounts of the backup
+are held until an administrator has released them, and the answer is status 401 with
+the code `credentials_held` and a message that says how they are released. A wrong
+password gets the answer above. See "Keys, users and sessions after a restore" in
+[Backup and restore](../operations/backup-and-restore.md).
+
 ## Lockout
 
 After five failed sign-ins in a row, the account locks for 15 minutes. While it is locked
@@ -398,6 +405,10 @@ same way instead and use it to turn the setting back on:
 trailgrep keys create --name rescue --role admin --data-dir /srv/trailgrep/data
 ```
 
+The same two commands are a way in while the accounts of a restored backup are held
+(see [Backup and restore](../operations/backup-and-restore.md)): an account or a key
+that is made after the restore is not held.
+
 Both commands are written to the audit log, as `user.create` and `api_key.create` with
 the actor `system` and `"source": "cli"` in the detail, so a rescue is visible
 later. Whoever can run them can already read the database, so guard the machine and
@@ -413,6 +424,13 @@ does not bring back the old sessions or keys.
 
 `auth.delete_user(user_id)` also removes the record and the user's group memberships.
 Audit events about the user remain.
+
+A backup that was made before the deletion still holds the user. `trailgrep restore` of
+that backup over the data directory keeps the user deleted, and names it. Restored into
+an empty data directory, every user of the backup is held (no password and no single
+sign-on signs them in) until an administrator has deleted again who should stay
+deleted and released the rest. See "Keys, users and sessions after a restore" in
+[Backup and restore](../operations/backup-and-restore.md).
 
 ## Limits
 

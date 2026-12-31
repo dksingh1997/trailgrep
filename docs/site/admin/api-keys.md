@@ -196,9 +196,14 @@ old one.
 A backup that was made before the revocation still holds the key. `trailgrep restore`
 of that backup over the data directory keeps the key revoked, and names it, as long as
 the data directory still holds the store the key was revoked in. Restored into an
-empty data directory, or with `--credentials-as-of-backup`, the keys are as of the
-backup: the command says so, and the status of the server is `degraded` until an
-administrator has looked through the keys and acknowledged it. See
+empty data directory, nothing says which key was revoked since, so every key of the
+backup is held: it is refused with 401 and the code `credentials_held` until an
+administrator has looked through the keys, revoked again what should stay revoked, and
+released the rest with `trailgrep admin acknowledge-restore`. The administrator key of
+the environment (`TRAILGREP_ADMIN_API_KEY`) and keys made after the restore are not
+held. With `--credentials-as-of-backup` the keys are as of the backup and work: the
+command says so, and the status of the server is `degraded` until an administrator has
+looked through the keys and acknowledged it. See
 "Keys, users and sessions after a restore" in [Backup and restore](../operations/backup-and-restore.md).
 
 ## Who may manage keys

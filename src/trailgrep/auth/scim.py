@@ -29,8 +29,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from trailgrep.store import DuplicateError, NotFoundError, StoreError, ValidationError
 from trailgrep.store.records import parse_timestamp, timestamp
 
+from . import restorehold
 from . import scim_schema as docs
-from .errors import LastAdministrator
+from .errors import CredentialsHeld, LastAdministrator
 from .scim_filter import ScimProblem, apply_patch, matches, parse_filter
 
 TOKEN_PREFIX = "pscim_"
@@ -86,6 +87,15 @@ class Scim:
         expires = record.body.get("expires_at")
         if expires is not None and parse_timestamp(expires) <= now:
             return None
+        # The right token, of a backup whose credentials wait for an administrator: a
+        # token that was revoked after the backup would create accounts again. It is
+        # recorded like a token that is not valid, with the reason.
+        held = restorehold.refusal(self.store, "scim_tokens", record.id, "SCIM token")
+        if held is not None:
+            self.store.record_audit({"id": "anonymous", "type": "anonymous"},
+                                    "auth.scim", outcome="failure",
+                                    detail={"reason": held.reason, "token_id": record.id})
+            raise held
         last = record.body.get("last_used_at")
         if last is None or now - parse_timestamp(last) >= 60:
             self.store.touch("scim_tokens", record.id, {"last_used_at": timestamp(now)},
@@ -104,7 +114,11 @@ class Scim:
         without one; what it raises is raised here."""
         actor = None
         try:
-            actor = self._actor(token)
+            try:
+                actor = self._actor(token)
+            except CredentialsHeld as held:
+                # The provider is told why, so that its log says what ends it.
+                return 401, docs.error(401, held.message)
             if actor is None:
                 self.store.record_audit({"id": "anonymous", "type": "anonymous"},
                                         "auth.scim", outcome="failure",

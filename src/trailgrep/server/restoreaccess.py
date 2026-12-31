@@ -8,6 +8,7 @@
                                     by="operator@example.com")
     restoreaccess.summary(store)            # what the last restore did, or None
     restoreaccess.waiting(store)            # None, or what an administrator has to look at
+    restoreaccess.held(store, "api_keys", key_id)   # None, or the hold the key is under
     restoreaccess.acknowledge(store, actor)
 
 A backup holds the store as it was when the backup was written, and with it every API
@@ -64,14 +65,48 @@ one restored now, and used more since than the line it left: nothing in the two 
 tells that from a later state. The command lists every removal, the store that was
 replaced is kept in `replaced-<time>`, and the flag below brings everything back.
 
-**When there is nothing to compare with** (no store in the data directory, one that
-cannot be read, or one that `_apart` turns down), and **when the operator asks for the
-backup's state** (`as_of_backup`, the flag `--credentials-as-of-backup`, for someone
-who restores in order to get a deleted user back): keys, users and roles are as of the
-backup. The command says so and counts them; with the flag it lists what came back.
-The part `credentials` of the shared note then stays open: `GET /v1/status` is
-`degraded` with the reason `restore.access` and Home lists it, until an administrator
-has looked and acknowledged it (`acknowledge`).
+**When there is nothing to compare with** (no store in the data directory, which is
+the new machine a restore is usually for; one that cannot be read; one that `_apart`
+turns down): nothing says which key was revoked and which user was removed since the
+backup, and letting them all in would undo every such decision without anybody having
+taken it back. So the credentials of the backup are **held**: none of them signs in
+until an administrator releases them (`acknowledge`).
+
+- What is held is what somebody presents to get in (`HELD_KINDS`): an API key, also
+  one of a service account; an account, for its password, its sign-in through single
+  sign-on and any session of it; a single sign-on connection; a SCIM token. A role
+  and a group are presented by nobody. They give rights to keys and accounts, which
+  are held, and are what the administrator looks at before the release.
+- What is not held: the API key of the environment (`TRAILGREP_ADMIN_API_KEY`), which
+  is not the backup's to give and is how an administrator gets in to look; whatever
+  is made after the restore, by that administrator; and the tokens of push
+  receivers. Those let a sender deliver events into one index and let nobody read.
+  The comparison above does not cover them either, and a sender that is refused
+  loses events, so they are accepted as the backup has them, and the command says
+  so.
+- How it is told apart: the summary keeps, for each kind, the last row its table had
+  handed out when the restore ran (`held_upto`). The rows of a table are numbered in
+  the order they are made and no number is used twice, so a record at or below that
+  mark came out of the backup and one above it was made since. Nothing is written on
+  a record, and no clock is compared.
+- The hold is in the store, in the transaction of the note: it is there before the
+  store has its place, every process of a server reads the same one, and it is over
+  for all of them when one release is committed.
+- A restore over a store that was itself under a hold nobody released is held too:
+  that store says nothing about the time before its own restore.
+- A summary that says nothing of a hold (it was written before holds were kept) and
+  whose restore neither compared nor was asked for the backup's state is a hold over
+  everything in the store: nothing says where the backup ends.
+
+**When the operator asks for the backup's state** (`as_of_backup`, the flag
+`--credentials-as-of-backup`, for someone who restores in order to get a deleted user
+back): keys, users and roles are as of the backup and nothing is held; the flag is the
+decision. The command says so, counts them and lists what came back.
+
+In both cases the part `credentials` of the shared note stays open: `GET /v1/status`
+is `degraded` with the reason `restore.access` and Home lists it, until an
+administrator has looked and acknowledged it (`acknowledge`), which is also what
+releases a hold.
 
 What is never carried over, and is named when it differs (`differs` of the result):
 the sign-in settings (the setting `auth`), the role mapping of SCIM (the setting
@@ -80,6 +115,7 @@ administrator wrote, not something a person holds, and two of them cannot be mad
 into one. They are as of the backup; the command names the ones to look at.
 """
 
+import hmac
 import ipaddress
 import json
 import os
@@ -88,8 +124,9 @@ import urllib.parse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 __all__ = ["RestoreAccessError", "TABLE", "PART", "ACTION", "ACKNOWLEDGED", "MODES",
-           "is_store", "unopenable", "look", "carry", "summary", "waiting", "acknowledge",
-           "lines", "attention_item"]
+           "HELD_KINDS", "is_store", "unopenable", "look", "carry", "summary", "waiting",
+           "acknowledge", "lines", "attention_item", "hold", "held", "held_text",
+           "health_text", "released_text"]
 
 #: The table of the store that keeps the summary of the last restore, in one row.
 TABLE = "restore_access"
@@ -107,6 +144,11 @@ MODES = (CARRIED, AS_OF_BACKUP, NOT_COMPARED)
 _STORE_TABLES = ("settings", "schema_version")
 #: The kinds that are compared record by record.
 _KINDS = ("api_keys", "users", "roles", "groups", "scim_tokens", "sso_connections")
+#: Of those, the kinds whose records are held after a restore that had nothing to
+#: compare with: what somebody presents to get in. Each has a table of its own name.
+HELD_KINDS = ("api_keys", "users", "scim_tokens", "sso_connections")
+#: The variable of the API key that the environment gives the first administrator.
+_ADMIN_KEY = "TRAILGREP_ADMIN_API_KEY"
 #: The tables whose ids the server makes, with 80 random bits each: the same id in the
 #: same place of two files is the same record, and two workspaces share none.
 _PLACED = ("users", "api_keys", "groups", "sessions", "scim_tokens", "sso_connections")
@@ -755,6 +797,9 @@ class _Looked(object):
         # at: what it says of the time before its own restore is not known either.
         self.before = theirs.kept if theirs is not None else None
         self.unseen = self.before is not None and self.before.get("unsettled") is True
+        # And one whose credentials were held and never released: comparing with it
+        # must not be the way they are let in.
+        self.held_before = self.unseen and _holds(self.before)
 
 
 def look(staged: str, present: Optional[str], *, backup_made_at: Any,
@@ -788,7 +833,9 @@ def carry(store: Any, seen: _Looked, *, backup: Any, by: Optional[str] = None
          since the backup, which are not in it; "differs": what is never carried over
          and differs; "counts": per kind, what the restored store holds;
          "sessions_ended"; "unsettled": whether an administrator has to acknowledge;
-         "restored_at", "backup_made_at", "backup", "by"}
+         "held": whether the credentials of the backup are held until then, and with
+         it "held_upto": per kind of `HELD_KINDS`, the last row its table had handed
+         out; "restored_at", "backup_made_at", "backup", "by"}
 
     The caller holds a transaction of the store and has written the note of the restore
     in it (`trailgrep.server.restored.note`): all of this is kept or undone with the
@@ -834,11 +881,21 @@ def carry(store: Any, seen: _Looked, *, backup: Any, by: Optional[str] = None
             "made_since": {kind: count for kind, count in made.items() if count},
             "differs": seen.differs, "counts": _counts(store), "sessions_ended": ended,
             "unsettled": mode != CARRIED or seen.unseen,
+            # Nothing to compare with, or only a store whose own hold nobody released:
+            # the credentials of the backup wait for an administrator.
+            "held": mode == NOT_COMPARED or (mode == CARRIED and seen.held_before),
             "restored_at": timestamp(store.now()), "backup_made_at": seen.made_at,
             "backup": str(backup or ""), "by": str(by) if by else None,
         }  # type: Dict[str, Any]
+        if found["held"]:
+            # Read last: everything that is in the tables now came out of the backup.
+            found["held_upto"] = _marks(conn)
         if seen.unseen and mode == CARRIED:
             found["why_unsettled"] = (
+                "The store that was there was itself restored from a backup made %s "
+                "into a data directory without a store to compare with, its keys and "
+                "users were held, and nobody had released them"
+                % (seen.before or {}).get("backup_made_at")) if found["held"] else (
                 "The store that was there was itself restored from a backup made %s "
                 "with its keys, users and roles as of that time, and nobody had "
                 "acknowledged that" % (seen.before or {}).get("backup_made_at"))
@@ -883,29 +940,185 @@ def _some(counts: Mapping[str, Any]) -> str:
     return parts[0] if len(parts) == 1 else "%s and %s" % (", ".join(parts[:-1]), parts[-1])
 
 
-def waiting(store: Any) -> Optional[Dict[str, Any]]:
-    """What an administrator has to look at since the last restore, or None: the
-    summary with `reason`, the sentence for `GET /v1/status` and Home. It waits while
-    the part `credentials` of the shared note is open, and for no other reason, so
-    that health, the status and Home say the same."""
+#: What is said wherever a hold is told: what it stops, and what it leaves alone.
+_HELD = ("no API key, password, single sign-on connection or SCIM token of the backup "
+         "signs in")
+_NOT_HELD = ("the administrator key of the environment (%s), what is made after the "
+             "restore, and the tokens of push receivers, which take events as before"
+             % _ADMIN_KEY)
+_RELEASE = ("`trailgrep admin acknowledge-restore` on the server, or POST "
+            "/v1/admin/restore/acknowledge with the administrator key of the "
+            "environment (%s)" % _ADMIN_KEY)
+
+
+def _holds(kept: Optional[Mapping[str, Any]]) -> bool:
+    """Whether a summary whose restore nobody has acknowledged says that the
+    credentials of its backup are held. One that says nothing of it was written before
+    holds were kept (or is missing): then they are held unless that restore compared
+    them or was asked for the backup's state, the two cases in which they were let in
+    on somebody's word."""
+    if kept is None:
+        return True
+    if isinstance(kept.get("held"), bool):
+        return bool(kept["held"])
+    return kept.get("mode") not in (CARRIED, AS_OF_BACKUP)
+
+
+def _marks(conn: Any) -> Dict[str, int]:
+    """Per kind of `HELD_KINDS`, the last row its table has handed out: 0 for a table
+    that never had a row. Read in the transaction of the caller."""
+    handed = dict(conn.execute("SELECT name, seq FROM sqlite_sequence")) \
+        if _has(conn, "sqlite_sequence") else {}
+    return {kind: int(handed.get(kind) or 0) for kind in HELD_KINDS}
+
+
+def _mark(found: Mapping[str, Any], kind: str) -> Optional[int]:
+    """The mark a hold keeps for a kind; None when it keeps none, and every record of
+    the kind is under it."""
+    marks = found.get("held_upto")
+    mark = marks.get(kind) if isinstance(marks, dict) else None
+    return mark if isinstance(mark, int) and not isinstance(mark, bool) else None
+
+
+def _environment_key(store: Any) -> Optional[str]:
+    """The hash of the API key the environment of this store gives the first
+    administrator, or None when it gives none."""
+    from trailgrep.auth.apikeys import is_key_shaped, key_hash
+    key = str((getattr(store, "env", None) or {}).get(_ADMIN_KEY) or "").strip()
+    return key_hash(key) if key and is_key_shaped(key) else None
+
+
+def hold(store: Any) -> Optional[Dict[str, Any]]:
+    """The hold the credentials of the backup are under, or None: the summary of the
+    last restore, while that restore left them held and no administrator has released
+    them. Two reads of the store, of which the second is made only while the part
+    `credentials` of the shared note is open; no write, and no wait for a writer, so
+    that every request can ask."""
     from . import restored
     if not restored.waits(store, PART):
         return None
-    found = summary(store) or {}
-    held = _some(found.get("counts") or {})
+    with store._reading() as conn:  # noqa: SLF001 - a read that must not take the write lock
+        kept = _kept(conn)
+    return dict(kept or {}, held=True) if _holds(kept) else None
+
+
+def held(store: Any, kind: str, ident: Any, exempt: Optional[str] = None
+         ) -> Optional[Dict[str, Any]]:
+    """None, or the hold (`hold`) that the record `ident` of `kind`, one of
+    `HELD_KINDS`, is under: it came out of the backup, and nobody has released the
+    credentials of that backup. A record that was made after the restore is under
+    none, and neither is one that is not there.
+
+    `exempt` is the hash of the API key the environment gives the first administrator,
+    as the caller's environment has it, or an empty text when it gives none; left out,
+    the environment of the store is asked. The key with that hash is never held: it is
+    the environment's to give, whether or not the backup has a record of it."""
+    if kind not in HELD_KINDS:
+        raise ValueError("%r is not a kind a restore holds; the kinds are %s"
+                         % (kind, ", ".join(HELD_KINDS)))
+    found = hold(store)
+    if found is None or not isinstance(ident, str):
+        return None
+    with store._reading() as conn:  # noqa: SLF001 - as in `hold`
+        row = conn.execute("SELECT seq, ukey FROM %s WHERE id = ?" % kind,
+                           (ident,)).fetchone() if _has(conn, kind) else None
+    if row is None:
+        return None
+    if kind == "api_keys":
+        free = _environment_key(store) if exempt is None else exempt
+        if free and hmac.compare_digest(str(row[1] or ""), free):
+            return None
+    mark = _mark(found, kind)
+    if mark is not None and int(row[0]) > mark:
+        return None
+    return found
+
+
+def held_text(found: Mapping[str, Any], what: str) -> str:
+    """What the holder of a held credential is told: `what` names the credential (`API
+    key`, `account`). It names no other credential and nothing of the workspace but
+    the time of the backup."""
+    return ("This %s is held. The workspace was restored from a backup made %s, and "
+            "nothing says what was revoked or removed after that backup, so %s until "
+            "an administrator has released them: %s."
+            % (what, found.get("backup_made_at") or "at an unknown time", _HELD, _RELEASE))
+
+
+def health_text(store: Any) -> str:
+    """What health adds to the part `credentials` of the note while the credentials of
+    the backup are held: a sentence with a space before it, or nothing. A store that
+    cannot say (a stand-in without the tables) holds nothing that this could tell."""
+    try:
+        found = hold(store)
+    except (AttributeError, sqlite3.Error):
+        return ""
+    if found is None:
+        return ""
+    return (" The keys and users of the backup are held: %s until an administrator has "
+            "looked through them and released them: %s." % (_HELD, _RELEASE))
+
+
+def released_text(counts: Mapping[str, Any]) -> str:
+    """`2 API keys and 2 users`: what a release let in, as `acknowledge` counted it
+    (`released` of the summary)."""
+    return _some(counts) if [kind for kind in HELD_KINDS if counts.get(kind)] \
+        else "nothing (no key and no user of the backup is left)"
+
+
+def _under(conn: Any, found: Mapping[str, Any], exempt: Optional[str]) -> Dict[str, int]:
+    """How many records of each kind of `HELD_KINDS` a hold is over now: what a release
+    lets in. What was removed while it stood is not among them."""
+    out = {}  # type: Dict[str, int]
+    for kind in HELD_KINDS:
+        if not _has(conn, kind):
+            continue
+        mark = _mark(found, kind)
+        where, values = ("", ()) if mark is None else (" WHERE seq <= ?", (mark,))
+        count = int(conn.execute("SELECT COUNT(*) FROM %s%s" % (kind, where),
+                                 values).fetchone()[0])
+        if kind == "api_keys" and exempt and count:
+            row = conn.execute("SELECT seq FROM api_keys WHERE ukey = ?",
+                               (exempt,)).fetchone()
+            if row is not None and (mark is None or int(row[0]) <= mark):
+                count -= 1              # the key of the environment was never held
+        if count:
+            out[kind] = count
+    return out
+
+
+def waiting(store: Any) -> Optional[Dict[str, Any]]:
+    """What an administrator has to look at since the last restore, or None: the
+    summary with `reason`, the sentence for `GET /v1/status` and Home, and `held`,
+    whether the credentials of the backup are held until then. It waits while the part
+    `credentials` of the shared note is open, and for no other reason, so that health,
+    the status and Home say the same."""
+    from . import restored
+    if not restored.waits(store, PART):
+        return None
+    kept = summary(store)
+    found = kept or {}
+    counted = _some(found.get("counts") or {})
+    found["held"] = _holds(kept)
+    if found["held"]:
+        why = found.get("why_unsettled") if found.get("mode") == CARRIED else None
+        found["reason"] = (
+            "This workspace was restored from a backup made %s. %s, so nothing says "
+            "what was revoked or removed since then, and the keys and users of the "
+            "backup (%s) are held: %s. Not held: %s. Look through the API keys, users "
+            "and roles, take away what should stay away, then release them: %s."
+            % (found.get("backup_made_at") or "at an unknown time",
+               why or found.get("why_not_compared")
+               or "Nothing says what the restore compared them with", counted, _HELD,
+               _NOT_HELD, _RELEASE))
+        return found
     if found.get("mode") == CARRIED:
         about = "%s. So what it held (%s) was not all compared with what was taken " \
                 "away since" % (found.get("why_unsettled")
-                                or "The store before it had not been looked at", held)
-    elif found.get("mode") == AS_OF_BACKUP:
+                                or "The store before it had not been looked at", counted)
+    else:
         about = "It was asked for the keys, users and roles of the backup as they were " \
                 "(--credentials-as-of-backup): it holds %s as of that time, and what " \
-                "was revoked, removed or narrowed since then is in force again" % held
-    else:
-        about = "%s, so nothing was compared: it holds %s as of that time, and a key " \
-                "that was revoked or a user that was removed since then is valid again" % (
-                    found.get("why_not_compared")
-                    or "Nothing says what was taken away since the backup", held)
+                "was revoked, removed or narrowed since then is in force again" % counted
     found["reason"] = (
         "This workspace was restored from a backup made %s. %s. Look through the API "
         "keys, users and roles, then acknowledge it: `trailgrep admin "
@@ -921,7 +1134,8 @@ def attention_item(store: Any) -> Optional[Dict[str, Any]]:
     if found is None:
         return None
     return {"kind": "restore_access", "severity": "warning",
-            "title": "Keys, users and roles are as of a backup",
+            "title": "The keys and users of a backup are held until you release them"
+                     if found["held"] else "Keys, users and roles are as of a backup",
             "detail": found["reason"], "count": 1, "since": found.get("restored_at"),
             "link": {"path": "/settings/api-keys", "query": {}},
             "action": "Review API keys"}
@@ -930,10 +1144,14 @@ def attention_item(store: Any) -> Optional[Dict[str, Any]]:
 def acknowledge(store: Any, actor: Any = None) -> Dict[str, Any]:
     """An administrator says that the keys, users and roles a restore gave back were
     looked at: the part `credentials` of the shared note is settled, the summary says
-    when and by whom, and the audit log gets `workspace.restore_acknowledged`. One
-    transaction; of two who acknowledge at once one does, and the other is told that
-    nothing waited. Returns `{"acknowledged": whether this call did it, "restore": the
-    summary or None}`."""
+    when and by whom, and the audit log gets `workspace.restore_acknowledged`. Where
+    the credentials of the backup were held, this is their release: from the moment it
+    is committed they sign in, in every process on the store. The summary and the audit
+    event then say how many records of each kind were let in (`released`); what was
+    removed while the hold stood is not among them and stays removed. One transaction;
+    of two who acknowledge at once one does, and the other is told that nothing
+    waited. Returns `{"acknowledged": whether this call did it, "restore": the summary
+    or None}`."""
     from trailgrep.store import timestamp
     from trailgrep.store.records import actor_dict
     from . import restored
@@ -946,11 +1164,15 @@ def acknowledge(store: Any, actor: Any = None) -> Dict[str, Any]:
         kept["unsettled"] = False
         kept["acknowledged_at"] = timestamp(store.now())
         kept["acknowledged_by"] = who.get("name") or who.get("id")
+        detail = {name: kept.get(name) for name in (
+            "mode", "restored_at", "backup_made_at", "backup", "by", "counts")}
+        if found["held"]:
+            kept["released"] = detail["released"] = _under(
+                conn, kept, _environment_key(store))
+        kept["held"] = False
         _keep(conn, kept)
         restored.settle(store, PART)
-        store.record_audit(actor, ACKNOWLEDGED, None, "success", {
-            name: kept.get(name) for name in (
-                "mode", "restored_at", "backup_made_at", "backup", "by", "counts")})
+        store.record_audit(actor, ACKNOWLEDGED, None, "success", detail)
         return {"acknowledged": True, "restore": kept}
 
 
@@ -965,8 +1187,18 @@ def lines(found: Optional[Mapping[str, Any]]) -> List[str]:
         return []
     out = []  # type: List[str]
     told = [str(item.get("text")) for item in found.get("changes") or []]
-    held = _some(found.get("counts") or {})
+    counted = _some(found.get("counts") or {})
     made_at = found.get("backup_made_at") or "an unknown time"
+    # What a hold leaves alone, how it is looked through and how it ends: said the
+    # same for either way into one.
+    release = [
+        "Not held: %s. A receiver token that was replaced or removed after the backup "
+        "is accepted again: look through the connections." % _NOT_HELD,
+        "Look through them on this machine (trailgrep keys list, trailgrep users list) "
+        "or with the administrator key of the environment, take away what should stay "
+        "away (trailgrep keys revoke, DELETE /v1/users/{id}), then release them: "
+        "trailgrep admin acknowledge-restore. Until then the status of the server is "
+        "degraded."]
     if found.get("mode") == CARRIED:
         if told:
             out.append("What took access away since the backup stays taken away (%d):"
@@ -978,33 +1210,39 @@ def lines(found: Optional[Mapping[str, Any]]) -> List[str]:
             out.append("Nothing took access away since the backup: no API key, user, "
                        "role or group of it was revoked, removed or narrowed in the "
                        "store that was there.")
-        if found.get("why_unsettled"):
+        if found.get("why_unsettled") and found.get("held"):
+            out.append("%s. So the keys and users of this backup (%s) are held too: %s "
+                       "until an administrator releases them."
+                       % (found["why_unsettled"], counted, _HELD))
+            out.extend(release)
+        elif found.get("why_unsettled"):
             out.append("%s. Look through the API keys, users and roles, then acknowledge "
                        "it: trailgrep admin acknowledge-restore. Until then the status "
                        "of the server is degraded." % found["why_unsettled"])
     elif found.get("mode") == AS_OF_BACKUP:
         out.append("Keys, users and roles are exactly as the backup has them, as of %s "
-                   "(--credentials-as-of-backup): %s." % (made_at, held))
+                   "(--credentials-as-of-backup): %s." % (made_at, counted))
         if told:
             out.append("What was taken away since the backup is back (%d):" % len(told))
             out.extend("  " + text for text in told)
         elif found.get("compared"):
             out.append("Nothing was taken away since the backup, so nothing came back.")
         else:
-            out.append("%s, so what came back cannot be listed."
-                       % found.get("why_not_compared"))
+            out.append("%s, so what came back cannot be listed: an API key that was "
+                       "revoked or a user that was removed after the backup is valid "
+                       "again, as you asked." % found.get("why_not_compared"))
         out.append("Look through them, then acknowledge it: trailgrep admin "
                    "acknowledge-restore. Until then the status of the server is "
                    "degraded.")
     else:
         out.append("Keys, users and roles are as of the backup's time, %s: %s."
-                   % (made_at, held))
-        out.append("%s, so nothing says what was taken away since then: an API key "
-                   "that was revoked or a user that was removed after the backup is "
-                   "valid again." % found.get("why_not_compared"))
-        out.append("Look through them (trailgrep keys list, trailgrep users list), then "
-                   "acknowledge it: trailgrep admin acknowledge-restore. Until then the "
-                   "status of the server is degraded.")
+                   % (made_at, counted))
+        out.append("%s, so nothing says what was revoked or removed since then. The "
+                   "keys and users of the backup are held: %s until an administrator "
+                   "releases them." % (found.get("why_not_compared"), _HELD))
+        out.extend(release)
+        out.append("To take the keys and users of the backup as they are instead, "
+                   "restore again with --force --credentials-as-of-backup.")
     made = found.get("made_since") or {}
     if made:
         out.append("Made since the backup and not in it, so gone: %s." % _some(made))

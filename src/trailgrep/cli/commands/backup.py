@@ -38,7 +38,14 @@ def register(commands: Any, common: Any) -> None:
                        "--force is given. An API key that was revoked, a user that was "
                        "removed or disabled and a role that was narrowed since the backup "
                        "stay so when the data directory still holds the store they were "
-                       "taken away in; the command lists them. Every session of the "
+                       "taken away in; the command lists them. Into a data directory "
+                       "without that store nothing says what was taken away, so the API "
+                       "keys, passwords, single sign-on connections and SCIM tokens of "
+                       "the backup are held: none of them signs in until an "
+                       "administrator has looked through them and released them with "
+                       "`trailgrep admin acknowledge-restore`. The administrator key of "
+                       "the environment (TRAILGREP_ADMIN_API_KEY) is not held, and "
+                       "neither are the tokens of push receivers. Every session of the "
                        "backup is ended.")
     load.add_argument("file", help="a file `trailgrep backup` wrote")
     load.add_argument("--force", action="store_true",
@@ -50,7 +57,8 @@ def register(commands: Any, common: Any) -> None:
     load.add_argument("--credentials-as-of-backup", action="store_true",
                       help="leave API keys, users and roles exactly as the backup has "
                            "them: what was revoked, removed or narrowed since comes back "
-                           "and is listed (to get a deleted user back)")
+                           "and is listed (to get a deleted user back), and nothing is "
+                           "held where there is no store to compare with")
 
 
 def _local(ctx: Context, what: str) -> None:

@@ -696,7 +696,8 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     not (`services.failed`) or runs without something it needs (`services.impaired`),
     or stored secrets cannot be read with the key the server has
     (`store.secrets_unreadable`), or the keys, users and roles are as of a backup
-    that was restored and nobody has acknowledged it (`reasons["restore.access"]`).
+    that was restored and nobody has acknowledged it (`reasons["restore.access"]`;
+    the reason says whether the keys and users of the backup are held until then).
     `reasons` says which, in words."""
     from . import casenotify
     from .app import VERSION

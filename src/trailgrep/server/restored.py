@@ -223,13 +223,19 @@ def settle(store: Any, part: str) -> bool:
 
 def health_item(store: Any) -> Optional[Dict[str, Any]]:
     """The warning health lists while a part is open, in the shape of
-    `HealthService.attention`; None when nothing is open. It names the open parts."""
+    `HealthService.attention`; None when nothing is open. It names the open parts, and
+    says so when the keys and users of the backup are held until an administrator
+    releases them (`trailgrep.server.restoreaccess`)."""
     found = pending(store)
     if found is None:
         return None
     words = dict(PARTS)
     waiting = ["%s (%s)" % (name, words[name]) if name in words else name
                for name in found["open"]]
+    held = ""
+    if "credentials" in found["open"]:
+        from . import restoreaccess
+        held = restoreaccess.health_text(store)
     return {
         "kind": KIND, "severity": "warning",
         "title": "This server was restored from a backup and %s not settled yet" % (
@@ -237,9 +243,10 @@ def health_item(store: Any) -> Optional[Dict[str, Any]]:
         "detail": "The data directory was restored %s by %s from the backup %s, written "
                   "%s. A restored store is older than the events, keys and buffers "
                   "around it. A part is settled when it has compared the store with what "
-                  "happened since the backup. Not settled yet: %s."
+                  "happened since the backup. Not settled yet: %s.%s"
                   % (found["restored_at"] or "at an unknown time", found["by"] or "unknown",
                      found["backup"] or "of an unknown name",
-                     found["backup_made_at"] or "at an unknown time", "; ".join(waiting)),
+                     found["backup_made_at"] or "at an unknown time", "; ".join(waiting),
+                     held),
         "count": len(waiting), "since": found["restored_at"],
         "link": {"path": _PAGE, "query": {}}, "action": "Open system health"}

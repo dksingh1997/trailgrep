@@ -581,7 +581,10 @@ engine does not answer, and `degraded` when a route module was skipped, a job fa
 the scheduler or the platform watchdog is meant to run and does not, `services.failed`
 or `services.impaired` names a service, `store.secrets_unreadable` is not 0, or the
 keys, users and roles are as of a backup that was restored and no administrator has
-acknowledged it.
+acknowledged it. After a restore into a data directory without a store, the reason
+`restore.access` says that the keys and users of the backup are held (none of them
+signs in) and how an administrator releases them; `GET /v1/health` says the same on
+the item `restore_unsettled`, and Home lists it.
 `reasons` says which in words, under `scheduler`, `watchdog`, `services.<name>`,
 `store.secrets` and `restore.access`, and `trailgrep status` prints them and exits with
 status 1. For `restore.access` see

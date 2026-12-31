@@ -510,15 +510,20 @@ def test_a_note_cannot_be_put_into_a_store_that_was_not_restored(store):
 
 def test_the_settings_api_shows_the_note_and_refuses_to_change_it(app, admin):
     restored.note(app.store, backup_made_at=MADE, backup="monday.tar.gz", by=OPERATOR)
+    # While the part `credentials` is open and nothing says that the accounts were
+    # compared, no account of the store signs in (`test_server_restore_held.py`). This
+    # is the note after that part has settled.
+    assert restored.settle(app.store, "credentials")
+    still = [part for part in PARTS if part != "credentials"]
     url = "/v1/settings/%s" % restored.SETTING
     shown = admin.get(url)
     assert shown.status == 200, shown.data()
-    assert shown.json_body()["value"]["open"] == PARTS
+    assert shown.json_body()["value"]["open"] == still
 
     for refused in (admin.put(url, {"value": {"open": []}}), admin.delete(url)):
         assert refused.status == 400, refused.data()
         assert refused.json_body()["error"]["message"] == restored.REFUSAL
-    assert restored.pending(app.store)["open"] == PARTS
+    assert restored.pending(app.store)["open"] == still
 
 
 # -- health ------------------------------------------------------------------------------

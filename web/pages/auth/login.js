@@ -41,9 +41,15 @@ export function ssoLinks(sso) {
 // What a refused sign-in means, as a message for the password field, or null when the
 // error is not about the credentials. The server answers 401 `unauthenticated` for a
 // wrong name or password alike (it never says which) and 429 `account_locked` with
-// `retry_after` seconds after too many failures. Exported for tests.
+// `retry_after` seconds after too many failures. 401 `credentials_held` is the answer
+// to the right password of an account that is held since the workspace was restored
+// from a backup: the server says why and who ends it, and "wrong password" here would
+// send the person to reset a password that is fine. Exported for tests.
 export function signInProblem(err) {
   if (!err) return null;
+  if (err.code === "credentials_held") {
+    return err.message || "This account is held since the workspace was restored from a backup. Ask an administrator to release the accounts of the backup.";
+  }
   if (err.code === "account_locked") {
     const seconds = Number(err.details && err.details.retry_after) || 0;
     const minutes = Math.ceil(seconds / 60);

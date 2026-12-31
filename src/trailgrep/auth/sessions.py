@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from trailgrep.store import NotFoundError
 
+from . import restorehold
 from . import sessionstate
 from .errors import ServiceAccountSignIn, Unauthenticated
 from .rbac import USER, Principal
@@ -64,6 +65,12 @@ class Sessions:
                 # However the sign-in got this far, a service account gets no session.
                 raise ServiceAccountSignIn("a service account cannot sign in; it acts "
                                            "through API keys", reason="service account")
+            # However the sign-in got this far, an account that is held since a
+            # restore gets no session; the release is a transaction too, so the
+            # session is started after it or not at all.
+            held = restorehold.refusal(self.store, "users", user_id, "account")
+            if held is not None:
+                raise held
             now = self.store.now()
             token = new_token()
             body = {
@@ -99,6 +106,12 @@ class Sessions:
         if user.body.get("type") == "service":
             self._end(record.id, "a service account cannot have a session")
             raise Unauthenticated(_GENERIC)
+        # A restore ends every session of the backup, and no held account starts one.
+        # A session of a held account is here only when nothing says where the backup
+        # ends (`restorehold`): it waits with the account, and is not ended.
+        held = restorehold.refusal(self.store, "users", user.id, "account")
+        if held is not None:
+            raise held
         why = sessionstate.problem(self.store, body, self._settings(), now)
         if why is not None:
             self._end(record.id, why)
