@@ -625,6 +625,9 @@ def _run_in_memory(query: ast.Query, engine: Any,
       unread. `matched` then counts the events read so far and not the events that
       match, and nobody may take it for the total (an export decides from it whether
       its file is cut).
+    - `matched`: None when it would be the events read so far and `more` does not say
+      so: a `head` had its rows with matching events left unread. `at_least` then holds
+      that number, as in the executor's `meta`.
 
     Under a mask with a free-text term the engine also matches inside hidden fields, so
     nothing the engine says about its own hits is passed on from such a scan: not its
@@ -637,9 +640,13 @@ def _run_in_memory(query: ast.Query, engine: Any,
     event_only = _event_only(query)
     ceiling = max(int(limit), 0)
     want = ceiling
+    limited = True  # the limit decides how many events come back, not `head`
     if event_only and query.stages:
-        want = min(want, max(int(query.stages[0].n), 0))
-    limited = want >= ceiling  # the limit decides how many events come back, not `head`
+        asked = max(int(query.stages[0].n), 0)
+        want = min(want, asked)
+        # `head n` up to the limit asked for n events and gets them: nothing is cut
+        # short, as for the executor. Only a `head` above the limit leaves rows out.
+        limited = asked > ceiling
     matches = compile_predicate(query.filter if own is None else own) if recheck else None
     meta = new_meta()
     notes = []  # type: List[str]
@@ -730,6 +737,12 @@ def _run_in_memory(query: ast.Query, engine: Any,
         notes.append(APART_NOTE)
     if recheck:
         notes.append("free-text terms were matched against the fields your role can see")
+    if not counted and not meta["more"]:
+        # A `head` had its rows and the scans stopped there. The result is whole, so
+        # nothing else says that `matched` is the events read by then: there is no
+        # count (`trailgrep.query.execute`, `_uncounted`).
+        meta["at_least"] = meta["matched"]
+        meta["matched"] = None
     meta["notes"] = notes
     meta["total_ms"] = int(round((time.time() - began) * 1000.0))
     return result
