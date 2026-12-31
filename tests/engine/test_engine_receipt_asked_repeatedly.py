@@ -72,10 +72,14 @@ def ids_of(found):
 
 
 def stored(root, ending="", start=""):
-    """The files under the data folder by name: where each is."""
-    return dict((path.name, str(path)) for path in (root / "data").rglob("*")
-                if path.is_file() and path.name.endswith(ending)
-                and path.name.startswith(start) and not path.name.endswith(".tmp"))
+    """The files under the data folder by name: where each is. Read with `os.walk`,
+    which asks neither `os.listdir` nor `os.stat`: `hide` answers those wrongly, and
+    from Python 3.12 on a `Path` asks `os.stat` whether it is a file."""
+    return dict((name, os.path.join(folder, name))
+                for folder, _folders, names in os.walk(str(root / "data"))
+                for name in names
+                if name.endswith(ending) and name.startswith(start)
+                and not name.endswith(".tmp"))
 
 
 def published_by_receipt(root, monkeypatch, bucket, first=None, second=None):

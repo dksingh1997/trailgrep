@@ -275,7 +275,10 @@ def test_a_store_in_memory_waits_for_the_thread_that_works_on_it():
     thread.join(30)
     closer.join(30)
     assert not closer.is_alive() and "error" not in out and out["done"] == 1
-    assert isinstance(out["after"], StoreError)
+    # The thread may have read once more before the close got the lock it waited for.
+    assert "after" not in out or isinstance(out["after"], StoreError)
+    with pytest.raises(StoreError, match="store is closed"):
+        store.count("cases")
 
 
 def test_a_store_in_memory_does_not_wait_for_ever(monkeypatch):
