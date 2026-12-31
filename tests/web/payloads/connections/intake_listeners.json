@@ -18,6 +18,7 @@
      "too_large": 0
     },
     "dropped_total": 0,
+    "kept": 0,
     "last_message_at": null,
     "received": 0,
     "stored": 0
@@ -53,6 +54,7 @@
      "too_large": 0
     },
     "dropped_total": 0,
+    "kept": 0,
     "last_message_at": null,
     "received": 0,
     "stored": 0
