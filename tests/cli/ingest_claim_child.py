@@ -22,17 +22,24 @@ the line `at <point>` to standard output and goes on when it is sent a line:
                 receipt that makes them part of the index is not written yet
     stored      the engine has stored the events of a request, and nothing of that
                 is written down yet
+    renewals    as `hold`; when it goes on, it first waits until the thread that
+                renews its claims has given up
     -           nowhere
 
 Two things are not as in a command that is started by hand. The time a claim is made
 and judged by is read from the file `<folder>/clock` (seconds, as text), so that the
 test can let more time than `TRAILGREP_INGEST_CLAIM_SECONDS` go by without waiting
 for it. And a run renews its claims every few milliseconds, not every few seconds.
+
+With `INGEST_CHILD_LOCKED_SECONDS` in the environment, a state database that another
+program holds locked says so after that many seconds. A command that is started by
+hand waits 30 seconds for it.
 """
 
 import os
 import signal
 import sys
+import time
 
 
 def main() -> int:
@@ -60,6 +67,16 @@ def main() -> int:
     state_module.time = Clock
     state_module._beat_seconds = lambda: 0.005
 
+    locked = os.environ.get("INGEST_CHILD_LOCKED_SECONDS")
+    if locked:
+        opened = state_module.SqliteFileState.__init__
+
+        def open_state(self, *args, **options):
+            opened(self, *args, **options)
+            self._db.execute("PRAGMA busy_timeout = %d" % int(float(locked) * 1000))
+
+        state_module.SqliteFileState.__init__ = open_state
+
     waited = []
 
     def wait(name: str) -> None:
@@ -85,6 +102,17 @@ def main() -> int:
             return look(self, plan, slots)
 
         runner_module.IngestRunner._hold = hold
+    elif point == "renewals":
+        look = runner_module.IngestRunner._hold
+
+        def hold_late(self, plan, slots):
+            if not waited:
+                wait("renewals")
+                while self._keeper is not None and self._keeper.failed is None:
+                    time.sleep(0.01)             # `signal.alarm` above is the limit
+            return look(self, plan, slots)
+
+        runner_module.IngestRunner._hold = hold_late
     elif point == "checkpoint":
         save = runner_module.IngestRunner._checkpoint
 

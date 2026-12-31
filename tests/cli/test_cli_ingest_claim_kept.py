@@ -20,6 +20,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -34,6 +35,8 @@ pytestmark = pytest.mark.skipif(not hasattr(signal, "SIGSTOP") or not hasattr(os
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ingest_claim_child.py")
 #: `TRAILGREP_INGEST_CLAIM_SECONDS` of every process here: the least it can be.
 BOUND = 60
+#: Seconds a wait for a process gets. What is waited for comes in a moment.
+LIMIT = 120.0
 THREE = ["203.0.113.10", "203.0.113.20", "203.0.113.30"]
 
 
@@ -52,12 +55,23 @@ class Run(object):
         self.pid = self.process.pid
         self.code, self.out, self.err = None, "", ""
         if point != "-":
-            line = self.process.stdout.readline()
+            line = self.line()
             if line != "at %s\n" % point:
+                self.process.kill()
                 self.end()
                 raise AssertionError(
                     "the run did not get to the point `%s`: it ended with status %s and "
                     "said %r and %r" % (point, self.code, line + self.out, self.err))
+
+    def line(self):
+        """The next line the process writes; "" when it ended without one, or has
+        written none after `LIMIT` seconds."""
+        read = []
+        reader = threading.Thread(target=lambda: read.append(self.process.stdout.readline()),
+                                  daemon=True)
+        reader.start()
+        reader.join(LIMIT)
+        return read[0] if read else ""
 
     def go(self):
         """Let a run that waits at its point go on."""
@@ -83,8 +97,14 @@ class Run(object):
         return self
 
     def end(self):
-        """Wait for the process to end; its status and what it wrote are kept."""
-        self.out, self.err = self.process.communicate()
+        """Wait for the process to end; its status and what it wrote are kept. A
+        process that is still there after `LIMIT` seconds is killed, and the test
+        fails."""
+        try:
+            self.out, self.err = self.process.communicate(timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            raise AssertionError("the run had not ended after %d seconds" % LIMIT)
         self.code = self.process.returncode
         return self
 
