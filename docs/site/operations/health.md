@@ -240,13 +240,32 @@ see. For a caller whose [data scope](../admin/data-scope.md) is limited the chec
 made again from those alerts when they ask, and a rule whose alerts are all hidden
 from them reads as one that never fired. In `GET /v1/health` and in the history the
 summary of this check then says how many rules run, fail, are slow, muted or waiting,
-and not how many never fired or are noisy.
+and not how many never fired or are noisy. A caller without `alerts:read` may see no
+alert at all, so for them every rule reads as one whose alerts are all hidden. The
+same holds for the alerts that a built-in index made (`_audit`, `_usage`) and a
+caller without the permission of that index.
 
 The items name the rules and quote their errors, as the rule list does. A caller
 without `rules:read` (the built-in role `ingest`, for one) is told the state of the
 check and how many rules run, fail and are slow, in `GET /v1/health/rules` and in
 `GET /v1/health`. They get no items, and where the thing to do would name a rule it
-says that someone who reads rules sees which.
+says that someone who reads rules sees which. Home says the same under "needs
+attention". A caller with `rules:read` gets one item for each failing rule, with its
+name and its error. A caller with `health:read` and without `rules:read` gets one
+item that says how many rules fail and links to this page:
+
+```json
+{
+  "kind": "rule_error",
+  "severity": "warning",
+  "title": "2 rules are failing",
+  "detail": "Someone whose role reads rules (`rules:read`) sees which rules these are and what to do about each.",
+  "count": 2,
+  "since": "2026-12-21T11:40:00Z",
+  "link": {"path": "/settings/health", "query": {}},
+  "action": "Open system health"
+}
+```
 
 A rule that alerts on a combination it has not seen before keeps what it has seen, at
 most 50,000 combinations for each rule. Its item says how much that is under `seen`
