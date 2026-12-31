@@ -2746,27 +2746,26 @@ class IndexBucket(IndexFolder):
         """`IndexFolder.checked_view` in a bucket: the look as it is. The receipt a
         listing left out is asked for by its key in the look itself (`_asked`), and
         a look that a commit crossed is taken again or says that it is not sure
-        (`survey`). A segment that got its receipt after the look had asked for it
-        was published after this verification began, and is not waited for."""
-        return self.read_view(), []
+        (`survey`). A segment whose receipt is there when it is asked for after the
+        look makes the look be taken again, and what the last look still has without
+        a receipt is handed back, to be counted as not verified (`settled_view`)."""
+        found, unsettled = self.settled_view()
+        return found, [segment for segment, _ in unsettled]
 
-    def missing_receipt(self, segment: Segment) -> bool:
-        name = receipt_name(segment.id, segment.size, segment.index_uid)
+    def left_out(self, segments: Sequence[Segment], every: bool = False) -> List[str]:
+        """`IndexFolder.left_out`: the receipts are asked for by their keys, and read."""
         # Do not carry a listing from the middle of publication into the next
         # query. A view that already pinned it still sees its original snapshot.
         self._seen = None
         self._handed = None
-        try:
-            if self.bucket.exists(self.prefix + name):
-                return False
-            # A long search can outlive both publication and sealing. Confirm
-            # that transition independently, keeping the original view pinned.
-            with self.bucket.view(independent=True):
-                fresh = IndexBucket(self.bucket, self.name, self.formats)
-                return fresh._committed(segment.id, segment.index_uid, segment.size,
-                                        check_receipt=True) is not True
-        except EngineError:
-            return True  # an unavailable check cannot make a partial result exact
+        return super().left_out(segments, every)
+
+    def _look_after(self) -> Survey:
+        """`IndexFolder._look_after`. A long search can outlive both publication and
+        sealing: the index is listed again by an object of its own, so that the view
+        of this thread keeps the listing it pinned."""
+        with self.bucket.view(independent=True):
+            return IndexBucket(self.bucket, self.name, self.formats).survey(reading=True)
 
     # -- the commit record ---------------------------------------------------------
 
@@ -3248,6 +3247,27 @@ class IndexBucket(IndexFolder):
                 self.bucket.put(key, VOID)
         except (EngineError, ValueError):
             pass
+
+    def _fenced(self, segment: Segment) -> bool:
+        """`IndexFolder._fenced`, in a bucket: the proof of a cancellation is written
+        under the key of the receipt only when no object is there. A store that
+        cannot write on that condition is asked for the receipt instead, as it was
+        before (`_receipted`)."""
+        try:
+            key = self.prefix + receipt_name(segment.id, segment.size, segment.index_uid)
+        except ValueError:
+            return True               # an id no receipt can be named for
+        self._renew()
+        try:
+            void = self.bucket.put_if_absent(key, VOID)
+            if void is None:
+                return not self._receipted(segment)
+            if void:
+                return True
+            held = self.bucket.get(key)
+        except (EngineError, FileNotFoundError):
+            return False
+        return bool(held) and held != PENDING
 
     def _settle(self, names: Sequence[str]) -> None:
         """Remove receipts that have done their work (`IndexFolder._settle`), side by
