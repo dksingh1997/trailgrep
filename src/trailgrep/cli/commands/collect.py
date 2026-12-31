@@ -3,6 +3,8 @@
 import hashlib
 import os
 import re
+import signal
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .. import output
@@ -293,6 +295,31 @@ def run_ingest(ctx: Context) -> None:
             return _totals_view(runner.backfill(rule, workers=args.workers))
         return _totals_view(runner.run_once())
 
+    told_held, told_given = set(), set()  # type: Set[str], Set[str]
+
+    def say() -> None:
+        """With --watch, after each round: the files that were not read, said when
+        that starts to be so and not only in the answer at the end."""
+        new = sorted(set(held) - told_held)
+        if new:
+            ctx.note("%d file%s left to another `trailgrep ingest` that is reading %s now "
+                     "(%s): %s."
+                     % (len(new), " was" if len(new) == 1 else "s were",
+                        "it" if len(new) == 1 else "them",
+                        ", ".join(sorted(set(_claimer(held[key][0]) for key in new))),
+                        _names(new)))
+        new = sorted(set(given) - told_given)
+        if new:
+            ctx.note("%d file%s given up after %d failed attempts and %s not in the "
+                     "index: %s. A file is read again when it changes, or with "
+                     "--retry-failed."
+                     % (len(new), " was" if len(new) == 1 else "s were",
+                        runner.max_attempts, "is" if len(new) == 1 else "are",
+                        _names(new)))
+        for told, now in ((told_held, held), (told_given, given)):
+            told.clear()        # a file that is left again later is said again
+            told.update(now)
+
     def same_index() -> None:
         """With --watch, before each later round: the index is still there, and what
         was ingested in the rounds before is in it."""
@@ -309,32 +336,38 @@ def run_ingest(ctx: Context) -> None:
             ctx.note("The index %s was deleted and created again while this command "
                      "was running. Every file is ingested into it again." % args.index)
 
-    try:
+    # A process that is told to end gives back the files it holds first.
+    with _EndsAsTold():
         try:
-            _add(summary, once())
-            while args.watch:
-                ctx.deps.sleep(args.interval)
-                same_index()
+            try:
                 _add(summary, once())
-        except KeyboardInterrupt:
-            if not args.watch:
-                raise
-        except RunAborted as err:
-            done = _totals_view(err.totals) if err.totals is not None else {}
-            raise CliError("%s. %d events of %d files were indexed before that. Run the "
-                           "command again to continue where it stopped."
-                           % (str(err).rstrip("."), done.get("events", 0),
-                              done.get("objects", 0)))
-        except ObjectStoreError as err:
-            raise CliError("The files at %s cannot be read: %s" % (where, err))
-        except (OSError, EngineError) as err:
-            raise CliError("Ingest stopped: %s" % (getattr(err, "strerror", None) or err))
-    finally:
-        state.close()
+                while args.watch:
+                    say()
+                    ctx.deps.sleep(args.interval)
+                    same_index()
+                    _add(summary, once())
+            except KeyboardInterrupt:
+                if not args.watch:
+                    raise
+            except RunAborted as err:
+                done = _totals_view(err.totals) if err.totals is not None else {}
+                raise CliError("%s. %d events of %d files were indexed before that. Run "
+                               "the command again to continue where it stopped."
+                               % (str(err).rstrip("."), done.get("events", 0),
+                                  done.get("objects", 0)))
+            except ObjectStoreError as err:
+                raise CliError("The files at %s cannot be read: %s" % (where, err))
+            except (OSError, EngineError) as err:
+                raise CliError("Ingest stopped: %s"
+                               % (getattr(err, "strerror", None) or err))
+        finally:
+            state.close()
 
     if held:
+        from trailgrep.ingest.state import CLAIM_SECONDS
         summary["held"], summary["held_files"] = len(held), sorted(held)[:FILES_SHOWN]
         summary["held_by"] = sorted(set(_claimer(holder[0]) for holder in held.values()))
+        summary["held_seconds"] = int(CLAIM_SECONDS)
     if given:
         summary["given_up"] = len(given)
         summary["given_up_files"] = sorted(given)[:FILES_SHOWN]
@@ -374,16 +407,69 @@ def run_ingest(ctx: Context) -> None:
 FILES_SHOWN = 20
 
 
-def _names(names: List[str]) -> str:
+def _names(names: List[str], count: Optional[int] = None) -> str:
+    """The first names of a list, and how many more there are. `count`: how many
+    there are in all, when `names` is only the start of them."""
     shown = ", ".join(names[:FILES_SHOWN])
-    more = len(names) - FILES_SHOWN
+    more = (len(names) if count is None else count) - min(len(names), FILES_SHOWN)
     return shown + (" and %d more" % more if more > 0 else "")
+
+
+class _Told(BaseException):
+    """The process was told to end (`_EndsAsTold`). Not an Exception: nothing on the
+    way catches it, and every `finally` and `with` it passes does its work."""
+
+    def __init__(self, number: int):
+        BaseException.__init__(self, number)
+        self.number = number
+
+
+class _EndsAsTold(object):
+    """For the length of a run: a signal that would end the process at once (SIGTERM
+    from a timer's time limit or a container that stops, SIGHUP from a terminal that
+    closes) ends the run first, the way an interrupt does. So the run gives back the
+    files it has claimed, and the next run reads them at once and does not wait for
+    the claims to grow old. Then the process ends by that signal, as it would have.
+
+    Only a signal that is left at its default is taken: one that is ignored (under
+    `nohup`) or handled by a program this runs in stays as it is. Signals are set in
+    the main thread only; in any other this does nothing.
+    """
+
+    def __init__(self) -> None:
+        self._taken = []  # type: List[int]
+
+    def __enter__(self) -> "_EndsAsTold":
+        def told(number: int, frame: Any) -> None:
+            # Once is enough: the same signal again does not break off the way out.
+            signal.signal(number, signal.SIG_IGN)
+            raise _Told(number)
+
+        for name in ("SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            try:
+                if number is not None and signal.getsignal(number) is signal.SIG_DFL:
+                    signal.signal(number, told)
+                    self._taken.append(number)
+            except ValueError:  # not the main thread
+                break
+        return self
+
+    def __exit__(self, kind: Any, error: Any, trace: Any) -> None:
+        for number in self._taken:
+            signal.signal(number, signal.SIG_DFL)
+        if isinstance(error, _Told):
+            os.kill(os.getpid(), error.number)
+            # The signal ends the process here. Should it not (it is held back in
+            # this thread), the command ends with the status a shell gives for it.
+            time.sleep(1.0)
+            raise SystemExit(128 + error.number)
 
 
 def _claimer(owner: str) -> str:
     """`process 4711 on host` for the owner text of a claim."""
-    parts = str(owner).rsplit(":", 2)
-    return "process %s on %s" % (parts[1], parts[0]) if len(parts) == 3 else str(owner)
+    from trailgrep.ingest.runner import claimer_text
+    return claimer_text(owner)
 
 
 def _index_uid(engine: Any, name: str) -> Optional[str]:
@@ -480,19 +566,17 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
         count = summary["held"]
         lines.append("%d file%s left to another `trailgrep ingest` that is reading %s now "
                      "(%s): %s. If that run has died, a later run reads %s once the "
-                     "claim is TRAILGREP_INGEST_CLAIM_SECONDS old (15 minutes unless set)."
+                     "claim is %d seconds old (TRAILGREP_INGEST_CLAIM_SECONDS)."
                      % (count, " was" if count == 1 else "s were",
                         "it" if count == 1 else "them", ", ".join(summary["held_by"]),
-                        _names(summary["held_files"]) if count <= FILES_SHOWN else
-                        _names(summary["held_files"] + [""] * (count - FILES_SHOWN)),
-                        "it" if count == 1 else "them"))
+                        _names(summary["held_files"], count),
+                        "it" if count == 1 else "them", summary.get("held_seconds", 0)))
     if summary.get("given_up"):
         count = summary["given_up"]
         lines.append("%d file%s given up and %s not in the index: %s."
                      % (count, " was" if count == 1 else "s were",
                         "is" if count == 1 else "are",
-                        _names(summary["given_up_files"]) if count <= FILES_SHOWN else
-                        _names(summary["given_up_files"] + [""] * (count - FILES_SHOWN))))
+                        _names(summary["given_up_files"], count)))
     for name, label in (("bad_records", "records could not be parsed and were skipped"),
                         ("rejected", "events were refused by the search engine")):
         if summary.get(name):

@@ -7,6 +7,7 @@ new row and is ingested again.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -32,13 +33,20 @@ _TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _COLUMNS = ("rule_id", "key", "etag", "status", "events", "raw_bytes", "bad_records",
             "rejected", "error", "attempts", "updated_at", "pending")
 
+log = logging.getLogger("trailgrep.ingest.state")
+
 #: A runner claims an object before it reads it, so that two runs that overlap do not
 #: both send it. A claim that was not renewed for this many seconds is taken to be
-#: left by a run that died, and the next run takes the object over.
+#: left by a run that died, and the next run takes the object over. A run that works
+#: renews its claims all the time (`ClaimKeeper`), however long it takes over one
+#: object: the number says how long a dead run is waited for, not how long a run
+#: may take.
 CLAIM_VARIABLE = "TRAILGREP_INGEST_CLAIM_SECONDS"
-DEFAULT_CLAIM_SECONDS = 900.0
+DEFAULT_CLAIM_SECONDS = 300.0
 CLAIM_SECONDS_LEAST = 60.0
 CLAIM_SECONDS_MOST = 7 * 86400.0
+#: How many times a run renews its claims within `CLAIM_SECONDS`.
+CLAIM_BEATS = 5
 
 
 def _claim_seconds() -> float:
@@ -55,6 +63,76 @@ def _claim_seconds() -> float:
 
 
 CLAIM_SECONDS: float = _claim_seconds()
+
+#: What `hold` and `save_claimed` answer: for each object that is not the owner's,
+#: `((rule id, key, etag), (who holds it, since when))`, or None for the holder when
+#: nobody holds it.
+Lost = List[Tuple[Tuple[str, str, str], Optional[Tuple[str, float]]]]
+
+
+def _beat_seconds() -> float:
+    """Seconds from one renewal of a run's claims to the next."""
+    return CLAIM_SECONDS / CLAIM_BEATS
+
+
+class ClaimKeeper(object):
+    """Keeps the claims of one owner for as long as its run goes on.
+
+    A context manager around one run. While the run is inside it, a thread renews
+    every claim of the owner each `seconds` (`CLAIM_BEATS` times within
+    `CLAIM_SECONDS` when not given), whatever the run itself is doing: reading one
+    large object, waiting for the engine, waiting for a worker process. So a claim
+    grows old only when the process is dead, is stopped as a whole, or cannot write
+    to the state. A renewal that fails is said in the log and tried again at the
+    next beat. The thread only renews: whether a claim was lost meanwhile is for
+    the run to look at, before each of its writes (`hold`, `save_claimed`).
+
+    On the way out the thread is ended and every claim of the owner is given back.
+    """
+
+    def __init__(self, state: Any, owner: str, seconds: Optional[float] = None):
+        self.state = state
+        self.owner = owner
+        self.seconds = _beat_seconds() if seconds is None else seconds
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def __enter__(self) -> "ClaimKeeper":
+        self._thread = threading.Thread(target=self._beat, name="trailgrep-ingest-claims",
+                                        daemon=True)
+        self._thread.start()
+        return self
+
+    def _beat(self) -> None:
+        while not self._stop.wait(self.seconds):
+            try:
+                self.state.renew(self.owner)
+            except Exception as err:  # noqa: BLE001 - the next beat tries again
+                log.warning("the claims of %s could not be renewed (%s: %s). It is tried "
+                            "again in %g seconds.", self.owner, type(err).__name__, err,
+                            self.seconds)
+
+    def __exit__(self, *error: Any) -> None:
+        self._stop.set()
+        try:
+            if self._thread is not None:
+                self._thread.join()
+                self._thread = None
+        finally:
+            # Also when the wait for the thread was broken off (an interrupt).
+            self._give_back(not error or error[0] is None)
+
+    def _give_back(self, alone: bool) -> None:
+        try:
+            self.state.release_all(self.owner)
+        except Exception as err:  # noqa: BLE001 - said, or raised: see below
+            if alone:
+                raise
+            # The run is ending with an error of its own, and that one is the one to
+            # tell. The claims stay until they are old.
+            log.warning("the claims of %s could not be given back (%s: %s). Another run "
+                        "reads its objects once the claims are %g seconds old.",
+                        self.owner, type(err).__name__, err, CLAIM_SECONDS)
 
 
 @dataclass
@@ -154,9 +232,6 @@ class MemoryFileState(object):
         stale = CLAIM_SECONDS if stale_seconds is None else stale_seconds
         with self._lock:
             claims = self.__dict__.setdefault("_claims", {})
-            for slot, (holder, _since) in list(claims.items()):
-                if holder == owner:
-                    claims[slot] = (owner, now)
             held = claims.get((rule_id, key, etag))
             if held is not None and held[0] != owner and now - held[1] < stale:
                 return held
@@ -177,14 +252,61 @@ class MemoryFileState(object):
             for slot in [slot for slot, held in claims.items() if held[0] == owner]:
                 del claims[slot]
 
-    def renew(self, owner: str, now: Optional[float] = None) -> None:
-        """Say that `owner` is alive: its claims count from now."""
+    def renew(self, owner: str, now: Optional[float] = None) -> int:
+        """Say that `owner` is alive: its claims count from now. Returns how many
+        it holds."""
         now = time.time() if now is None else now
         with self._lock:
+            return self._renewed(owner, now)
+
+    def _renewed(self, owner: str, now: float) -> int:
+        claims = self.__dict__.setdefault("_claims", {})
+        mine = [slot for slot, held in claims.items() if held[0] == owner]
+        for slot in mine:
+            claims[slot] = (owner, now)
+        return len(mine)
+
+    def _kept(self, owner: str, slots: List[Tuple[str, str, str]], now: float) -> Lost:
+        """With the lock held: renew the claims of `owner` on these objects, and
+        return the ones that are not its own."""
+        claims = self.__dict__.setdefault("_claims", {})
+        lost: Lost = []
+        for slot in slots:
+            if claims.get(slot, ("", 0.0))[0] == owner:
+                claims[slot] = (owner, now)
+            else:
+                lost.append((slot, claims.get(slot)))
+        return lost
+
+    def hold(self, owner: str, slots: List[Tuple[str, str, str]],
+             now: Optional[float] = None) -> Lost:
+        """Renew the claims of `owner` on these objects and say which of them are
+        not its own: see `SqliteFileState.hold`."""
+        now = time.time() if now is None else now
+        with self._lock:
+            return self._kept(owner, list(slots), now)
+
+    def save_claimed(self, records: List[FileRecord], owner: str, release: bool = False,
+                     now: Optional[float] = None) -> Lost:
+        """Write records of objects `owner` holds: see `SqliteFileState.save_claimed`."""
+        now = time.time() if now is None else now
+        slots = [(record.rule_id, record.key, record.etag) for record in records]
+        with self._lock:
+            lost = self._kept(owner, slots, now)
+            if lost:
+                return lost
             claims = self.__dict__.setdefault("_claims", {})
-            for slot, held in list(claims.items()):
-                if held[0] == owner:
-                    claims[slot] = (owner, now)
+            for slot, record in zip(slots, records):
+                if not record.updated_at:
+                    record.updated_at = time.time()
+                self._rows[slot] = record
+                if release:
+                    claims.pop(slot, None)
+        return []
+
+    def keeper(self, owner: str) -> ClaimKeeper:
+        """What keeps the claims of `owner` while its run goes on (`ClaimKeeper`)."""
+        return ClaimKeeper(self, owner)
 
 
 class SqliteFileState(object):
@@ -337,8 +459,11 @@ class SqliteFileState(object):
         Returns None when the object is the owner's to read, or `(holder, since)` when
         another owner holds it. It is one transaction that takes the write lock of
         the database first: of two owners that claim at the same moment, in two
-        threads or two processes, the second one sees the row of the first. Every
-        claim the owner already holds is renewed in the same transaction.
+        threads or two processes, the second one sees the row of the first.
+
+        Only the claim on this object is written, so a claim costs the same however
+        many the owner holds. What it holds already is renewed by its keeper
+        (`ClaimKeeper`) and by the look before a write (`hold`).
         """
         now = time.time() if now is None else now
         stale = CLAIM_SECONDS if stale_seconds is None else stale_seconds
@@ -347,8 +472,6 @@ class SqliteFileState(object):
             table = self._claims()
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                self._db.execute("UPDATE %s SET claimed_at = ? WHERE owner = ?" % table,
-                                 (now, owner))
                 held = self._db.execute(
                     "SELECT owner, claimed_at FROM %s WHERE rule_id = ? AND key = ? "
                     "AND etag = ?" % table, where).fetchone()
@@ -357,12 +480,11 @@ class SqliteFileState(object):
                     self._db.execute(
                         "INSERT INTO %s (rule_id, key, etag, owner, claimed_at) "
                         "VALUES (?, ?, ?, ?, ?)" % table, where + (owner, now))
-                elif held[0] != owner and now - float(held[1]) >= stale:
+                elif held[0] == owner or now - float(held[1]) >= stale:
+                    # Its own, which counts from now; or one that was left behind.
                     self._db.execute(
                         "UPDATE %s SET owner = ?, claimed_at = ? WHERE rule_id = ? "
                         "AND key = ? AND etag = ?" % table, (owner, now) + where)
-                    held = None
-                elif held[0] == owner:
                     held = None
                 self._db.execute("COMMIT")
             except BaseException:
@@ -382,12 +504,90 @@ class SqliteFileState(object):
         with self._lock:
             self._db.execute("DELETE FROM %s WHERE owner = ?" % self._claims(), (owner,))
 
-    def renew(self, owner: str, now: Optional[float] = None) -> None:
-        """Say that `owner` is alive: its claims count from now."""
+    def renew(self, owner: str, now: Optional[float] = None) -> int:
+        """Say that `owner` is alive: its claims count from now. Returns how many
+        it holds."""
         now = time.time() if now is None else now
         with self._lock:
-            self._db.execute("UPDATE %s SET claimed_at = ? WHERE owner = ?"
-                             % self._claims(), (now, owner))
+            return self._db.execute("UPDATE %s SET claimed_at = ? WHERE owner = ?"
+                                    % self._claims(), (now, owner)).rowcount
+
+    def _kept(self, table: str, owner: str, slots: List[Tuple[str, str, str]],
+              now: float) -> Lost:
+        """Inside a transaction: renew the claims of `owner` on these objects, and
+        return the ones that are not its own. When all of them are, which is nearly
+        always, that is one statement and nothing is read."""
+        renewed = self._db.executemany(
+            "UPDATE %s SET claimed_at = ? WHERE rule_id = ? AND key = ? AND etag = ? "
+            "AND owner = ?" % table, [(now,) + slot + (owner,) for slot in slots]).rowcount
+        lost: Lost = []
+        if renewed == len(slots):
+            return lost
+        for slot in slots:
+            held = self._db.execute(
+                "SELECT owner, claimed_at FROM %s WHERE rule_id = ? AND key = ? "
+                "AND etag = ?" % table, slot).fetchone()
+            if held is None or held[0] != owner:
+                lost.append((slot, None if held is None else (str(held[0]), float(held[1]))))
+        return lost
+
+    def hold(self, owner: str, slots: List[Tuple[str, str, str]],
+             now: Optional[float] = None) -> Lost:
+        """The look a run takes before it sends: renew the claims of `owner` on these
+        objects, and say which of them are not its own any more.
+
+        A claim is lost when it grew old (the run was stopped as a whole, or could
+        not write here) and another run took the object over; that run may have
+        finished and given it back since, so an object nobody holds is lost as well.
+        One transaction: what is its own when this returns stays its own for
+        `CLAIM_SECONDS` from now.
+        """
+        now = time.time() if now is None else now
+        with self._lock:
+            table = self._claims()
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                lost = self._kept(table, owner, list(slots), now)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return lost
+
+    def save_claimed(self, records: List[FileRecord], owner: str, release: bool = False,
+                     now: Optional[float] = None) -> Lost:
+        """Write the records of objects `owner` holds, and only while it holds them.
+
+        One transaction looks at the claims and writes: when one of the objects is
+        not the owner's any more, nothing is written and those objects are returned.
+        The run that took an object over writes down what becomes of it, and a
+        record of the run that lost it would put its progress back. With `release`
+        the claims are given back in the same transaction, so there is no moment in
+        which an object is neither recorded nor held.
+        """
+        now = time.time() if now is None else now
+        values = [self._values(record) for record in records]
+        slots = [(record.rule_id, record.key, record.etag) for record in records]
+        with self._lock:
+            table = self._claims()
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                lost = self._kept(table, owner, slots, now)
+                if not lost:
+                    self._db.executemany(self._insert, values)
+                    if release:
+                        self._db.executemany(
+                            "DELETE FROM %s WHERE rule_id = ? AND key = ? AND etag = ? "
+                            "AND owner = ?" % table, [slot + (owner,) for slot in slots])
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return lost
+
+    def keeper(self, owner: str) -> ClaimKeeper:
+        """What keeps the claims of `owner` while its run goes on (`ClaimKeeper`)."""
+        return ClaimKeeper(self, owner)
 
     def close(self) -> None:
         """Close the database."""

@@ -7,6 +7,8 @@ times for what it holds is given up: the command says so by name and ends with s
 again when it changes, or with `--retry-failed`.
 """
 
+import contextlib
+import errno
 import gzip
 import json
 import os
@@ -14,7 +16,10 @@ import sqlite3
 
 import pytest
 
-from cli_testlib import NOW, Cli
+from cli_testlib import NOW, REPO, Cli
+
+from trailgrep.cli.parser import build_parser, walk
+from trailgrep.objstore import LocalStore
 
 INGEST = ("--source", "custom:json", "--index", "app-logs", "--all-files")
 THREE = ["203.0.113.10", "203.0.113.20", "203.0.113.30"]
@@ -23,8 +28,39 @@ LINES = "".join(
                 "user": "alice@example.com", "src_ip": "203.0.113.%d" % minute}) + "\n"
     for minute in (10, 20, 30))
 
-no_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
-                             reason="root reads a file whatever its mode")
+@pytest.fixture(params=["its mode", "the store"])
+def unreadable(request, monkeypatch):
+    """How a file is made one that cannot be opened, for the length of a `with`: by
+    its mode, which does not hold root back, so that way is left out for root; or by
+    a store that refuses the file with the same error, whoever runs the tests."""
+    if request.param == "its mode":
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            pytest.skip("root reads a file whatever its mode")
+
+        @contextlib.contextmanager
+        def by_mode(path):
+            os.chmod(path, 0)
+            try:
+                yield
+            finally:
+                os.chmod(path, 0o644)            # the permission is given back
+
+        return by_mode
+
+    @contextlib.contextmanager
+    def by_store(path):
+        real = LocalStore._reader
+
+        def reader(self, key, etag):
+            if key == os.path.basename(path):
+                raise PermissionError(errno.EACCES, "Permission denied", path)
+            return real(self, key, etag)
+
+        with monkeypatch.context() as refusing:
+            refusing.setattr(LocalStore, "_reader", reader)
+            yield
+
+    return by_store
 
 
 def app_logs(cli):
@@ -57,17 +93,14 @@ def attempts(cli):
         db.close()
 
 
-def runs_without_permission(cli, folder, path, runs):
-    os.chmod(path, 0)
-    try:
+def runs_without_permission(cli, folder, path, runs, unreadable):
+    with unreadable(path):
         for _ in range(runs):
             refused = cli.run("ingest", folder, *INGEST)
             assert refused.code == 1 and "Run the command again to retry" in refused.err
             assert "ingested before" not in refused.out
             assert "no file was found" not in refused.out
             assert "given up" not in refused.out + refused.err
-    finally:
-        os.chmod(path, 0o644)                            # the permission is given back
 
 
 def given_up(cli, folder):
@@ -83,12 +116,12 @@ def given_up(cli, folder):
     assert attempts(cli) == [3] and addresses(cli) == []
 
 
-@no_root
-def test_a_file_that_could_not_be_opened_three_times_is_read_once_it_can_be(tmp_path):
+def test_a_file_that_could_not_be_opened_three_times_is_read_once_it_can_be(
+        tmp_path, unreadable):
     """Giving the permission back changes neither the size nor the time of the file."""
     cli = Cli(tmp_path)
     folder, path = app_logs(cli)
-    runs_without_permission(cli, folder, path, 3)
+    runs_without_permission(cli, folder, path, 3, unreadable)
     fourth = cli.run("ingest", folder, *INGEST)
     assert addresses(cli) == THREE, (
         "the file can be read again and holds 3 events; the command ended with status "
@@ -99,21 +132,19 @@ def test_a_file_that_could_not_be_opened_three_times_is_read_once_it_can_be(tmp_
     assert "were ingested before" in fifth.out and addresses(cli) == THREE
 
 
-@no_root
-def test_a_file_that_cannot_be_opened_is_tried_by_every_run(tmp_path):
+def test_a_file_that_cannot_be_opened_is_tried_by_every_run(tmp_path, unreadable):
     cli = Cli(tmp_path)
     folder, path = app_logs(cli)
-    runs_without_permission(cli, folder, path, 7)
+    runs_without_permission(cli, folder, path, 7, unreadable)
     assert attempts(cli) == [0]                          # none of its attempts is used up
     assert "Ingested 1 file, 3 events" in cli.ok("ingest", folder, *INGEST).out
     assert addresses(cli) == THREE
 
 
-@no_root
-def test_control_after_two_such_runs_the_file_is_read(tmp_path):
+def test_control_after_two_such_runs_the_file_is_read(tmp_path, unreadable):
     cli = Cli(tmp_path)
     folder, path = app_logs(cli)
-    runs_without_permission(cli, folder, path, 2)
+    runs_without_permission(cli, folder, path, 2, unreadable)
     third = cli.ok("ingest", folder, *INGEST)
     assert "Ingested 1 file, 3 events" in third.out and addresses(cli) == THREE
 
@@ -176,3 +207,45 @@ def test_a_good_file_beside_a_given_up_one_is_ingested_and_the_other_still_named
     assert both.code == 1 and "Ingested 1 file, 3 events" in both.out
     assert "1 file was given up" in both.err and "app.jsonl.gz" in both.err
     assert addresses(cli) == THREE
+
+
+def test_a_command_that_watches_says_that_a_file_is_given_up_when_it_gives_it_up(tmp_path):
+    """Not only in the answer at its end. It is said once, in the round of the third
+    failure, and the command still ends with status 1 and the name of the file."""
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 5:
+            raise KeyboardInterrupt()
+
+    cli = Cli(tmp_path, sleep=nap)
+    folder, _path, _good = damaged(cli)
+    watched = cli.run("ingest", folder, *INGEST, "--watch")
+    said = [line for line in watched.err.splitlines() if line.startswith("note: ")]
+    assert len(said) == 1, (
+        "the file failed in the first three of five rounds and was given up in the "
+        "third; the command said so %d times while it ran: %s" % (len(said), said))
+    assert "1 file was given up after 3 failed attempts" in said[0]
+    assert "app.jsonl.gz" in said[0] and "--retry-failed" in said[0]
+    assert watched.code == 1 and len(watched.error_lines) == 1, watched
+    assert "1 file was given up after 3 failed attempts" in watched.error_lines[0]
+    assert attempts(cli) == [3] and addresses(cli) == []
+
+
+def test_the_specification_of_the_command_line_lists_every_option_of_ingest():
+    """`docs/spec/cli.md` is the list of the commands and their options: a page that
+    shows an option it does not have is taken to be wrong."""
+    tree = build_parser()
+    ingest = [command for path, command, _help in walk(tree) if path == ("ingest",)][0]
+    everywhere = set(option for action in tree._actions for option in action.option_strings)
+    own = sorted(option for action in ingest._actions for option in action.option_strings
+                 if option.startswith("--") and option not in everywhere)
+    assert "--retry-failed" in own and "--watch" in own and "--data-dir" not in own
+    with open(os.path.join(REPO, "docs", "spec", "cli.md"), encoding="utf-8") as handle:
+        rows = [line for line in handle if line.startswith("| `trailgrep ingest ")]
+    assert len(rows) == 1
+    missing = [option for option in own if "[%s" % option not in rows[0]
+               and " %s " % option not in rows[0]]
+    assert not missing, (
+        "docs/spec/cli.md does not list %s of `trailgrep ingest`" % ", ".join(missing))
