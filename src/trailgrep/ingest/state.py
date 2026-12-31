@@ -47,6 +47,9 @@ CLAIM_SECONDS_LEAST = 60.0
 CLAIM_SECONDS_MOST = 7 * 86400.0
 #: How many times a run renews its claims within `CLAIM_SECONDS`.
 CLAIM_BEATS = 5
+#: How long the end of a run waits for a renewal that is under way before it gives
+#: the claims back all the same: longer than the database waits for a lock.
+KEEPER_END_SECONDS = 60.0
 
 
 def _claim_seconds() -> float:
@@ -79,21 +82,32 @@ class ClaimKeeper(object):
     """Keeps the claims of one owner for as long as its run goes on.
 
     A context manager around one run. While the run is inside it, a thread renews
-    every claim of the owner each `seconds` (`CLAIM_BEATS` times within
-    `CLAIM_SECONDS` when not given), whatever the run itself is doing: reading one
-    large object, waiting for the engine, waiting for a worker process. So a claim
-    grows old only when the process is dead, is stopped as a whole, or cannot write
-    to the state. A renewal that fails is said in the log and tried again at the
-    next beat. The thread only renews: whether a claim was lost meanwhile is for
-    the run to look at, before each of its writes (`hold`, `save_claimed`).
+    every claim of the owner each `seconds` (`_beat_seconds()` when not given),
+    whatever the run itself is doing: reading one large object, waiting for the
+    engine, waiting for a worker process. So a claim grows old only when the
+    process is dead, is stopped as a whole, or cannot write to the state. A renewal
+    that fails is said in the log and tried again at the next beat. The thread only
+    renews: whether a claim was lost meanwhile is for the run to look at, before
+    each of its writes (`hold`, `save_claimed`).
+
+    When no renewal has worked for `bound` seconds (`CLAIM_SECONDS` when not given)
+    the claims are as old as a claim may get, and another run may take the objects
+    over. The thread gives up then and says so in `failed`: the run that asks
+    (`IngestRunner._beating`) sends nothing more and ends with that error.
 
     On the way out the thread is ended and every claim of the owner is given back.
     """
 
-    def __init__(self, state: Any, owner: str, seconds: Optional[float] = None):
+    def __init__(self, state: Any, owner: str, seconds: Optional[float] = None,
+                 bound: Optional[float] = None):
         self.state = state
         self.owner = owner
         self.seconds = _beat_seconds() if seconds is None else seconds
+        self.bound = CLAIM_SECONDS if bound is None else bound
+        #: What the last renewal failed with, once none has worked for `bound`
+        #: seconds, and for how long none had.
+        self.failed: Optional[BaseException] = None
+        self.silent = 0.0
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -104,10 +118,20 @@ class ClaimKeeper(object):
         return self
 
     def _beat(self) -> None:
+        # By the clock the claims are judged by: when they were last known to count.
+        last = time.time()
         while not self._stop.wait(self.seconds):
             try:
                 self.state.renew(self.owner)
+                last = time.time()
             except Exception as err:  # noqa: BLE001 - the next beat tries again
+                silent = time.time() - last
+                if silent >= self.bound:
+                    self.silent, self.failed = silent, err
+                    log.warning("the claims of %s could not be renewed for %g seconds "
+                                "(%s: %s). They are as old as a claim may get, so its "
+                                "run ends.", self.owner, silent, type(err).__name__, err)
+                    return
                 log.warning("the claims of %s could not be renewed (%s: %s). It is tried "
                             "again in %g seconds.", self.owner, type(err).__name__, err,
                             self.seconds)
@@ -116,7 +140,13 @@ class ClaimKeeper(object):
         self._stop.set()
         try:
             if self._thread is not None:
-                self._thread.join()
+                self._thread.join(KEEPER_END_SECONDS)
+                if self._thread.is_alive():
+                    # A renewal that does not come back. The thread ends with the
+                    # process; the run does not wait for it any longer.
+                    log.warning("a renewal of the claims of %s has not come back in %g "
+                                "seconds. The run ends without it.", self.owner,
+                                KEEPER_END_SECONDS)
                 self._thread = None
         finally:
             # Also when the wait for the thread was broken off (an interrupt).
@@ -175,7 +205,9 @@ class MemoryFileState(object):
 
     def __init__(self) -> None:
         self._rows: Dict[Tuple[str, str, str], FileRecord] = {}
-        self._lock = threading.Lock()
+        # One that its holder may take again: `save_claimed` writes with `put` and
+        # `checkpoint` while it holds it.
+        self._lock = threading.RLock()
 
     def get(self, rule_id: str, key: str, etag: str) -> Optional[FileRecord]:
         """Return the record of an object, or None when it has not been seen."""
@@ -288,20 +320,27 @@ class MemoryFileState(object):
 
     def save_claimed(self, records: List[FileRecord], owner: str, release: bool = False,
                      now: Optional[float] = None) -> Lost:
-        """Write records of objects `owner` holds: see `SqliteFileState.save_claimed`."""
+        """Write records of objects `owner` holds: see `SqliteFileState.save_claimed`.
+
+        They are written the way they are without claims: with `release` they are
+        the outcomes of their objects and go through `put`, else they are positions
+        of a request and go through `checkpoint`. So a state made from this one that
+        writes elsewhere, or cannot write, is heard with claims as well: what it
+        raises is raised here, and no claim is given back then."""
         now = time.time() if now is None else now
         slots = [(record.rule_id, record.key, record.etag) for record in records]
         with self._lock:
             lost = self._kept(owner, slots, now)
             if lost:
                 return lost
+            if release:
+                for record in records:
+                    self.put(record)
+            else:
+                self.checkpoint(records)
             claims = self.__dict__.setdefault("_claims", {})
-            for slot, record in zip(slots, records):
-                if not record.updated_at:
-                    record.updated_at = time.time()
-                self._rows[slot] = record
-                if release:
-                    claims.pop(slot, None)
+            for slot in slots if release else ():
+                claims.pop(slot, None)
         return []
 
     def keeper(self, owner: str) -> ClaimKeeper:
@@ -432,6 +471,17 @@ class SqliteFileState(object):
 
     # -- claims ------------------------------------------------------------------------
 
+    def _undo(self) -> None:
+        """Take back the transaction a statement of which has just failed. SQLite has
+        ended it by itself after some failures (a disk that is full), and a ROLLBACK
+        can fail for what the statement failed for: neither may take the place of
+        the failure the caller is about to raise."""
+        try:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+
     def _claims(self) -> str:
         """The name of the table of claims, created when it is first needed. Call it
         with the lock held."""
@@ -488,7 +538,7 @@ class SqliteFileState(object):
                     held = None
                 self._db.execute("COMMIT")
             except BaseException:
-                self._db.execute("ROLLBACK")
+                self._undo()
                 raise
         return None if held is None else (str(held[0]), float(held[1]))
 
@@ -550,7 +600,7 @@ class SqliteFileState(object):
                 lost = self._kept(table, owner, list(slots), now)
                 self._db.execute("COMMIT")
             except BaseException:
-                self._db.execute("ROLLBACK")
+                self._undo()
                 raise
         return lost
 
@@ -581,7 +631,7 @@ class SqliteFileState(object):
                             "AND owner = ?" % table, [slot + (owner,) for slot in slots])
                 self._db.execute("COMMIT")
             except BaseException:
-                self._db.execute("ROLLBACK")
+                self._undo()
                 raise
         return lost
 

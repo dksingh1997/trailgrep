@@ -68,6 +68,15 @@ requests of its own. Delivery rules:
   process was stopped for longer than a claim may get old) sends nothing more.
   With an engine that gives receipts, a request that was on its way then is
   settled by the run that took the object over (`_resume`): it is stored once.
+  A run whose claims could not be renewed for as long as a claim may get old (its
+  state cannot be written) stops the same way, and says what the renewal failed
+  with; with worker processes it does not wait for them.
+- What the state raises when it cannot write ends the run with that error: the
+  outcome of an object (`put`; with claims `save_claimed`, which writes the record
+  and gives the claim back in one step), the position of a request (`checkpoint`),
+  a claim, the look at the claims. The outcome of an object always goes through the
+  state's `put`, never through `checkpoint`: a state of the caller's own keeps the
+  two apart.
 - A backfill with worker processes ends when its workers were told to, also when one
   of them does not: a worker that has not ended `WORKER_EXIT_SECONDS` after it was
   asked to is terminated, and one that is still there
@@ -900,9 +909,14 @@ class _Workers(object):
 
     def __init__(self, count: int, setup: Tuple[Any, ...],
                  checkpoint: Callable[[List[ObjectResult]], None],
-                 hold: Optional[Callable[[List[Tuple[str, str]]], None]] = None):
+                 hold: Optional[Callable[[List[Tuple[str, str]]], None]] = None,
+                 beating: Optional[Callable[[], None]] = None):
         context = multiprocessing.get_context("spawn")
         self._checkpoint = checkpoint
+        #: With a runner that claims: called each time the wait for a result ran
+        #: out. It raises ClaimLost when the claims could not be renewed for too
+        #: long, and `run` raises it on: the workers are ended, whatever they do.
+        self._beating = beating
         #: With a runner that claims: called with the `(key, etag)` of the objects a
         #: worker is about to send events of. It raises ClaimLost when they are not
         #: the run's own any more, and the worker is told not to send.
@@ -991,6 +1005,8 @@ class _Workers(object):
             except queue.Empty:
                 if not all(process.is_alive() for process in self._processes):
                     raise _WorkerDied()
+                if self._beating is not None:
+                    self._beating()
                 continue
             if isinstance(results, tuple):
                 # A worker asks before it publishes (a checkpoint) or sends (a look
@@ -1040,11 +1056,12 @@ class _Running(object):
             return self
         self.outermost = not runner._runs
         if self.outermost:
-            runner._lost = None
+            runner._lost = runner._lost_for = None
             keeper = runner._claims("keeper")
             if keeper is not None:
                 self.keeper = keeper(runner.claimer)
                 self.keeper.__enter__()
+            runner._keeper = self.keeper
         runner._runs += 1   # counted once the keeper is there: `__exit__` ends it
         return self
 
@@ -1055,6 +1072,7 @@ class _Running(object):
         runner._runs -= 1
         if not self.outermost:
             return
+        runner._keeper = None
         if self.keeper is not None:
             self.keeper.__exit__(*error)
         else:
@@ -1110,7 +1128,9 @@ class IngestRunner(object):
         that long finds out before its next write: it looks at its claims before
         every request to the engine, and writes a record only while the object is
         its own. When a claim is gone it sends nothing more and stops with
-        RunAborted. One runner that claims does one run at a time.
+        RunAborted. So does a run whose claims could not be renewed for that long
+        because the state cannot be written. One runner that claims does one run at
+        a time.
     retry_given_up: set it to True and an object that failed `max_attempts` times is
         read again, as if it had one attempt left.
     on_held: set it to a callable to be told `(key, (holder, since))` for each object
@@ -1139,8 +1159,12 @@ class IngestRunner(object):
         self.retry_given_up = False
         self.on_held: Optional[Callable[[str, Tuple[str, float]], Any]] = None
         self.on_given_up: Optional[Callable[[str, Optional[str]], Any]] = None
-        #: What is wrong when a claim of the run that goes on was found lost.
+        #: What is wrong when a claim of the run that goes on was found lost, and
+        #: the error that came to, when there is one (`_beating`).
         self._lost: Optional[str] = None
+        self._lost_for: Optional[BaseException] = None
+        #: What renews the claims of the run that goes on (`_Running`).
+        self._keeper: Any = None
         self._runs = 0  # runs that are going on, one inside the other
         #: Who claims: the host, the process and a part no other runner has, so that
         #: two runners in one process are two claimers.
@@ -1360,6 +1384,23 @@ class IngestRunner(object):
                    else "another run"))
             log.info("%s.", self._lost)   # the run ends with it: see `_gone`
 
+    def _beating(self) -> None:
+        """Raise ClaimLost when the claims of this run could not be renewed for as
+        long as a claim may get old (`state.ClaimKeeper.failed`): the state cannot
+        be written, and the objects may be another run's by now. The run ends with
+        what the renewal failed with. It is asked before every request, and while
+        the run waits for its worker processes."""
+        failed = getattr(self._keeper, "failed", None)
+        if failed is not None and self._lost is None:
+            self._lost_for = failed
+            self._lost = (
+                "the claims of this run could not be renewed for %d seconds (%s: %s), "
+                "so another run may take its objects over. Nothing more is sent"
+                % (round(getattr(self._keeper, "silent", 0.0)), type(failed).__name__,
+                   failed))
+        if failed is not None:
+            raise ClaimLost(self._lost)
+
     def _hold(self, plan: CompiledRule, slots: Iterable[Tuple[str, str]]) -> None:
         """The look before a request: renew this runner's claims on these objects,
         each as `(key, etag)`, and raise ClaimLost when one of them is not its own
@@ -1367,6 +1408,7 @@ class IngestRunner(object):
         look = self._claims("hold")
         if look is None:
             return
+        self._beating()
         if self._lost is None:
             kept = self._kept(plan)
             lost = look(self.claimer, [(kept, key, etag) for key, etag in slots])
@@ -1376,17 +1418,26 @@ class IngestRunner(object):
             raise ClaimLost(self._lost)
 
     def _write(self, records: List[FileRecord], release: bool = False) -> bool:
-        """Write records. A runner that claims writes them only while their objects
-        are its own, and with `release` gives those claims back in the same
-        transaction (`SqliteFileState.save_claimed`). False when a claim was lost:
-        nothing was written then."""
+        """Write records: with `release` the outcomes of their objects, else the
+        positions of a request that is on its way. A runner that claims writes them
+        only while their objects are its own, and with `release` gives those claims
+        back in the same transaction (`SqliteFileState.save_claimed`). False when a
+        claim was lost: nothing was written then. What the state raises is raised."""
         save = self._claims("save_claimed")
         if save is not None:
             lost = save(records, self.claimer, release=release)
             if lost:
                 self._lose(lost[0][0][1], lost[0][1])
             return not lost
-        self._save(records)
+        if release:
+            # The outcome of an object is written with `put`, the one write every
+            # state has: a state of the caller's own keeps the outcomes it is given
+            # that way, and one that cannot write says so there. `checkpoint` is for
+            # the positions of a request that is on its way.
+            for record in records:
+                self.state.put(record)
+        else:
+            self._save(records)
         give_back = self._claims("release") if release else None
         if give_back is not None:
             for record in records:
@@ -1399,7 +1450,7 @@ class IngestRunner(object):
         engine, and is not said as one."""
         if self._lost is not None:
             totals.seconds = time.monotonic() - started
-            raise RunAborted("ingest stopped: %s" % self._lost, totals)
+            raise RunAborted("ingest stopped: %s" % self._lost, totals) from self._lost_for
 
     def _let_go(self, plan: Optional[CompiledRule] = None, key: str = "",
                 etag: str = "") -> None:
@@ -1704,7 +1755,7 @@ class IngestRunner(object):
                     self._hold(plan, slots)
             try:
                 with _Workers(workers, setup, lambda rows: self._checkpoint(plan, rows),
-                              hold) as pool:
+                              hold, self._beating if hold is not None else None) as pool:
                     for results in pool.run(_chunks(todo, CHUNK_OBJECTS, self.batch_bytes)):
                         for result in results:
                             self._record(plan, result, totals)
@@ -1713,6 +1764,10 @@ class IngestRunner(object):
             except _WorkerDied:
                 totals.seconds = time.monotonic() - started
                 raise RunAborted("a backfill worker process died", totals)
+            except ClaimLost:
+                # The claims could not be renewed (`_beating`), and the workers
+                # were ended for it. `_gone` says so.
+                pass
             self._gone(totals, started)
             if stopped is not None:
                 self._abort(stopped, totals, started)

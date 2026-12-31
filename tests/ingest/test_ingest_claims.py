@@ -239,9 +239,12 @@ def test_the_keeper_gives_the_claims_back_when_the_wait_for_its_thread_is_broken
         def __init__(self, thread):
             self.thread = thread
 
-        def join(self):
-            self.thread.join()
+        def join(self, timeout=None):
+            self.thread.join(timeout)
             raise KeyboardInterrupt()
+
+        def is_alive(self):
+            return self.thread.is_alive()
 
     assert one.claim(*SLOT, owner="a") is None
     keeper = state_module.ClaimKeeper(one, "a", seconds=3600.0)
