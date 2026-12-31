@@ -278,11 +278,20 @@ def compares_instants(field: Any) -> bool:
 # --------------------------------------------------------------------------- walking a path
 
 
+#: The most parts between dots a field name may have. The table below holds a key for
+#: every pair of positions, so its size grows with the cube of the parts: a name of
+#: 1,400 parts took a gigabyte and seconds before any limit of a search was looked at.
+MAX_PATH_PARTS = 64
+
+
 def _path_table(path: str) -> Tuple[int, Tuple[Tuple[Tuple[str, int], ...], ...]]:
     """For each position in the dotted path, the keys a dict may hold there and the position
     after each: a key may itself contain dots (`{"a.b": 1}` is the path `a.b`)."""
     segments = path.split(".")
     count = len(segments)
+    if count > MAX_PATH_PARTS:
+        raise QueryError("a field name has at most %d parts between dots; this one has %d"
+                         % (MAX_PATH_PARTS, count))
     table = tuple(
         tuple((".".join(segments[i:j]), j) for j in range(i + 1, count + 1))
         for i in range(count)
