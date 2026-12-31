@@ -88,7 +88,7 @@ client.logout()
 | Attribute | Meaning |
 |---|---|
 | `columns` | The column names in order, for a query that ends in a table. `None` for events |
-| `meta` | The metadata of the result: `matched`, `scanned`, `partial`, `more`, `indexes`, `notes` and the timings |
+| `meta` | The metadata of the result: `matched`, `scanned`, `partial`, `more`, `indexes`, `notes` and the timings. `meta["matched"]` is `None` when a `head` in the query had its rows before every event was checked; `meta["at_least"]` is then how many had matched. See [Read `meta`](../query/performance.md#read-meta) |
 | `is_table` | `True` when the rows are table rows, `False` when they are events |
 | `more` | `True` when the result is cut: more rows match than were returned |
 | `partial` | `True` when the rows were made from part of the events that match: the search stopped early |

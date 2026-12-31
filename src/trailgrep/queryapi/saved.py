@@ -32,7 +32,16 @@ are counted.
 `matched` of an entry is the number of events that matched, and only that. A run that
 stopped before it had counted them all (its `limit`, or the scan limit) knows how many
 it had found by then, not how many there are: the entry then has `matched` null,
-`more` true and that number as `at_least`.
+`more` true and that number as `at_least`. So has a run that stopped at a `head` which
+had its rows: its result was whole, and nobody counted. `more` of an entry is about
+the count, not about the rows of the answer: it is true exactly when `at_least` is a
+number.
+
+Entries written before a count that stopped at a `head` was told apart hold the rows of
+that `head` as `matched`, and nothing in them says so. They are known by what they lack
+(`COUNTING`), and one whose query has such a `head`, with a number that is not below
+the rows of that `head`, is shown with its number as `at_least`
+(`_before_head_was_told`).
 """
 
 from typing import Any, Dict, List, Optional
@@ -49,6 +58,10 @@ SHARING = ("private", "workspace")
 SORTABLE = ("name", "created_at", "updated_at")
 MAX_QUERY_CHARS = 20000
 MAX_NAME_CHARS = 127
+#: How a history entry keeps its count, as the entry says of itself (`counting`). 2: a
+#: count that stopped at a `head` is `at_least`, not `matched`. An entry without it was
+#: written before that.
+COUNTING = 2
 
 
 def owner_of(principal: Any) -> str:
@@ -216,14 +229,69 @@ def counted(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     filter (`exact`), and when the run read to the end. A run that stopped earlier, at
     its `limit` or at the scan limit, has in `matched` the events it had found by then:
     that is kept as `at_least`, with `more` true and `matched` None, so that nobody
-    reads it as the total."""
+    reads it as the total. A run that stopped at a `head` which had its rows says so
+    itself: its `meta.matched` is None and the number is `meta.at_least`
+    (`trailgrep.query.execute`). It is kept the same way. The answer of that run was
+    whole and its `meta.more` false; `more` here says that more events matched, or may
+    have, than the number kept."""
     meta = meta or {}
     found = meta.get("matched")
+    least = meta.get("at_least")
+    if found is None and not isinstance(least, bool) and isinstance(least, (int, float)):
+        return {"matched": None, "more": True, "at_least": least}
     if isinstance(found, bool) or not isinstance(found, (int, float)):
         return {"matched": None, "more": None, "at_least": None}
     cut = meta.get("exact") is not True and bool(meta.get("more") or meta.get("partial"))
     return {"matched": None if cut else found, "more": cut,
             "at_least": found if cut else None}
+
+
+def _head_rows(text: Any) -> Optional[int]:
+    """The rows of the `head` a read of this query stopped at, as the executor read when
+    the entries without `counting` were written: a `head` first, or one behind stages
+    that give a row for each row (`eval`, `fields`, `rename`, `rex`, `lookup`, a left
+    `join`). None when the query has no such `head`, and for a text that does not
+    parse."""
+    from ..query import QueryError, ast, parse
+    try:
+        stages = parse(text).stages or ()
+    except (QueryError, RecursionError, TypeError, ValueError):
+        return None
+    for stage in stages:
+        if isinstance(stage, ast.Head):
+            return max(int(stage.n), 0)
+        if isinstance(stage, ast.Join):
+            if stage.kind != "left":
+                return None
+        elif not isinstance(stage, (ast.Eval, ast.Fields, ast.Rename, ast.Rex, ast.Lookup)):
+            return None
+    return None
+
+
+def _before_head_was_told(body: Dict[str, Any]) -> Dict[str, Any]:
+    """The count of an entry written before a count that stopped at a `head` was told
+    apart from a total, as it can be shown now: `{"matched", "more", "at_least"}`.
+
+    Such an entry of `msg=*ell* | head 5` holds `matched: 5` for a filter that matches
+    3,000 events, and so does the entry of a run that found five and no more. The run
+    is gone and the entry does not say which it was. What is true of both is that at
+    least five matched, so the number is shown as `at_least`, with `matched` None and
+    `more` true, as for a run that is known to have stopped. That gives up the totals
+    such entries did hold (the index had counted the filter); running the query again
+    writes the entry anew.
+
+    A number below the rows of the `head` is a total: the `head` never had its rows, so
+    the read went to the end. Such entries, entries of other queries, and entries that
+    have no number, are shown as they are."""
+    found = body.get("matched")
+    as_kept = {"matched": found, "more": body.get("more"), "at_least": body.get("at_least")}
+    if body.get("counting") == COUNTING or isinstance(found, bool) \
+            or not isinstance(found, (int, float)):
+        return as_kept
+    rows = _head_rows(body.get("query"))
+    if rows is None or found < rows:
+        return as_kept
+    return {"matched": None, "more": True, "at_least": found}
 
 
 class History(object):
@@ -244,7 +312,8 @@ class History(object):
                  "start": start if isinstance(start, (str, int, float)) else None,
                  "end": end if isinstance(end, (str, int, float)) else None,
                  "ran_at": now, "runs": 1,
-                 "total_ms": meta.get("total_ms"), "source": source, "how": how}
+                 "total_ms": meta.get("total_ms"), "source": source, "how": how,
+                 "counting": COUNTING}
         entry.update(counted(meta))
         store = self.app.store
         mine = {"record": "history", "owner": owner}
@@ -278,12 +347,13 @@ class History(object):
         items = []
         for record in page.items:
             body = record.body
+            count = _before_head_was_told(body)
             items.append({"id": record.id, "query": body.get("query"), "start": body.get("start"),
                           "end": body.get("end"), "ran_at": rfc3339(body.get("ran_at")),
-                          "runs": body.get("runs"), "matched": body.get("matched"),
+                          "runs": body.get("runs"), "matched": count["matched"],
                           # None on an entry written before these were kept: whether
                           # its `matched` is the total is then not known.
-                          "more": body.get("more"), "at_least": body.get("at_least"),
+                          "more": count["more"], "at_least": count["at_least"],
                           "total_ms": body.get("total_ms"), "source": body.get("source"),
                           "how": body.get("how")})
         return {"items": items, "total": self.app.store.count(JOBS, mine),

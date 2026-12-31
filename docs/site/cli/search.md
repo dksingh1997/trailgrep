@@ -86,6 +86,11 @@ trailgrep query '@index=cloudtrail eventName=ConsoleLogin' --start -12h --limit 
 note: Only the first 3 events are shown; narrow the time range, add a filter or raise `limit`.
 ```
 
+A query with `head` can stop before the events are counted: the index cannot answer
+the filter alone, and `head` had its rows. The last line then says `at least 5 matched`
+in place of `5 matched`, and `--format json` has `"matched": null` and `"at_least": 5`
+in `meta`.
+
 Event tables get wide. Pick the columns you want with the `table` stage, or use
 `--format json`.
 

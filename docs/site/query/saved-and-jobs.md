@@ -197,6 +197,13 @@ When more events match than `limit` allows, you get the newest ones, `meta.more`
 of events that match when `meta.exact` is `true`. With `"limit": 0` you get no event and
 the count alone.
 
+A query with `head` can stop before anybody has counted. `msg=*ell* | head 5` reads
+events until five of them match and stops there, because the index cannot answer that
+filter alone and `head` needs no more. The answer is whole, so `meta.more` is `false`,
+but five is not how many events match. `meta.matched` is then `null`, and
+`meta.at_least` holds the number that had matched when the read stopped. `at_least` is
+in no other answer. See [Read `meta`](performance.md#read-meta).
+
 A table is returned whole, up to 10,000 rows. A longer table is cut at 10,000 rows,
 `meta.truncated` and `meta.more` are `true`, and a note says so. Use a
 [job](#run-a-long-query-as-a-job) or an [export](#export-a-result) for more. The server
@@ -517,14 +524,25 @@ HTTP/1.1 200 OK
 | `query`, `start`, `end` | What you sent, with the range as you wrote it. A query sent with `index` is kept as the formatter writes it, with `_index=` in front: `eventName=ConsoleLogin \| count` becomes `_index=cloudtrail eventName=ConsoleLogin \| stats count()` |
 | `ran_at` | When it last ran |
 | `runs` | How often you ran it in a row. Running the same query over the same range again updates the newest entry and does not add one. Runs at the same moment, from two tabs or through two servers, are each counted |
-| `matched` | How many events matched. `null` for exports and jobs, and for a run that stopped before it had counted them all |
-| `more`, `at_least` | `more` is `true` when the run stopped at its `limit` or at the scan limit while more events matched. A query that ends in `head N` and returned its N events under a `limit` of N or more is whole: `more` is `false`. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. Both are `null` for exports and jobs, and on entries written before they were kept. In the app, the History list of Search says "at least 200 events" for such a run |
+| `matched` | How many events matched, and only that. `null` for exports and jobs, and for a run that stopped before it had counted them all |
+| `more`, `at_least` | `more` is `true` when the run stopped before it had counted every matching event: at its `limit`, at the scan limit, or at a `head` that had its rows while events were left unchecked. There is then no total: `matched` is `null`, and `at_least` is how many matching events the run had found when it stopped. Otherwise `more` is `false` and `at_least` is `null`. `more` here is about the count. It is not `meta.more` of the answer, which is about the rows: a query that ends in `head N` and returned its N events under a `limit` of N or more is whole, and its answer says `meta.more: false`, `meta.matched: null` and the number it had found as `meta.at_least`, while its entry here says `more: true`. Both are `null` for exports and jobs, and on entries written before they were kept. In the app, the History list of Search says "at least 200 events" for such a run |
 | `total_ms` | Milliseconds taken. `null` for exports and jobs |
 | `source` | `api`, `app` (the web app) or `mcp` (an AI agent) |
 | `how` | `query`, `export` or `job` |
 
 The newest 200 entries are kept for each person. `limit` is 50 by default and at most
 500, and `next` is the `cursor` for the next page.
+
+> **Note** Before a count that stopped at a `head` was kept apart, an entry of such a
+> query held the rows of the `head` as `matched`: 5 for `msg=*ell* | head 5`, whatever
+> the filter matched. Those entries do not say whether their number was a total. So an
+> entry written before, of a query whose `head` a read can stop at (a `head` that comes
+> first, or behind `eval`, `fields`, `rename`, `rex`, `lookup` or a left `join`), is
+> shown with its number as `at_least`, with `matched` `null` and `more` `true`. That is
+> true of every one of them, and it gives up the totals some of them did hold. An entry
+> whose number is below the rows of its `head` keeps it as `matched`: the `head` never
+> had its rows, so the run read to the end and the number is the total. Run the query
+> again and the entry is written anew.
 
 ## Export a result
 
@@ -725,6 +743,8 @@ when `exact` is `true`, `matched` is the number of events that match in the whol
 range. That is also so for a job that kept only its newest `max_rows` events, or the
 events its memory had room for: it counts what it did not read, once, without reading
 it. When that count is not exact, `exact` is `false` and `matched` is what was counted.
+For a query whose `head` had its rows before every event was checked, `matched` is
+`null` and `result.meta.at_least` is the number found by then, as for `POST /v1/query`.
 
 Read the next page with `offset`:
 

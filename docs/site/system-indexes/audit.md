@@ -101,7 +101,7 @@ An event for a query that was run has a `query` object:
 | `query.rows` | The number of rows or events returned |
 | `query.bytes_scanned` | The bytes read to answer it. When the engine does not report bytes, the server estimates them as the events read times the mean event size of the indexes read, and sets `detail.bytes_scanned_estimated` to `true` |
 | `query.duration_ms` | How long it took, in milliseconds |
-| `detail.matched`, `detail.scanned`, `detail.partial` | The same figures as `meta` in the answer to the query: events that matched, events read after the engine, and whether the read was stopped early |
+| `detail.matched`, `detail.scanned`, `detail.partial` | The same figures as `meta` in the answer to the query: events that matched, events read after the engine, and whether the read was stopped early. `detail.matched` is `null` for a query whose `head` stopped the read before the events were counted; `detail.at_least`, which is present only then, is how many had matched |
 
 A field is left out when its value is not known.
 

@@ -521,8 +521,10 @@ A report with such a part is not a success:
 - The output is kept and marked. The HTML page prints `Incomplete:` and the reason
   above the part, in the place and color of a failure. The JSON document carries
   `incomplete` on the part and the query's own `meta` (`exact`, `partial`, `more`,
-  `matched`, `scanned`, `notes`). The CSV archive holds a file named
-  `...-incomplete.csv` next to the part's, with the columns `incomplete` and `reason`.
+  `matched`, `scanned`, `notes`, and `at_least` beside a `matched` of `null`: see
+  "Read `meta`" in [Performance](../query/performance.md)). The CSV archive holds a
+  file named `...-incomplete.csv` next to the part's, with the columns `incomplete`
+  and `reason`.
 
 The same holds for a panel of a dashboard in a report and for an item of a compliance
 pack, each of which counts as a part. It holds for a scheduled run, for "Run now" and

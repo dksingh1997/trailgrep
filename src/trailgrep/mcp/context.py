@@ -314,6 +314,8 @@ class ToolContext(object):
             raise _refusal(err) or err
         meta = result.meta or {}
         record["matched"] = meta.get("matched")
+        if "at_least" in meta:
+            record["at_least"] = meta["at_least"]  # no count: a `head` stopped the read
         record["scanned"] = meta.get("scanned")
         record["partial"] = bool(meta.get("partial"))
         self.check_cancelled()
@@ -422,6 +424,8 @@ class ToolContext(object):
                 raise
             meta = getattr(result, "meta", None) or {}
             record["matched"] = meta.get("matched")
+            if "at_least" in meta:
+                record["at_least"] = meta["at_least"]  # as in `query`
             record["scanned"] = meta.get("scanned")
             record["partial"] = bool(meta.get("partial"))
             return result
