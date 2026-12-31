@@ -1831,6 +1831,22 @@ the default, and the code or the field an answer has now.
   floats written with an exponent, which an answer called exact left out.
 - A field name of thousands of parts between dots no longer takes seconds and a
   gigabyte before the deadline of a search is looked at.
+- After a start of the server, connections no longer store events without their source
+  type (the time they arrived as `_time`, no normalised fields, syslog lines unparsed):
+  the registry of source types counts as loaded only once every type is imported.
+- The text of a rule's last error, what a first-seen rule has seen and the counts of
+  its catch-up report are shown only to a caller who reads whole every index the rule
+  names; others read that the rule failed, when and how often.
+- A wildcard value with several stars (`msg=*w*w*w*w*w*z`, `msg:*w*w*w*w*w*z`, a bare
+  `*w*w*w*w*w*z`) no longer holds a search and every other request of the server:
+  globs are matched piece by piece, with the same answers as before.
+- `create_index` no longer starts over an index whose `index.json` is missing while a
+  commit record names stored segments; it refuses with 409 and names `trailgrep engine
+  verify`. A folder's deletion leaves a mark, so a deletion that was cut off is still
+  created anew.
+- Half of a surrogate pair in a request body is refused with 400, and a stored one is
+  written as its escape, so lists, the audit log, searches and exports that hold it no
+  longer answer 500.
 
 ### Known limits
 
