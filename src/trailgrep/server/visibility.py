@@ -567,6 +567,40 @@ class Visibility(object):
         except Exception:  # noqa: BLE001 - a scope that cannot be read sees a part
             return False
 
+    def reads_whole(self, names: Any) -> bool:
+        """True when the caller reads whole every index of `names`, as a rule names them
+        (`trailgrep.detect.alerting.named_indexes`): every event of each, with every field.
+
+        What the server keeps of a rule's own evaluation (the text of its last failure,
+        what a first-seen rule remembers, what a catch-up found) is made from every
+        event the rule read, as the system. It is for a caller this is true for. A
+        built-in index is read whole with its permission and no filter and no masks
+        (`_detections` by a caller who is not limited besides). `*`, and any other
+        pattern, stands for indexes nobody can list here: only a caller who is not
+        limited reads them all. No names at all, or a scope that cannot be read, gives
+        False."""
+        if self.scope is None:
+            return True
+        try:
+            names = [name for name in names or ()]
+        except TypeError:
+            return False
+        if not names:
+            return False
+        for name in names:
+            if not isinstance(name, str) or not name:
+                return False
+            built_in = built_in_index(name)
+            if built_in is not None:
+                if not self._reads_whole(name) or (built_in == _DETECTIONS
+                                                   and not self.unrestricted):
+                    return False
+            elif self.unrestricted:
+                continue
+            elif "*" in name or "?" in name or not self.every_event(name, whole=True):
+                return False
+        return True
+
     # -- events -------------------------------------------------------------------------
 
     def event(self, index: Optional[str], event: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -91,6 +91,12 @@ DEFAULT_THREAT_HUNT_DAYS = 30
 #: Alerts one such check opens at most, when the setting lets it open any.
 THREAT_HUNT_MAX_OPENED = 200
 NEVER_FIRED_DAYS = 30
+#: What a caller reads in place of the text of a rule's failure when they do not read
+#: whole every index the rule names: the text can repeat values of the events read.
+ERROR_WITHHELD = ("The rule failed at its last evaluation. A role that reads every index "
+                  "the rule names sees why.")
+#: The figures of a catch-up report that count what the rule found in events.
+CATCH_UP_COUNTS = ("detections", "alerts")
 #: Maintenance windows that ended longer ago than this no longer matter to an evaluation.
 MUTE_MEMORY_SECONDS = 40 * 86400
 
@@ -742,7 +748,18 @@ class DetectService(object):
                           % (len(kept), type(err).__name__, err))
         return len(kept)
 
-    def health_of(self, rule_id: str, now: Optional[float] = None) -> Dict[str, Any]:
+    def health_of(self, rule_id: str, now: Optional[float] = None,
+                  view: Any = None) -> Dict[str, Any]:
+        """The run state of one rule. `view` is the `Visibility` of the caller it is
+        made for (None: the server itself, which is told everything).
+
+        A rule is evaluated as the system, and three things it leaves behind are made
+        from the events it read: the text of its last failure (it can repeat their
+        values), what a first-seen rule remembers (`seen`) and what a catch-up found
+        (`catch_up.detections`, `catch_up.alerts`). They are for a caller who reads
+        whole every index the rule names (`Visibility.reads_whole`). Anyone else is
+        told that the rule failed, when and how often, and not why; `seen` is None and
+        the two counts are None."""
         now = self.now() if now is None else now
         error = self.evaluator.errors.get(rule_id) or {}
         ran = self.evaluator.last_run.get(rule_id) or {}
@@ -764,14 +781,41 @@ class DetectService(object):
             except Exception as err:  # noqa: BLE001 - health is shown without it
                 out["seen"] = {"notes": ["What this rule has seen could not be read: %s: %s"
                                          % (type(err).__name__, err)]}
+        if view is not None and not self._told(view, rule):
+            if error.get("error"):
+                out["last_error"] = ERROR_WITHHELD
+            out["seen"] = None
+            report = out.get("catch_up")
+            if isinstance(report, dict):
+                for name in CATCH_UP_COUNTS:
+                    if name in report:
+                        report[name] = None
+                if report.get("error"):
+                    report["error"] = ERROR_WITHHELD
         return out
 
-    def rule_health(self, visible: Any = None) -> List[Dict[str, Any]]:
+    def _told(self, view: Any, rule: Optional[Rule]) -> bool:
+        """True when the caller with this `view` may be told what the evaluation of
+        `rule` made from events: they read whole every index it names. A rule that is
+        not loaded names nothing that can be asked, so only a caller who sees
+        everything as stored is told. A view that cannot be asked tells nobody."""
+        try:
+            if getattr(view, "as_stored", False) is True:
+                return True
+            if rule is None:
+                return False
+            from .alerting import named_indexes
+            return view.reads_whole(named_indexes(rule, self.evaluator.rules)) is True
+        except Exception:  # noqa: BLE001 - what cannot be judged is not told
+            return False
+
+    def rule_health(self, visible: Any = None, view: Any = None) -> List[Dict[str, Any]]:
         """One row per rule that is evaluated, for the health page. Besides run state, a
         row says how noisy the rule is (`alerts_per_day` and `false_positive_share` over
         the last 7 days, `closed_false_positive_share` of the alerts that were closed, and
         `noisy`, by the thresholds of the noise report), whether it is muted and what
-        its last catch-up did. `visible`: as for `alert_stats`."""
+        its last catch-up did. `visible`: as for `alert_stats`. `view`: as for
+        `health_of`."""
         now = self.now()
         stats = self.alert_stats(now, days=NEVER_FIRED_DAYS, visible=visible)
         week = self.alert_stats(now, days=7, visible=visible)
@@ -780,7 +824,7 @@ class DetectService(object):
         for rule, record in loaded:
             if not rule.enabled:
                 continue
-            health = self.health_of(rule.id, now)
+            health = self.health_of(rule.id, now, view)
             fired = stats.get(rule.id) or {}
             noise = week.get(rule.id) or {}
             age = now - (epoch(record.created_at) or now)
